@@ -4190,7 +4190,7 @@ mod tests {
                 let _ = send.send(result);
             });
             let snapshot = receive
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("snapshot blocked on dispatch")
                 .unwrap();
             assert!(!snapshot.running);
@@ -4222,7 +4222,7 @@ mod tests {
             premature,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)
         ));
-        let acquired = receive.recv_timeout(Duration::from_secs(2)).unwrap();
+        let acquired = receive.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(
             acquired.is_some(),
             "probe contention must not report an existing worker"

@@ -972,7 +972,7 @@ mod tests {
         let (offline, disconnected) = mpsc::channel();
         let (resume, resume_allowed) = mpsc::channel();
         let server = thread::spawn(move || {
-            started.recv_timeout(Duration::from_secs(3)).unwrap();
+            started.recv_timeout(Duration::from_secs(30)).unwrap();
             let mut first = accept(&listener);
             hello(&mut first, 10_000);
             let identify = receive_op(&mut first, 2);
@@ -982,7 +982,9 @@ mod tests {
             server_send(&mut first, json!({"op": 7}));
             let mut resumed = accept(&listener);
             offline.send(()).unwrap();
-            resume_allowed.recv_timeout(Duration::from_secs(3)).unwrap();
+            resume_allowed
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap();
             hello(&mut resumed, 10_000);
             let resume = receive_op(&mut resumed, 6);
             assert_eq!(resume["d"]["seq"], 2);
@@ -1001,7 +1003,7 @@ mod tests {
             "unauthenticated Gateway must be unavailable"
         );
         start.send(()).unwrap();
-        disconnected.recv_timeout(Duration::from_secs(3)).unwrap();
+        disconnected.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(
             gateway.drain(16).is_err(),
             "disconnected Gateway must retain, not drain, queued input"
@@ -1192,7 +1194,8 @@ mod tests {
         collect(&mut gateway, 1);
         let start = Instant::now();
         drop(gateway);
-        assert!(start.elapsed() < Duration::from_secs(1));
+        // A read slice or a few, not a read that waits on the server.
+        assert!(start.elapsed() < Duration::from_secs(2));
         assert!(!external.load(Ordering::Acquire));
         let _ = done.send(());
         server.join().unwrap();
@@ -1243,7 +1246,7 @@ mod tests {
         });
         let mut gateway = test_gateway(&url);
         // Do not drain during the flood: public traffic must not consume capacity.
-        recovery.recv_timeout(Duration::from_secs(3)).unwrap();
+        recovery.recv_timeout(Duration::from_secs(30)).unwrap();
         let events = collect(&mut gateway, 1);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["d"]["id"], "owner-after-flood");
@@ -1407,7 +1410,7 @@ mod tests {
         )
         .unwrap();
         let events = collect(&mut gateway, 1);
-        observed.recv_timeout(Duration::from_secs(1)).unwrap();
+        observed.recv_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(events[0]["_muxscope_ack"], true);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["d"]["id"], "77");

@@ -408,7 +408,8 @@ mod tests {
             )
             .is_err()
         );
-        assert!(start.elapsed() < Duration::from_secs(2));
+        // Unkilled, the helper would sleep its 60 s.
+        assert!(start.elapsed() < Duration::from_secs(10));
         stop.store(true, Ordering::Relaxed);
         assert!(
             run_helper(

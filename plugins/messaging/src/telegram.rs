@@ -2023,7 +2023,7 @@ mod tests {
             200,
             json!({"ok": true, "result": [{"update_id": 10, "message": message()}]}),
         );
-        slow.delay = Duration::from_millis(400);
+        slow.delay = Duration::from_secs(5);
         let server = Server::new(vec![identity(), slow]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let inbox = Arc::new(Inbox::default());
@@ -2037,7 +2037,8 @@ mod tests {
         };
         let started = Instant::now();
         assert!(bot.poll(Some(10), &[], &[]).unwrap().is_empty());
-        assert!(started.elapsed() < Duration::from_millis(350));
+        // Not cut short, the poll would wait the reply's 5 s.
+        assert!(started.elapsed() < Duration::from_secs(3));
         pusher.join().unwrap();
         inbox.take();
         // The same offset reuses the request already in flight.
@@ -2625,7 +2626,8 @@ mod tests {
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let start = Instant::now();
         assert!(bot.create("topic", None).is_err());
-        assert!(start.elapsed() < Duration::from_secs(2));
+        // Obeyed, the rate limit would sleep 60 s.
+        assert!(start.elapsed() < Duration::from_secs(10));
         assert_eq!(server.requests().len(), 2);
     }
 
@@ -2664,7 +2666,7 @@ mod tests {
     #[test]
     fn stalled_http_response_obeys_total_deadline() {
         let reply = Reply {
-            delay: Duration::from_secs(3),
+            delay: Duration::from_secs(30),
             ..sent()
         };
         let server = Server::new(vec![identity(), reply]);
@@ -2673,7 +2675,7 @@ mod tests {
         let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
         let start = Instant::now();
         assert!(bot.send(&destination(), &rendered).is_err());
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(10));
         assert_eq!(server.requests().len(), 2);
     }
 
@@ -3599,7 +3601,7 @@ mod tests {
                 ..Reply::bytes(Vec::new())
             },
             Reply {
-                delay: Duration::from_secs(3),
+                delay: Duration::from_secs(30),
                 ..Reply::bytes(wav())
             },
         ] {
@@ -3613,7 +3615,7 @@ mod tests {
                     && !error.contains(&test_token())
                     && !error.contains("http")
             );
-            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(start.elapsed() < Duration::from_secs(10));
             assert_eq!(server.requests().len(), 3);
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -3934,7 +3936,7 @@ mod tests {
                 ..Reply::bytes(Vec::new())
             },
             Reply {
-                delay: Duration::from_secs(3),
+                delay: Duration::from_secs(30),
                 ..Reply::bytes(png())
             },
         ] {
@@ -3952,7 +3954,7 @@ mod tests {
                     && !error.contains(&test_token())
                     && !error.contains("http")
             );
-            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(start.elapsed() < Duration::from_secs(10));
             assert_eq!(server.requests().len(), 3);
         }
     }

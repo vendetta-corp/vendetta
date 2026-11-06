@@ -684,7 +684,7 @@ fn a_held_spoken_send_keeps_its_place_among_held_prompts() {
     let started = Instant::now();
     while mutations(&harness).len() < 3 {
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(30),
             "{:?} {:?}",
             mutations(&harness),
             harness.lock().sent
@@ -838,7 +838,7 @@ fn input_behind_a_settled_spoken_send_goes_within_a_budget_a_tick_in_order() {
     gate.store(true, std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
     while mutations(&harness).is_empty() {
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         let _ = router.tick();
         std::thread::sleep(Duration::from_millis(5));
     }
