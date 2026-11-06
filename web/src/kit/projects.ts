@@ -18,7 +18,7 @@ export interface ProjectSummary {
   counts: Partial<Record<CountedState, number>>;
   /** Its exited conversations: exited chats, and history's exited conversations without a chat here. */
   exited: number;
-  /** Unread messages across its chats. */
+  /** Unread messages across its chats that are not muted, as Muxscope's own badge counts them. */
   unread: number;
   /** Agents waiting on the owner: a question or an approval. */
   attention: number;
@@ -32,7 +32,7 @@ export function summarize(state: ChatState, name: string, section: TreeSection |
   const listed = new Set<string>();
   for (const topic of section?.topics ?? []) {
     listed.add(topic.id);
-    unreadCount += unread(state, topic.id);
+    if (!topic.muted) unreadCount += unread(state, topic.id);
     if (topic.state === "exited") exited++;
     else counts[topic.state] = (counts[topic.state] ?? 0) + 1;
   }
