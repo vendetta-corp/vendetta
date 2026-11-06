@@ -66,7 +66,7 @@ struct Export {
     name: Option<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Index {
     #[serde(default)]
     blobs: BTreeMap<String, Meta>,
@@ -176,9 +176,28 @@ impl Store {
     }
 
     fn save(&self) -> Result<()> {
-        let temporary = self
-            .directory
-            .join(format!(".index-{}.tmp", std::process::id()));
+        save(&self.directory, &self.index)
+    }
+
+    /// Changes the index as a whole or not at all: the change and the
+    /// evictions it needs are saved before they take effect here, and only
+    /// then are evicted files removed.
+    fn apply(&mut self, keep: &str, change: impl FnOnce(&mut Index) -> Result<()>) -> Result<()> {
+        let mut next = self.index.clone();
+        change(&mut next)?;
+        let removed = evict(&mut next, keep);
+        save(&self.directory, &next)?;
+        self.index = next;
+        for (sha, meta) in removed {
+            let _ = fs::remove_file(self.directory.join(file_name(&sha, &meta)));
+        }
+        Ok(())
+    }
+}
+
+fn save(directory: &Path, index: &Index) -> Result<()> {
+    {
+        let temporary = directory.join(format!(".index-{}.tmp", std::process::id()));
         let _ = fs::remove_file(&temporary);
         let result = (|| -> Result<()> {
             let mut file = OpenOptions::new()
@@ -187,9 +206,9 @@ impl Store {
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW)
                 .open(&temporary)?;
-            file.write_all(&serde_json::to_vec(&self.index)?)?;
+            file.write_all(&serde_json::to_vec(index)?)?;
             file.sync_all()?;
-            fs::rename(&temporary, self.directory.join(INDEX))?;
+            fs::rename(&temporary, directory.join(INDEX))?;
             Ok(())
         })();
         if result.is_err() {
@@ -197,7 +216,31 @@ impl Store {
         }
         result.context("Cannot save the media index")
     }
+}
 
+/// Removes the oldest copies but `keep` past the bounds, returning them.
+fn evict(index: &mut Index, keep: &str) -> Vec<(String, Meta)> {
+    let mut removed = Vec::new();
+    loop {
+        let total: u64 = index.blobs.values().map(|meta| meta.size).sum();
+        if total <= MAX_TOTAL && index.blobs.len() <= MAX_FILES {
+            return removed;
+        }
+        let Some(oldest) = index
+            .blobs
+            .iter()
+            .filter(|(sha, _)| sha.as_str() != keep)
+            .min_by_key(|(_, meta)| meta.pinned_ms)
+            .map(|(sha, _)| sha.clone())
+        else {
+            return removed;
+        };
+        let meta = index.blobs.remove(&oldest).expect("found");
+        removed.push((oldest, meta));
+    }
+}
+
+impl Store {
     fn find(&self, id: &str) -> Option<(&String, &Meta)> {
         if !is_pinned(id) {
             return None;
@@ -381,56 +424,32 @@ impl Store {
     /// Moves a staged copy in, or keeps the one already here, notes the chat,
     /// and removes the oldest others past the bounds.
     pub(crate) fn commit(&mut self, mut staged: Staged, topic: Option<&str>) -> Result<String> {
-        if !self.index.blobs.contains_key(&staged.sha) {
-            let target = self.directory.join(file_name(&staged.sha, &staged.meta));
+        if self.index.blobs.contains_key(&staged.sha) {
+            let sha = staged.sha.clone();
+            return self.commit_known(&sha, topic);
+        }
+        let target = self.directory.join(file_name(&staged.sha, &staged.meta));
+        let result = (|| -> Result<String> {
             fs::rename(&staged.temporary, &target).context("Cannot keep the media copy")?;
             File::open(&self.directory)?.sync_all()?;
-            self.index.blobs.insert(
-                staged.sha.clone(),
-                std::mem::replace(&mut staged.meta, empty_meta()),
-            );
+            let sha = staged.sha.clone();
+            let meta = std::mem::replace(&mut staged.meta, empty_meta());
+            self.apply(&sha, |index| {
+                index.blobs.insert(sha.clone(), meta);
+                note(index, &sha, topic)
+            })?;
+            Ok(blob_id(&sha))
+        })();
+        if result.is_err() {
+            // The index never named it: no file is left behind.
+            let _ = fs::remove_file(&target);
         }
-        let sha = staged.sha.clone();
-        self.commit_known(&sha, topic)
+        result
     }
 
     fn commit_known(&mut self, sha: &str, topic: Option<&str>) -> Result<String> {
-        let meta = self
-            .index
-            .blobs
-            .get_mut(sha)
-            .context("Unknown media copy")?;
-        meta.pinned_ms = now_ms();
-        let topic = topic_key(topic);
-        meta.topics.retain(|known| *known != topic);
-        meta.topics.push(topic);
-        if meta.topics.len() > MAX_TOPICS {
-            meta.topics.remove(0);
-        }
-        self.evict(sha);
-        self.save()?;
+        self.apply(sha, |index| note(index, sha, topic))?;
         Ok(blob_id(sha))
-    }
-
-    fn evict(&mut self, keep: &str) {
-        loop {
-            let total: u64 = self.index.blobs.values().map(|meta| meta.size).sum();
-            if total <= MAX_TOTAL && self.index.blobs.len() <= MAX_FILES {
-                return;
-            }
-            let Some(oldest) = self
-                .index
-                .blobs
-                .iter()
-                .filter(|(sha, _)| sha.as_str() != keep)
-                .min_by_key(|(_, meta)| meta.pinned_ms)
-                .map(|(sha, _)| sha.clone())
-            else {
-                return;
-            };
-            let meta = self.index.blobs.remove(&oldest).expect("found");
-            let _ = fs::remove_file(self.directory.join(file_name(&oldest, &meta)));
-        }
     }
 
     /// What a reply's file was exported as, by chat, reply anchor, and the
@@ -499,12 +518,28 @@ impl Store {
         if self.index.exports.contains(&export) {
             return Ok(());
         }
-        self.index.exports.push_back(export);
-        while self.index.exports.len() > MAX_EXPORTS {
-            self.index.exports.pop_front();
-        }
-        self.save()
+        let sha = sha.clone();
+        self.apply(&sha, |index| {
+            index.exports.push_back(export);
+            while index.exports.len() > MAX_EXPORTS {
+                index.exports.pop_front();
+            }
+            Ok(())
+        })
     }
+}
+
+/// Marks a copy pinned now and shown in `topic`.
+fn note(index: &mut Index, sha: &str, topic: Option<&str>) -> Result<()> {
+    let meta = index.blobs.get_mut(sha).context("Unknown media copy")?;
+    meta.pinned_ms = now_ms();
+    let topic = topic_key(topic);
+    meta.topics.retain(|known| *known != topic);
+    meta.topics.push(topic);
+    if meta.topics.len() > MAX_TOPICS {
+        meta.topics.remove(0);
+    }
+    Ok(())
 }
 
 fn empty_meta() -> Meta {
@@ -663,6 +698,45 @@ mod tests {
         );
         // Nothing staged is left behind.
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_failed_save_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let first = store
+            .pin_image(&png(2, 2, 1), None, Some("7"), false)
+            .unwrap();
+        // The index cannot be replaced: every change must fail whole.
+        fs::remove_file(root.join(INDEX)).unwrap();
+        fs::create_dir(root.join(INDEX)).unwrap();
+        assert!(
+            store
+                .pin_image(&png(2, 2, 1), None, Some("8"), false)
+                .is_err()
+        );
+        assert!(
+            !store.shown_in(&first, Some("8")),
+            "a failed save noted the chat"
+        );
+        assert!(
+            store
+                .pin_image(&png(3, 3, 1), None, Some("7"), false)
+                .is_err()
+        );
+        assert_eq!(store.index.blobs.len(), 1);
+        let files: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files.len(), 2, "a failed pin left its file: {files:?}");
+        assert!(
+            store
+                .record_export(Some("7"), "a", Path::new("/x.png"), &first)
+                .is_err()
+        );
+        assert!(store.index.exports.is_empty());
     }
 
     #[test]

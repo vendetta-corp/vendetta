@@ -2871,15 +2871,39 @@ impl Transport for App {
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
             .map(str::to_owned);
-        let reference = {
+        let kept = (|| -> Result<wire::BlobRef> {
             let mut media = self.hub.media();
-            let blob = media.pin_image(image, name, topic.as_deref(), false)?;
+            let blob = media.pin_image(image, name.clone(), topic.as_deref(), false)?;
             if let (Some(anchor), Some(path)) = (&anchor, image.source()) {
                 media.record_export(topic.as_deref(), anchor, path, &blob)?;
             }
-            media.blob_ref(&blob).context("The image was not kept")?
-        };
+            media.blob_ref(&blob).context("The image was not kept")
+        })();
         let id = state.next_id().to_string();
+        // Nothing was shown yet, so this is known, never uncertain: the chat
+        // says so, as for a video that stays a link.
+        let reference = match kept {
+            Ok(reference) => reference,
+            Err(_) => {
+                let mut message = wire::Message::new(
+                    id,
+                    topic,
+                    Sender::Agent,
+                    crate::app_devices::now_ms(),
+                    Kind::Text,
+                    format!(
+                        "Image {} was not attached: {}.",
+                        name.as_deref().unwrap_or("from the reply"),
+                        muxscope_media::video::Refusal::Unkept
+                    ),
+                );
+                message.format = TextFormat::Plain;
+                state.push_message(message);
+                drop(state);
+                self.hub.changed.notify_all();
+                return Ok(());
+            }
+        };
         let mut message = wire::Message::new(
             id,
             topic,
@@ -2930,11 +2954,11 @@ impl Transport for App {
         let mut media = self.hub.media();
         let id = media
             .commit(staged, topic.as_deref())
-            .map_err(|_| Refusal::Unreadable)?;
+            .map_err(|_| Refusal::Unkept)?;
         media
             .record_export(topic.as_deref(), anchor, path, &id)
-            .map_err(|_| Refusal::Unreadable)?;
-        media.blob_ref(&id).ok_or(Refusal::Unreadable)
+            .map_err(|_| Refusal::Unkept)?;
+        media.blob_ref(&id).ok_or(Refusal::Unkept)
     }
 
     fn send_video(

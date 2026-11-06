@@ -2111,3 +2111,34 @@ fn marks_name_media_of_the_message_they_reply_to() {
     );
     assert!(update.photo.is_some() && update.reply_photo.is_none());
 }
+
+#[test]
+fn an_image_the_store_cannot_keep_is_said_not_failed() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let index = directory.path().join("media/index.json");
+    fs::remove_file(&index).unwrap();
+    fs::create_dir(&index).unwrap();
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[5; 4]).unwrap();
+    }
+    // A failure before anything shows is known: the reply goes on.
+    app.send_image(
+        &destination,
+        &muxscope_media::Image::from_bytes(bytes).unwrap(),
+        None,
+    )
+    .unwrap();
+    let state = hub.lock();
+    let shown: Vec<_> = state.messages.values().flatten().collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].kind, Kind::Text);
+    assert_eq!(
+        shown[0].text,
+        "Image from the reply was not attached: Muxscope could not keep a copy."
+    );
+}
