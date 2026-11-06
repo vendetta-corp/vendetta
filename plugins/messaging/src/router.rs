@@ -4114,7 +4114,20 @@ impl Router {
             return Ok(false);
         };
         if send.held.len() >= crate::spoken::MAX_HELD {
-            self.rejected_input(update, "Muxscope is still transcribing your marked message, and 16 more messages already wait behind it. This one was not sent; send it again once that one went.")?;
+            let what = if send
+                .kinds
+                .iter()
+                .any(|kind| matches!(kind, ClipKind::Mark(_)))
+            {
+                "your marked message"
+            } else {
+                "your voice note"
+            };
+            let why = format!(
+                "Muxscope is still transcribing {what}, and {} more messages already wait behind it. This one was not sent; send it again once that one went.",
+                crate::spoken::MAX_HELD
+            );
+            self.rejected_input(update, &why)?;
             return Ok(true);
         }
         send.held.push_back(update.clone());
@@ -10180,6 +10193,43 @@ mod tests {
         tick_voice(&mut router).unwrap();
         assert_eq!(mutations(&harness).len(), 1);
         assert_eq!(mutations(&harness)[0].1["text"], "heard on retry");
+    }
+
+    #[test]
+    fn input_behind_a_voice_note_is_described_truly_when_full_and_after_a_restart() {
+        let (directory, harness, mut router) = voice_fixture("idle", "unused");
+        let (_gate, _limits, transcriber) = gated("never heard", 10, false);
+        router.transcriber = Some(transcriber);
+        queue_voice(&router, &harness, 1);
+        router.tick().unwrap();
+        for sequence in 0..=crate::spoken::MAX_HELD as i64 {
+            update(&mut router, &harness, 2 + sequence, "typed behind", false);
+        }
+        for _ in 0..4 {
+            router.tick().unwrap();
+        }
+        assert!(sent_texts(&harness).iter().any(|text| {
+            text.starts_with("Muxscope is still transcribing your voice note, and 16 more messages")
+        }));
+        // A restart reports what waited behind the voice note as unsent.
+        drop(router);
+        let mut resumed = open(
+            directory.path().join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _ = resumed.tick();
+        let texts = sent_texts(&harness);
+        let notice = texts
+            .iter()
+            .find(|text| text.starts_with("Action needed:"))
+            .unwrap_or_else(|| panic!("{texts:#?}"));
+        assert!(
+            notice.contains("a voice message being transcribed"),
+            "{notice}"
+        );
+        assert!(mutations(&harness).is_empty());
     }
 
     #[test]
