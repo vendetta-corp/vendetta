@@ -1439,15 +1439,30 @@ struct TeamFoldActions: ViewModifier {
 /// member drawn anywhere but beneath its manager, the manager's name. Nothing
 /// for the Master, an agent in no team, or one whose manager is unknown here.
 struct TeamTagMark: View {
+    /// Which tags a place draws: rows with a line of details below the name
+    /// put the member tag there, so the name keeps the first line.
+    enum Part { case all, manager, member }
+
     @Environment(AppModel.self) private var model
     var topic: Topic?
     /// A member drawn directly beneath its manager.
     var nested = false
     var size: CGFloat? = nil
+    var part = Part.all
+    /// Before the tag on a details line, after what is already there.
+    var separated = false
 
     var body: some View {
-        if let topic, let tag = TeamTag.of(topic, in: model.listing.topics, nested: nested) {
+        if let topic, let tag = TeamTag.of(topic, in: model.listing.topics, nested: nested), shows(tag) {
+            if separated { Text("·") }
             TeamTagLabel(tag: tag, size: size)
+        }
+    }
+
+    private func shows(_ tag: TeamTag) -> Bool {
+        switch (part, tag) {
+        case (.all, _), (.manager, .manager), (.member, .member): true
+        default: false
         }
     }
 }
