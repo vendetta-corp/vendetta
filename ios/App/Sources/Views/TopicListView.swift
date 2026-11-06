@@ -1940,9 +1940,8 @@ struct ProjectRow: View {
     var newAgent: () -> Void
 
     var body: some View {
-        let feeds = summary.chats.map { (model.feed($0).unread, model.listing.topics[$0]?.muted ?? false) }
-        let unread = feeds.reduce(0) { $0 + $1.0 }
-        let loud = feeds.contains { $0.0 > 0 && !$0.1 }
+        // Muted chats' messages wait unannounced, as the app badge has them.
+        let unread = UnreadTotal.of(summary.chats.map { (model.feed($0).unread, model.listing.topics[$0]?.muted ?? false) })
         let attention = summary.attention
         HStack(spacing: 6) {
             RouteLink(route: .project(summary.name), button: true) {
@@ -1983,7 +1982,7 @@ struct ProjectRow: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    UnreadBadge(count: unread, muted: !loud)
+                    UnreadBadge(count: unread)
                 }
                 .padding(.vertical, 2)
             }

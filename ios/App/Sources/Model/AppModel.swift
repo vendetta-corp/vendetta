@@ -1220,7 +1220,7 @@ final class AppModel {
     /// Unread across the chats that notify, as `ChatState.totalUnread`
     /// counts them, from each chat's feed rather than its messages.
     var unreadCount: Int {
-        state.topics.values.reduce(0) { $0 + ($1.muted ? 0 : feed($1.id).unread) }
+        UnreadTotal.of(state.topics.values.map { (feed($0.id).unread, $0.muted) })
     }
 
     private func updateBadge() {

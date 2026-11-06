@@ -117,3 +117,12 @@ final class ProjectSummaryTests: XCTestCase {
         XCTAssertEqual(entered.first { $0.name == "muxscope" }?.attention, .approval)
     }
 }
+
+final class UnreadTotalTests: XCTestCase {
+    /// Totals over several chats leave muted ones out, as the server's badge does.
+    func testTotalsCountOnlyChatsThatAreNotMuted() {
+        XCTAssertEqual(UnreadTotal.of([]), 0)
+        XCTAssertEqual(UnreadTotal.of([(3, false), (120, true), (2, false)]), 5)
+        XCTAssertEqual(UnreadTotal.of([(120, true), (4, true)]), 0)
+    }
+}

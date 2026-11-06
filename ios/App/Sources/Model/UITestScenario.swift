@@ -112,7 +112,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var teams: [String: [String]] = ["t-lead": ["t-running", "t-approval", "t-checklist"]]
     /// Muted chats, as the worker keeps them: Release lead started Fix flaky
     /// tests, so it started muted.
-    nonisolated(unsafe) static var muted: Set<String> = ["t-running"]
+    nonisolated(unsafe) static var muted: Set<String> = ["t-running", "t-checklist"]
     /// The projects new agents start in, most recently used first.
     static let sessions: [(name: String, cwd: String)] = [
         ("muxscope", "/home/me/projects/muxscope"), ("shop", "/home/me/projects/shop"),
@@ -1337,6 +1337,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             20, "t-docs", "agent", -2_870,
             "The docs are current except the cache section, which needs code first, so I started **Refactor** to wire the cache.",
             ["format": "markdown"]))
+        // A muted member's unread messages: its row counts them, its project's total does not.
+        for (index, text) in ["Checked the changelog.", "Release notes drafted.", "Two links in the notes are dead."].enumerated() {
+            messages.append(message(90 + index, "t-checklist", "agent", 3 + Double(index) * 0.2, text))
+        }
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["features"] = [
             "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
