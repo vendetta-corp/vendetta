@@ -251,7 +251,7 @@ def main():
             history_config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n'
                                       + harness + owned_worker.TREE_LAYOUT)
             tree_chooser = chooser
-            chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'history',
+            chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'tags',
                            'env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
                            '--client', client_name, '--config', str(history_config))
             tmux('switch-client', '-c', client_name, '-t', chooser)
@@ -259,7 +259,8 @@ def main():
             def history_rows():
                 lines = [row.split('││')[0] for row in screen().splitlines()]
                 # Titled "Activity history", or "History" when compact.
-                start = next((i for i, row in enumerate(lines) if 'History' in row or 'history' in row), None)
+                start = next((i for i, row in enumerate(lines)
+                              if 'Activity history' in row or re.match(r'^[─┌ ]*History ', row)), None)
                 return [] if start is None else lines[start + 1:]
 
             def history_row(text):
@@ -267,12 +268,12 @@ def main():
 
             wait_for(lambda: all(history_row(name) for name in titles.values()),
                      'the history did not list every fixture agent')
-            wait_for(lambda: '[Manager] Lead task' in history_row('Lead task')
+            wait_for(lambda: history_row('[Manager] Lead task')
                      and 'Worker one ↳ Lead task' in history_row('Worker one')
                      and 'Remote task ↳ Lead task' in history_row('Remote task'),
                      'the history did not tag the manager and name each member\'s manager')
             assert '↳' not in history_row('Worker two') and '[Manager]' not in history_row('Worker two')
-            assert '↳' not in history_row('Lead task'), history_row('Lead task')
+            assert '↳' not in history_row('[Manager]'), history_row('[Manager]')
             assert nested_under_lead('Worker one', 'beta / Remote task'), screen()
             print('\n'.join(['History:', *[row.rstrip() for row in history_rows() if row.strip('│ ')]]))
             # Narrow, the name gives way and both tags stay.
