@@ -122,7 +122,7 @@ struct MarkedPictureView: View {
                 // The picture as sent: its marks drawn in, at the size shown.
                 let marks = marks
                 if let base = await MarkedFrames.image(blob, timeMs: timeMs, model: model) {
-                    image = await Task.detached(priority: .userInitiated) { MarkDrawing.render(base, marks: marks, maxPixels: 720) }.value
+                    image = MarkDrawing.render(base, marks: marks, maxPixels: 720)
                 }
                 failed = image == nil
             }

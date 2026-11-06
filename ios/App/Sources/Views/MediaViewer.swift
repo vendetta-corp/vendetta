@@ -219,7 +219,7 @@ enum MediaFiles {
 
 /// Pages side by side, swiped like Photos: a paging scroll view of our own,
 /// whose swipe never starts on a scrubber, as a scroll view leaves a slider be.
-struct MediaPager<Page: View>: UIViewRepresentable {
+struct MediaPager<Page: View>: UIViewControllerRepresentable {
     let ids: [String]
     @Binding var current: String
     @ViewBuilder var page: (String) -> Page
@@ -252,8 +252,23 @@ struct MediaPager<Page: View>: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> PagerScroll {
+    /// Holds the pages as its children, so each lays out as a screen does.
+    final class Container: UIViewController {
         let scroll = PagerScroll()
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            scroll.frame = view.bounds
+            scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(scroll)
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Container {
+        let container = Container()
+        let scroll = container.scroll
+        context.coordinator.container = container
         scroll.isPagingEnabled = true
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
@@ -265,10 +280,10 @@ struct MediaPager<Page: View>: UIViewRepresentable {
         context.coordinator.scroll = scroll
         scroll.onLayout = { [weak coordinator = context.coordinator] in coordinator?.layout() }
         scroll.settle = { [weak coordinator = context.coordinator] in coordinator?.snap() }
-        return scroll
+        return container
     }
 
-    func updateUIView(_ scroll: PagerScroll, context: Context) {
+    func updateUIViewController(_ container: Container, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         for (id, host) in coordinator.hosts { host.rootView = AnyView(page(id)) }
@@ -281,6 +296,7 @@ struct MediaPager<Page: View>: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate {
         var parent: MediaPager
         weak var scroll: PagerScroll?
+        weak var container: UIViewController?
         var hosts: [String: UIHostingController<AnyView>] = [:]
         var shown: String?
         private var size: CGSize = .zero
@@ -316,16 +332,21 @@ struct MediaPager<Page: View>: UIViewRepresentable {
             guard let scroll, let shown, let index = parent.ids.firstIndex(of: shown), size != .zero else { return }
             let near = Set(parent.ids[max(0, index - 1)...min(parent.ids.count - 1, index + 1)])
             for (id, host) in hosts where !near.contains(id) {
+                host.willMove(toParent: nil)
                 host.view.removeFromSuperview()
+                host.removeFromParent()
                 hosts[id] = nil
             }
             for id in near where hosts[id] == nil {
                 let host = UIHostingController(rootView: AnyView(parent.page(id)))
                 host.view.backgroundColor = .clear
+                host.view.clipsToBounds = true
                 host.sizingOptions = []
                 hosts[id] = host
+                container?.addChild(host)
                 place(host, id)
                 scroll.addSubview(host.view)
+                if let container { host.didMove(toParent: container) }
             }
         }
 
