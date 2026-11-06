@@ -8,7 +8,6 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, SupportedStreamConfigRange,
 };
-use muxscope_transcription::{MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 use serde::Serialize;
 use std::{
     sync::{
@@ -107,11 +106,16 @@ struct Capture {
     maximum: usize,
 }
 
-/// One transcription's worth at `rate`: the services' time limit, or their
-/// size limit for 16-bit mono WAV.
+/// The longest one segment may be, whatever the service takes at once.
+pub(crate) const SEGMENT_SECONDS: u32 = 300;
+/// The most one segment's WAV may hold.
+pub(crate) const SEGMENT_BYTES: usize = 20 * 1024 * 1024;
+
+/// One segment's worth at `rate`: its time limit, or its size limit for
+/// 16-bit mono WAV.
 fn hold(rate: u32) -> Duration {
-    let fit = (MAX_AUDIO_BYTES as u64 - 44) / (2 * u64::from(rate.max(1)));
-    Duration::from_secs(u64::from(MAX_AUDIO_SECONDS).min(fit))
+    let fit = (SEGMENT_BYTES as u64 - 44) / (2 * u64::from(rate.max(1)));
+    Duration::from_secs(u64::from(SEGMENT_SECONDS).min(fit))
 }
 
 #[derive(Clone)]
