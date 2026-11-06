@@ -258,6 +258,14 @@ pub(crate) fn serve(stream: TcpStream, lookup: impl Fn(&str) -> Found) -> Result
             .filter_map(|line| line.split_once(':'))
             .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
             .collect();
+        // A proxy pools connections: a later request for anything else came
+        // down this one by reuse, and closing unanswered makes it retry on a
+        // new one. A body is never read, so it would read as the next request.
+        let body = header(&headers, "transfer-encoding").is_some()
+            || header(&headers, "content-length").is_some_and(|length| length.trim() != "0");
+        if body || (count > 1 && !target.starts_with(PREFIX)) {
+            return Ok(());
+        }
         let close = version != "HTTP/1.1"
             || header(&headers, "connection")
                 .is_some_and(|value| value.eq_ignore_ascii_case("close"))
@@ -583,6 +591,52 @@ mod tests {
             ]
         );
         assert!(refusals[3].0.contains("Connection: close\r\n"));
+    }
+
+    /// Sends requests on one connection and reads everything until it closes.
+    fn until_closed(server: &Server, requests: &str) -> String {
+        let mut stream = TcpStream::connect(server.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(requests.as_bytes()).unwrap();
+        let mut all = Vec::new();
+        stream.read_to_end(&mut all).unwrap();
+        String::from_utf8_lossy(&all).into_owned()
+    }
+
+    #[test]
+    fn closes_unanswered_on_other_requests_and_bodies() {
+        let server = server(BYTES);
+        // A pooled connection carrying a web asset after a range: one answer, then closed.
+        let answered = until_closed(
+            &server,
+            "GET /media/good/v.mp4 HTTP/1.1\r\nRange: bytes=0-1\r\n\r\nGET /assets/app.js HTTP/1.1\r\n\r\n",
+        );
+        assert_eq!(answered.matches("HTTP/1.1 ").count(), 1, "{answered}");
+        assert!(
+            answered.starts_with("HTTP/1.1 206") && answered.ends_with("01"),
+            "{answered}"
+        );
+        let upgrade = until_closed(
+            &server,
+            "GET /media/good/v.mp4 HTTP/1.1\r\nRange: bytes=0-1\r\n\r\nGET /v1 HTTP/1.1\r\nUpgrade: websocket\r\n\r\n",
+        );
+        assert_eq!(upgrade.matches("HTTP/1.1 ").count(), 1, "{upgrade}");
+        // A body is never taken for the next request.
+        for request in [
+            "GET /media/good/v.mp4 HTTP/1.1\r\nContent-Length: 39\r\n\r\nGET /media/good/v.mp4 HTTP/1.1\r\n\r\n",
+            "GET /media/good/v.mp4 HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        ] {
+            assert_eq!(until_closed(&server, request), "", "{request}");
+        }
+        assert!(
+            until_closed(
+                &server,
+                "GET /media/good/v.mp4 HTTP/1.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .starts_with("HTTP/1.1 200")
+        );
     }
 
     #[test]
