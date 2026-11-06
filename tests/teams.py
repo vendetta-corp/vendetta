@@ -197,6 +197,9 @@ def main():
                        for entry in rpc.call('list_history', {'limit': 50})['entries']}
             assert history[key['a']]['managed_by'] == lead and history[lead]['manager'] is True
             watched.expect('teams')
+            # Not Claude: Muxscope names it from the request, never the brief.
+            assert placed[lead]['title'] == 'Ship the release', placed[lead]
+            assert history[lead]['title'] == 'Ship the release', history[lead]
             print('PASS a new manager starts with its team and is briefed with the request once')
 
             for refused, reason in (
@@ -226,6 +229,7 @@ def main():
                   'itself, twice, unknown, and members without a manager')
 
             before = typed(fixtures['c'][0])
+            title = {a['conversation_key']: a for a in agents().values()}[key['c']]['title']
             watched.drain()
             moved = rpc.call('assign_agents', {'manager': key['c'], 'members': [key['b']]})
             assert moved['members'] == [key['b']] and moved['notified'] is True, moved
@@ -235,6 +239,8 @@ def main():
             watched.expect('teams')
             assert {team['manager']: team['members'] for team in rpc.call('teams')['teams']} == {
                 lead: [key['a']], key['c']: [key['b']]}
+            # An agent made a manager keeps its title.
+            assert {a['conversation_key']: a for a in agents().values()}[key['c']]['title'] == title
             print('PASS absorbing moves an agent between teams, and an agent that becomes a '
                   'manager is briefed')
 
@@ -245,6 +251,15 @@ def main():
             assert 'left your team' in told and key['b'] in told, told
             dismissed = rpc.call('release_agents', {'agents': [key['c']]})
             assert dismissed['dismissed'] == [key['c']] and dismissed['released'] == [], dismissed
+            # The owner's rename wins over the request's name; an empty one never brings it back.
+            titled = lambda: {a['conversation_key']: a for a in agents().values()}[lead]['title']
+            rpc.call('rename_agent', {'conversation_key': lead, 'name': 'Owner name'})
+            assert titled() == 'Owner name', titled()
+            rpc.call('rename_agent', {'conversation_key': lead, 'name': ''})
+            assert titled() not in ('Owner name', 'Ship the release'), titled()
+            print('PASS a manager made from an agent keeps its title, and the owner\'s rename '
+                  'ends a requested name')
+
             print('PASS release frees a member and tells its manager; releasing a manager '
                   'dismisses it')
 
@@ -400,6 +415,21 @@ def main():
                 == [key['a'], new, key['c'], third['conversation_key']]
             print('PASS a manager deletes its idle member, stopping it and removing its '
                   'conversation and team place; others, outsiders, and kept ones refuse')
+
+            # No request: the brief names nothing, and the first prompt the owner sends does.
+            bare = rpc.call('create_agent', {
+                'provider': 'omp', 'cwd': str(workdir), 'project': 'work', 'manager': True}, timeout=90)
+            assert bare['briefed'] is True, bare
+            wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(bare['pane']), 'No brief')
+            found = lambda: {a['conversation_key']: a for a in agents().values()}[bare['conversation_key']]
+            assert found()['title'] != 'Ship the release' and 'OWNED' not in found()['title'], found()
+            sent = rpc.call('send_message', {'id': found()['id'], 'text': 'Plan the launch. Then report.'})
+            assert sent['submitted'] is True, sent
+            assert found()['title'] == 'Plan the launch.', found()
+            rpc.call('send_message', {'id': found()['id'], 'text': 'Something else'})
+            assert found()['title'] == 'Plan the launch.', found()
+            rpc.call('release_agents', {'agents': [bare['conversation_key']]})
+            print('PASS a manager with no request is named from the first prompt sent it, once')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)
