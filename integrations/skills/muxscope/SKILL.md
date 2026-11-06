@@ -75,8 +75,10 @@ attaches it to the chat:
   what they saw) and each numbered mark: a video frame or segment (`m:ss.mmm`
   and ms), a region (0 to 1 of the picture and in pixels), and the owner's
   note. Images follow, one per marked photo or frame, showing where each mark
-  is with its number. The notes are the owner's requests: act on each, change
-  the file, and send the new version in your final reply.
+  is with its number. A note or the owner's text may be spoken: the block says
+  so, and gives it as `Spoken note: "…"`, transcribed, so read past misheard
+  words. The notes are the owner's requests: act on each, change the file, and
+  send the new version in your final reply.
 - A message from a page starts with `Sent from the Muxscope page "TITLE"
   (/path/to/page.html):` (see the `muxscope-pages` skill).
 - The owner can interrupt your turn from the app, as Escape does, and a turn

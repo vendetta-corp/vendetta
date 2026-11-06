@@ -92,7 +92,7 @@ zoom, drag windows around, and the layout is shared with the web and iPhone boar
 
 Each agent is a chat with its live state and replies as they stream. You get questions as
 cards, voice notes, the agent's photos and videos (mark places on them with notes the agent
-gets), read-aloud, a queue for after the agent's turn, your tasks, and your schedules. A prompt the agent got anywhere else shows there too. Agents can
+gets, typed or spoken), read-aloud, a queue for after the agent's turn, your tasks, and your schedules. A prompt the agent got anywhere else shows there too. Agents can
 answer with interactive pages that open inside the chat, and sound alerts and timers on
 your devices.
 

@@ -239,7 +239,9 @@ messaging is explicitly configured.
   in its place. A media URL serves one device one copy for an hour, ended when the device
   is revoked. The owner's marks reach the agent only through a send's normal guards,
   checked whole first against media the chat showed; a history copy reads them back from
-  the prompt or shows plain text.
+  the prompt or shows plain text. Spoken notes are transcribed off the router thread, a
+  few at a time within one deadline, the agent checked again after; any failure sends
+  nothing, and clips stay in memory, never the media store.
 - Claude uses the official native Mod API, not a replacement headless client.
   The helper must be a verified direct child of the exact native root process.
   Root rendering cannot overwrite active turns/tools; stale state never grants
@@ -560,7 +562,8 @@ App transport changes also run `python3 tests/app_transport.py`, which pairs wit
 talks to the real plugin's loopback endpoint on owned state.
 App media or marks changes also run `python3 tests/app_media.py`, which has real OMP on
 synthetic loopback model traffic link a photo and a video, streams the video's ranges,
-sends marks and checks the exact prompt, and checks the history copies after a restart.
+sends marks and checks the exact prompt, and checks the history copies after a restart;
+then spoken marks through a stand-in `[transcription] command`, a failing and a slow clip.
 Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
 the real plugin against a stand-in worker listing a machine agent. With Docker, also run
 `python3 tests/app_machine_live.py`, which pairs a device with an owned worker linking an owned
