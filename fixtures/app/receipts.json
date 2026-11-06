@@ -55,7 +55,8 @@
       "features": {
         "narration": false,
         "narration_rewrite": false,
-        "personal_hub": false
+        "personal_hub": false,
+        "transcription": false
       },
       "groups": [
         {
