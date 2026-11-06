@@ -86,6 +86,12 @@ final class ScriptedSocket: SocketConnection, @unchecked Sendable {
 
     /// Simulate the server dropping the connection.
     func drop() { close() }
+
+    /// The server says something more, such as a pong.
+    func reply(_ text: String) {
+        lock.withLock { replies.append(text) }
+        deliver()
+    }
 }
 
 actor Recorder {
@@ -235,5 +241,106 @@ final class SessionTests: XCTestCase {
         let closed = await eventually { factory.firstClosed }
         XCTAssertTrue(closed)
         await session.stop()
+    }
+
+    // MARK: Checked sends
+
+    func online(_ factory: ScriptedFactory) async -> Session {
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 0) }, onFrame: { _ in }, onState: { _ in })
+        await session.start()
+        _ = await eventually { await session.state == .online }
+        return session
+    }
+
+    /// A link that spoke lately takes the send at once, with no ping.
+    func testAFreshLinkTakesASendAtOnce() async throws {
+        let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
+        let session = await online(factory)
+        let delivery = await session.sendChecked(["type": "send", "client_id": "c1", "text": "hi"])
+        XCTAssertEqual(delivery, .written)
+        XCTAssertEqual(factory.sent[0].map { try? JSON.parse($0)["type"].string }, ["hello", "send"])
+        await session.stop()
+    }
+
+    /// A silent link is pinged first; a pong means it lives, and the send goes on it.
+    func testASilentLinkThatAnswersItsPingTakesTheSend() async throws {
+        let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
+        let session = await online(factory)
+        let sending = Task { await session.sendChecked(["type": "send", "client_id": "c1", "text": "hi"], staleAfter: 0) }
+        let pinged = await eventually { factory.sent[0].contains(#"{"type":"ping"}"#) }
+        XCTAssertTrue(pinged)
+        factory.connections[0].reply(#"{"type":"pong"}"#)
+        let delivery = await sending.value
+        XCTAssertEqual(delivery, .written)
+        XCTAssertEqual(factory.connections.count, 1)
+        XCTAssertEqual(try JSON.parse(factory.sent[0].last!)["type"], "send")
+        await session.stop()
+    }
+
+    /// A silent link that does not answer is replaced at once, and the send
+    /// goes out once, on the fresh connection.
+    func testADeadLinkIsReplacedAndTheSendGoesOnTheNewOne() async throws {
+        let welcome = #"{"type":"welcome","epoch":"e","seq":0}"#
+        let factory = ScriptedFactory([[welcome], [welcome]])
+        let session = await online(factory)
+        let delivery = await session.sendChecked(
+            ["type": "send", "client_id": "c1", "text": "hi"], staleAfter: 0, pingWait: 0.3, reconnectWait: 3)
+        XCTAssertEqual(delivery, .written)
+        XCTAssertTrue(factory.firstClosed)
+        XCTAssertEqual(factory.connections.count, 2)
+        let sends = factory.sent.flatMap { $0 }.filter { (try? JSON.parse($0)["type"].string) == "send" }
+        XCTAssertEqual(sends.count, 1, "written once, never again on its own")
+        XCTAssertEqual(try JSON.parse(factory.sent[1].last!)["type"], "send")
+        await session.stop()
+    }
+
+    /// With no network the send fails fast as not sent, never written.
+    func testWithNoLinkTheSendFailsFastAsNotSent() async {
+        let factory = ScriptedFactory([], failures: 100)
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 0) }, onFrame: { _ in }, onState: { _ in })
+        await session.start()
+        let began = Date()
+        let delivery = await session.sendChecked(["type": "send", "client_id": "c1"], reconnectWait: 0.5)
+        XCTAssertEqual(delivery, .notSent)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+        XCTAssertTrue(factory.sent.allSatisfy(\.isEmpty))
+        await session.stop()
+    }
+}
+
+final class LinkHealthTests: XCTestCase {
+    /// A send checks the link once the server has been silent for 15 s.
+    func testASendChecksALinkSilentForFifteenSeconds() {
+        let now = Date()
+        XCTAssertFalse(LinkHealth.needsCheck(lastFrame: now.addingTimeInterval(-14), now: now))
+        XCTAssertTrue(LinkHealth.needsCheck(lastFrame: now.addingTimeInterval(-16), now: now))
+        XCTAssertEqual(LinkHealth.checkAfter, 15)
+    }
+
+    /// The network coming back or moving to other interfaces reconnects at
+    /// once; the first report, a path going away, or no change does not.
+    func testPathChangesThatReconnect() {
+        let wifi = NetworkPath(satisfied: true, interfaces: ["en0", "utun3"])
+        let cell = NetworkPath(satisfied: true, interfaces: ["pdp_ip0", "utun3"])
+        let none = NetworkPath(satisfied: false, interfaces: [])
+        XCTAssertFalse(wifi.reconnects(from: nil))
+        XCTAssertFalse(wifi.reconnects(from: wifi))
+        XCTAssertFalse(NetworkPath(satisfied: true, interfaces: ["utun3", "en0"]).reconnects(from: wifi), "same interfaces")
+        XCTAssertTrue(cell.reconnects(from: wifi))
+        XCTAssertFalse(none.reconnects(from: wifi))
+        XCTAssertTrue(wifi.reconnects(from: none))
+    }
+
+    /// A reset backoff starts again from its shortest wait.
+    func testAResetBackoffStartsFromTheShortestWait() {
+        var backoff = Backoff()
+        for _ in 0..<6 { _ = backoff.next(jitter: 1) }
+        XCTAssertEqual(backoff.next(jitter: 1), 30)
+        backoff.reset()
+        XCTAssertEqual(backoff.next(jitter: 1), 0.5)
     }
 }

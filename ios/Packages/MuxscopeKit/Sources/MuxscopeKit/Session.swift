@@ -57,6 +57,8 @@ public actor Session {
     var wake: CheckedContinuation<Void, Never>?
     var sleeper = 0
     var lastFrame = Date()
+    /// Counts connections that reached the server, so a wait can tell a fresh one.
+    var connections = 0
     public private(set) var state: LinkState = .idle
 
     public init(
@@ -135,6 +137,52 @@ public actor Session {
             socket.close()
             return false
         }
+    }
+
+    /// Sends a message the owner wrote, checking the link first when it has
+    /// been silent: a ping, and a fresh connection if that goes unanswered.
+    /// Written at most once and never again on its own: a send that finds no
+    /// live link in time is not sent, and one whose write fails is unconfirmed.
+    public func sendChecked(
+        _ frame: JSON, staleAfter: Double = LinkHealth.checkAfter, pingWait: Double = LinkHealth.pingWait,
+        reconnectWait: Double = LinkHealth.reconnectWait
+    ) async -> SendDelivery {
+        guard await live(staleAfter: staleAfter, pingWait: pingWait, reconnectWait: reconnectWait),
+            state == .online, let socket
+        else { return .notSent }
+        do {
+            try await socket.send(frame.serialized())
+            return .written
+        } catch {
+            socket.close()
+            return .unconfirmed
+        }
+    }
+
+    /// Whether a live connection is at hand, after a ping or a reconnect if needed.
+    func live(staleAfter: Double, pingWait: Double, reconnectWait: Double) async -> Bool {
+        if state == .online, socket != nil, !LinkHealth.needsCheck(lastFrame: lastFrame, after: staleAfter) { return true }
+        let before = connections
+        if state == .online, let socket {
+            let heard = lastFrame
+            try? await socket.send(#"{"type":"ping"}"#)
+            if await wait(pingWait, until: { $0.lastFrame > heard && $0.state == .online }) { return true }
+            // Silent: the link is dead without knowing it. Replace it.
+            reconnect()
+        } else {
+            nudge()
+        }
+        return await wait(reconnectWait, until: { $0.connections > before && $0.state == .online })
+    }
+
+    /// Waits up to `seconds` for `condition`, checking it as the session changes.
+    func wait(_ seconds: Double, until condition: (isolated Session) -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(self) {
+            if Date() >= deadline || Task.isCancelled { return false }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return true
     }
 
     func run() async {
@@ -234,6 +282,7 @@ public actor Session {
             }
             if !authenticated, type == "snapshot" || type == "welcome" {
                 authenticated = true
+                connections += 1
                 backoff.reset()
                 await set(.online)
             }
