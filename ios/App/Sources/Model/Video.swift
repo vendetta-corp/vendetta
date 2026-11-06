@@ -156,6 +156,9 @@ final class VideoPlayback {
     @ObservationIgnored private var status: NSKeyValueObservation?
     @ObservationIgnored private var ended: NSObjectProtocol?
     @ObservationIgnored private var retries = 0
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    /// One more each stop: a load begun before a stop never lands after it.
+    @ObservationIgnored private var generation = 0
     /// How many times it asked for its video: tests read it.
     @ObservationIgnored private(set) var loads = 0
     /// Held while the owner drags the scrubber, so the time doesn't jump back.
@@ -186,6 +189,8 @@ final class VideoPlayback {
     /// Lets go of the player when its view goes.
     /// Lets go of the item, its observers, and its refresh; `start` loads it again.
     func stop() {
+        generation += 1
+        loading = nil
         refresh?.cancel()
         refresh = nil
         player.pause()
@@ -207,11 +212,18 @@ final class VideoPlayback {
     /// Loads the video and, with `play`, starts it at `at` seconds.
     func start(model: AppModel, at: Double = 0, play: Bool = false) async {
         self.model = model
+        // Loaded, or loading for someone else (an inline tile just tapped): join it, never ask again.
+        if asset == nil, let loading {
+            await loading.value
+        }
         guard asset == nil else {
             if play { self.play() }
             return
         }
-        await load(at: at, play: play, fresh: false)
+        let task = Task { await load(at: at, play: play, fresh: false) }
+        loading = task
+        await task.value
+        loading = nil
     }
 
     /// The owner's Try Again: a fresh start, whatever failed before.
@@ -225,8 +237,10 @@ final class VideoPlayback {
 
     private func load(at: Double, play: Bool, fresh: Bool) async {
         loads += 1
+        let generation = self.generation
         guard let model else { return }
         let grant = await model.media(blob.id, fresh: fresh)
+        guard generation == self.generation else { return }
         switch grant {
         case .gone(let message):
             phase = .gone(message)
@@ -412,6 +426,46 @@ final class VideoPlayback {
 }
 
 // MARK: Posters and frames
+
+/// The viewer's players: the page shown and its neighbours have one. A player
+/// handed over by an inline tile is used as it is, same item and time, and
+/// handed back the same way: never stopped here, only paused when its page leaves.
+@MainActor
+@Observable
+final class ViewerPlayers {
+    private(set) var players: [String: VideoPlayback] = [:]
+    @ObservationIgnored let adopted: VideoPlayback?
+
+    init(adopted: VideoPlayback? = nil) {
+        self.adopted = adopted
+    }
+
+    func keep(around id: String, in items: [MediaItem]) {
+        let wanted = Set(MediaViewer.playerWindow(items, around: id))
+        for (other, player) in players where !wanted.contains(other) {
+            release(player)
+            players[other] = nil
+        }
+        for item in items where wanted.contains(item.id) && players[item.id] == nil {
+            if let adopted, adopted.blob.id == item.id {
+                players[item.id] = adopted
+            } else {
+                players[item.id] = VideoPlayback(blob: item.blob)
+            }
+        }
+        for (other, player) in players where other != id { player.pause() }
+    }
+
+    /// The viewer closing: its own players go; a handed-over one goes back as it is.
+    func close() {
+        for player in players.values where player !== adopted { player.stop() }
+        players = [:]
+    }
+
+    private func release(_ player: VideoPlayback) {
+        if player === adopted { player.pause() } else { player.stop() }
+    }
+}
 
 /// Video frames made on the device: posters for tiles, filmstrips for
 /// scrubbers, and exact frames for marks. Posters are kept on disk by blob,

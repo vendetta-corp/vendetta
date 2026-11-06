@@ -124,7 +124,7 @@ struct ImageGrid: View {
             MediaViewer(
                 items: chatMedia.contains { $0.id == start.id }
                     ? chatMedia : images.map { MediaItem(blob: $0, message: message?.id ?? "", topic: message?.topic) },
-                start: start.id, time: start.time, autoplay: start.autoplay)
+                start: start.id, time: start.time, autoplay: start.autoplay, playback: start.playback)
         }
     }
 
@@ -180,7 +180,7 @@ struct ImageGrid: View {
     @ViewBuilder
     func tile(_ blob: Blob) -> some View {
         if blob.isVideo {
-            VideoTile(blob: blob, inline: blobs.filter(\.isMedia).count == 1) { viewing = GalleryStart(id: blob.id, time: $0, autoplay: $1) }
+            VideoTile(blob: blob, inline: blobs.filter(\.isMedia).count == 1) { viewing = GalleryStart(id: blob.id, time: $0, autoplay: $1, playback: $2) }
         } else {
             photoTile(blob)
         }
@@ -221,6 +221,8 @@ struct GalleryStart: Identifiable {
     /// Goes on playing: opened from a video playing in place. Opening at a
     /// mark or from a still never plays by itself.
     var autoplay = false
+    /// The inline tile's player, handed to the viewer as it is.
+    var playback: VideoPlayback? = nil
 }
 
 struct GalleryPage: View {
