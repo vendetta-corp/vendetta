@@ -1,10 +1,10 @@
 //! A codex-lb proxy's native transcription route. codex-lb picks one of its own
 //! enrolled ChatGPT accounts; the local Codex credential is never read or sent.
-use crate::{Audio, Transcriber, http};
+use crate::{http, long::Segmented};
 use anyhow::{Result, anyhow, ensure};
 use muxscope_credentials::TokenSource;
 use serde::Deserialize;
-use std::{net::IpAddr, sync::atomic::AtomicBool};
+use std::{net::IpAddr, sync::atomic::AtomicBool, time::Instant};
 
 const MAX_KEY_BYTES: usize = 4 * 1024;
 const MAX_PROMPT_BYTES: usize = 4096;
@@ -101,10 +101,12 @@ impl CodexLb {
     }
 }
 
-impl Transcriber for CodexLb {
-    fn transcribe(&self, audio: Audio, stop: &AtomicBool) -> Result<String> {
-        let deadline = crate::deadline(self.settings.timeout_seconds);
-        let wav = audio.into_wav(stop, deadline)?;
+impl Segmented for CodexLb {
+    fn timeout_seconds(&self) -> u64 {
+        self.settings.timeout_seconds
+    }
+
+    fn segment(&self, wav: &[u8], stop: &AtomicBool, deadline: Instant) -> Result<String> {
         ensure!(
             wav.len() <= MAX_WAV_BYTES,
             "The recording is too large for codex-lb"
@@ -128,7 +130,7 @@ impl Transcriber for CodexLb {
                 headers,
                 fields,
             },
-            &wav,
+            wav,
             stop,
             deadline,
         )
@@ -140,6 +142,7 @@ mod tests {
     use super::*;
     use crate::audio::tests::fixture_wav;
     use crate::http::tests::{fields, serve};
+    use crate::{Audio, Transcriber};
 
     fn settings(endpoint: &str) -> Settings {
         Settings {
@@ -223,5 +226,37 @@ mod tests {
             fields(&headers, &body, &wav),
             [("prompt".to_owned(), "Muxscope, tmux".to_owned())]
         );
+    }
+
+    #[test]
+    fn sixteen_minutes_reach_the_loopback_service_as_segments_under_its_limit() {
+        // 16 minutes at 16 kHz is 30.7 MB: over codex-lb's 25 MB as one upload.
+        let mut samples = Vec::with_capacity(16_000 * 2 * 960);
+        for index in 0..16_000 * 960 {
+            let value: i16 = if index % 2 == 0 { 4000 } else { -4000 };
+            samples.extend_from_slice(&value.to_le_bytes());
+        }
+        let segments = crate::long::split(&samples[..16_000 * 2 * 900], 16_000).len();
+        let (address, server) = serve(segments, 200, r#"{"text":" part "}"#.into());
+        let backend = CodexLb::new(&settings(&format!(
+            "http://{address}/backend-api/transcribe"
+        )))
+        .unwrap();
+        let audio = Audio::from_bytes(crate::audio::wav_file(16_000, &samples)).unwrap();
+        let transcript = backend
+            .transcribe_up_to(audio, 900, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!((transcript.seconds, transcript.cut), (900, true));
+        assert_eq!(transcript.text, vec!["part"; segments].join(" "));
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), segments);
+        let mut heard = 0;
+        for (_, body) in &requests {
+            assert!(body.len() < MAX_WAV_BYTES / 4);
+            let riff = body.windows(4).position(|w| w == b"RIFF").unwrap();
+            assert_eq!(&body[riff + 36..riff + 40], b"data");
+            heard += u32::from_le_bytes(body[riff + 40..riff + 44].try_into().unwrap()) as usize;
+        }
+        assert_eq!(heard, 16_000 * 2 * 900);
     }
 }

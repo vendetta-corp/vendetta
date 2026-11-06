@@ -6,14 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const MAX_AUDIO_BYTES: usize = 20 * 1024 * 1024;
-pub const MAX_AUDIO_SECONDS: u32 = 300;
+pub const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
+/// The most of one recording any caller may have transcribed; longer audio
+/// is cut there, never refused.
+pub const MAX_AUDIO_SECONDS: u32 = 1800;
 /// What ffmpeg decodes other formats to.
-#[cfg(any(target_os = "linux", test))]
 const SAMPLE_RATE: u32 = 24_000;
-#[cfg(any(target_os = "linux", test))]
-const MAX_PCM_BYTES: usize = MAX_AUDIO_SECONDS as usize * SAMPLE_RATE as usize * 2;
-const NORMALIZE_TIMEOUT: Duration = Duration::from_secs(30);
+const NORMALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Deliberately neither Debug nor serializable: audio must not enter state or logs.
 pub struct Audio {
@@ -24,20 +23,47 @@ pub struct Audio {
 #[derive(Clone, Copy)]
 enum AudioFormat {
     Ogg,
+    WebM,
     Wav,
     Mp3,
     M4a,
+}
+
+/// 16-bit mono little-endian samples: the start of a recording, at most as
+/// long as was asked for.
+pub(crate) struct Pcm {
+    pub(crate) samples: Vec<u8>,
+    pub(crate) rate: u32,
+    /// The recording went on past what was kept.
+    pub(crate) cut: bool,
+}
+
+impl Pcm {
+    /// Seconds kept, to the nearest second.
+    pub(crate) fn seconds(&self) -> u32 {
+        let samples = self.samples.len() as u64 / 2;
+        let rate = u64::from(self.rate);
+        ((samples + rate / 2) / rate) as u32
+    }
+
+    /// A canonical WAV file of the samples in `range` (byte offsets).
+    pub(crate) fn wav(&self, range: std::ops::Range<usize>) -> Vec<u8> {
+        wav_file(self.rate, &self.samples[range])
+    }
 }
 
 impl Audio {
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
         ensure!(
             !bytes.is_empty() && bytes.len() <= MAX_AUDIO_BYTES,
-            "Audio is empty or exceeds 20 MiB"
+            "Audio is empty or exceeds 32 MiB"
         );
         let format = if bytes.starts_with(b"OggS") {
             validate_ogg(&bytes)?;
             AudioFormat::Ogg
+        } else if bytes.starts_with(&EBML) {
+            validate_webm(&bytes)?;
+            AudioFormat::WebM
         } else if bytes.starts_with(b"RIFF") {
             validate_wav(&bytes)?;
             AudioFormat::Wav
@@ -56,21 +82,73 @@ impl Audio {
         self.bytes
     }
 
-    /// 16-bit mono PCM WAV for upload: already-canonical WAV as is, anything
-    /// else decoded to 24 kHz.
-    pub(crate) fn into_wav(self, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u8>> {
-        if matches!(self.format, AudioFormat::Wav) && canonical_wav(&self.bytes)? {
-            return Ok(self.bytes);
+    /// The first `max_seconds` as PCM: already-canonical WAV as is, anything
+    /// else decoded to 24 kHz. Longer audio is cut, and says so.
+    pub(crate) fn into_pcm(
+        self,
+        max_seconds: u32,
+        stop: &AtomicBool,
+        deadline: Instant,
+    ) -> Result<Pcm> {
+        if let Some(pcm) = self.canonical_pcm(max_seconds)? {
+            return Ok(pcm);
         }
-        normalize(self, stop, deadline.min(Instant::now() + NORMALIZE_TIMEOUT))
+        let deadline = deadline.min(Instant::now() + NORMALIZE_TIMEOUT);
+        let (samples, _, cut) =
+            decode(&self.bytes, self.format, max_seconds, true, stop, deadline)?;
+        Ok(Pcm {
+            samples,
+            rate: SAMPLE_RATE,
+            cut,
+        })
+    }
+
+    /// How long the recording is, in seconds, decoded within bounds and kept
+    /// nowhere. Audio longer than [`MAX_AUDIO_SECONDS`] measures just past it.
+    pub fn seconds(&self, stop: &AtomicBool, deadline: Instant) -> Result<f64> {
+        if matches!(self.format, AudioFormat::Wav)
+            && let Some((rate, data)) = canonical_wav(&self.bytes)?
+        {
+            return Ok(data.len() as f64 / 2.0 / f64::from(rate));
+        }
+        let deadline = deadline.min(Instant::now() + NORMALIZE_TIMEOUT);
+        let (_, decoded, _) = decode(
+            &self.bytes,
+            self.format,
+            MAX_AUDIO_SECONDS + 1,
+            false,
+            stop,
+            deadline,
+        )?;
+        Ok(decoded as f64 / 2.0 / f64::from(SAMPLE_RATE))
+    }
+
+    fn canonical_pcm(&self, max_seconds: u32) -> Result<Option<Pcm>> {
+        if !matches!(self.format, AudioFormat::Wav) {
+            return Ok(None);
+        }
+        let Some((rate, data)) = canonical_wav(&self.bytes)? else {
+            return Ok(None);
+        };
+        let limit = rate as usize * max_seconds as usize * 2;
+        let kept = data.len().min(limit) & !1;
+        ensure!(kept > 0, "Audio WAV holds no complete samples");
+        Ok(Some(Pcm {
+            samples: self.bytes[data.start..data.start + kept].to_vec(),
+            rate,
+            cut: data.len() > limit,
+        }))
     }
 }
 
-/// Whether a valid WAV is already 16-bit mono PCM within the length limit.
-fn canonical_wav(bytes: &[u8]) -> Result<bool> {
+/// The EBML magic that starts a WebM file.
+const EBML: [u8; 4] = [0x1a, 0x45, 0xdf, 0xa3];
+
+/// A valid WAV's rate and sample bytes, when it is 16-bit mono PCM.
+fn canonical_wav(bytes: &[u8]) -> Result<Option<(u32, std::ops::Range<usize>)>> {
     let mut offset = 12;
     let mut format = None;
-    let mut samples = 0;
+    let mut data = 0..0;
     while offset + 8 <= bytes.len() {
         let length = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
         let body = &bytes[offset + 8..offset + 8 + length];
@@ -80,26 +158,29 @@ fn canonical_wav(bytes: &[u8]) -> Result<bool> {
                 let rate = u32::from_le_bytes(body[4..8].try_into().unwrap());
                 format = Some((field(0), field(2), rate, field(14)));
             }
-            b"data" => samples = length,
+            b"data" => data = offset + 8..offset + 8 + length,
             _ => {}
         }
         offset += 8 + length + (length & 1);
     }
     let Some((encoding, channels, rate, bits)) = format else {
-        return Ok(false);
+        return Ok(None);
     };
     if encoding != 1 || channels != 1 || bits != 16 || !(8_000..=48_000).contains(&rate) {
-        return Ok(false);
+        return Ok(None);
     }
-    ensure!(
-        samples / 2 <= rate as usize * MAX_AUDIO_SECONDS as usize,
-        "Audio exceeds 300 seconds; it was not truncated"
-    );
-    Ok(true)
+    Ok(Some((rate, data)))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn normalize(_audio: Audio, _stop: &AtomicBool, _deadline: Instant) -> Result<Vec<u8>> {
+fn decode(
+    _bytes: &[u8],
+    _format: AudioFormat,
+    _max_seconds: u32,
+    _keep: bool,
+    _stop: &AtomicBool,
+    _deadline: Instant,
+) -> Result<Decoded> {
     Err(anyhow!(
         "Only 16-bit mono WAV can be transcribed on this system; other formats need Linux's ffmpeg"
     ))
@@ -205,6 +286,60 @@ fn validate_ogg(bytes: &[u8]) -> Result<()> {
         sequence > 1 && !unfinished_packet,
         "Audio Ogg stream has no payload or ends inside a packet"
     );
+    Ok(())
+}
+
+/// An EBML variable-length integer at `offset`: its value and length. With
+/// `marker`, the length bits stay (element IDs); without, they are cleared (sizes).
+fn ebml_vint(bytes: &[u8], offset: usize, marker: bool) -> Option<(u64, usize)> {
+    let first = *bytes.get(offset)?;
+    let length = first.leading_zeros() as usize + 1;
+    if length > 8 {
+        return None;
+    }
+    let mut value = if marker {
+        u64::from(first)
+    } else {
+        u64::from(first) & (0xff >> length)
+    };
+    for byte in bytes.get(offset + 1..offset + length)? {
+        value = (value << 8) | u64::from(*byte);
+    }
+    Some((value, length))
+}
+
+/// The EBML header must name the `webm` document type; the bounded decoder
+/// checks the rest. Recorders stream WebM with unknown sizes, so nothing past
+/// the header is framed here.
+fn validate_webm(bytes: &[u8]) -> Result<()> {
+    let malformed = || anyhow!("Audio WebM header is malformed");
+    let (size, length) = ebml_vint(bytes, 4, false).ok_or_else(malformed)?;
+    let start = 4 + length;
+    let end = start
+        .checked_add(usize::try_from(size).map_err(|_| malformed())?)
+        .filter(|end| *end <= bytes.len().min(4096))
+        .ok_or_else(malformed)?;
+    let mut offset = start;
+    let mut doc_type = None;
+    while offset < end {
+        let (id, id_length) = ebml_vint(bytes, offset, true).ok_or_else(malformed)?;
+        let (size, size_length) =
+            ebml_vint(bytes, offset + id_length, false).ok_or_else(malformed)?;
+        let body = offset + id_length + size_length;
+        let next = body
+            .checked_add(usize::try_from(size).map_err(|_| malformed())?)
+            .filter(|next| *next <= end)
+            .ok_or_else(malformed)?;
+        if id == 0x4282 {
+            doc_type = Some(&bytes[body..next]);
+        }
+        offset = next;
+    }
+    ensure!(
+        doc_type == Some(b"webm".as_slice()),
+        "Audio WebM document type is unsupported"
+    );
+    ensure!(end < bytes.len(), "Audio WebM has no samples");
     Ok(())
 }
 
@@ -320,7 +455,14 @@ impl Drop for OwnedChild {
 }
 
 #[cfg(target_os = "linux")]
-fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u8>> {
+fn decode(
+    bytes: &[u8],
+    format: AudioFormat,
+    max_seconds: u32,
+    keep: bool,
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> Result<Decoded> {
     use anyhow::bail;
     use std::{
         io::{ErrorKind, Read},
@@ -330,15 +472,15 @@ fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u
     };
     const STOP_INTERVAL: Duration = Duration::from_millis(10);
     crate::check_running(stop, deadline)?;
-    let demuxer = match audio.format {
+    let demuxer = match format {
         AudioFormat::Ogg => "ogg",
+        AudioFormat::WebM => "matroska",
         AudioFormat::Wav => "wav",
         AudioFormat::Mp3 => "mp3",
         AudioFormat::M4a => "mov",
     };
-    let input = memory_input(&audio.bytes)?;
-    let m4a = matches!(audio.format, AudioFormat::M4a);
-    drop(audio);
+    let input = memory_input(bytes)?;
+    let m4a = matches!(format, AudioFormat::M4a);
     crate::check_running(stop, deadline)?;
     let mut command = Command::new("ffmpeg");
     command.args([
@@ -417,7 +559,7 @@ fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u
             }
             // Bound CPU, virtual address space and core dumps even for malformed
             // codecs; the parent independently enforces wall time and output size.
-            for (resource, value) in [(0, 30), (4, 0), (9, 2 * 1024 * 1024 * 1024)] {
+            for (resource, value) in [(0, 60), (4, 0), (9, 2 * 1024 * 1024 * 1024)] {
                 let limit = Limit {
                     current: value,
                     maximum: value,
@@ -448,7 +590,9 @@ fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u
         flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
         "Could not bound audio decoder output"
     );
-    let mut wav = vec![0; 44];
+    let limit = SAMPLE_RATE as usize * max_seconds as usize * 2;
+    let mut samples = Vec::new();
+    let mut decoded = 0usize;
     let mut buffer = [0u8; 32 * 1024];
     let mut status = None;
     let mut eof = false;
@@ -458,7 +602,18 @@ fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u
         match stdout.read(&mut buffer) {
             Ok(0) => eof = true,
             Ok(count) => {
-                append_pcm(&mut wav, &buffer[..count])?;
+                let room = limit - decoded;
+                if count > room {
+                    // What is kept is complete; the decoder ends with the child.
+                    if keep {
+                        samples.extend_from_slice(&buffer[..room]);
+                    }
+                    return finish_pcm(samples, limit, keep, true);
+                }
+                if keep {
+                    samples.extend_from_slice(&buffer[..count]);
+                }
+                decoded += count;
                 made_progress = true;
             }
             Err(error)
@@ -484,40 +639,41 @@ fn normalize(audio: Audio, stop: &AtomicBool, deadline: Instant) -> Result<Vec<u
             thread::sleep(STOP_INTERVAL);
         }
     }
-    finish_wav(&mut wav)?;
-    Ok(wav)
+    finish_pcm(samples, decoded, keep, false)
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn append_pcm(wav: &mut Vec<u8>, samples: &[u8]) -> Result<()> {
-    ensure!(
-        wav.len() + samples.len() <= MAX_PCM_BYTES + 44,
-        "Audio exceeds 300 seconds; it was not truncated"
-    );
+/// What a decode kept (nothing when measuring), how many sample bytes it
+/// decoded, and whether it stopped short of the end.
+type Decoded = (Vec<u8>, usize, bool);
+
+#[cfg(target_os = "linux")]
+fn finish_pcm(mut samples: Vec<u8>, decoded: usize, keep: bool, cut: bool) -> Result<Decoded> {
+    let decoded = decoded & !1;
+    ensure!(decoded > 0, "Audio decoder returned no complete samples");
+    if keep {
+        samples.truncate(decoded);
+    }
+    Ok((samples, decoded, cut))
+}
+
+/// A canonical 16-bit mono WAV file of `samples` at `rate`.
+pub(crate) fn wav_file(rate: u32, samples: &[u8]) -> Vec<u8> {
+    let size = samples.len() as u32;
+    let mut wav = Vec::with_capacity(44 + samples.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(size + 36).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&size.to_le_bytes());
     wav.extend_from_slice(samples);
-    Ok(())
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn finish_wav(wav: &mut [u8]) -> Result<()> {
-    ensure!(
-        wav.len() > 44 && (wav.len() - 44).is_multiple_of(2),
-        "Audio decoder returned no complete samples"
-    );
-    let size = (wav.len() - 44) as u32;
-    wav[..4].copy_from_slice(b"RIFF");
-    wav[4..8].copy_from_slice(&(size + 36).to_le_bytes());
-    wav[8..16].copy_from_slice(b"WAVEfmt ");
-    wav[16..20].copy_from_slice(&16u32.to_le_bytes());
-    wav[20..22].copy_from_slice(&1u16.to_le_bytes());
-    wav[22..24].copy_from_slice(&1u16.to_le_bytes());
-    wav[24..28].copy_from_slice(&SAMPLE_RATE.to_le_bytes());
-    wav[28..32].copy_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
-    wav[32..34].copy_from_slice(&2u16.to_le_bytes());
-    wav[34..36].copy_from_slice(&16u16.to_le_bytes());
-    wav[36..40].copy_from_slice(b"data");
-    wav[40..44].copy_from_slice(&size.to_le_bytes());
-    Ok(())
+    wav
 }
 
 #[cfg(test)]
@@ -526,13 +682,11 @@ pub(crate) mod tests {
     use base64::Engine;
 
     pub(crate) fn fixture_wav() -> Vec<u8> {
-        let mut wav = vec![0; 44 + SAMPLE_RATE as usize * 2];
-        finish_wav(&mut wav).unwrap();
-        wav
+        wav_file(SAMPLE_RATE, &vec![0; SAMPLE_RATE as usize * 2])
     }
 
     #[test]
-    fn format_and_pcm_limits_reject_truncation_instead_of_trimming() {
+    fn format_and_byte_limits_reject_malformed_audio() {
         let mut wav = fixture_wav();
         assert!(Audio::from_bytes(wav.clone()).is_ok());
         wav.pop();
@@ -540,36 +694,55 @@ pub(crate) mod tests {
         assert!(Audio::from_bytes(b"https://private.example/audio".to_vec()).is_err());
         assert!(Audio::from_bytes(b"#EXTM3U\nfile:///private".to_vec()).is_err());
         assert!(Audio::from_bytes(vec![0; MAX_AUDIO_BYTES + 1]).is_err());
-        let mut maximum = vec![0; MAX_PCM_BYTES + 42];
-        append_pcm(&mut maximum, &[0, 0]).unwrap();
-        assert!(append_pcm(&mut maximum, &[0, 0]).is_err());
-        finish_wav(&mut maximum).unwrap();
-        assert!(Audio::from_bytes(maximum).is_ok());
+        let largest = wav_file(16_000, &vec![0; MAX_AUDIO_BYTES - 44]);
+        assert!(Audio::from_bytes(largest).is_ok());
     }
 
     #[test]
-    fn recorded_wav_passes_through_and_other_wav_does_not() {
+    fn recorded_wav_passes_through_and_long_wav_is_cut_not_refused() {
         let wav = fixture_wav();
         let stop = AtomicBool::new(false);
         let deadline = Instant::now() + Duration::from_secs(1);
-        assert_eq!(
-            Audio::from_bytes(wav.clone())
-                .unwrap()
-                .into_wav(&stop, deadline)
-                .unwrap(),
-            wav
-        );
+        let pcm = Audio::from_bytes(wav.clone())
+            .unwrap()
+            .into_pcm(MAX_AUDIO_SECONDS, &stop, deadline)
+            .unwrap();
+        assert_eq!(pcm.wav(0..pcm.samples.len()), wav);
+        assert!(!pcm.cut && pcm.seconds() == 1);
         let mut stereo = wav.clone();
         stereo[22] = 2;
-        assert!(!canonical_wav(&stereo).unwrap());
+        assert!(canonical_wav(&stereo).unwrap().is_none());
         let mut float = wav.clone();
         float[20] = 3;
-        assert!(!canonical_wav(&float).unwrap());
-        // 301 seconds at 8 kHz is within the byte limit but not the length limit.
-        let mut long = vec![0; 44 + 8_000 * 2 * 301];
-        finish_wav(&mut long).unwrap();
-        long[24..28].copy_from_slice(&8_000u32.to_le_bytes());
-        assert!(canonical_wav(&long).is_err());
+        assert!(canonical_wav(&float).unwrap().is_none());
+        // Sixteen minutes at 16 kHz: cut at fifteen, measured whole.
+        let long = Audio::from_bytes(wav_file(16_000, &vec![1; 16_000 * 2 * 960])).unwrap();
+        assert_eq!(long.seconds(&stop, deadline).unwrap(), 960.0);
+        let pcm = long.into_pcm(900, &stop, deadline).unwrap();
+        assert!(pcm.cut && pcm.seconds() == 900 && pcm.rate == 16_000);
+        assert_eq!(pcm.samples.len(), 16_000 * 2 * 900);
+        // Exactly the limit is not a cut.
+        let exact = Audio::from_bytes(wav_file(8_000, &vec![1; 8_000 * 2 * 900])).unwrap();
+        assert!(!exact.into_pcm(900, &stop, deadline).unwrap().cut);
+    }
+
+    #[test]
+    fn webm_needs_its_doc_type_and_samples() {
+        // EBML header: version fields, then DocType "webm"; a Segment follows.
+        let mut webm = vec![0x1a, 0x45, 0xdf, 0xa3, 0x8b];
+        webm.extend_from_slice(&[0x42, 0x86, 0x81, 0x01]);
+        webm.extend_from_slice(&[0x42, 0x82, 0x84]);
+        webm.extend_from_slice(b"webm");
+        let header = webm.clone();
+        webm.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x01, 0xff]);
+        assert!(Audio::from_bytes(webm.clone()).is_ok());
+        assert!(Audio::from_bytes(header).is_err());
+        let mut matroska = webm.clone();
+        matroska[12..16].copy_from_slice(b"mkvx");
+        assert!(Audio::from_bytes(matroska).is_err());
+        let mut overlong = webm;
+        overlong[4] = 0xff;
+        assert!(Audio::from_bytes(overlong).is_err());
     }
 
     fn opus_without_eos() -> Vec<u8> {
@@ -600,16 +773,18 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     #[ignore = "requires local ffmpeg with fd protocol; synthetic audio only, no network"]
     fn ffmpeg_decodes_complete_opus_without_eos() {
-        let decoded = normalize(
-            Audio::from_bytes(opus_without_eos()).unwrap(),
-            &AtomicBool::new(false),
-            Instant::now() + NORMALIZE_TIMEOUT,
-        )
-        .unwrap();
+        let decoded = Audio::from_bytes(opus_without_eos())
+            .unwrap()
+            .into_pcm(
+                MAX_AUDIO_SECONDS,
+                &AtomicBool::new(false),
+                Instant::now() + NORMALIZE_TIMEOUT,
+            )
+            .unwrap();
         // Without EOS trim metadata, six 20 ms packets minus the 6.5 ms
         // Opus preskip decode to 2,724 mono samples at 24 kHz.
-        assert_eq!(decoded.len(), 44 + 2724 * 2);
-        assert!(decoded[44..].iter().all(|sample| *sample == 0));
+        assert_eq!(decoded.samples.len(), 2724 * 2);
+        assert!(decoded.samples.iter().all(|sample| *sample == 0));
     }
 
     #[test]
@@ -659,12 +834,45 @@ pub(crate) mod tests {
         let mut stereo = fixture_wav();
         stereo[22] = 2;
         stereo[32] = 4;
-        let decoded = normalize(
-            Audio::from_bytes(stereo).unwrap(),
-            &AtomicBool::new(false),
-            Instant::now() + NORMALIZE_TIMEOUT,
-        )
-        .unwrap();
-        assert!(canonical_wav(&decoded).unwrap());
+        let decoded = Audio::from_bytes(stereo)
+            .unwrap()
+            .into_pcm(
+                MAX_AUDIO_SECONDS,
+                &AtomicBool::new(false),
+                Instant::now() + NORMALIZE_TIMEOUT,
+            )
+            .unwrap();
+        assert_eq!(decoded.rate, SAMPLE_RATE);
+        assert!(
+            canonical_wav(&decoded.wav(0..decoded.samples.len()))
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "requires local ffmpeg with libopus; synthetic audio only, no network"]
+    fn ffmpeg_cuts_twenty_minutes_of_webm_opus_at_fifteen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("note.webm");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("sine=frequency=300:duration=1200")
+            .args([
+                "-c:a", "libopus", "-b:a", "24k", "-live", "1", "-f", "webm", "-y",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let audio = Audio::from_bytes(std::fs::read(&path).unwrap()).unwrap();
+        let stop = AtomicBool::new(false);
+        let deadline = Instant::now() + NORMALIZE_TIMEOUT;
+        assert!((audio.seconds(&stop, deadline).unwrap() - 1200.0).abs() < 0.1);
+        let pcm = audio.into_pcm(900, &stop, deadline).unwrap();
+        assert!(pcm.cut);
+        assert_eq!((pcm.seconds(), pcm.rate), (900, SAMPLE_RATE));
+        assert!(pcm.samples.iter().any(|byte| *byte != 0));
     }
 }

@@ -1,6 +1,6 @@
 //! Any local program as a backend: it reads one 16-bit mono WAV recording on
 //! stdin and prints the transcript on stdout. Its stderr is discarded.
-use crate::{Audio, MAX_TEXT_BYTES, Transcriber};
+use crate::{MAX_TEXT_BYTES, long::Segmented};
 use anyhow::{Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{
@@ -9,7 +9,7 @@ use std::{
     process::Stdio,
     sync::atomic::AtomicBool,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const STOP_INTERVAL: Duration = Duration::from_millis(10);
@@ -61,11 +61,14 @@ impl Drop for OwnedChild {
     }
 }
 
-impl Transcriber for Command {
-    fn transcribe(&self, audio: Audio, stop: &AtomicBool) -> Result<String> {
-        let deadline = crate::deadline(self.settings.timeout_seconds);
-        let wav = audio.into_wav(stop, deadline)?;
+impl Segmented for Command {
+    fn timeout_seconds(&self) -> u64 {
+        self.settings.timeout_seconds
+    }
+
+    fn segment(&self, wav: &[u8], stop: &AtomicBool, deadline: Instant) -> Result<String> {
         crate::check_running(stop, deadline)?;
+        let wav = wav.to_vec();
         let argv = &self.settings.command;
         let mut command = std::process::Command::new(&argv[0]);
         command
@@ -141,7 +144,7 @@ impl Transcriber for Command {
         let _ = writer.join();
         let text = String::from_utf8(output)
             .map_err(|_| anyhow!("Transcription command printed invalid UTF-8"))?;
-        crate::clean_text(text)
+        crate::bounded_text(text)
     }
 }
 
@@ -188,6 +191,7 @@ fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
 mod tests {
     use super::*;
     use crate::audio::tests::fixture_wav;
+    use crate::{Audio, Transcriber};
     use std::time::Instant;
 
     fn backend(script: &str, timeout_seconds: u64) -> Command {
