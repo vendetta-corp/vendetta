@@ -15,6 +15,12 @@ public enum VoiceLimit {
         return Int(left.rounded(.up))
     }
 
+    /// The limit a recording takes: the server's last word, else the standard.
+    public static func seconds(server: Int?) -> Int {
+        guard let server, server > 0 else { return standard }
+        return server
+    }
+
     /// `0:42 left`, as the recorder shows it.
     public static func label(_ seconds: Int) -> String {
         "\(seconds / 60):\(String(format: "%02d", seconds % 60)) left"
