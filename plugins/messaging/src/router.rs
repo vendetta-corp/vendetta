@@ -3362,6 +3362,7 @@ impl Router {
                     || update.document.is_some()
                     || update.voice.is_some()
                     || update.callback.is_some()
+                    || update.marks.is_some()
                     || update
                         .text
                         .as_ref()
@@ -4090,7 +4091,8 @@ impl Router {
                 || update.document.is_some()
                 || update.reply_document.is_some()
                 || update.reply_text.is_some()
-                || update.reply_to.is_some())
+                || update.reply_to.is_some()
+                || update.marks.is_some())
         {
             return self.rejected_input(
                 update,
@@ -4307,6 +4309,7 @@ impl Router {
                 && (update.photo.is_some()
                     || update.document.is_some()
                     || update.voice.is_some()
+                    || update.marks.is_some()
                     || !text.trim().is_empty())
                 && text.len() <= 65536
                 && !text
@@ -4362,6 +4365,7 @@ impl Router {
             && (update.voice.is_some()
                 || update.photo.is_some()
                 || update.document.is_some()
+                || update.marks.is_some()
                 || !text.trim().is_empty())
             && text.len() <= 65536
             && !text
@@ -4767,7 +4771,8 @@ impl Router {
         }
         let text = voice_transcript.as_deref().unwrap_or(text);
         let mut prompt = text.to_owned();
-        if update.media_group_id.is_some() {
+        // Marked pictures are images of the block, not an album with captions.
+        if update.media_group_id.is_some() && update.marks.is_none() {
             prompt.clear();
             for (number, member) in std::iter::once(update).chain(&update.album).enumerate() {
                 prompt.push_str(&format!(
@@ -4794,6 +4799,13 @@ impl Router {
                     ""
                 },
             );
+        }
+        if let Some(block) = &update.marks {
+            prompt = if prompt.trim().is_empty() {
+                block.clone()
+            } else {
+                format!("{prompt}\n\n{block}")
+            };
         }
         let mut documents = Vec::new();
         let mut document_bytes = 0usize;
@@ -8936,6 +8948,7 @@ mod tests {
                     album_invalid: false,
                     album: Vec::new(),
                     album_target: None,
+                    marks: None,
                 });
             Ok(text
                 .chain(
@@ -15367,6 +15380,7 @@ mod tests {
             album_invalid: false,
             album: Vec::new(),
             album_target: None,
+            marks: None,
         }
     }
 

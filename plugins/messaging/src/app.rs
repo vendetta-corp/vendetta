@@ -2873,7 +2873,7 @@ impl Transport for App {
             .map(str::to_owned);
         let reference = {
             let mut media = self.hub.media();
-            let blob = media.pin_image(image, name, topic.as_deref())?;
+            let blob = media.pin_image(image, name, topic.as_deref(), false)?;
             if let (Some(anchor), Some(path)) = (&anchor, image.source()) {
                 media.record_export(topic.as_deref(), anchor, path, &blob)?;
             }
@@ -3053,8 +3053,14 @@ impl Transport for App {
             // Prompts Muxscope delivered show as the owner wrote them; a photo
             // alone is already in the chat as the photo. One someone else
             // sent in the owner's place shows as it was sent.
+            // A marked prompt reads back its marks; the text is what precedes them.
+            let marked = (entry.owner && entry.origin.is_none())
+                .then(|| crate::marks::parse(&entry.text))
+                .flatten();
             let (text, page) = if entry.owner && entry.origin.is_some() {
                 (entry.text.trim().to_owned(), None)
+            } else if let Some(read) = &marked {
+                owner_text(read.before).unwrap_or_default()
             } else if entry.owner {
                 match owner_text(&entry.text) {
                     Some(text) => text,
@@ -3076,6 +3082,16 @@ impl Transport for App {
                 text,
             );
             message.page = page;
+            if let Some(read) = marked {
+                let media = self.hub.media();
+                message.marked = read
+                    .items
+                    .iter()
+                    .map(|item| media.blob_ref(&item.id).unwrap_or_else(|| gone(item)))
+                    .collect();
+                message.marks = read.marks;
+                message.same.push(crate::marks::key(read.block));
+            }
             if entry.response {
                 // Text between steps shows as a turn's response, like live progress.
                 message.format = TextFormat::Progress;
@@ -3358,11 +3374,36 @@ impl App {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .map(str::to_owned);
-            self.hub.media().pin_image(&image, name, topic).ok()?
+            self.hub
+                .media()
+                .pin_image(&image, name, topic, false)
+                .ok()?
         };
         let mut media = self.hub.media();
         media.record_export(topic, anchor, path, &id).ok()?;
         media.blob_ref(&id)
+    }
+}
+
+/// A marked item a history copy names that is no longer kept: listed with
+/// what its prompt said, `size: 0`.
+fn gone(item: &crate::marks::Parsed) -> wire::BlobRef {
+    let mime = match (item.extension.as_deref(), item.media.video) {
+        (Some("mov"), _) => "video/quicktime",
+        (_, true) => "video/mp4",
+        (Some("png"), _) => "image/png",
+        (Some("webp"), _) => "image/webp",
+        _ => "image/jpeg",
+    };
+    wire::BlobRef {
+        id: item.id.clone(),
+        mime: mime.into(),
+        size: 0,
+        width: Some(item.media.width),
+        height: Some(item.media.height),
+        file_name: Some(item.name.clone()),
+        duration: None,
+        duration_ms: item.media.duration_ms,
     }
 }
 
@@ -3425,6 +3466,8 @@ pub(crate) struct OwnerInput {
     pub attachments: Vec<Attachment>,
     /// A blob ID of the page the text was sent from.
     pub page: Option<String>,
+    /// The owner's marks on the replied-to message's media.
+    pub marks: Vec<wire::Mark>,
 }
 
 pub(crate) struct Attachment {
@@ -3433,6 +3476,15 @@ pub(crate) struct Attachment {
     pub bytes: Vec<u8>,
     pub file_name: Option<String>,
     pub duration: Option<u32>,
+    /// A marked picture: the numbers of the marks it shows.
+    pub marks: Vec<u32>,
+}
+
+/// A marked send, checked: what the owner's message keeps, and the block
+/// the agent's prompt carries.
+struct Marked {
+    marked: Vec<wire::BlobRef>,
+    block: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -3459,6 +3511,7 @@ impl Hub {
             reply_to: None,
             page: None,
             attachments: Vec::new(),
+            marks: Vec::new(),
         });
         let mut state = self.lock();
         match result {
@@ -3482,15 +3535,134 @@ impl Hub {
         self.changed.notify_all();
     }
 
+    /// Checks a marked send against what the chat shows: the replied-to
+    /// message when the server holds it, live or as a history copy, else
+    /// (after a restart) the kept copies shown in this chat. Then words the
+    /// block for the agent.
+    fn marked(&self, state: &State, input: &OwnerInput) -> Result<Marked> {
+        use crate::marks;
+        ensure!(input.page.is_none(), "A page sends text alone");
+        let target = input
+            .reply_to
+            .as_deref()
+            .filter(|target| !target.contains('~'))
+            .context("Marks reply to a photo, video, or album")?;
+        let held = state.message(&input.topic, target);
+        let ids = marks::order(&input.marks);
+        let media = self.media();
+        let mut known = HashMap::new();
+        let mut marked = Vec::new();
+        for id in &ids {
+            let meta = media
+                .meta(id)
+                .context("That photo or video is no longer kept; it cannot be marked")?;
+            let video = meta.mime.starts_with("video/");
+            ensure!(
+                video || meta.mime.starts_with("image/"),
+                "Only photos and videos take marks"
+            );
+            let shown = match held {
+                Some(message) => message.blobs.iter().any(|blob| blob.id == *id),
+                None => media.shown_in(id, input.topic.as_deref()),
+            };
+            ensure!(shown, "A mark names media that message does not have");
+            known.insert(
+                id.clone(),
+                marks::Media {
+                    video,
+                    width: meta.width,
+                    height: meta.height,
+                    duration_ms: meta.duration_ms,
+                },
+            );
+            marked.push(
+                media
+                    .blob_ref(id)
+                    .context("That photo or video is no longer kept")?,
+            );
+        }
+        ensure!(
+            input.attachments.iter().all(|attachment| {
+                attachment.kind == AttachmentKind::Photo
+                    && matches!(attachment.mime.as_str(), "image/jpeg" | "image/png")
+            }),
+            "Only the marked pictures, JPEG or PNG, go with marks"
+        );
+        let total: usize = input
+            .attachments
+            .iter()
+            .map(|attachment| attachment.bytes.len())
+            .sum();
+        ensure!(
+            total <= 16 * 1024 * 1024,
+            "The marked pictures exceed 16 MiB in all"
+        );
+        let pictures: Vec<Vec<u32>> = input
+            .attachments
+            .iter()
+            .map(|attachment| attachment.marks.clone())
+            .collect();
+        marks::validate(&input.marks, &pictures, &known)?;
+        let machine = input
+            .topic
+            .as_ref()
+            .is_some_and(|topic| state.machines.contains_key(topic));
+        let items: Vec<marks::Item> = ids
+            .iter()
+            .zip(&marked)
+            .map(|(id, reference)| {
+                let meta = media.meta(id).expect("checked above");
+                let sent_from = match media.source(id, input.topic.as_deref()) {
+                    Some(path) => path.display().to_string(),
+                    None if meta.owner => "the owner".into(),
+                    None => "not recorded (a tool result or your project machine)".into(),
+                };
+                let pinned = match media.path(id) {
+                    Some(path) if !machine => format!("{} (what the owner saw)", path.display()),
+                    _ => format!("kept by Muxscope, not readable in your machine ({id})"),
+                };
+                marks::Item {
+                    id: id.clone(),
+                    media: known[id].clone(),
+                    name: reference.file_name.clone().unwrap_or_else(|| {
+                        format!(
+                            "{}.{}",
+                            if known[id].video { "video" } else { "photo" },
+                            meta.mime.rsplit('/').next().unwrap_or("bin")
+                        )
+                    }),
+                    sent_from,
+                    pinned,
+                }
+            })
+            .collect();
+        Ok(Marked {
+            block: marks::render(&input.marks, &items, &pictures),
+            marked,
+        })
+    }
+
     pub(crate) fn submit(&self, input: OwnerInput) -> Result<String> {
         let mut state = self.lock();
         let destination = state
             .destination(input.topic.as_deref())
             .context("Unknown or deleted app topic")?;
         ensure!(
-            input.text.is_some() || !input.attachments.is_empty(),
+            input.text.is_some() || !input.attachments.is_empty() || !input.marks.is_empty(),
             "Empty message"
         );
+        let marked = if input.marks.is_empty() {
+            ensure!(
+                input
+                    .attachments
+                    .iter()
+                    .all(|attachment| attachment.marks.is_empty()),
+                "Marked pictures come with their marks"
+            );
+            None
+        } else {
+            Some(self.marked(&state, &input)?)
+        };
         ensure!(input.attachments.len() <= 10, "At most ten attachments");
         let voice = input
             .attachments
@@ -3534,7 +3706,7 @@ impl Hub {
         let mut reply_document = None;
         let mut reply_voice = None;
         let mut reply_text = None;
-        if let Some(target) = &input.reply_to {
+        if let Some(target) = input.reply_to.as_ref().filter(|_| marked.is_none()) {
             const GONE: &str = "The replied-to message is no longer available";
             let (id, response) = match target.split_once('~') {
                 Some((id, index)) => (id, Some(index.parse::<usize>().ok().context(GONE)?)),
@@ -3617,13 +3789,14 @@ impl Hub {
         for (index, attachment) in input.attachments.into_iter().enumerate() {
             let size = attachment.bytes.len() as u64;
             // Photos are kept like the agent's, so they can be marked later.
-            let pinned = if attachment.kind == AttachmentKind::Photo {
+            let pinned = if attachment.kind == AttachmentKind::Photo && marked.is_none() {
                 let image = muxscope_media::Image::from_bytes(attachment.bytes.clone())?;
                 let mut media = self.media();
                 let id = media.pin_image(
                     &image,
                     attachment.file_name.clone(),
                     input.topic.as_deref(),
+                    true,
                 )?;
                 Some(media.blob_ref(&id).context("The photo was not kept")?)
             } else {
@@ -3711,7 +3884,10 @@ impl Hub {
         first.reply_document = reply_document;
         first.reply_voice = reply_voice;
         first.reply_text = reply_text;
+        first.marks = marked.as_ref().map(|marked| marked.block.clone());
         let kind = match blobs.as_slice() {
+            // Marked pictures go to the agent; the message shows the marks.
+            _ if marked.is_some() => Kind::Text,
             [] => Kind::Text,
             [(AttachmentKind::Photo, _)] => Kind::Image,
             [(AttachmentKind::Voice, _)] => Kind::Voice,
@@ -3726,7 +3902,13 @@ impl Hub {
             kind,
             input.text.unwrap_or_default(),
         );
-        message.blobs = blobs.into_iter().map(|(_, blob)| blob).collect();
+        if let Some(marked) = marked {
+            message.marks = input.marks;
+            message.marked = marked.marked;
+            message.same.push(crate::marks::key(&marked.block));
+        } else {
+            message.blobs = blobs.into_iter().map(|(_, blob)| blob).collect();
+        }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;
         message.page = page.map(|(title, _)| title);
@@ -3789,6 +3971,7 @@ fn incoming(destination: Destination) -> crate::Incoming {
         album_invalid: false,
         album: Vec::new(),
         album_target: None,
+        marks: None,
     }
 }
 

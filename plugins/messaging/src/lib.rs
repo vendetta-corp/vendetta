@@ -13,6 +13,7 @@ pub mod config;
 mod discord;
 mod discord_components;
 mod inbox;
+mod marks;
 mod media_store;
 mod narration;
 use inbox::Inbox;
@@ -342,6 +343,9 @@ pub(crate) struct Incoming {
     /// Additional members in message order; only populated after quiet collection.
     pub album: Vec<Incoming>,
     pub album_target: Option<(String, String)>,
+    /// The owner's marks on media, as the block the prompt carries after the
+    /// text; the photos are their pictures. Set by the app only.
+    pub marks: Option<String>,
 }
 
 #[derive(Clone)]

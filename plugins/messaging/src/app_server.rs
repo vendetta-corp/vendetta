@@ -874,6 +874,13 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                                 .filter(|name| name.len() <= 255 && !name.contains(['/', '\0']))
                                 .map(str::to_owned),
                             duration: attachment["duration"].as_u64().map(|d| d as u32),
+                            marks: match &attachment["marks"] {
+                                Value::Null => Vec::new(),
+                                marks => serde_json::from_value::<Vec<u32>>(marks.clone())
+                                    .ok()
+                                    .filter(|marks| marks.len() <= crate::marks::MAX_MARKS)
+                                    .context("Invalid picture marks")?,
+                            },
                         });
                     }
                     shared.hub.submit(OwnerInput {
@@ -890,6 +897,14 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                             Value::Null => None,
                             Value::String(blob) => Some(blob.clone()),
                             _ => bail!("Invalid page"),
+                        },
+                        marks: match &value["marks"] {
+                            Value::Null => Vec::new(),
+                            Value::Array(marks) if marks.len() <= crate::marks::MAX_MARKS => {
+                                serde_json::from_value(value["marks"].clone())
+                                    .context("Invalid marks")?
+                            }
+                            _ => bail!("Send 1 to {} marks", crate::marks::MAX_MARKS),
                         },
                     })
                 })();
