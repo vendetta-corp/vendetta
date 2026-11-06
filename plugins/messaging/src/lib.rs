@@ -874,7 +874,7 @@ use std::{
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct Runtime {
@@ -1042,6 +1042,8 @@ impl Runtime {
                                     continue;
                                 };
                                 router.set_inbox(inbox.clone());
+                                // When ticks began failing, to say how long once they pass.
+                                let mut blocked: Option<Instant> = None;
                                 // A lost control connection cannot recover: reconnect with
                                 // a fresh router, which reloads its durable checkpoint.
                                 while !shutdown.load(Ordering::Acquire) && !backend.closed() {
@@ -1052,10 +1054,17 @@ impl Runtime {
                                     let seen = inbox.generation();
                                     let ticked = router.tick();
                                     let next = if ticked.is_ok() { 1 } else { 2 };
-                                    if status.swap(next, Ordering::Release) != next
+                                    let previous = status.swap(next, Ordering::Release);
+                                    if previous != next
                                         && let Err(error) = &ticked
                                     {
+                                        blocked = Some(Instant::now());
                                         eprintln!("{name} messaging unavailable or blocked ({}); preserving delivery checkpoints", diagnostic(error));
+                                    } else if previous == 2
+                                        && next == 1
+                                        && let Some(since) = blocked.take()
+                                    {
+                                        eprintln!("{name} messaging available again after {}s", since.elapsed().as_secs());
                                     }
                                     // Core changes wake at once; local deadlines use the bound.
                                     if !inbox.has_events() {

@@ -1895,3 +1895,28 @@ fn media_urls_say_gone_only_for_removed_copies_and_end_on_revocation() {
         "the whole response went after the device was revoked"
     );
 }
+
+#[test]
+fn a_session_s_end_is_logged_as_a_fixed_phrase() {
+    let io = |kind| -> Result<()> {
+        Err(tungstenite::Error::Io(std::io::Error::new(kind, "private detail")).into())
+    };
+    assert_eq!(ending(&Ok(())), "closed");
+    assert_eq!(
+        ending(&Err(anyhow::anyhow!("Idle app connection"))),
+        "no frame from the app for 70s"
+    );
+    assert_eq!(ending(&io(ErrorKind::WouldBlock)), "a write timed out");
+    assert_eq!(
+        ending(&io(ErrorKind::ConnectionReset)),
+        "the connection failed"
+    );
+    assert_eq!(
+        ending(&Err(tungstenite::Error::ConnectionClosed.into())),
+        "closed"
+    );
+    assert_eq!(
+        ending(&Err(anyhow::anyhow!("text a user wrote"))),
+        "an error"
+    );
+}

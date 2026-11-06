@@ -691,7 +691,16 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
         state.open.insert(id);
         state.devices.insert(id, device.clone());
     }
+    // What the owner's journal shows of the link: never content or errors' text.
+    let short: String = device.chars().take(8).collect();
+    let opened = Instant::now();
+    eprintln!("app connection {id} of device {short} opened");
     let result = session(&mut socket, shared, id, &device, &handshake);
+    eprintln!(
+        "app connection {id} of device {short} ended after {}s: {}",
+        opened.elapsed().as_secs(),
+        ending(&result)
+    );
     {
         let mut state = shared.hub.lock();
         state.foreground.remove(&id);
@@ -702,6 +711,27 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
     let _ = socket.close(None);
     let _ = socket.flush();
     result
+}
+
+/// Why a session ended, as one of a few fixed phrases.
+fn ending(result: &Result<()>) -> &'static str {
+    let Err(error) = result else {
+        return "closed";
+    };
+    if error.to_string() == "Idle app connection" {
+        return "no frame from the app for 70s";
+    }
+    match error.downcast_ref::<tungstenite::Error>() {
+        Some(tungstenite::Error::Io(io))
+            if matches!(io.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            "a write timed out"
+        }
+        Some(tungstenite::Error::Io(_)) => "the connection failed",
+        Some(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => "closed",
+        Some(tungstenite::Error::Protocol(_)) => "a protocol error",
+        _ => "an error",
+    }
 }
 
 /// What a client's first frame asked for.
