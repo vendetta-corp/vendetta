@@ -5649,24 +5649,46 @@ impl Router {
             }
             Err(_) => true,
         };
-        let same = fresh.as_ref().is_ok_and(|fresh| {
-            fresh.id == agent.0
-                && fresh.process_key == agent.1
-                && fresh.conversation_key == agent.2
-                && matches!(
+        // Changed is identity alone; the same agent in another state is not ready.
+        let identical = fresh.as_ref().is_ok_and(|fresh| {
+            fresh.id == agent.0 && fresh.process_key == agent.1 && fresh.conversation_key == agent.2
+        });
+        let ready = identical
+            && fresh.as_ref().is_ok_and(|fresh| {
+                matches!(
                     fresh.state,
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
-        });
-        if !same || question {
-            return if marked {
-                self.refuse_settled(&update, "Agent changed or started a question while transcribing. The marked message was not sent.")
-            } else if !same {
-                // A Retry would be bound to the agent that is gone: none is offered.
-                self.refuse_voice(&update, "The agent changed while your voice note was transcribed. The voice prompt was not submitted; send it again.", None)
-            } else {
-                self.refuse_voice(&update, "The agent started a question while your voice note was transcribed. The voice prompt was not submitted; answer the question first.", Some(agent))
+            });
+        if !ready || question {
+            if marked {
+                return self.refuse_settled(&update, "Agent changed or started a question while transcribing. The marked message was not sent.");
+            }
+            // A Retry stays bound to this exact agent, so it is offered only
+            // while that agent may still take the note.
+            let (why, retry) = match &fresh {
+                Err(_) => (
+                    "Muxscope could not check the agent once your voice note was transcribed. The voice prompt was not submitted; Retry, or send it again.",
+                    true,
+                ),
+                Ok(_) if !identical => (
+                    "The agent changed while your voice note was transcribed. The voice prompt was not submitted; send it again.",
+                    false,
+                ),
+                Ok(fresh) if fresh.state == AgentState::Approval => (
+                    "The agent is waiting on an approval. The voice prompt was not submitted; Retry once it is answered.",
+                    true,
+                ),
+                Ok(fresh) if fresh.state == AgentState::Unknown => (
+                    "The agent's state could not be read. The voice prompt was not submitted; Retry once it is ready.",
+                    true,
+                ),
+                Ok(_) => (
+                    "The agent started a question while your voice note was transcribed. The voice prompt was not submitted; answer the question first.",
+                    true,
+                ),
             };
+            return self.refuse_voice(&update, why, retry.then_some(agent));
         }
         let mut heard = crate::marks::Heard {
             said: None,
@@ -10364,6 +10386,27 @@ mod tests {
         assert!(sent_texts(&harness).iter().any(|text| text.contains(
             "The agent changed while your voice note was transcribed. The voice prompt was not submitted; send it again."
         )));
+    }
+
+    /// Review (voice, third pass): the same agent, now awaiting an approval,
+    /// has not changed. Its notice must not say it did, and once the owner
+    /// answers the approval a Retry would go to that exact agent.
+    #[test]
+    fn review_same_agent_awaiting_approval_is_not_told_as_changed() {
+        let (_directory, harness, mut router) = voice_fixture("idle", "heard");
+        harness.lock().telegram = true;
+        let mut waiting = harness.lock().agents.clone();
+        waiting[0]["state"] = json!("approval");
+        harness.lock().after_transcription = Some(waiting);
+        queue_voice(&router, &harness, 1);
+        let _ = tick_voice(&mut router);
+        assert!(mutations(&harness).is_empty());
+        let texts = sent_texts(&harness);
+        assert!(
+            !texts.iter().any(|text| text.contains("The agent changed")),
+            "{texts:#?}"
+        );
+        assert!(retry_button(&harness).is_some(), "{texts:#?}");
     }
 
     #[test]
@@ -20452,6 +20495,66 @@ mod tests {
             .iter()
             .filter(|(name, _)| name == "start_master")
             .count()
+    }
+
+    /// Review (voice, third pass): in the root chat with `master_start` set, a
+    /// Retry whose Master has ended must start no Master, and send nothing.
+    #[test]
+    fn review_root_retry_with_no_live_master_starts_nothing() {
+        let (_directory, harness, mut router) = master_fixture();
+        {
+            // A live Master already; startup checks belong to other tests.
+            let mut h = harness.lock();
+            h.master_start_state = None;
+            h.agents = h.started_agents.take().unwrap();
+            h.telegram = true;
+            h.fail_transcription = true;
+            h.voices.insert(
+                "private-voice-file".into(),
+                STANDARD
+                    .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+                    .unwrap(),
+            );
+        }
+        router.transcriber = Some(Arc::new(FakeTranscriber {
+            harness: harness.clone(),
+            text: "heard on retry".into(),
+        }));
+        router.tick().unwrap();
+        let mut incoming = rich_update(1, destination(None));
+        incoming.voice = Some(super::super::RemoteVoice {
+            id: "private-voice-file".into(),
+            unique_id: "private-voice-identity".into(),
+            size: None,
+            duration: 1,
+        });
+        harness.lock().rich_updates.push(incoming);
+        tick_voice(&mut router).unwrap();
+        assert!(mutations(&harness).is_empty());
+        let token = retry_button(&harness).expect("a Retry button in the root chat");
+        // The Master ends; a fresh one could be started from the root chat.
+        {
+            let mut h = harness.lock();
+            h.fail_transcription = false;
+            let master = h.agents.remove(0);
+            h.started_agents = Some(vec![master]);
+        }
+        let _ = router.tick();
+        click(&harness, 2, destination(None), &token);
+        let _ = tick_voice(&mut router);
+        assert_eq!(
+            master_launch_count(&harness),
+            0,
+            "the Retry started a Master"
+        );
+        assert!(mutations(&harness).is_empty(), "{:?}", mutations(&harness));
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .any(|text| text.contains("has been replaced or has ended")),
+            "{:#?}",
+            sent_texts(&harness)
+        );
     }
 
     #[test]
