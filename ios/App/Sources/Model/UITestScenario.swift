@@ -29,13 +29,10 @@ struct UITestScenario {
         let credentials = paired
             ? StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "mock-device")
             : nil
-        let model = AppModel(
+        return AppModel(
             factory: MockServer(), keychain: MemoryCredentialStore(credentials),
             persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
-        // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
-        if let limit = Self.argument("-UITestVoiceLimit").flatMap(Int.init), limit > 0 { model.voiceLimit = limit }
-        return model
     }
 }
 
@@ -1378,8 +1375,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         snapshot["features"] = [
             "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
-            "transcription": .bool(ProcessInfo.processInfo.environment["MUX_NO_TRANSCRIPTION"] == nil),
-            "voice_max_seconds": 900,
+            // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
+            "voice_max_seconds": .number(Double(UITestScenario.argument("-UITestVoiceLimit").flatMap(Int.init) ?? 900)),
+            // MUX_NO_TRANSCRIPTION or `-UITestNoTranscription`: Muxscope transcribes nothing, so the app offers no voice.
+            "transcription": .bool(
+                ProcessInfo.processInfo.environment["MUX_NO_TRANSCRIPTION"] == nil
+                    && !ProcessInfo.processInfo.arguments.contains("-UITestNoTranscription")),
         ]
         snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]

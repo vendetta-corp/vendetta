@@ -392,8 +392,10 @@ struct ChatView: View {
                         }
                         .disabled(!running || model.interrupting.contains(topic))
                     }
-                    Button { model.startVoiceMode(topic: topic) } label: {
-                        Label("Voice Mode", systemImage: "waveform")
+                    if model.listing.transcription {
+                        Button { model.startVoiceMode(topic: topic) } label: {
+                            Label("Voice Mode", systemImage: "waveform")
+                        }
                     }
                     QuickActions(topic: topic, state: info?.state ?? .unknown)
                     Button { photos = true } label: { Label("Photos and Videos", systemImage: "photo.on.rectangle") }

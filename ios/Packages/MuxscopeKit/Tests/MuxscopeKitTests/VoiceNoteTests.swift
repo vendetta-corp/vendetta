@@ -101,3 +101,13 @@ final class VoiceFeatureTests: XCTestCase {
         XCTAssertNil(state.voiceMaxSeconds)
     }
 }
+
+final class VoiceMenuTests: XCTestCase {
+    /// Where Muxscope transcribes nothing, no menu offers a voice note.
+    func testMenusOfferNoVoiceNoteWithoutTranscription() {
+        let chat = Topic(id: "t", title: "Fix", state: .running)
+        XCTAssertTrue(ChatAction.menu(for: chat, interrupt: false, pinned: false).joined().contains(.voiceNote))
+        XCTAssertFalse(ChatAction.menu(for: chat, interrupt: false, pinned: false, voice: false).joined().contains(.voiceNote))
+        XCTAssertEqual(ChatAction.menu(for: chat, interrupt: true, pinned: false, open: true, voice: false).first, [.open])
+    }
+}
