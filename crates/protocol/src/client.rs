@@ -110,6 +110,17 @@ impl Client {
         self.shared.pending.lock().unwrap().is_none()
     }
 
+    /// End the connection now: calls in flight return as uncertain, and the
+    /// core sees the caller leave, so work it does for them can stop.
+    pub fn close(&self) {
+        let _ = self
+            .shared
+            .writer
+            .lock()
+            .unwrap()
+            .shutdown(std::net::Shutdown::Both);
+    }
+
     /// Call a core method. Server errors are ordinary errors; a lost
     /// connection after the request was written is [`Uncertain`].
     pub fn call(&self, method: &str, params: Value) -> Result<Value> {

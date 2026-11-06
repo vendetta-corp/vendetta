@@ -498,7 +498,12 @@ fn serve(
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
                 "transcription" => transcription(hub, supervision.plugin(peer_pid)),
-                "transcribe" => transcribe(hub, supervision.plugin(peer_pid), params, stop),
+                "transcribe" => {
+                    let peer = writer.lock().unwrap().try_clone()?;
+                    while_connected(&peer, stop, |stop| {
+                        transcribe(hub, supervision.plugin(peer_pid), params, stop)
+                    })
+                }
                 "report_dictation" => {
                     report_dictation(hub, supervision.plugin(peer_pid), connection, params)
                 }
@@ -860,6 +865,43 @@ struct Transcribe {
 
 fn most_seconds() -> u32 {
     muxscope_transcription::MAX_AUDIO_SECONDS
+}
+
+/// Run `work` with a stop that also fires once the peer hangs up, so a long
+/// call ends with its caller instead of running on for no one.
+fn while_connected<T>(
+    peer: &UnixStream,
+    stop: &AtomicBool,
+    work: impl FnOnce(&AtomicBool) -> T,
+) -> T {
+    use std::os::fd::AsRawFd;
+    let ended = AtomicBool::new(false);
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            let mut byte = 0u8;
+            while !done.load(Ordering::Acquire) {
+                // Peeking leaves any next request unread; zero is the peer's end.
+                let read = unsafe {
+                    libc::recv(
+                        peer.as_raw_fd(),
+                        (&raw mut byte).cast(),
+                        1,
+                        libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                    )
+                };
+                if read == 0 || stop.load(Ordering::Acquire) {
+                    ended.store(true, Ordering::Release);
+                    return;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let result = work(&ended);
+        done.store(true, Ordering::Release);
+        let _ = watcher.join();
+        result
+    })
 }
 
 /// Transcribe the first `max_seconds` of one recording with the configured
@@ -1569,6 +1611,85 @@ mod tests {
         ] {
             assert!(client.call("transcribe", bad).is_err());
         }
+    }
+
+    #[test]
+    fn a_cancelled_transcription_ends_its_call_and_the_service_promptly() {
+        use std::sync::atomic::AtomicBool;
+        let directory = crate::test_support::tempdir().unwrap();
+        let supervision = Supervision::default();
+        let server = Server::bind(
+            directory.path().join("control/test.sock"),
+            directory.path().join("no-tmux"),
+            supervision.clone(),
+        )
+        .unwrap();
+        let pid = std::process::id();
+        supervision.trust("messaging", pid, crate::codex::process_start(pid));
+        let started = directory.path().join("service.pid");
+        let settings: muxscope_transcription::Settings = toml::from_str(&format!(
+            "provider = 'command'\ncommand = ['sh', '-c', 'echo $$ > {}; exec sleep 50']",
+            started.display()
+        ))
+        .unwrap();
+        server.serve_transcription(
+            muxscope_transcription::create(&settings).unwrap(),
+            settings.provider(),
+        );
+        let client = Client::connect(server.path(), "messaging").unwrap();
+        let worker = muxscope_transcription::Worker::offered(
+            &client,
+            server.path().to_path_buf(),
+            "messaging",
+        )
+        .unwrap()
+        .unwrap();
+        let calls = || {
+            std::fs::read_dir("/proc/self/task")
+                .unwrap()
+                .filter(|task| {
+                    std::fs::read_to_string(task.as_ref().unwrap().path().join("comm"))
+                        .is_ok_and(|name| name.trim() == "transcription")
+                })
+                .count()
+        };
+        let stop = AtomicBool::new(false);
+        let wav = muxscope_wav(8_000, 2);
+        let begun = Instant::now();
+        thread::scope(|scope| {
+            let call = scope.spawn(|| {
+                worker.transcribe(
+                    muxscope_transcription::Audio::from_bytes(wav).unwrap(),
+                    &stop,
+                )
+            });
+            while !started.exists() {
+                assert!(
+                    begun.elapsed() < Duration::from_secs(10),
+                    "The service never started"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+            let service: u32 = std::fs::read_to_string(&started)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert_eq!(calls(), 1);
+            stop.store(true, Ordering::Release);
+            let cancelled = Instant::now();
+            assert!(call.join().unwrap().is_err());
+            assert!(cancelled.elapsed() < Duration::from_secs(1));
+            // The waiting thread, and the worker's service, end as well.
+            let gone = |check: &dyn Fn() -> bool| {
+                while !check() {
+                    assert!(cancelled.elapsed() < Duration::from_secs(3));
+                    thread::sleep(Duration::from_millis(20));
+                }
+            };
+            gone(&|| calls() == 0);
+            gone(&|| !Path::new(&format!("/proc/{service}")).exists());
+        });
     }
 
     #[test]
