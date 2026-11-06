@@ -96,6 +96,9 @@ fn identity(agent: &Agent) -> (String, String, String) {
     )
 }
 
+/// A Retry whose agent is no longer the chat's live one.
+const RETRY_AGENT_GONE: &str = "The agent this voice note was for has been replaced or has ended, so the Retry sent nothing. Send the voice note again.";
+
 /// How long a voice failure's Retry button works.
 const VOICE_RETRY_LIFETIME: Duration = Duration::from_secs(60 * 60);
 /// Retry buttons kept at once; the oldest goes first.
@@ -4417,6 +4420,32 @@ impl Router {
         {
             return self.rejected_input(update, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated.");
         }
+        // A Retry is bound to one live process: before any target is chosen,
+        // so nothing is resumed or started for it.
+        if let Some(expected) = &update.expected_agent {
+            let agents = self.discover();
+            let agents = self.input_preflight(update, agents)?;
+            let live = agents.iter().any(|agent| {
+                agent.id == expected.0
+                    && agent.process_key == expected.1
+                    && agent.conversation_key == expected.2
+            });
+            let bound = if root {
+                self.master(&agents)
+                    .is_some_and(|master| master.process_key == expected.1)
+            } else {
+                self.state.topics.iter().any(|topic| {
+                    topic.destination.as_ref() == Some(&update.destination)
+                        && topic.process_key == expected.1
+                        && topic.conversation_key == expected.2
+                        && !topic.deleted
+                        && !topic.superseded
+                })
+            };
+            if !live || !bound {
+                return self.rejected_input(update, RETRY_AGENT_GONE);
+            }
+        }
         let key = if let Some(expected) = initial {
             ensure!(
                 update.authorized
@@ -4876,7 +4905,7 @@ impl Router {
                 || current.process_key != expected.1
                 || current.conversation_key != expected.2)
         {
-            return self.rejected_input(update, "The agent this voice note was for has been replaced or has ended, so the Retry sent nothing. Send the voice note again.");
+            return self.rejected_input(update, RETRY_AGENT_GONE);
         }
         // Voice is transcribed off this thread, with any spoken marks; the
         // input comes back here once it is, for the agent it was meant for.
@@ -10280,6 +10309,31 @@ mod tests {
             mutations(&harness)
                 .iter()
                 .all(|(_, args)| args["text"] == "typed later")
+        );
+    }
+
+    /// Review (voice, second pass): a Retry whose agent has ended must not
+    /// resume its conversation to then refuse the voice: the press is bound
+    /// to that exact process, so nothing should be launched for it.
+    #[test]
+    fn review_retry_for_an_ended_agent_launches_nothing() {
+        let (_directory, harness, mut router) = voice_fixture("idle", "heard on retry");
+        harness.lock().telegram = true;
+        harness.lock().fail_transcription = true;
+        queue_voice(&router, &harness, 1);
+        tick_voice(&mut router).unwrap();
+        let token = retry_button(&harness).expect("a Retry button");
+        harness.lock().fail_transcription = false;
+        prepare_dead_resume(&harness);
+        let _ = router.tick();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(&harness, 2, destination, &token);
+        let _ = tick_voice(&mut router);
+        assert!(mutations(&harness).is_empty(), "{:?}", mutations(&harness));
+        assert_eq!(
+            resume_calls(&harness),
+            Vec::<Value>::new(),
+            "the Retry resumed the ended conversation"
         );
     }
 

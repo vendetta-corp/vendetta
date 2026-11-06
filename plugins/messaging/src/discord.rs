@@ -5230,6 +5230,53 @@ mod tests {
         );
     }
 
+    /// Review (voice, second pass): a press on the Retry Discord was sent is
+    /// delivered by the transport itself, through the source-message check
+    /// against the message as Discord stored it.
+    #[test]
+    fn review_a_press_on_the_sent_voice_retry_reaches_the_router() {
+        let stored = Arc::new(Mutex::new(None::<Value>));
+        let keep = stored.clone();
+        let server = Server::new(move |request: &Request| {
+            match (request.method.as_str(), request.path.as_str()) {
+                ("POST", "/channels/300/messages") => {
+                    let mut result = message("400", "300", "123", "");
+                    for key in ["components", "flags"] {
+                        if let Some(value) = request.json().get(key) {
+                            result[key] = value.clone();
+                        }
+                    }
+                    *keep.lock() = Some(result.clone());
+                    Reply::json(result)
+                }
+                ("GET", "/channels/300/messages/400") => Reply::json(keep.lock().clone().unwrap()),
+                _ => ordinary_reply(request),
+            }
+        });
+        let mut client = server.connect();
+        let target = client.create("topic", Some("250")).unwrap();
+        let mut rendered = client
+            .render(
+                "Transcribing your voice note failed. Retry fetches and transcribes it again, within the hour.",
+                Format::Plain,
+            )
+            .unwrap()
+            .remove(0);
+        rendered.payload["reply_markup"] = json!({"inline_keyboard": [[{"text": "Retry", "callback_data": "vr:0123456789abcdef"}]]});
+        assert_eq!(client.send_tracked(&target, &rendered).unwrap(), "400");
+        let mut press = interaction();
+        press["d"]["message"] = stored.lock().clone().unwrap();
+        press["d"]["data"] = json!({"component_type": 2, "custom_id": "vr:0123456789abcdef"});
+        server.push(&mut client, press);
+        let incoming = client.poll(None, &[destination()], &history()).unwrap();
+        assert_eq!(incoming.len(), 1, "the press was dropped");
+        let callback = incoming[0].callback.as_ref().unwrap();
+        assert_eq!(
+            (callback.data.as_str(), callback.message_id.as_str()),
+            ("vr:0123456789abcdef", "400")
+        );
+    }
+
     #[test]
     fn escaped_custom_question_prompt_retains_reply_identity() {
         let server = Server::new(ordinary_reply);
