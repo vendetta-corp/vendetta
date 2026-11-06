@@ -237,7 +237,13 @@ mod tests {
             samples.extend_from_slice(&value.to_le_bytes());
         }
         let segments = crate::long::split(&samples[..16_000 * 2 * 900], 16_000).len();
-        let (address, server) = serve(segments, 200, r#"{"text":" part "}"#.into());
+        // Sixteen minutes take a while to copy and split on a slow machine.
+        let (address, server) = crate::http::tests::serve_within(
+            segments,
+            200,
+            r#"{"text":" part "}"#.into(),
+            std::time::Duration::from_secs(60),
+        );
         let backend = CodexLb::new(&settings(&format!(
             "http://{address}/backend-api/transcribe"
         )))

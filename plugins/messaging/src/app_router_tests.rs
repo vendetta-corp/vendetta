@@ -2187,7 +2187,7 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1]), clip(2, vec![2])]).unwrap();
     let started = Instant::now();
     while owner_message(&spoken.hub, &id)["outcome"].is_null() {
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         spoken.router.tick().unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -1628,7 +1628,7 @@ mod tests {
         supervision.trust("messaging", pid, crate::codex::process_start(pid));
         let started = directory.path().join("service.pid");
         let settings: muxscope_transcription::Settings = toml::from_str(&format!(
-            "provider = 'command'\ncommand = ['sh', '-c', 'echo $$ > {}; exec sleep 50']",
+            "provider = 'command'\ncommand = ['sh', '-c', 'echo $$ > {}; exec sleep 600']",
             started.display()
         ))
         .unwrap();
@@ -1679,11 +1679,13 @@ mod tests {
             stop.store(true, Ordering::Release);
             let cancelled = Instant::now();
             assert!(call.join().unwrap().is_err());
-            assert!(cancelled.elapsed() < Duration::from_secs(1));
+            // Without the fix the call waits its reply time (630 s) and the
+            // service runs its 600 s: 10 s tells them apart on any machine.
+            assert!(cancelled.elapsed() < Duration::from_secs(10));
             // The waiting thread, and the worker's service, end as well.
             let gone = |check: &dyn Fn() -> bool| {
                 while !check() {
-                    assert!(cancelled.elapsed() < Duration::from_secs(3));
+                    assert!(cancelled.elapsed() < Duration::from_secs(10));
                     thread::sleep(Duration::from_millis(20));
                 }
             };
