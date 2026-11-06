@@ -87,6 +87,15 @@ struct SpokenReceipt {
     message_id: Option<String>,
 }
 
+/// An agent's exact identity: ID, process, conversation.
+fn identity(agent: &Agent) -> (String, String, String) {
+    (
+        agent.id.clone(),
+        agent.process_key.clone(),
+        agent.conversation_key.clone(),
+    )
+}
+
 /// How long a voice failure's Retry button works.
 const VOICE_RETRY_LIFETIME: Duration = Duration::from_secs(60 * 60);
 /// Retry buttons kept at once; the oldest goes first.
@@ -100,7 +109,7 @@ struct VoiceRetry {
     destination: Destination,
     /// The notice carrying the button.
     message_id: String,
-    /// The input as it came, its voice not yet heard.
+    /// The input as it came, its voice not yet heard, bound to its agent.
     update: Incoming,
     expires: Instant,
 }
@@ -4847,6 +4856,14 @@ impl Router {
             Ok(())
         })();
         self.input_preflight(update, baseline)?;
+        // A Retry goes only to the exact agent its voice was for.
+        if let Some(expected) = &update.expected_agent
+            && (current.id != expected.0
+                || current.process_key != expected.1
+                || current.conversation_key != expected.2)
+        {
+            return self.rejected_input(update, "The agent this voice note was for has been replaced or has ended, so the Retry sent nothing. Send the voice note again.");
+        }
         // Voice is transcribed off this thread, with any spoken marks; the
         // input comes back here once it is, for the agent it was meant for.
         let carries_voice = update.voice.is_some()
@@ -5374,7 +5391,7 @@ impl Router {
                     return self.refuse_voice(
                         update,
                         &format!("Voice download or audio validation failed: {error}. Nothing was submitted."),
-                        !crate::oversized_voice(&error),
+                        (!crate::oversized_voice(&error)).then(|| identity(agent)),
                     );
                 }
             };
@@ -5403,7 +5420,7 @@ impl Router {
                 return self.refuse_voice(
                     update,
                     &format!("Could not start transcribing the {subject}'s voice. Nothing was sent; send it again."),
-                    marked.is_none(),
+                    marked.is_none().then(|| identity(agent)),
                 );
             }
         };
@@ -5527,6 +5544,7 @@ impl Router {
                 album_target: None,
                 marks: None,
                 heard_voice: None,
+                expected_agent: None,
                 album_size: None,
             };
             self.refuse_settled(&update, "Muxscope restarted while it transcribed your message's voice. It was not sent; send it again.")?;
@@ -5564,7 +5582,7 @@ impl Router {
                 return if marked {
                     self.refuse_settled(&update, &why)
                 } else {
-                    self.refuse_voice(&update, &why, true)
+                    self.refuse_voice(&update, &why, Some(agent))
                 };
             }
             crate::spoken::Outcome::Heard(texts) => texts,
@@ -5593,7 +5611,7 @@ impl Router {
             return if marked {
                 self.refuse_settled(&update, "Agent changed or started a question while transcribing. The marked message was not sent.")
             } else {
-                self.refuse_voice(&update, "Agent changed or started a question while transcribing. The voice prompt was not submitted.", true)
+                self.refuse_voice(&update, "Agent changed or started a question while transcribing. The voice prompt was not submitted.", Some(agent))
             };
         }
         let mut heard = crate::marks::Heard {
@@ -5636,8 +5654,14 @@ impl Router {
     /// Refuses a voice note before anything was submitted. `retry`: what
     /// failed may go another time, so Telegram and Discord offer the owner
     /// Retry, which fetches the voice again; the app has its own Send again.
-    fn refuse_voice(&mut self, update: &Incoming, why: &str, retry: bool) -> Result<()> {
-        let retryable = retry
+    /// `retry`: the agent the voice was for, when Retry may fetch it again.
+    fn refuse_voice(
+        &mut self,
+        update: &Incoming,
+        why: &str,
+        retry: Option<(String, String, String)>,
+    ) -> Result<()> {
+        let retryable = retry.is_some()
             && matches!(self.transport.platform(), "telegram" | "discord")
             && update.marks.is_none()
             && (update.voice.is_some()
@@ -5689,6 +5713,7 @@ impl Router {
         }
         let mut update = update.clone();
         update.heard_voice = None;
+        update.expected_agent = retry;
         self.voice_retries.push(VoiceRetry {
             token,
             destination: update.destination.clone(),
@@ -9587,6 +9612,7 @@ mod tests {
                     album_target: None,
                     marks: None,
                     heard_voice: None,
+                    expected_agent: None,
                     album_size: None,
                 });
             Ok(text
@@ -10091,6 +10117,41 @@ mod tests {
                 .iter()
                 .any(|(_, text)| text.contains("expired"))
         );
+    }
+
+    /// Review (voice): CONTRACT-voice.md 3.6 binds a Retry to the target
+    /// agent's process and conversation keys. A press after the topic's agent
+    /// was replaced must not submit the old voice note to the replacement.
+    #[test]
+    fn review_retry_never_reaches_a_replacement_agent() {
+        let (_directory, harness, mut router) = voice_fixture("idle", "heard on retry");
+        harness.lock().telegram = true;
+        harness.lock().fail_transcription = true;
+        queue_voice(&router, &harness, 1);
+        tick_voice(&mut router).unwrap();
+        let token = retry_button(&harness).expect("a Retry button");
+        harness.lock().fail_transcription = false;
+        // The conversation now runs in another process.
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["id"] = json!("live-b");
+            harness.agents[0]["process_key"] = json!("process-b");
+            harness.agents[0]["pane"] = json!("%2");
+        }
+        let _ = router.tick();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(&harness, 2, destination, &token);
+        let _ = tick_voice(&mut router);
+        let sent = mutations(&harness);
+        assert!(
+            sent.iter()
+                .all(|(_, args)| args["process_key"] != "process-b" && args["id"] != "live-b"),
+            "the retry went to the replacement: {sent:?}"
+        );
+        assert!(sent.is_empty(), "{sent:?}");
+        assert!(sent_texts(&harness).iter().any(|text| {
+            text.contains("The agent this voice note was for has been replaced or has ended")
+        }));
     }
 
     #[test]
@@ -16267,6 +16328,7 @@ mod tests {
             album_target: None,
             marks: None,
             heard_voice: None,
+            expected_agent: None,
             album_size: None,
         }
     }

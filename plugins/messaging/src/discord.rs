@@ -1085,6 +1085,7 @@ impl Discord {
             album_target: None,
             marks: None,
             heard_voice: None,
+            expected_agent: None,
             album_size: None,
         };
         if interaction {
@@ -1312,6 +1313,7 @@ impl Discord {
             album_target: None,
             marks: None,
             heard_voice: None,
+            expected_agent: None,
             album_size: None,
             history: Some(HistoryCursor {
                 destination: destination.clone(),
