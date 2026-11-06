@@ -1,0 +1,244 @@
+//! How a team shows on an agent's row: `[Manager]` before a manager's name,
+//! and `↳ <manager>` after a member's wherever it is not drawn beneath its
+//! manager. The name gives way before either tag does.
+use ratatui::text::Span;
+use std::collections::{HashMap, HashSet};
+
+/// The tag before a manager's name.
+pub const MANAGER_TAG: &str = "[Manager]";
+/// A member tag names its manager in at most this many characters.
+pub const NAME_LIMIT: usize = 24;
+/// The name keeps this many cells, when it has them, before the manager tag
+/// gives way to its glyph.
+const NAME_KEEPS: usize = 6;
+
+/// Cells `text` takes in a terminal.
+pub fn width(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// `text` in `cells`, ending in `…` when cut.
+pub fn head(text: &str, cells: usize) -> String {
+    if width(text) <= cells {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let w = width(ch.encode_utf8(&mut [0; 4]));
+        if used + w + 1 > cells {
+            break;
+        }
+        used += w;
+        out.push(ch);
+    }
+    if cells > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// A manager's name as a member tag shows it: without the status glyphs a
+/// terminal title leads with, and at most [`NAME_LIMIT`] characters.
+pub fn manager_name(title: &str) -> Option<String> {
+    let name: String = title
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .skip_while(|ch| !ch.is_alphanumeric())
+        .collect();
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(if name.chars().count() > NAME_LIMIT {
+        let mut short: String = name.chars().take(NAME_LIMIT - 1).collect();
+        short.truncate(short.trim_end().len());
+        short.push('…');
+        short
+    } else {
+        name.to_owned()
+    })
+}
+
+/// The member tag naming `manager`, already shortened by [`manager_name`].
+pub fn member_tag(manager: &str) -> String {
+    format!("↳ {manager}")
+}
+
+/// Who manages whom, by conversation key, as the worker lists its agents
+/// and their history.
+#[derive(Clone, Debug, Default)]
+pub struct Roster {
+    managers: HashSet<String>,
+    managed_by: HashMap<String, String>,
+    names: HashMap<String, String>,
+}
+
+impl Roster {
+    /// One listed conversation: whether it manages, whom it is managed by, and
+    /// its name as this surface shows it. The first name given for a
+    /// conversation stays: list live agents before history.
+    pub fn add(&mut self, key: &str, manager: bool, managed_by: Option<&str>, name: &str) {
+        if key.is_empty() {
+            return;
+        }
+        if manager {
+            self.managers.insert(key.to_owned());
+        }
+        if let Some(managed_by) = managed_by.filter(|key| !key.is_empty()) {
+            self.managed_by
+                .insert(key.to_owned(), managed_by.to_owned());
+        }
+        if let Some(name) = manager_name(name) {
+            self.names.entry(key.to_owned()).or_insert(name);
+        }
+    }
+
+    /// From `list_agents` or `list_history` entries.
+    pub fn listed<'a>(entries: impl IntoIterator<Item = &'a serde_json::Value>) -> Self {
+        let mut roster = Self::default();
+        for entry in entries {
+            roster.add_value(entry);
+        }
+        roster
+    }
+
+    /// One `list_agents` or `list_history` entry.
+    pub fn add_value(&mut self, entry: &serde_json::Value) {
+        let title = entry["title"]
+            .as_str()
+            .filter(|title| !title.trim().is_empty())
+            .or(entry["tab"].as_str())
+            .unwrap_or_default();
+        self.add(
+            entry["conversation_key"].as_str().unwrap_or_default(),
+            entry["manager"] == true,
+            entry["managed_by"].as_str(),
+            title,
+        );
+    }
+
+    pub fn is_manager(&self, key: &str) -> bool {
+        self.managers.contains(key)
+    }
+
+    /// The manager of the member `key`, if it has one.
+    pub fn manager_of(&self, key: &str) -> Option<&str> {
+        self.managed_by.get(key).map(String::as_str)
+    }
+
+    /// The member tag of `key`: none when it is in no team or its manager is
+    /// not listed here.
+    pub fn member_tag(&self, key: &str) -> Option<String> {
+        self.names.get(self.manager_of(key)?).map(|name| member_tag(name))
+    }
+}
+
+/// A name and its tags fitted to a row's width.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fitted {
+    /// `[Manager] `, or the manager glyph and a space when the row is too
+    /// narrow for the word; empty for an agent that manages nothing.
+    pub manager: String,
+    pub name: String,
+    /// ` ↳ <manager>`, or empty.
+    pub member: String,
+}
+
+impl Fitted {
+    pub fn width(&self) -> usize {
+        width(&self.manager) + width(&self.name) + width(&self.member)
+    }
+}
+
+/// `name` and its tags in `cells`: the tags stay whole while the name gives
+/// way, down to a few cells; only then does `[Manager]` become `glyph`, and
+/// the member tag shorten.
+pub fn fit(name: &str, manager: bool, glyph: &str, member: Option<&str>, cells: usize) -> Fitted {
+    let keeps = width(name).min(NAME_KEEPS);
+    let tag = format!("{MANAGER_TAG} ");
+    let manager = if !manager {
+        String::new()
+    } else if cells >= width(&tag) + keeps {
+        tag
+    } else if !glyph.is_empty() && cells >= width(glyph) + 1 + keeps.min(1) {
+        format!("{glyph} ")
+    } else {
+        String::new()
+    };
+    let room = cells.saturating_sub(width(&manager));
+    let Some(member) = member.map(|tag| format!(" {tag}")) else {
+        return Fitted {
+            manager,
+            name: head(name, room),
+            member: String::new(),
+        };
+    };
+    let name_room = room.saturating_sub(width(&member)).max(keeps).min(room);
+    let name = head(name, name_room);
+    let member = head(&member, room.saturating_sub(width(&name)));
+    // A tag cut to its arrow alone says nothing.
+    let member = if width(&member) < 4 {
+        String::new()
+    } else {
+        member
+    };
+    Fitted {
+        manager,
+        name,
+        member,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_manager_name_drops_status_glyphs_and_shortens() {
+        assert_eq!(manager_name("✳ Fix the login").as_deref(), Some("Fix the login"));
+        assert_eq!(manager_name("  ").as_deref(), None);
+        let long = manager_name("Review team agents and await requests").unwrap();
+        assert!(long.chars().count() <= NAME_LIMIT);
+        assert_eq!(long, "Review team agents and…");
+    }
+
+    #[test]
+    fn the_tags_stay_while_the_name_gives_way() {
+        let fitted = fit("Write the parser tests", true, "⚑", None, 20);
+        assert_eq!(fitted.manager, "[Manager] ");
+        assert_eq!(fitted.name, "Write the…");
+        assert_eq!(fitted.width(), 20);
+        let fitted = fit("Write the parser tests", false, "⚑", Some("↳ Lead"), 16);
+        assert_eq!(fitted.name, "Write th…");
+        assert_eq!(fitted.member, " ↳ Lead");
+        // Wide enough, nothing is cut.
+        let fitted = fit("Tests", false, "⚑", Some("↳ Lead"), 40);
+        assert_eq!((fitted.name.as_str(), fitted.member.as_str()), ("Tests", " ↳ Lead"));
+    }
+
+    #[test]
+    fn a_narrow_row_keeps_some_name_with_the_glyph() {
+        let fitted = fit("Write the parser tests", true, "⚑", None, 12);
+        assert_eq!(fitted.manager, "⚑ ");
+        assert_eq!(fitted.name, "Write the…");
+        // A short name needs little room.
+        assert_eq!(fit("Ok", true, "⚑", None, 12).manager, "[Manager] ");
+        // The member tag shortens only once the name is down to a few cells.
+        let fitted = fit("Write the parser tests", false, "", Some("↳ Review team agents"), 14);
+        assert_eq!(fitted.name, "Write…");
+        assert_eq!(fitted.member, " ↳ Revi…");
+    }
+
+    #[test]
+    fn an_unknown_manager_gives_no_member_tag() {
+        let mut roster = Roster::default();
+        roster.add("lead", true, None, "Lead");
+        roster.add("member", false, Some("lead"), "Member");
+        roster.add("stray", false, Some("gone"), "Stray");
+        assert!(roster.is_manager("lead"));
+        assert_eq!(roster.member_tag("member").as_deref(), Some("↳ Lead"));
+        assert_eq!(roster.member_tag("stray"), None);
+        assert_eq!(roster.member_tag("lead"), None);
+    }
+}
