@@ -251,6 +251,8 @@ pub(crate) struct Hub {
     media: Mutex<crate::media_store::Store>,
     /// Signalled on any new event, direct output, or input.
     pub changed: Condvar,
+    /// The router can transcribe voice, which spoken marks need.
+    pub transcription: AtomicBool,
 }
 
 impl Hub {
@@ -300,6 +302,7 @@ impl Hub {
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
+            transcription: AtomicBool::new(false),
         })
     }
 

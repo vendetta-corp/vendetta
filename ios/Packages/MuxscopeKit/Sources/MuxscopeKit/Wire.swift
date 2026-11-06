@@ -351,6 +351,22 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 	}
 }
 
+/// A spoken note on a marked send, or its spoken text.
+public struct WireSpoken: Codable, Equatable, Sendable {
+	/// The mark it is the note of; absent for the message's own text.
+	public let mark: UInt32?
+	/// The recording, live only: `fetch` serves it until the plugin restarts.
+	public let blob: WireBlobRef?
+	/// What it said, once transcribed and sent.
+	public let transcript: String?
+
+	public init(mark: UInt32?, blob: WireBlobRef?, transcript: String?) {
+		self.mark = mark
+		self.blob = blob
+		self.transcript = transcript
+	}
+}
+
 public struct WireMessage: Codable, Equatable, Sendable {
 	public let id: String
 	/// Absent for the root chat.
@@ -416,8 +432,11 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// The media `marks` name, in first-mark order: drawn with the marks,
 	/// never in the gallery.
 	public let marked: [WireBlobRef]?
+	/// The owner's voice in a marked send: one per spoken mark note, and one
+	/// without `mark` for the message's own text.
+	public let spoken: [WireSpoken]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -453,6 +472,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.rev = rev
 		self.marks = marks
 		self.marked = marked
+		self.spoken = spoken
 	}
 }
 
@@ -706,11 +726,14 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let narration: Bool
 	/// Replies are rewritten for listening, so clients send them whole.
 	public let narration_rewrite: Bool
+	/// Voice can be transcribed, which spoken marks need.
+	public let transcription: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
+		self.transcription = transcription
 	}
 }
 
