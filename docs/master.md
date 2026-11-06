@@ -70,6 +70,9 @@ select (the chooser's tags and `n`, or Select in the web client and the app), or
 none and let it create its team. It starts in its project's Agents tab and gets its
 brief as its first prompt: `~/.config/muxscope/manager-prompt.md`, its project, its team,
 and your request. `install.sh` installs a default prompt there and never overwrites yours.
+The brief never names it: it is named from your request, or without one, from the first
+prompt you send it, unless you named it. Claude managers get a short title as any Claude
+session does; others show the request's first sentence in Muxscope.
 
 ```sh
 muxscope agent create --manager --project web --member KEY --task "Ship the release"
