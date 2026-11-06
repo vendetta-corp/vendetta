@@ -12,6 +12,7 @@ pub mod config;
 mod discord;
 mod discord_components;
 mod inbox;
+mod media_store;
 mod narration;
 use inbox::Inbox;
 mod photo_cache;
@@ -479,6 +480,10 @@ pub(crate) struct HistoryEntry {
     /// Who sent a prompt the owner did not, as the worker's prompts list it.
     #[serde(skip)]
     pub origin: Option<PromptOrigin>,
+    /// A final reply's linked local images and videos, resolved against the
+    /// agent's working directory, in order.
+    #[serde(skip)]
+    pub files: Vec<std::path::PathBuf>,
 }
 
 /// Who sent a prompt in the owner's place.
@@ -658,6 +663,29 @@ pub(crate) trait Transport: Send {
         image: &muxscope_media::Image,
         caption: Option<&str>,
     ) -> Result<()>;
+    /// Whether a final reply's local videos attach here; elsewhere they stay links.
+    fn takes_videos(&self) -> bool {
+        false
+    }
+    /// Keeps a final reply's linked video, the same copy each time for that
+    /// reply (`anchor`) and file; a refusal is told beside the reply.
+    fn pin_video(
+        &mut self,
+        _destination: &Destination,
+        _anchor: &str,
+        _path: &std::path::Path,
+    ) -> std::result::Result<app_wire::BlobRef, muxscope_media::video::Refusal> {
+        Err(muxscope_media::video::Refusal::Unsupported)
+    }
+    /// Shows a video `pin_video` kept, after its reply's text.
+    fn send_video(
+        &mut self,
+        _destination: &Destination,
+        _anchor: &str,
+        _video: &app_wire::BlobRef,
+    ) -> Result<()> {
+        anyhow::bail!("Videos are not supported by this transport")
+    }
     fn answer_callback(&mut self, id: &str, text: &str) -> Result<()>;
     /// Read-only native dashboard drill-downs; never authorize agent mutations.
     fn is_private_view(&self, _callback_id: &str) -> bool {

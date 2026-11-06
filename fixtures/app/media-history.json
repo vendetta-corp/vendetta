@@ -1,0 +1,104 @@
+{
+  "description": "A chat that holds no live copy of a reply keeps its history copy, which carries the reply's photo and video as `blobs`.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "from": "agent",
+          "history": true,
+          "id": "350",
+          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "idle",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 0
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 1,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "state": "idle",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "messages": [
+        {
+          "anchor": "0123456789abcdef",
+          "blobs": [
+            {
+              "file_name": "plot.png",
+              "height": 480,
+              "id": "m-11111111111111111111111111111111",
+              "mime": "image/png",
+              "size": 2048,
+              "width": 640
+            },
+            {
+              "duration_ms": 12480,
+              "file_name": "intro.mp4",
+              "height": 1080,
+              "id": "m-22222222222222222222222222222222",
+              "mime": "video/mp4",
+              "size": 4096,
+              "width": 1920
+            }
+          ],
+          "format": "markdown",
+          "from": "agent",
+          "history": true,
+          "id": "350",
+          "kind": "text",
+          "same": [
+            "e1df70ecfdf520b5",
+            "rca2c35472b04f72a",
+            "r5b0a8bd6d352678a"
+          ],
+          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)",
+          "topic": "t1",
+          "ts": 1700000000350
+        }
+      ],
+      "seq": 2,
+      "type": "messages"
+    }
+  ]
+}

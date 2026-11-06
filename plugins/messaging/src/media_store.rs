@@ -1,0 +1,674 @@
+//! Pinned media: private copies of the photos and videos the app shows, each
+//! named by the SHA-256 of its bytes, so a message always shows what it first
+//! showed, across restarts, whatever the agent does to its file later. A copy
+//! removed to stay within bounds is gone: nothing ever takes its place.
+//!
+//! `index.json` keeps each copy's metadata, the chats it was shown in, and
+//! which file each reply exported, by chat, reply anchor, and path. It holds
+//! no message text.
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+use crate::app_wire as wire;
+use muxscope_media::video::{self, Refusal};
+
+/// Blob IDs of pinned media start with this, then 32 hex digits of the hash.
+pub(crate) const PREFIX: &str = "m-";
+const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_FILES: usize = 512;
+const MAX_EXPORTS: usize = 4096;
+/// The chats one copy remembers being shown in.
+const MAX_TOPICS: usize = 64;
+const INDEX: &str = "index.json";
+
+/// A copy's metadata, kept in the index.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Meta {
+    pub mime: String,
+    pub size: u64,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The chats it was shown in; the root chat is "".
+    #[serde(default)]
+    pub topics: Vec<String>,
+    pub pinned_ms: i64,
+}
+
+/// One file a reply exported: what history copies of the reply show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Export {
+    topic: String,
+    anchor: String,
+    path: PathBuf,
+    sha: String,
+    /// What to list when the copy is gone.
+    mime: String,
+    width: u32,
+    height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Index {
+    #[serde(default)]
+    blobs: BTreeMap<String, Meta>,
+    #[serde(default)]
+    exports: VecDeque<Export>,
+}
+
+/// What a reply's file was exported as.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Exported {
+    /// Still kept, with its blob ID.
+    Kept(String),
+    /// Its copy was removed: listed with `size: 0`, never pinned again.
+    Gone(wire::BlobRef),
+}
+
+/// A video copied and checked, not yet in the store.
+pub(crate) struct Staged {
+    temporary: PathBuf,
+    sha: String,
+    meta: Meta,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temporary);
+    }
+}
+
+pub(crate) struct Store {
+    directory: PathBuf,
+    index: Index,
+}
+
+fn topic_key(topic: Option<&str>) -> String {
+    topic.unwrap_or_default().to_owned()
+}
+
+pub(crate) fn blob_id(sha: &str) -> String {
+    format!("{PREFIX}{}", &sha[..32])
+}
+
+pub(crate) fn is_pinned(id: &str) -> bool {
+    id.strip_prefix(PREFIX)
+        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn extension(mime: &str) -> &'static str {
+    match mime {
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        _ => "bin",
+    }
+}
+
+fn now_ms() -> i64 {
+    crate::app_devices::now_ms()
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Store {
+    pub(crate) fn open(directory: PathBuf) -> Result<Self> {
+        muxscope_protocol::private_state_directory(&directory)?;
+        let index = fs::read(directory.join(INDEX))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok())
+            .unwrap_or_default();
+        let mut store = Self { directory, index };
+        store.sweep();
+        Ok(store)
+    }
+
+    /// Drops index entries without a file and files without an entry, as an
+    /// interrupted pin leaves them.
+    fn sweep(&mut self) {
+        let directory = self.directory.clone();
+        self.index
+            .blobs
+            .retain(|sha, meta| file_ok(&directory.join(file_name(sha, meta)), meta.size));
+        for entry in fs::read_dir(&self.directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name == INDEX {
+                continue;
+            }
+            let known = name.split_once('.').is_some_and(|(sha, _)| {
+                self.index
+                    .blobs
+                    .get(sha)
+                    .is_some_and(|meta| file_name(sha, meta) == name)
+            });
+            if !known {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        let _ = self.save();
+    }
+
+    fn save(&self) -> Result<()> {
+        let temporary = self
+            .directory
+            .join(format!(".index-{}.tmp", std::process::id()));
+        let _ = fs::remove_file(&temporary);
+        let result = (|| -> Result<()> {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&temporary)?;
+            file.write_all(&serde_json::to_vec(&self.index)?)?;
+            file.sync_all()?;
+            fs::rename(&temporary, self.directory.join(INDEX))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result.context("Cannot save the media index")
+    }
+
+    fn find(&self, id: &str) -> Option<(&String, &Meta)> {
+        if !is_pinned(id) {
+            return None;
+        }
+        let prefix = &id[PREFIX.len()..];
+        self.index
+            .blobs
+            .range(prefix.to_owned()..)
+            .next()
+            .filter(|(sha, _)| sha.starts_with(prefix))
+    }
+
+    pub(crate) fn meta(&self, id: &str) -> Option<&Meta> {
+        self.find(id).map(|(_, meta)| meta)
+    }
+
+    /// The private file of a kept copy.
+    #[allow(dead_code)] // Marks name it next.
+    pub(crate) fn path(&self, id: &str) -> Option<PathBuf> {
+        self.find(id)
+            .map(|(sha, meta)| self.directory.join(file_name(sha, meta)))
+    }
+
+    pub(crate) fn blob_ref(&self, id: &str) -> Option<wire::BlobRef> {
+        let (sha, meta) = self.find(id)?;
+        Some(reference(sha, meta))
+    }
+
+    /// Whether a copy was shown in that chat.
+    #[allow(dead_code)] // Marks check it next.
+    pub(crate) fn shown_in(&self, id: &str, topic: Option<&str>) -> bool {
+        let topic = topic_key(topic);
+        self.meta(id)
+            .is_some_and(|meta| meta.topics.contains(&topic))
+    }
+
+    /// Opens a kept copy for reading, checking it is still the private file
+    /// the index names.
+    pub(crate) fn open_file(&self, id: &str) -> Option<(File, Meta)> {
+        let (sha, meta) = self.find(id)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.directory.join(file_name(sha, meta)))
+            .ok()?;
+        let metadata = file.metadata().ok()?;
+        (metadata.is_file()
+            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.len() == meta.size)
+            .then(|| (file, meta.clone()))
+    }
+
+    /// Reads a kept image whole; videos stream instead.
+    pub(crate) fn read_image(&self, id: &str) -> Option<(Vec<u8>, Meta)> {
+        let (mut file, meta) = self.open_file(id)?;
+        if !meta.mime.starts_with("image/") {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(meta.size as usize);
+        Read::by_ref(&mut file)
+            .take(muxscope_media::MAX_IMAGE_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() as u64 == meta.size).then_some((bytes, meta))
+    }
+
+    /// Keeps an image, or finds it kept, and notes the chat it shows in.
+    pub(crate) fn pin_image(
+        &mut self,
+        image: &muxscope_media::Image,
+        name: Option<String>,
+        topic: Option<&str>,
+    ) -> Result<String> {
+        let bytes = image.bytes();
+        let sha = hex(&Sha256::digest(bytes));
+        let meta = Meta {
+            mime: image.mime().into(),
+            size: bytes.len() as u64,
+            width: image.width() as u32,
+            height: image.height() as u32,
+            duration_ms: None,
+            name,
+            topics: Vec::new(),
+            pinned_ms: now_ms(),
+        };
+        if !self.index.blobs.contains_key(&sha) {
+            let temporary = self.temporary()?;
+            let staged = Staged {
+                temporary,
+                sha,
+                meta,
+            };
+            write_new(&staged.temporary, bytes)?;
+            return self.commit(staged, topic);
+        }
+        self.commit_known(&sha, topic)
+    }
+
+    fn temporary(&self) -> Result<PathBuf> {
+        let suffix = hex(&crate::app_devices::random_bytes::<8>()?);
+        Ok(self.directory.join(format!(".pin-{suffix}.tmp")))
+    }
+
+    /// Copies a linked video into a private file here, hashing it, and checks
+    /// the copy. Runs without the store, which only `commit` needs.
+    pub(crate) fn stage_video(directory: &Path, source: &Path) -> Result<Staged, Refusal> {
+        let (mut file, before) = video::open(source)?;
+        let suffix = crate::app_devices::random_bytes::<8>().map_err(|_| Refusal::Unreadable)?;
+        let staged = Staged {
+            temporary: directory.join(format!(".pin-{}.tmp", hex(&suffix))),
+            sha: String::new(),
+            meta: Meta {
+                mime: String::new(),
+                size: 0,
+                width: 0,
+                height: 0,
+                duration_ms: None,
+                name: source
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned),
+                topics: Vec::new(),
+                pinned_ms: now_ms(),
+            },
+        };
+        let mut output = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&staged.temporary)
+            .map_err(|_| Refusal::Unreadable)?;
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; 256 * 1024];
+        let mut total = 0u64;
+        loop {
+            let read = file.read(&mut buffer).map_err(|_| Refusal::Unreadable)?;
+            if read == 0 {
+                break;
+            }
+            total += read as u64;
+            if total > video::MAX_VIDEO_BYTES {
+                return Err(Refusal::TooLarge);
+            }
+            digest.update(&buffer[..read]);
+            output
+                .write_all(&buffer[..read])
+                .map_err(|_| Refusal::Unreadable)?;
+        }
+        let after = file.metadata().map_err(|_| Refusal::Unreadable)?;
+        let unchanged = before.dev() == after.dev()
+            && before.ino() == after.ino()
+            && before.len() == after.len()
+            && before.mtime() == after.mtime()
+            && before.mtime_nsec() == after.mtime_nsec()
+            && total == before.len();
+        if !unchanged {
+            return Err(Refusal::Unreadable);
+        }
+        output.sync_all().map_err(|_| Refusal::Unreadable)?;
+        output
+            .seek(SeekFrom::Start(0))
+            .map_err(|_| Refusal::Unreadable)?;
+        let info = video::probe(&mut output, total).map_err(|_| Refusal::Unsupported)?;
+        let mut staged = staged;
+        staged.sha = hex(&digest.finalize());
+        staged.meta.mime = info.mime.into();
+        staged.meta.size = total;
+        staged.meta.width = info.width;
+        staged.meta.height = info.height;
+        staged.meta.duration_ms = Some(info.duration_ms);
+        Ok(staged)
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Moves a staged copy in, or keeps the one already here, notes the chat,
+    /// and removes the oldest others past the bounds.
+    pub(crate) fn commit(&mut self, mut staged: Staged, topic: Option<&str>) -> Result<String> {
+        if !self.index.blobs.contains_key(&staged.sha) {
+            let target = self.directory.join(file_name(&staged.sha, &staged.meta));
+            fs::rename(&staged.temporary, &target).context("Cannot keep the media copy")?;
+            File::open(&self.directory)?.sync_all()?;
+            self.index.blobs.insert(
+                staged.sha.clone(),
+                std::mem::replace(&mut staged.meta, empty_meta()),
+            );
+        }
+        let sha = staged.sha.clone();
+        self.commit_known(&sha, topic)
+    }
+
+    fn commit_known(&mut self, sha: &str, topic: Option<&str>) -> Result<String> {
+        let meta = self
+            .index
+            .blobs
+            .get_mut(sha)
+            .context("Unknown media copy")?;
+        meta.pinned_ms = now_ms();
+        let topic = topic_key(topic);
+        meta.topics.retain(|known| *known != topic);
+        meta.topics.push(topic);
+        if meta.topics.len() > MAX_TOPICS {
+            meta.topics.remove(0);
+        }
+        self.evict(sha);
+        self.save()?;
+        Ok(blob_id(sha))
+    }
+
+    fn evict(&mut self, keep: &str) {
+        loop {
+            let total: u64 = self.index.blobs.values().map(|meta| meta.size).sum();
+            if total <= MAX_TOTAL && self.index.blobs.len() <= MAX_FILES {
+                return;
+            }
+            let Some(oldest) = self
+                .index
+                .blobs
+                .iter()
+                .filter(|(sha, _)| sha.as_str() != keep)
+                .min_by_key(|(_, meta)| meta.pinned_ms)
+                .map(|(sha, _)| sha.clone())
+            else {
+                return;
+            };
+            let meta = self.index.blobs.remove(&oldest).expect("found");
+            let _ = fs::remove_file(self.directory.join(file_name(&oldest, &meta)));
+        }
+    }
+
+    /// What a reply's file was exported as, by chat, reply anchor, and the
+    /// resolved path.
+    pub(crate) fn exported(
+        &self,
+        topic: Option<&str>,
+        anchor: &str,
+        path: &Path,
+    ) -> Option<Exported> {
+        let topic = topic_key(topic);
+        let export = self.index.exports.iter().rev().find(|export| {
+            export.topic == topic && export.anchor == anchor && export.path == path
+        })?;
+        Some(match self.index.blobs.get(&export.sha) {
+            Some(_) => Exported::Kept(blob_id(&export.sha)),
+            None => Exported::Gone(wire::BlobRef {
+                id: blob_id(&export.sha),
+                mime: export.mime.clone(),
+                size: 0,
+                width: Some(export.width),
+                height: Some(export.height),
+                file_name: export.name.clone(),
+                duration: None,
+                duration_ms: export.duration_ms,
+            }),
+        })
+    }
+
+    pub(crate) fn record_export(
+        &mut self,
+        topic: Option<&str>,
+        anchor: &str,
+        path: &Path,
+        id: &str,
+    ) -> Result<()> {
+        let (sha, meta) = self.find(id).context("Unknown media copy")?;
+        let export = Export {
+            topic: topic_key(topic),
+            anchor: anchor.to_owned(),
+            path: path.to_owned(),
+            sha: sha.clone(),
+            mime: meta.mime.clone(),
+            width: meta.width,
+            height: meta.height,
+            duration_ms: meta.duration_ms,
+            name: meta.name.clone(),
+        };
+        if self.index.exports.contains(&export) {
+            return Ok(());
+        }
+        self.index.exports.push_back(export);
+        while self.index.exports.len() > MAX_EXPORTS {
+            self.index.exports.pop_front();
+        }
+        self.save()
+    }
+}
+
+fn empty_meta() -> Meta {
+    Meta {
+        mime: String::new(),
+        size: 0,
+        width: 0,
+        height: 0,
+        duration_ms: None,
+        name: None,
+        topics: Vec::new(),
+        pinned_ms: 0,
+    }
+}
+
+fn file_name(sha: &str, meta: &Meta) -> String {
+    format!("{sha}.{}", extension(&meta.mime))
+}
+
+fn reference(sha: &str, meta: &Meta) -> wire::BlobRef {
+    wire::BlobRef {
+        id: blob_id(sha),
+        mime: meta.mime.clone(),
+        size: meta.size.min(u64::from(u32::MAX)) as u32,
+        width: Some(meta.width),
+        height: Some(meta.height),
+        file_name: meta.name.clone(),
+        duration: None,
+        duration_ms: meta.duration_ms,
+    }
+}
+
+fn file_ok(path: &Path, size: u64) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.is_file()
+            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.len() == size
+    })
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .context("Cannot create the media copy")?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    ensure!(
+        file.metadata()?.len() == bytes.len() as u64,
+        "The media copy changed while being written"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    pub(crate) fn png(width: u32, height: u32, shade: u8) -> muxscope_media::Image {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Grayscale);
+            let mut writer = encoder.write_header().unwrap();
+            writer
+                .write_image_data(&vec![shade; (width * height) as usize])
+                .unwrap();
+        }
+        muxscope_media::Image::from_bytes(bytes).unwrap()
+    }
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4")
+    }
+
+    #[test]
+    fn pins_by_content_privately_and_survives_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let image = png(4, 3, 9);
+        let id = store
+            .pin_image(&image, Some("plot.png".into()), Some("7"))
+            .unwrap();
+        assert!(is_pinned(&id));
+        assert_eq!(store.pin_image(&image, None, None).unwrap(), id);
+        assert!(store.shown_in(&id, Some("7")) && store.shown_in(&id, None));
+        assert!(!store.shown_in(&id, Some("8")));
+        let (bytes, meta) = store.read_image(&id).unwrap();
+        assert_eq!(bytes, image.bytes());
+        assert_eq!(
+            (meta.width, meta.height, meta.mime.as_str()),
+            (4, 3, "image/png")
+        );
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(&store.path(&id).unwrap()), 0o600);
+        assert_eq!(mode(&root.join(INDEX)), 0o600);
+
+        // An agent video: staged outside the lock, kept under its hash.
+        let source = dir.path().join("intro.mp4");
+        fs::copy(fixture(), &source).unwrap();
+        let staged = Store::stage_video(&root, &source).unwrap();
+        let video = store.commit(staged, Some("7")).unwrap();
+        let reference = store.blob_ref(&video).unwrap();
+        assert_eq!(
+            (reference.mime.as_str(), reference.width, reference.height),
+            ("video/mp4", Some(160), Some(90))
+        );
+        assert_eq!(reference.file_name.as_deref(), Some("intro.mp4"));
+        assert!(store.read_image(&video).is_none());
+        store
+            .record_export(Some("7"), "a1", &source, &video)
+            .unwrap();
+
+        // The agent rewrites its file: the copy stays what was shown.
+        fs::write(&source, b"changed").unwrap();
+        drop(store);
+        fs::write(root.join(".pin-stale.tmp"), b"x").unwrap();
+        fs::write(root.join("deadbeef.mp4"), b"x").unwrap();
+        let store = Store::open(root.clone()).unwrap();
+        assert!(!root.join(".pin-stale.tmp").exists() && !root.join("deadbeef.mp4").exists());
+        assert_eq!(
+            store.exported(Some("7"), "a1", &source),
+            Some(Exported::Kept(video.clone()))
+        );
+        assert_eq!(store.exported(Some("8"), "a1", &source), None);
+        let (mut file, meta) = store.open_file(&video).unwrap();
+        let mut copy = Vec::new();
+        file.read_to_end(&mut copy).unwrap();
+        assert_eq!(copy, fs::read(fixture()).unwrap());
+        assert_eq!(meta.duration_ms, reference.duration_ms);
+    }
+
+    #[test]
+    fn refuses_what_is_not_a_playable_video() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        Store::open(root.clone()).unwrap();
+        let text = dir.path().join("notes.mp4");
+        fs::write(&text, b"not a video at all").unwrap();
+        assert_eq!(
+            Store::stage_video(&root, &text).err(),
+            Some(Refusal::Unsupported)
+        );
+        assert_eq!(
+            Store::stage_video(&root, &dir.path().join("missing.mp4")).err(),
+            Some(Refusal::Unreadable)
+        );
+        // Nothing staged is left behind.
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn removes_the_oldest_and_reports_them_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().join("media")).unwrap();
+        let first = store.pin_image(&png(2, 2, 1), None, Some("7")).unwrap();
+        store
+            .record_export(Some("7"), "a1", Path::new("/x/one.png"), &first)
+            .unwrap();
+        // Make it the oldest by far, then fill the store past its file bound.
+        store
+            .index
+            .blobs
+            .values_mut()
+            .for_each(|meta| meta.pinned_ms = 0);
+        let mut last = String::new();
+        for shade in 0..MAX_FILES as u32 {
+            last = store
+                .pin_image(&png(2 + shade % 50, 2 + shade / 50, 2), None, Some("7"))
+                .unwrap();
+        }
+        assert!(store.meta(&first).is_none() && store.path(&first).is_none());
+        assert!(store.meta(&last).is_some());
+        assert_eq!(store.index.blobs.len(), MAX_FILES);
+        match store.exported(Some("7"), "a1", Path::new("/x/one.png")) {
+            Some(Exported::Gone(reference)) => {
+                assert_eq!((reference.id, reference.size), (first, 0));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

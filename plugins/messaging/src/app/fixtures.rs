@@ -284,6 +284,132 @@ fn history_matching() -> Value {
     })
 }
 
+/// A final reply's photo and video: live as their own messages after its
+/// text, in history as blobs on the reply, keyed alike.
+fn media_reply() -> Value {
+    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let anchor = "0123456789abcdef";
+    let photo = wire::BlobRef {
+        id: "m-11111111111111111111111111111111".into(),
+        mime: "image/png".into(),
+        size: 2048,
+        width: Some(640),
+        height: Some(480),
+        file_name: Some("plot.png".into()),
+        duration: None,
+        duration_ms: None,
+    };
+    let video = wire::BlobRef {
+        id: "m-22222222222222222222222222222222".into(),
+        mime: "video/mp4".into(),
+        size: 4096,
+        width: Some(1920),
+        height: Some(1080),
+        file_name: Some("intro.mp4".into()),
+        duration: None,
+        duration_ms: Some(12_480),
+    };
+    let attached = |id: &str, kind: Kind, blob: &wire::BlobRef| {
+        let mut message = message(id, Some("t1"), Sender::Agent, "");
+        message.kind = kind;
+        message.format = TextFormat::Plain;
+        message.same = vec![wire::media_key(anchor, &blob.id)];
+        message.blobs = vec![blob.clone()];
+        message.derive();
+        message
+    };
+    let reply = |id: &str, text: &str, blobs: &[&wire::BlobRef]| {
+        let mut message = message(id, Some("t1"), Sender::Agent, text);
+        message.anchor = Some(anchor.into());
+        for blob in blobs {
+            message.same.push(wire::media_key(anchor, &blob.id));
+            message.blobs.push((*blob).clone());
+        }
+        message.derive();
+        message
+    };
+    let text = "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)";
+    let frames = vec![
+        snapshot(
+            "a",
+            3,
+            vec![chat.clone()],
+            vec![
+                reply("401", text, &[]),
+                attached("402", Kind::Image, &photo),
+                attached("403", Kind::Video, &video),
+            ],
+        ),
+        // After a restart the transcript's copy of the reply carries both as
+        // blobs: it shares keys with the live text, photo, and video, so it
+        // is dropped and nothing shows twice.
+        snapshot(
+            "b",
+            4,
+            vec![chat],
+            vec![history(reply("350", text, &[&photo, &video]))],
+        ),
+    ];
+    // A chat that holds only the history copy keeps it, with both.
+    let lone = vec![
+        snapshot(
+            "a",
+            1,
+            vec![topic("t1", "✓ muxscope / Fix it", Some("g1"), 0)],
+            vec![],
+        ),
+        event(
+            2,
+            json!({"type": "messages", "messages": [history(reply("350", text, &[&photo, &video]))]}),
+        ),
+    ];
+    json!({
+        "description": "A final reply's photos and videos come live as `image` and `video` messages after its text, and in its history copy as `blobs` on the reply; every one carries a media key (`r…`) of the reply's anchor and its blob, so a history copy of a reply the chat holds live is dropped, and one it does not hold stays whole. `lone` is a second sequence: only the history copy.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "401", "from": "agent", "text": text, "history": false},
+                    {"id": "402", "from": "agent", "text": "", "history": false},
+                    {"id": "403", "from": "agent", "text": "", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 3},
+        },
+        "lone": lone,
+    })
+}
+
+fn media_without_lone() -> Value {
+    let mut fixture = media_reply();
+    fixture.as_object_mut().unwrap().remove("lone");
+    fixture["description"] = json!(
+        "A final reply's photos and videos come live as `image` and `video` messages after its text, and in its history copy as `blobs` on the reply; each carries a media key (`r…`) over the reply's anchor and its blob. After a restart the history copy shares keys with the live text, photo, and video, so it is dropped: nothing shows twice, nothing is lost."
+    );
+    fixture
+}
+
+/// The same reply's history copy alone.
+fn media_history() -> Value {
+    let fixture = media_reply();
+    json!({
+        "description": "A chat that holds no live copy of a reply keeps its history copy, which carries the reply's photo and video as `blobs`.",
+        "frames": fixture["lone"],
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "350", "from": "agent", "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)", "history": true},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 0},
+        },
+    })
+}
+
 fn backfill() -> Value {
     let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
     let frames = vec![
@@ -636,6 +762,8 @@ fn client_fixtures_are_current() {
         ("sync", sync()),
         ("history", history_matching()),
         ("backfill", backfill()),
+        ("media", media_without_lone()),
+        ("media-history", media_history()),
         ("catch-up", catch_up()),
         ("receipts", receipts()),
         ("progress", progress()),

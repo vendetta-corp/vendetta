@@ -204,6 +204,9 @@ pub(crate) struct State {
     deletes: HashMap<String, i64>,
     /// The project machine of each chat whose agent runs in one.
     machines: HashMap<String, wire::AgentMachine>,
+    /// The anchor of the final reply each chat is being sent, until the next
+    /// running turn or owner message: its photos and videos follow its text.
+    pub reply_anchor: HashMap<Option<String>, String>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -244,6 +247,8 @@ const PIN_CHECK: Duration = Duration::ZERO;
 
 pub(crate) struct Hub {
     state: Mutex<State>,
+    /// Pinned photos and videos; taken after `state` when both are held.
+    media: Mutex<crate::media_store::Store>,
     /// Signalled on any new event, direct output, or input.
     pub changed: Condvar,
 }
@@ -252,6 +257,7 @@ impl Hub {
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
         let persisted = read_persisted(&directory)?;
         sweep_avatars(&directory, &persisted);
+        let media = crate::media_store::Store::open(directory.join("media"))?;
         let epoch = crate::app_devices::random_bytes::<8>()?
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -290,9 +296,17 @@ impl Hub {
                 kept: HashSet::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
+                reply_anchor: HashMap::new(),
             }),
+            media: Mutex::new(media),
             changed: Condvar::new(),
         })
+    }
+
+    pub(crate) fn media(&self) -> MutexGuard<'_, crate::media_store::Store> {
+        self.media
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
@@ -1395,6 +1409,16 @@ impl State {
     }
 
     pub(crate) fn push_message(&mut self, mut message: wire::Message) {
+        if let Some(anchor) = message
+            .anchor
+            .as_ref()
+            .filter(|_| message.from == Sender::Agent)
+        {
+            self.reply_anchor
+                .insert(message.topic.clone(), anchor.clone());
+        } else if message.from == Sender::Owner || message.format == TextFormat::Progress {
+            self.reply_anchor.remove(&message.topic);
+        }
         message.derive();
         self.link_refs(&mut message);
         self.push_quiet(message.clone());
@@ -2841,22 +2865,21 @@ impl Transport for App {
     ) -> Result<()> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
+        let anchor = state.reply_anchor.get(&topic).cloned();
+        let name = image
+            .source()
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str())
+            .map(str::to_owned);
+        let reference = {
+            let mut media = self.hub.media();
+            let blob = media.pin_image(image, name, topic.as_deref())?;
+            if let (Some(anchor), Some(path)) = (&anchor, image.source()) {
+                media.record_export(topic.as_deref(), anchor, path, &blob)?;
+            }
+            media.blob_ref(&blob).context("The image was not kept")?
+        };
         let id = state.next_id().to_string();
-        let blob = format!("b{id}");
-        let (width, height) = imagesize::blob_size(image.bytes())
-            .map(|size| (size.width, size.height))
-            .unwrap_or((0, 0));
-        state.add_blob(
-            blob.clone(),
-            Blob {
-                bytes: Arc::new(image.bytes().to_vec()),
-                mime: image.mime().into(),
-                owner: false,
-                topic: topic.clone(),
-                file_name: None,
-                duration: None,
-            },
-        )?;
         let mut message = wire::Message::new(
             id,
             topic,
@@ -2865,16 +2888,74 @@ impl Transport for App {
             Kind::Image,
             caption.unwrap_or_default().into(),
         );
-        message.blobs.push(wire::BlobRef {
-            id: blob,
-            mime: image.mime().into(),
-            size: image.bytes().len() as u32,
-            width: (width > 0).then_some(width as u32),
-            height: (height > 0).then_some(height as u32),
-            file_name: None,
-            duration: None,
-            duration_ms: None,
-        });
+        if let Some(anchor) = &anchor {
+            message.same.push(wire::media_key(anchor, &reference.id));
+        }
+        message.blobs.push(reference);
+        if !self.quiet {
+            notify(&mut state, &message);
+        }
+        state.push_message(message);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    fn takes_videos(&self) -> bool {
+        true
+    }
+
+    fn pin_video(
+        &mut self,
+        destination: &Destination,
+        anchor: &str,
+        path: &Path,
+    ) -> std::result::Result<wire::BlobRef, muxscope_media::video::Refusal> {
+        use crate::media_store::{Exported, Store};
+        use muxscope_media::video::Refusal;
+        let topic = Self::check(&self.hub.lock(), destination).map_err(|_| Refusal::Unreadable)?;
+        let directory = {
+            let media = self.hub.media();
+            match media.exported(topic.as_deref(), anchor, path) {
+                // The same reply delivered again shows the copy it first got.
+                Some(Exported::Kept(id)) => {
+                    return media.blob_ref(&id).ok_or(Refusal::Unreadable);
+                }
+                Some(Exported::Gone(_)) => return Err(Refusal::Unreadable),
+                None => media.directory().to_owned(),
+            }
+        };
+        // Copying and hashing take the time; the store is locked only to keep it.
+        let staged = Store::stage_video(&directory, path)?;
+        let mut media = self.hub.media();
+        let id = media
+            .commit(staged, topic.as_deref())
+            .map_err(|_| Refusal::Unreadable)?;
+        media
+            .record_export(topic.as_deref(), anchor, path, &id)
+            .map_err(|_| Refusal::Unreadable)?;
+        media.blob_ref(&id).ok_or(Refusal::Unreadable)
+    }
+
+    fn send_video(
+        &mut self,
+        destination: &Destination,
+        anchor: &str,
+        video: &wire::BlobRef,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let id = state.next_id().to_string();
+        let mut message = wire::Message::new(
+            id,
+            topic,
+            Sender::Agent,
+            crate::app_devices::now_ms(),
+            Kind::Video,
+            String::new(),
+        );
+        message.same.push(wire::media_key(anchor, &video.id));
+        message.blobs.push(video.clone());
         if !self.quiet {
             notify(&mut state, &message);
         }
@@ -2955,10 +3036,12 @@ impl Transport for App {
         destination: &Destination,
         entries: &[crate::HistoryEntry],
     ) -> Result<()> {
+        let topic = Self::check(&self.hub.lock(), destination)?;
+        let mut media = self.history_media(topic.as_deref(), entries);
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let mut batch = Vec::new();
-        for entry in entries {
+        for (index, entry) in entries.iter().enumerate() {
             let id = history_id(entry).to_string();
             if state
                 .messages
@@ -3003,6 +3086,13 @@ impl Transport for App {
             } else if !entry.owner {
                 message.format = TextFormat::Markdown;
                 message.anchor = entry.anchor.clone().filter(|anchor| valid_anchor(anchor));
+                // Its photos and videos ride on it, keyed as their live messages are.
+                if let Some(anchor) = &message.anchor {
+                    for blob in media.remove(&index).unwrap_or_default() {
+                        message.same.push(wire::media_key(anchor, &blob.id));
+                        message.blobs.push(blob);
+                    }
+                }
             } else if let Some(origin) = &entry.origin {
                 message.format = TextFormat::Markdown;
                 message.origin = Some(state.wire_origin(origin));
@@ -3185,6 +3275,14 @@ impl Transport for App {
 
 impl App {
     fn blob(&self, id: &str) -> Result<Arc<Vec<u8>>> {
+        if crate::media_store::is_pinned(id) {
+            return self
+                .hub
+                .media()
+                .read_image(id)
+                .map(|(bytes, _)| Arc::new(bytes))
+                .context("The attachment is no longer available; send it again");
+        }
         let state = self.hub.lock();
         Ok(state
             .blobs
@@ -3193,7 +3291,83 @@ impl App {
             .bytes
             .clone())
     }
+
+    /// The photos and videos each final reply in `entries` linked, by entry:
+    /// the copies its live delivery kept, or, for a reply never delivered
+    /// live, its files as they are now, kept from here on. Copies since
+    /// removed are listed gone (`size: 0`).
+    fn history_media(
+        &self,
+        topic: Option<&str>,
+        entries: &[crate::HistoryEntry],
+    ) -> HashMap<usize, Vec<wire::BlobRef>> {
+        use crate::media_store::Exported;
+        let mut found = HashMap::new();
+        let mut pinned = 0;
+        for (index, entry) in entries.iter().enumerate() {
+            let Some(anchor) = entry
+                .anchor
+                .as_deref()
+                .filter(|anchor| valid_anchor(anchor))
+            else {
+                continue;
+            };
+            let mut blobs = Vec::new();
+            for path in &entry.files {
+                let exported = self.hub.media().exported(topic, anchor, path);
+                let reference = match exported {
+                    Some(Exported::Kept(id)) => self.hub.media().blob_ref(&id),
+                    Some(Exported::Gone(reference)) => Some(reference),
+                    None if pinned < MAX_HISTORY_PINS => {
+                        pinned += 1;
+                        self.pin_history_file(topic, anchor, path)
+                    }
+                    None => None,
+                };
+                blobs.extend(reference);
+            }
+            if !blobs.is_empty() {
+                found.insert(index, blobs);
+            }
+        }
+        found
+    }
+
+    fn pin_history_file(
+        &self,
+        topic: Option<&str>,
+        anchor: &str,
+        path: &Path,
+    ) -> Option<wire::BlobRef> {
+        use crate::media_store::Store;
+        let video = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                ["mp4", "m4v", "mov"]
+                    .iter()
+                    .any(|known| extension.eq_ignore_ascii_case(known))
+            });
+        let id = if video {
+            let directory = self.hub.media().directory().to_owned();
+            let staged = Store::stage_video(&directory, path).ok()?;
+            self.hub.media().commit(staged, topic).ok()?
+        } else {
+            let image = muxscope_media::Image::read(path).ok()?;
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned);
+            self.hub.media().pin_image(&image, name, topic).ok()?
+        };
+        let mut media = self.hub.media();
+        media.record_export(topic, anchor, path, &id).ok()?;
+        media.blob_ref(&id)
+    }
 }
+
+/// The most files one history backfill copies that no live reply kept.
+const MAX_HISTORY_PINS: usize = 20;
 
 struct AppAudio {
     hub: Arc<Hub>,
@@ -3441,11 +3615,26 @@ impl Hub {
         let mut updates = Vec::new();
         let mut blobs = Vec::new();
         for (index, attachment) in input.attachments.into_iter().enumerate() {
-            let blob = format!("b{id}x{index}");
             let size = attachment.bytes.len() as u64;
+            // Photos are kept like the agent's, so they can be marked later.
+            let pinned = if attachment.kind == AttachmentKind::Photo {
+                let image = muxscope_media::Image::from_bytes(attachment.bytes.clone())?;
+                let mut media = self.media();
+                let id = media.pin_image(
+                    &image,
+                    attachment.file_name.clone(),
+                    input.topic.as_deref(),
+                )?;
+                Some(media.blob_ref(&id).context("The photo was not kept")?)
+            } else {
+                None
+            };
+            let blob = pinned
+                .as_ref()
+                .map_or_else(|| format!("b{id}x{index}"), |pinned| pinned.id.clone());
             blobs.push((
                 attachment.kind,
-                wire::BlobRef {
+                pinned.clone().unwrap_or(wire::BlobRef {
                     id: blob.clone(),
                     mime: attachment.mime.clone(),
                     size: size as u32,
@@ -3454,7 +3643,7 @@ impl Hub {
                     file_name: attachment.file_name.clone(),
                     duration: attachment.duration,
                     duration_ms: None,
-                },
+                }),
             ));
             let mut update = incoming(destination.clone());
             match attachment.kind {
@@ -3483,17 +3672,19 @@ impl Hub {
                     })
                 }
             }
-            state.add_blob(
-                blob,
-                Blob {
-                    bytes: Arc::new(attachment.bytes),
-                    mime: attachment.mime,
-                    owner: true,
-                    topic: input.topic.clone(),
-                    file_name: attachment.file_name,
-                    duration: attachment.duration,
-                },
-            )?;
+            if pinned.is_none() {
+                state.add_blob(
+                    blob,
+                    Blob {
+                        bytes: Arc::new(attachment.bytes),
+                        mime: attachment.mime,
+                        owner: true,
+                        topic: input.topic.clone(),
+                        file_name: attachment.file_name,
+                        duration: attachment.duration,
+                    },
+                )?;
+            }
             update.media_group_id = group.clone();
             updates.push(update);
         }
