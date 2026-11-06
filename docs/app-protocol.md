@@ -385,9 +385,10 @@ voice notes, with `duration` in seconds):
   check it before offering to record.
 
 Before the prompt goes, the server transcribes the clips with the configured
-`[transcription]`, two at a time, with the same checks of the audio and its text
-as a voice note. Other chats are served meanwhile; the same chat's later messages
-wait and go after it, in order. Each clip keeps the transcriber's own deadline,
+`[transcription]`, two at a time across every chat, with the same checks of the
+audio and its text as a voice note. Other chats are served meanwhile; the same
+chat's later messages wait and go after it, in order. A restart meanwhile rejects
+the send with a notice, and reports the messages waiting behind it as unsent. Each clip keeps the transcriber's own deadline,
 and the whole send has 600 s from the first clip's start. Once every transcript is
 in, the agent is checked again, as after a voice note. Any failure, a changed agent,
 or the deadline fails the send whole, with `outcome: rejected` and a notice naming
