@@ -2886,10 +2886,6 @@ impl Transport for App {
     }
 
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<muxscope_transcription::Audio> {
-        ensure!(
-            voice.duration > 0 && voice.duration <= 300,
-            "Voice notes must be at most 5 minutes"
-        );
         let bytes = self.blob(&voice.id)?;
         muxscope_transcription::Audio::from_bytes(bytes.to_vec())
     }
@@ -3801,7 +3797,7 @@ impl Hub {
             "The marked pictures exceed 16 MiB in all"
         );
         if !clips.is_empty() {
-            use crate::spoken::{SPOKEN_TOTAL_BYTES, SPOKEN_TOTAL_SECONDS};
+            use crate::spoken::{GRACE_SECONDS, SPOKEN_TOTAL_BYTES};
             ensure!(
                 self.transcription.load(Ordering::Relaxed),
                 "Voice marks need [transcription] in the Muxscope config"
@@ -3826,20 +3822,20 @@ impl Hub {
                 message == 0 || input.text.is_none(),
                 "A spoken message stands in place of text"
             );
+            // Measured by the server as each recording arrived, never as declared.
             ensure!(
                 clips
                     .iter()
                     .all(|clip| clip.duration.is_some_and(|seconds| seconds > 0)),
-                "Spoken notes give their duration"
+                "Spoken notes have no measured length"
             );
-            let seconds: u64 = clips
-                .iter()
-                .map(|clip| u64::from(clip.duration.unwrap_or(0)))
-                .sum();
+            let seconds: u32 = clips.iter().map(|clip| clip.duration.unwrap_or(0)).sum();
+            let limit = self.voice_max_seconds.load(Ordering::Relaxed);
             ensure!(
-                seconds <= u64::from(SPOKEN_TOTAL_SECONDS),
-                "Spoken notes exceed {} minutes in all",
-                SPOKEN_TOTAL_SECONDS / 60
+                seconds <= limit + GRACE_SECONDS,
+                "The voice in this marked message runs {}; one send takes at most {}. Nothing was sent: record less, then send it again.",
+                crate::spoken::clock(seconds),
+                crate::spoken::clock(limit)
             );
             let bytes: usize = clips.iter().map(|clip| clip.bytes.len()).sum();
             ensure!(
@@ -4297,8 +4293,19 @@ fn incoming(destination: Destination) -> crate::Incoming {
         album: Vec::new(),
         album_target: None,
         marks: None,
+        heard_voice: None,
         album_size: None,
     }
+}
+
+/// A voice recording's length in whole seconds, rounded up, measured by
+/// decoding it within bounds.
+pub(crate) fn measure_voice(bytes: &[u8], stop: &AtomicBool) -> Result<u32> {
+    let audio = muxscope_transcription::Audio::from_bytes(bytes.to_vec())?;
+    let seconds = audio
+        .seconds(stop, Instant::now() + Duration::from_secs(60))
+        .context("The voice recording could not be measured")?;
+    Ok((seconds.ceil() as u32).max(1))
 }
 
 pub(crate) fn validate_upload(kind: AttachmentKind, mime: &str, bytes: &[u8]) -> Result<()> {

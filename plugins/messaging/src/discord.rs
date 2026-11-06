@@ -5,7 +5,11 @@ use super::{
 use super::{discord_components as components, presentation};
 use anyhow::{Result, anyhow, bail, ensure};
 use muxscope_media::{Image, MAX_IMAGE_BYTES};
-use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
+use muxscope_transcription::{Audio, MAX_AUDIO_BYTES};
+
+/// A voice message's reported size within Discord's own upload ceiling is
+/// kept; past what Muxscope transcribes, the router tells the owner.
+const MAX_VOICE_REFERENCE: usize = 500 * 1024 * 1024;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -31,6 +35,8 @@ const MAX_POLL: usize = 16;
 const MAX_FILES: usize = 64;
 const MAX_CALLBACKS: usize = 64;
 const MEMORY_LIFETIME: Duration = Duration::from_secs(14 * 60);
+/// A voice message's reference outlives its failure notice's Retry, an hour.
+const VOICE_LIFETIME: Duration = Duration::from_secs(65 * 60);
 const MAX_CONTENT: usize = 2000;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3);
 const UNKNOWN_RATE_LIMIT_DELAY: Duration = Duration::from_secs(60);
@@ -869,7 +875,7 @@ impl Discord {
             .next()?
             .trim();
         let limit = if voice {
-            MAX_AUDIO_BYTES
+            MAX_VOICE_REFERENCE
         } else {
             MAX_IMAGE_BYTES
         };
@@ -880,8 +886,9 @@ impl Discord {
             if !audio_mime(mime) {
                 return None;
             }
+            // Any length: past the voice limit only its start is transcribed.
             let duration = attachment["duration_secs"].as_f64().filter(|duration| {
-                duration.is_finite() && *duration > 0.0 && *duration <= f64::from(MAX_AUDIO_SECONDS)
+                duration.is_finite() && *duration > 0.0 && *duration <= f64::from(u32::MAX)
             })?;
             Some(duration.ceil() as u32)
         } else {
@@ -896,7 +903,12 @@ impl Discord {
             size: Some(size),
             mime: Some(mime.to_owned()),
             duration,
-            expires: Instant::now() + MEMORY_LIFETIME,
+            expires: Instant::now()
+                + if voice {
+                    VOICE_LIFETIME
+                } else {
+                    MEMORY_LIFETIME
+                },
         })?;
         Some((id, unique_id, size, duration))
     }
@@ -1072,6 +1084,7 @@ impl Discord {
             album: Vec::new(),
             album_target: None,
             marks: None,
+            heard_voice: None,
             album_size: None,
         };
         if interaction {
@@ -1298,6 +1311,7 @@ impl Discord {
             album: Vec::new(),
             album_target: None,
             marks: None,
+            heard_voice: None,
             album_size: None,
             history: Some(HistoryCursor {
                 destination: destination.clone(),
@@ -2022,10 +2036,13 @@ impl Transport for Discord {
     }
 
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<Audio> {
-        ensure!(
-            voice.duration > 0 && voice.duration <= MAX_AUDIO_SECONDS,
-            "Invalid Discord voice duration"
-        );
+        ensure!(voice.duration > 0, "Invalid Discord voice duration");
+        if voice.size.is_some_and(|size| size > MAX_AUDIO_BYTES as u64) {
+            return Err(crate::OversizedVoice(
+                "This voice message is over 32 MiB, more than Muxscope transcribes; send it in shorter parts".into(),
+            )
+            .into());
+        }
         let (bytes, _) = self.download_file(
             &voice.id,
             &voice.unique_id,
@@ -5057,7 +5074,7 @@ mod tests {
         let mut voice = message("451", "300", "42", "");
         voice["flags"] = json!(8192);
         let mut file = attachment("501", "audio/ogg", 100);
-        file["duration_secs"] = json!(MAX_AUDIO_SECONDS + 1);
+        file["duration_secs"] = json!(0);
         voice["attachments"] = json!([file]);
         server.push(&mut client, dispatch(voice));
         assert!(

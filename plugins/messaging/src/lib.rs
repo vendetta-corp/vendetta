@@ -167,6 +167,22 @@ impl IdleTimeoutSettings {
     }
 }
 
+/// A voice note too large for its transport to fetch: no retry fetches it.
+#[derive(Debug)]
+pub(crate) struct OversizedVoice(pub String);
+
+impl std::fmt::Display for OversizedVoice {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OversizedVoice {}
+
+pub(crate) fn oversized_voice(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<OversizedVoice>().is_some()
+}
+
 /// `[plugins.messaging.voice]`: owner voice on every transport.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -385,6 +401,21 @@ pub(crate) struct Incoming {
     /// after the text, with any spoken notes still to transcribe; the photos
     /// are their pictures. Set by the app only.
     pub marks: Option<marks::Pending>,
+    /// The voice notes this input carries and replies to, once transcribed
+    /// off the router thread; it then comes through again with them.
+    pub heard_voice: Option<HeardVoice>,
+}
+
+/// A voice note and the voice notes it replies to, transcribed, and the
+/// agent they were heard for.
+#[derive(Clone)]
+pub(crate) struct HeardVoice {
+    /// The exact agent (ID, process, conversation) when the audio went out.
+    pub agent: (String, String, String),
+    /// The input's own voice note.
+    pub voice: Option<spoken::Said>,
+    /// Replied-to voice notes, by album member (0 is the input itself).
+    pub replies: Vec<(usize, spoken::Said)>,
 }
 
 #[derive(Clone)]
@@ -952,6 +983,7 @@ impl Runtime {
             let progress = platform.progress(settings.progress);
             let master = master.clone();
             let idle_timeout = settings.idle_timeout;
+            let voice = settings.voice;
             let public_url = public_url.clone();
             let name = platform.name();
             let thread = thread::Builder::new()
@@ -990,6 +1022,7 @@ impl Runtime {
                             router.configure_master_start(master.start.clone());
                             router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);
+                            router.configure_voice(voice);
                             router.configure_web_links(public_url.clone());
                             // Without the hold, alerts go out on their own time.
                             router.configure_alert_hold(holds_alerts

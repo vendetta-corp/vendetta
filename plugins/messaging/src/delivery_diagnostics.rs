@@ -182,6 +182,7 @@ mod tests {
             album: Vec::new(),
             album_target: Some(("PRIVATE_CONVERSATION".into(), "PRIVATE_PROCESS".into())),
             marks: None,
+            heard_voice: None,
             album_size: None,
         }
     }

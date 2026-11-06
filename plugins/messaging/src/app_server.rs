@@ -902,6 +902,14 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                             .decode(attachment["data"].as_str().unwrap_or_default())
                             .context("Invalid attachment encoding")?;
                         crate::app::validate_upload(kind, &mime, &bytes)?;
+                        // A recording's length is what the server measures, never
+                        // what the device declares: here, before the chat's lock.
+                        let duration = match kind {
+                            AttachmentKind::Voice => {
+                                Some(crate::app::measure_voice(&bytes, &shared.stop)?)
+                            }
+                            _ => attachment["duration"].as_u64().map(|d| d as u32),
+                        };
                         attachments.push(Attachment {
                             kind,
                             mime,
@@ -910,7 +918,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                                 .as_str()
                                 .filter(|name| name.len() <= 255 && !name.contains(['/', '\0']))
                                 .map(str::to_owned),
-                            duration: attachment["duration"].as_u64().map(|d| d as u32),
+                            duration,
                             marks: match &attachment["marks"] {
                                 Value::Null => Vec::new(),
                                 marks => serde_json::from_value::<Vec<u32>>(marks.clone())
