@@ -431,10 +431,12 @@ pub(crate) fn key(block: &str) -> String {
 
 /// A prompt's marks block, or `None` when it has none that reads back whole.
 pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
-    let start = if prompt.starts_with(START) {
-        0
-    } else {
-        prompt.find(&format!("\n\n{START}"))? + 2
+    // The block comes last, and nothing in it starts a line with START, so
+    // the last one is it, whatever the owner's text holds.
+    let start = match prompt.rfind(&format!("\n\n{START}")) {
+        Some(at) => at + 2,
+        None if prompt.starts_with(START) => 0,
+        None => return None,
     };
     let before = prompt[..start].trim_end_matches('\n');
     let whole = &prompt[start..];

@@ -1979,7 +1979,8 @@ fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
     let mut spoken = spoken_fixture(
         &[
             (1, Some("slow this down")),
-            (2, Some("make the intro calmer")),
+            // Trimmed once, so the live and history copies say the same.
+            (2, Some("make the intro calmer\n ")),
             (3, Some("move the \"logo\"")),
         ],
         &[1],

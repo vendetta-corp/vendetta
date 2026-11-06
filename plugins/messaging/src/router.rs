@@ -5505,7 +5505,8 @@ impl Router {
                                 Some(mark) => {
                                     heard.notes.insert(mark, text);
                                 }
-                                None => heard.said = Some(text),
+                                // Trimmed once, so its history copy reads it back exactly.
+                                None => heard.said = Some(text.trim().to_owned()),
                             }
                         }
                         pending.heard = Some(heard);
