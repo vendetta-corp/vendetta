@@ -4294,6 +4294,7 @@ fn incoming(destination: Destination) -> crate::Incoming {
         album_target: None,
         marks: None,
         heard_voice: None,
+        expected_agent: None,
         album_size: None,
     }
 }

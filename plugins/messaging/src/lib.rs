@@ -404,6 +404,9 @@ pub(crate) struct Incoming {
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
     pub heard_voice: Option<HeardVoice>,
+    /// The exact agent (ID, process, conversation) a voice Retry is bound to:
+    /// the input is refused if the chat's agent is now another.
+    pub expected_agent: Option<(String, String, String)>,
 }
 
 /// A voice note and the voice notes it replies to, transcribed, and the

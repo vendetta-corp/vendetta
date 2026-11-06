@@ -183,6 +183,7 @@ mod tests {
             album_target: Some(("PRIVATE_CONVERSATION".into(), "PRIVATE_PROCESS".into())),
             marks: None,
             heard_voice: None,
+            expected_agent: None,
             album_size: None,
         }
     }

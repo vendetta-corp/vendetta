@@ -1065,6 +1065,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
         album_target: None,
         marks: None,
         heard_voice: None,
+        expected_agent: None,
         album_size: None,
     };
     // An update has one event. Unknown, edited, service, and mixed events fail
