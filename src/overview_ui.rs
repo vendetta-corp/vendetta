@@ -15,6 +15,7 @@ use crate::{
 use chrono::{DateTime, Datelike, Local, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use muxscope_protocol::Provider;
+use muxscope_ui_common::team;
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
@@ -69,6 +70,8 @@ pub(crate) enum Outcome {
 struct Read {
     canvas: Result<Value, String>,
     overview: Result<Value, String>,
+    /// Who manages whom, for the tags on names; unchanged when unread.
+    teams: Option<team::Roster>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +261,8 @@ pub(crate) struct Screen {
     overview: Option<Value>,
     error: Option<String>,
     canvas: Canvas,
+    /// Who manages whom, as the worker last listed its agents and history.
+    teams: team::Roster,
     canvas_error: Option<String>,
     read: bool,
     /// The list's selected entry.
@@ -367,6 +372,7 @@ impl Screen {
             stop: Arc::new(AtomicBool::new(false)),
             worker,
             overview: None,
+            teams: team::Roster::default(),
             error: None,
             canvas: Canvas::new(),
             canvas_error: None,
@@ -404,6 +410,9 @@ impl Screen {
     pub(crate) fn poll(&mut self) {
         while let Ok(read) = self.results.try_recv() {
             self.read = true;
+            if let Some(teams) = read.teams {
+                self.teams = teams;
+            }
             match read.canvas.and_then(|value| Board::parse(&value)) {
                 Ok(board) => {
                     self.canvas.update(board);
@@ -1744,6 +1753,7 @@ impl Screen {
             focused,
             typing,
             hints: &shown,
+            teams: &self.teams,
         };
         let drawn = self.canvas.draw(frame.buffer_mut(), area, &ctx);
         self.terminal.set(drawn.terminal);
@@ -1798,6 +1808,7 @@ impl Screen {
                     key,
                     (title, nothing),
                     icons,
+                    &self.teams,
                     width,
                     now,
                     expand,
@@ -1947,7 +1958,7 @@ fn watch(
         }
         let read = match (&watcher, failure) {
             (Some(connection), None) => {
-                let call = |method, params| {
+                let call = |method: &str, params: Value| {
                     connection
                         .call(method, params)
                         .map_err(|error| format!("{error:#}"))
@@ -1955,6 +1966,7 @@ fn watch(
                 Read {
                     canvas: call("canvas", board_params(ended.load(Ordering::Acquire))),
                     overview: call("overview", json!({})),
+                    teams: roster(&call),
                 }
             }
             (_, failure) => {
@@ -1962,6 +1974,7 @@ fn watch(
                 Read {
                     canvas: Err(error.clone()),
                     overview: Err(error),
+                    teams: None,
                 }
             }
         };
@@ -1998,6 +2011,18 @@ fn watch(
             }
         }
     }
+}
+
+/// Who manages whom, from the worker's agents and then its history, so a
+/// live agent's name is the one the tags use.
+fn roster(call: &dyn Fn(&str, Value) -> Result<Value, String>) -> Option<team::Roster> {
+    let agents = call("list_agents", json!({})).ok()?;
+    let history = call("list_history", json!({"limit": 2000})).ok()?;
+    Some(team::Roster::listed(
+        list(&agents["agents"])
+            .iter()
+            .chain(list(&history["entries"])),
+    ))
 }
 
 /// Captures the wanted panes' screens, all of them each round, a round per
@@ -2600,21 +2625,44 @@ fn empty(text: &str) -> Line<'static> {
 fn entry(
     icon: Span<'static>,
     title: &str,
+    tags: &team::Tags,
     detail: Vec<Span<'static>>,
     width: usize,
 ) -> Line<'static> {
     let detail_width: usize = detail.iter().map(|span| dialog::width(&span.content)).sum();
     let room = width.saturating_sub(dialog::width(&icon.content) + detail_width + 2);
-    let title = dialog::head(&crate::dialog::one_line(title), room);
-    let gap =
-        width.saturating_sub(dialog::width(&icon.content) + dialog::width(&title) + detail_width);
-    let mut spans = vec![
-        icon,
-        Span::styled(title, Style::default().fg(FG)),
-        Span::raw(" ".repeat(gap)),
-    ];
+    let fitted = team::fit(
+        &crate::dialog::one_line(title),
+        tags.manager,
+        "",
+        tags.member.as_deref(),
+        room,
+    );
+    let gap = width.saturating_sub(dialog::width(&icon.content) + fitted.width() + detail_width);
+    let mut spans = vec![icon];
+    spans.extend(tag_spans(fitted, Style::default().fg(FG)));
+    spans.push(Span::raw(" ".repeat(gap)));
     spans.extend(detail);
     Line::from(spans)
+}
+
+/// A fitted name with its team's tags, the name in `style`.
+pub(crate) fn tag_spans(fitted: team::Fitted, style: Style) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    if !fitted.manager.is_empty() {
+        spans.push(Span::styled(
+            fitted.manager,
+            Style::default().fg(crate::ui::MANAGER).bold(),
+        ));
+    }
+    spans.push(Span::styled(fitted.name, style));
+    if !fitted.member.is_empty() {
+        spans.push(Span::styled(
+            fitted.member,
+            Style::default().fg(crate::ui::MEMBER),
+        ));
+    }
+    spans
 }
 
 /// Where an entry is drawn in its column: its first line and how many.
@@ -2634,6 +2682,7 @@ fn agent_section(
     key: &str,
     (title, nothing): (&str, &str),
     icons: &IconSet,
+    teams: &team::Roster,
     width: usize,
     now: DateTime<Utc>,
     expand: Option<usize>,
@@ -2684,9 +2733,11 @@ fn agent_section(
             "" => dialog::provider_name(provider.unwrap_or(Provider::Codex)),
             title => title,
         };
+        // The overview lists every agent on its own, never beneath its manager.
         lines.push(entry(
             Span::styled(format!("{icon} "), color(state)),
             title,
+            &teams.tags(text(&agent["conversation_key"])),
             detail,
             width,
         ));
@@ -2783,6 +2834,7 @@ fn plan_sections(
                 Style::default().fg(BLUE),
             ),
             text(&schedule["prompt"]),
+            &team::Tags::default(),
             vec![
                 Span::styled(
                     format!(" {} ", side(text(&schedule["project"]), width)),
@@ -2803,6 +2855,7 @@ fn plan_sections(
         lines.push(entry(
             Span::styled(format!("{} {label} ", icons.get(Icon::Approval)), tone),
             &format!("{}: {}", text(&problem["id"]), text(&problem["prompt"])),
+            &team::Tags::default(),
             vec![Span::styled(
                 format!(" {}", side(text(&problem["project"]), width)),
                 Style::default().fg(MUTED),
@@ -2864,6 +2917,7 @@ fn plan_sections(
                 Style::default().fg(MUTED),
             ),
             text(&task["title"]),
+            &team::Tags::default(),
             detail,
             width,
         ));
@@ -2942,6 +2996,7 @@ mod tests {
                 key,
                 (key, "none"),
                 &icons,
+                &team::Roster::default(),
                 60,
                 Utc::now(),
                 None,
@@ -2958,6 +3013,42 @@ mod tests {
                 .contains(muted)
         };
         assert!(marked("Work") && !marked("Ask"), "{text:?}");
+    }
+
+    #[test]
+    fn the_side_panel_tags_managers_and_names_each_members_manager() {
+        let mut overview = overview();
+        overview["running"][0]["conversation_key"] = "lead".into();
+        overview["attention"][0]["conversation_key"] = "member".into();
+        let mut teams = team::Roster::default();
+        teams.add("lead", true, None, "Work");
+        teams.add("member", false, Some("lead"), "Ask");
+        let icons = IconSet::detect(crate::config::Icons::Text);
+        let (mut lines, mut places, mut index) = (Vec::new(), Vec::new(), 0);
+        for key in ["attention", "running"] {
+            agent_section(
+                &overview,
+                key,
+                (key, "none"),
+                &icons,
+                &teams,
+                60,
+                Utc::now(),
+                None,
+                &mut index,
+                &mut lines,
+                &mut places,
+            );
+        }
+        let text: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        assert!(
+            text.iter().any(|line| line.contains("[Manager] Work")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter().any(|line| line.contains("Ask ↳ Work")),
+            "{text:?}"
+        );
     }
 
     fn board() -> Value {
@@ -2987,6 +3078,7 @@ mod tests {
             .send(Read {
                 canvas: Ok(board()),
                 overview: Ok(overview()),
+                teams: None,
             })
             .unwrap();
         screen.poll();
@@ -3096,6 +3188,7 @@ mod tests {
             .send(Read {
                 canvas: Ok(board()),
                 overview: Ok(next),
+                teams: None,
             })
             .unwrap();
         screen.poll();
@@ -3180,6 +3273,7 @@ mod tests {
                 canvas: Ok(json!({"as_of_ms":0,"windows":windows,
                     "frames":[{"project":"a","state":"ready","x":-2,"y":-3,"w":248,"h":109}]})),
                 overview: Ok(overview()),
+                teams: None,
             })
             .unwrap();
         screen.poll();
@@ -3711,6 +3805,7 @@ mod tests {
             .send(Read {
                 canvas: Ok(empty),
                 overview: Ok(overview()),
+                teams: None,
             })
             .unwrap();
         screen.poll();
@@ -3741,6 +3836,7 @@ mod tests {
             .send(Read {
                 canvas: Ok(origins()),
                 overview: Ok(overview()),
+                teams: None,
             })
             .unwrap();
         screen.poll();
@@ -3797,6 +3893,7 @@ mod tests {
             .send(Read {
                 canvas: Ok(origins()),
                 overview: Ok(overview()),
+                teams: None,
             })
             .unwrap();
         screen.poll();
@@ -3945,6 +4042,7 @@ mod tests {
             .send(Read {
                 canvas: Ok(board()),
                 overview: Ok(overview),
+                teams: None,
             })
             .unwrap();
         screen.poll();

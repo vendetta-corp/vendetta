@@ -579,6 +579,9 @@ pub(crate) struct Ctx<'a> {
     pub typing: bool,
     /// Each jump hint shown, by its window's key.
     pub hints: &'a HashMap<String, String>,
+    /// Who manages whom: the board shows no agent beneath its manager, so
+    /// each name carries its team's tags.
+    pub teams: &'a muxscope_ui_common::team::Roster,
 }
 
 /// What a drawing showed.
@@ -1911,17 +1914,30 @@ fn window_tile(window: &Window, span: Span2, zoom: f64, chosen: bool, ctx: &Ctx)
         ));
     }
     let name = Style::default().fg(if ended { MUTED } else { FG });
-    title.extend([Span::styled(
-        dialog::one_line(window.name()).into_owned(),
-        if chosen { name.bold() } else { name },
-    )]);
+    let mut after = Vec::new();
     if ended {
-        title.push(Span::styled(" · ended", Style::default().fg(MUTED)));
+        after.push(Span::styled(" · ended", Style::default().fg(MUTED)));
     }
     if typing {
-        title.push(Span::styled(" · typing", Style::default().fg(GREEN)));
+        after.push(Span::styled(" · typing", Style::default().fg(GREEN)));
     }
-    title.push(Span::raw(" "));
+    after.push(Span::raw(" "));
+    // The name gives way before its tags, within the border's corners.
+    let used = Line::from(title.clone()).width() + Line::from(after.clone()).width();
+    let room = usize::from(rect.width).saturating_sub(used + if tile { 0 } else { 2 });
+    let tags = ctx.teams.tags(&window.conversation_key);
+    let fitted = muxscope_ui_common::team::fit(
+        &dialog::one_line(window.name()),
+        tags.manager,
+        ctx.icons.get(Icon::Manager),
+        tags.member.as_deref(),
+        room,
+    );
+    title.extend(crate::overview_ui::tag_spans(
+        fitted,
+        if chosen { name.bold() } else { name },
+    ));
+    title.extend(after);
     if tile {
         let fill = if chosen {
             edge
@@ -2456,6 +2472,16 @@ mod tests {
         height: u16,
         shots: &HashMap<String, Result<Preview, String>>,
     ) -> (Buffer, Drawn) {
+        render_teams(canvas, width, height, shots, &Default::default())
+    }
+
+    fn render_teams(
+        canvas: &Canvas,
+        width: u16,
+        height: u16,
+        shots: &HashMap<String, Result<Preview, String>>,
+        teams: &muxscope_ui_common::team::Roster,
+    ) -> (Buffer, Drawn) {
         let icons = IconSet::detect(crate::config::Icons::Text);
         let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
         let ctx = Ctx {
@@ -2464,6 +2490,7 @@ mod tests {
             focused: true,
             typing: false,
             hints: &HashMap::new(),
+            teams,
         };
         let area = buffer.area;
         let drawn = canvas.draw(&mut buffer, area, &ctx);
@@ -2478,6 +2505,28 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn windows_tag_managers_and_name_each_members_manager() {
+        let mut teams = muxscope_ui_common::team::Roster::default();
+        teams.add("a", true, None, "Web app");
+        teams.add("b", false, Some("a"), "API");
+        let (buffer, _) = render_teams(&canvas(), 220, 60, &HashMap::new(), &teams);
+        let text = lines(&buffer);
+        assert!(
+            text.iter().any(|line| line.contains("[Manager] Web app")),
+            "{text:#?}"
+        );
+        assert!(
+            text.iter().any(|line| line.contains("API ↳ Web app")),
+            "{text:#?}"
+        );
+        // Without the manager listed, no member tag.
+        let mut stray = muxscope_ui_common::team::Roster::default();
+        stray.add("b", false, Some("a"), "API");
+        let (buffer, _) = render_teams(&canvas(), 220, 60, &HashMap::new(), &stray);
+        assert!(!lines(&buffer).iter().any(|line| line.contains('↳')));
     }
 
     #[test]
@@ -3052,6 +3101,7 @@ mod tests {
             focused: true,
             typing: false,
             hints: &hints,
+            teams: &Default::default(),
         };
         canvas.draw(&mut buffer, area, &ctx);
         let view = canvas.view.get();

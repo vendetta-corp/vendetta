@@ -33,9 +33,9 @@ const GREEN: Color = Color::Rgb(166, 227, 161);
 const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
 /// A manager's mark: its agents are listed beneath it.
-const MANAGER: Color = Color::Rgb(245, 194, 231);
+pub(crate) const MANAGER: Color = Color::Rgb(245, 194, 231);
 /// A member tag: its manager's color, quieter than the Manager tag.
-const MEMBER: Color = Color::Rgb(176, 140, 168);
+pub(crate) const MEMBER: Color = Color::Rgb(176, 140, 168);
 const KEPT: Color = Color::Rgb(116, 199, 236);
 /// The preview's server key for a machine agent's screen, which the worker
 /// serves: never a tmux server's.
