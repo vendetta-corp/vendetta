@@ -3143,6 +3143,23 @@ impl Transport for App {
                     .collect();
                 message.marks = read.marks;
                 message.same.push(crate::marks::key(read.block));
+                // Spoken notes and text come back as transcripts, without audio.
+                if read.voice.message {
+                    message.spoken.push(wire::Spoken {
+                        mark: None,
+                        blob: None,
+                        transcript: Some(std::mem::take(&mut message.text)),
+                    });
+                }
+                message
+                    .spoken
+                    .extend(read.voice.notes.into_iter().map(|(mark, transcript)| {
+                        wire::Spoken {
+                            mark: Some(mark),
+                            blob: None,
+                            transcript: Some(transcript),
+                        }
+                    }));
             }
             if entry.response {
                 // Text between steps shows as a turn's response, like live progress.
@@ -3778,7 +3795,7 @@ impl Hub {
             })
             .collect();
         Ok(Marked {
-            block: marks::render(&input.marks, &items, &pictures),
+            block: marks::render(&input.marks, &items, &pictures, &marks::Voice::default()),
             marked,
         })
     }

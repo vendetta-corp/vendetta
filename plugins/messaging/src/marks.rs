@@ -2,7 +2,10 @@
 //! block the agent's prompt carries, and reading that block back from a
 //! transcript, so a history copy shows the same marks.
 use anyhow::{Result, bail, ensure};
-use std::{collections::HashMap, fmt::Write as _};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write as _,
+};
 
 use crate::app_wire::{Mark, MarkRect, MarkStroke};
 
@@ -13,6 +16,19 @@ const MAX_STROKE_WIDTH: f64 = 0.25;
 /// What the block begins with, after the owner's text and a blank line.
 pub(crate) const START: &str = "Muxscope marks: ";
 const EPSILON: f64 = 1e-6;
+
+/// What the header says when the owner's message above the block was spoken.
+const SPOKEN_MESSAGE: &str = " The owner's message above was spoken.";
+const SPOKEN: &str = " Spoken notes and messages are transcriptions; read past misheard words.";
+
+/// The owner's voice in a marked send, transcribed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Voice {
+    /// The owner's message above the block was spoken.
+    pub message: bool,
+    /// Each spoken mark note, by mark number.
+    pub notes: BTreeMap<u32, String>,
+}
 
 /// A marked photo or video, as the server knows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -201,7 +217,12 @@ fn region(mark: &Mark, media: &Media) -> Option<(f64, f64, f64, f64)> {
 /// The block the agent's prompt carries after the owner's text. `pictures`
 /// are the marked pictures' mark numbers in attachment order: picture K is
 /// image K of the prompt.
-pub(crate) fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>]) -> String {
+pub(crate) fn render(
+    marks: &[Mark],
+    items: &[Item],
+    pictures: &[Vec<u32>],
+    voice: &Voice,
+) -> String {
     let mut out = format!(
         "{START}the owner marked {} {} you sent. Act on each numbered note.",
         items.len(),
@@ -218,6 +239,12 @@ pub(crate) fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>]) -> S
                 " Images 1-{count} below show where each mark is, with its number, not its note."
             );
         }
+    }
+    if voice.message {
+        out.push_str(SPOKEN_MESSAGE);
+    }
+    if voice.message || !voice.notes.is_empty() {
+        out.push_str(SPOKEN);
     }
     for (index, item) in items.iter().enumerate() {
         let media = &item.media;
@@ -275,11 +302,21 @@ pub(crate) fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>]) -> S
             {
                 let _ = write!(out, "; image {}", picture + 1);
             }
-            let _ = write!(
-                out,
-                ". Note: {}",
-                serde_json::to_string(&mark.note).unwrap_or_default()
-            );
+            let spoken = voice.notes.get(&mark.number);
+            if !mark.note.is_empty() || spoken.is_none() {
+                let _ = write!(
+                    out,
+                    ". Note: {}",
+                    serde_json::to_string(&mark.note).unwrap_or_default()
+                );
+            }
+            if let Some(spoken) = spoken {
+                let _ = write!(
+                    out,
+                    ". Spoken note: {}",
+                    serde_json::to_string(spoken).unwrap_or_default()
+                );
+            }
             if let Some(stroke) = &mark.stroke {
                 let _ = write!(out, "\n  Highlight path (width {:.4}):", stroke.width);
                 for point in &stroke.points {
@@ -309,6 +346,7 @@ pub(crate) struct Read<'a> {
     pub block: &'a str,
     pub marks: Vec<Mark>,
     pub items: Vec<Parsed>,
+    pub voice: Voice,
 }
 
 /// The content key of a marked owner message, over its block: the same for
@@ -340,6 +378,11 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
     let block = &whole[START.len()..];
     let mut marks = Vec::new();
     let mut items: Vec<Parsed> = Vec::new();
+    let header = block.split("\n\n").next()?;
+    let mut voice = Voice {
+        message: header.contains(SPOKEN_MESSAGE),
+        notes: BTreeMap::new(),
+    };
     for paragraph in block.split("\n\n").skip(1) {
         let mut lines = paragraph.lines();
         let header = lines.next()?;
@@ -382,7 +425,11 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
                 if path.is_some() {
                     lines.next();
                 }
-                marks.push(parse_mark(mark, path.as_deref(), &item)?);
+                let (mark, spoken) = parse_mark(mark, path.as_deref(), &item)?;
+                if let Some(spoken) = spoken {
+                    voice.notes.insert(mark.number, spoken);
+                }
+                marks.push(mark);
             } else {
                 let (size, length) = match line.split_once(", ") {
                     Some((size, length)) => (size, Some(length)),
@@ -413,6 +460,7 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
         block: whole,
         marks,
         items,
+        voice,
     })
 }
 
@@ -440,9 +488,41 @@ fn pinned_id(pinned: &str) -> Option<(String, Option<String>)> {
     Some((id(stem)?, Some(extension.to_owned())))
 }
 
-fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<Mark> {
-    let (head, note) = text.split_once(". Note: ")?;
-    let note: String = serde_json::from_str(note).ok()?;
+/// A JSON string at the start of `text`, and what follows it.
+fn json_string(text: &str) -> Option<(String, &str)> {
+    if !text.starts_with('"') {
+        return None;
+    }
+    let mut strings = serde_json::Deserializer::from_str(text).into_iter::<String>();
+    let value = strings.next()?.ok()?;
+    Some((value, &text[strings.byte_offset()..]))
+}
+
+/// A mark's line, and its spoken note when it has one.
+fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<(Mark, Option<String>)> {
+    const TYPED: &str = ". Note: ";
+    const SPOKEN: &str = ". Spoken note: ";
+    // The place before the notes has no quotes, so the first label is theirs.
+    let typed = text.find(TYPED);
+    let spoken_at = text.find(SPOKEN);
+    let (head, note, rest) = match (typed, spoken_at) {
+        (Some(typed), spoken) if spoken.is_none_or(|spoken| typed < spoken) => {
+            let (note, rest) = json_string(&text[typed + TYPED.len()..])?;
+            (&text[..typed], note, rest)
+        }
+        (_, Some(spoken)) => (&text[..spoken], String::new(), &text[spoken..]),
+        _ => return None,
+    };
+    let spoken = match rest {
+        "" => None,
+        rest => {
+            let (spoken, rest) = json_string(rest.strip_prefix(SPOKEN)?)?;
+            if !rest.is_empty() {
+                return None;
+            }
+            Some(spoken)
+        }
+    };
     let digits = head.bytes().take_while(u8::is_ascii_digit).count();
     let number: u32 = head[..digits].parse().ok()?;
     let mut rest = &head[digits..];
@@ -506,7 +586,7 @@ fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<Mark> {
             });
         }
     }
-    Some(mark)
+    Some((mark, spoken))
 }
 
 #[cfg(test)]
@@ -608,7 +688,7 @@ mod tests {
 
     #[test]
     fn renders_the_block_agents_read() {
-        let block = render(&sample(), &items(), &[vec![1], vec![3]]);
+        let block = render(&sample(), &items(), &[vec![1], vec![3]], &Voice::default());
         let expected = format!(
             "Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
 
@@ -631,10 +711,65 @@ Photo 2 plot.png
         assert_eq!(clock(3_725_004), "1:02:05.004");
     }
 
+    fn spoken_voice() -> Voice {
+        Voice {
+            message: true,
+            notes: BTreeMap::from([
+                (2, "slow this down\nto \"half\" speed".to_owned()),
+                (3, "and move it left. Note: \"no\"".to_owned()),
+            ]),
+        }
+    }
+
+    #[test]
+    fn spoken_notes_and_messages_render_and_read_back() {
+        let mut marks = sample();
+        marks[1].note.clear();
+        let voice = spoken_voice();
+        let block = render(&marks, &items(), &[vec![1], vec![3]], &voice);
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(
+            lines[0],
+            "Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note. The owner's message above was spoken. Spoken notes and messages are transcriptions; read past misheard words."
+        );
+        assert_eq!(
+            lines[7],
+            "- Mark 2 from 0:05.000 to 0:07.500 (5000-7500 ms). Spoken note: \"slow this down\\nto \\\"half\\\" speed\""
+        );
+        assert!(lines[13].ends_with(
+            "image 2. Note: \"Label overlaps the axis\". Spoken note: \"and move it left. Note: \\\"no\\\"\""
+        ));
+        let prompt = format!("make the intro calmer\n\n{block}");
+        let read = parse(&prompt).unwrap();
+        assert_eq!(read.before, "make the intro calmer");
+        assert_eq!(read.voice, voice);
+        assert_eq!(read.marks, {
+            let mut back = marks.clone();
+            back[0].rect = read.marks[0].rect.clone();
+            back
+        });
+        // Only notes: no spoken message line.
+        let notes = Voice {
+            message: false,
+            ..voice.clone()
+        };
+        let block = render(&marks, &items(), &[vec![1], vec![3]], &notes);
+        assert!(!block.contains("message above was spoken"));
+        assert!(block.lines().next().unwrap().ends_with("read past misheard words."));
+        assert_eq!(parse(&block).unwrap().voice, notes);
+        // A spoken note that does not read back whole is plain text.
+        for broken in [
+            block.replace("Spoken note: \"slow", "Spoken note: slow"),
+            block.replace("speed\"", "speed\" trailing"),
+        ] {
+            assert!(parse(&broken).is_none(), "{broken}");
+        }
+    }
+
     #[test]
     fn reads_the_block_back() {
         let marks = sample();
-        let block = render(&marks, &items(), &[vec![1], vec![3]]);
+        let block = render(&marks, &items(), &[vec![1], vec![3]], &Voice::default());
         let prompt = format!(
             "Close. Fix these.\n\n{block}\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/x.jpg\"\nRead it."
         );
@@ -667,7 +802,7 @@ Photo 2 plot.png
         // Notes with quotes and newlines survive.
         let mut tricky = marks.clone();
         tricky[1].note = "a \"quoted\"\nline. Note: x".into();
-        let quoted = render(&tricky, &items(), &[vec![1], vec![3]]);
+        let quoted = render(&tricky, &items(), &[vec![1], vec![3]], &Voice::default());
         assert_eq!(parse(&quoted).unwrap().marks[1].note, tricky[1].note);
         // Anything that does not read back whole is plain text.
         for broken in [
@@ -823,9 +958,36 @@ Photo 2 plot.png
                     id,
                 })
                 .collect();
-            let block = render(&marks, &items, &pictures);
+            // Any of the notes, and the message, may be spoken.
+            let mut voice = Voice {
+                message: random.below(2) == 0,
+                notes: BTreeMap::new(),
+            };
+            const TRICKY: [&str; 4] = [". Note: \"x\"", ". Spoken note: \"y\"", "\"", "\n"];
+            for mark in &mut marks {
+                match random.below(4) {
+                    0 => {}
+                    choice => {
+                        let length = random.below(40) as usize;
+                        let mut spoken: String = random
+                            .text(length)
+                            .chars()
+                            .filter(|ch| !ch.is_control() || *ch == '\n')
+                            .collect();
+                        spoken.push_str(TRICKY[random.below(4) as usize]);
+                        if choice == 1 {
+                            mark.note.clear();
+                        } else if choice == 2 {
+                            mark.note.push_str(TRICKY[random.below(4) as usize]);
+                        }
+                        voice.notes.insert(mark.number, spoken);
+                    }
+                }
+            }
+            let block = render(&marks, &items, &pictures, &voice);
             let prompt = format!("Text.\n\n{block}");
             let read = parse(&prompt).unwrap_or_else(|| panic!("{block}"));
+            assert_eq!(read.voice, voice, "{block}");
             assert_eq!(read.items.len(), items.len());
             assert_eq!(read.marks.len(), marks.len(), "{block}");
             for (back, mark) in read.marks.iter().zip(&marks) {
@@ -882,9 +1044,12 @@ Photo 2 plot.png
             assert!(parse(&block).is_none());
         }
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
-        let rendered = render(&sample(), &items(), &[vec![1], vec![3]]);
-        let characters: Vec<char> = rendered.chars().collect();
-        for _ in 0..20_000 {
+        let plain = render(&sample(), &items(), &[vec![1], vec![3]], &Voice::default());
+        let spoken = render(&sample(), &items(), &[vec![1], vec![3]], &spoken_voice());
+        let plain: Vec<char> = plain.chars().collect();
+        let spoken: Vec<char> = spoken.chars().collect();
+        for round in 0..20_000 {
+            let characters = if round % 2 == 0 { &plain } else { &spoken };
             // Random text, and the real block with random edits at random places.
             let length = random.below(200) as usize;
             let _ = parse(&format!("{START}{}", random.text(length)));
