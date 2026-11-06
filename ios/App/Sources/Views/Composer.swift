@@ -480,7 +480,9 @@ struct VoiceButton: View {
         .zIndex(1)
         .contentShape(Circle().inset(by: -8))
         .gesture(
-            DragGesture(minimumDistance: 0)
+            // Measured in the window: the button's row moving under a still
+            // finger (the keyboard hiding as recording starts) is no slide.
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged(changed)
                 .onEnded { _ in ended() }
         )
