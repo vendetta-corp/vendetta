@@ -415,6 +415,25 @@ fn fail(shared: &Shared) {
     failures.push_back(Instant::now());
 }
 
+/// Whether a media URL's token still grants its copy: unexpired, and its
+/// device still paired.
+fn media_granted(shared: &Shared, token: &str) -> bool {
+    let Some(grant) = shared
+        .media_urls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(token, crate::app_devices::now_ms())
+    else {
+        return false;
+    };
+    shared.store.read().is_ok_and(|devices| {
+        devices
+            .devices
+            .iter()
+            .any(|record| record.id == grant.device)
+    })
+}
+
 /// The file a media URL's token grants, while its device is paired.
 fn media_lookup(shared: &Shared, token: &str) -> crate::app_media::Found {
     use crate::app_media::Found;
@@ -544,7 +563,11 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
         let Some(_slot) = Slot::take(&shared.media_active, crate::app_media::CONNECTIONS) else {
             return Ok(());
         };
-        return crate::app_media::serve(stream, |token| media_lookup(shared, token));
+        return crate::app_media::serve(
+            stream,
+            |token| media_lookup(shared, token),
+            |token| media_granted(shared, token),
+        );
     }
     let Some(_slot) = Slot::take(&shared.app_active, MAX_CONNECTIONS) else {
         return Ok(());
@@ -977,11 +1000,15 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .then(|| shared.hub.media().meta(blob).cloned())
                     .flatten();
                 let Some(meta) = found else {
-                    let gone = crate::media_store::is_pinned(blob);
-                    return Ok(Some(json!({
-                        "type":"media_result","request":request,"ok":false,"gone":gone,
-                        "message": if gone { "This media is no longer kept" } else { "Unknown media" },
-                    })));
+                    // Gone only for a copy kept once and removed since.
+                    let mut refused = json!({"type":"media_result","request":request,"ok":false});
+                    if shared.hub.media().was_removed(blob) {
+                        refused["gone"] = json!(true);
+                        refused["message"] = json!("This media is no longer kept");
+                    } else {
+                        refused["message"] = json!("Unknown media");
+                    }
+                    return Ok(Some(refused));
                 };
                 let (token, expires_ms) = shared
                     .media_urls

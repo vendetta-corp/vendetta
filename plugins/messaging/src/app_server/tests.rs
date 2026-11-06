@@ -1788,3 +1788,75 @@ fn machine_refusals_reach_devices_as_a_reason_and_a_sentence() {
     assert_eq!(wire::Refusal::parse("machine_rebooting: x"), None);
     assert_eq!(wire::Refusal::parse("The machine_stopped: x"), None);
 }
+
+#[test]
+fn media_urls_say_gone_only_for_removed_copies_and_end_on_revocation() {
+    use std::io::{Read, Write};
+    let fixture = fixture();
+    let (mut socket, token, _) = pair(&fixture);
+    // A valid video with a long tail, so its response outlasts the socket buffers.
+    let source = fixture.directory.join("long.mp4");
+    let mut bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
+    )
+    .unwrap();
+    let tail = 64 * 1024 * 1024;
+    bytes.resize(bytes.len() + tail, 0);
+    std::fs::write(&source, &bytes).unwrap();
+    let (video, removed) = {
+        let mut media = fixture.hub.media();
+        let staged = crate::media_store::Store::stage_video(media.directory(), &source).unwrap();
+        let video = media.commit(staged, None).unwrap();
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 1, 1);
+            encoder.set_color(png::ColorType::Grayscale);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[1]).unwrap();
+        }
+        let image = muxscope_media::Image::from_bytes(png).unwrap();
+        let removed = media.pin_image(&image, None, None, false).unwrap();
+        media.remove(&removed);
+        (video, removed)
+    };
+    let ask = |socket: &mut Client, blob: &str| {
+        write(socket, json!({"type":"media","request":"r","blob":blob}));
+        next_of(socket, "media_result")
+    };
+    let unknown = ask(&mut socket, "m-00000000000000000000000000000000");
+    assert_eq!(unknown["ok"], false, "{unknown}");
+    assert!(unknown.get("gone").is_none(), "{unknown}");
+    assert_eq!(unknown["message"], "Unknown media");
+    let gone = ask(&mut socket, &removed);
+    assert_eq!(
+        (gone["ok"].clone(), gone["gone"].clone()),
+        (json!(false), json!(true)),
+        "{gone}"
+    );
+    let granted = ask(&mut socket, &video);
+    let url = granted["url"].as_str().unwrap().to_owned();
+
+    let mut stream = TcpStream::connect(fixture.address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(stream, "GET {url} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    let mut first = vec![0; 64 * 1024];
+    stream.read_exact(&mut first).unwrap();
+    assert!(first.starts_with(b"HTTP/1.1 200 OK"));
+    let store = crate::app_devices::store_for(&fixture.directory);
+    let device = store
+        .read()
+        .unwrap()
+        .authenticate(&token)
+        .unwrap()
+        .id
+        .clone();
+    store.revoke(&device).unwrap();
+    let mut rest = Vec::new();
+    let _ = stream.read_to_end(&mut rest);
+    assert!(
+        first.len() + rest.len() < bytes.len(),
+        "the whole response went after the device was revoked"
+    );
+}

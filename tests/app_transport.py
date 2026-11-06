@@ -644,7 +644,8 @@ def owner_media(client, port):
     assert granted['ok'] and granted['url'].startswith('/media/'), granted
     client.send({'type': 'media', 'request': 'smoke-gone', 'blob': 'm-' + '0' * 32})
     gone = client.until(lambda f: f['type'] == 'media_result' and f['request'] == 'smoke-gone', 'gone media')
-    assert not gone['ok'] and gone['gone'], gone
+    # Never kept here: unknown, not gone.
+    assert not gone['ok'] and 'gone' not in gone and gone['message'] == 'Unknown media', gone
     stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
     for headers, status, body in (({'Range': 'bytes=0-1'}, 206, photo[:2]), ({'Range': 'bytes=2-'}, 206, photo[2:]),
                                   ({}, 200, photo), ({'Range': f'bytes={len(photo)}-'}, 416, b'')):
