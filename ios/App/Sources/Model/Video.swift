@@ -397,8 +397,22 @@ enum Posters {
         return image
     }
 
+    /// Every decode runs here, one at a time and never on the main thread:
+    /// one decoder busy at a time keeps the device responsive.
+    private static let decoder = DispatchQueue(label: "dev.gngeorgiev.muxscope.frames", qos: .userInitiated)
+
     /// The frame at `seconds`, at most `maxPixels` on its long side, oriented.
     static func frame(_ asset: AVAsset, at seconds: Double, maxPixels: CGFloat, exact: Bool) async -> UIImage? {
+        nonisolated(unsafe) let asset = asset
+        return await withCheckedContinuation { continuation in
+            decoder.async {
+                continuation.resume(returning: decode(asset, at: [seconds], maxPixels: maxPixels, exact: exact).first ?? nil)
+            }
+        }
+    }
+
+    /// Decodes on the decoder's queue; a frame that can't be read is nil.
+    private static func decode(_ asset: AVAsset, at times: [Double], maxPixels: CGFloat, exact: Bool) -> [UIImage?] {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPixels, height: maxPixels)
@@ -406,15 +420,13 @@ enum Posters {
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
         }
-        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        return await withCheckedContinuation { continuation in
-            generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, image, _, _, _ in
-                // An empty frame is no frame.
-                let usable = image.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
-                // Decoded once more from JPEG: a plain bitmap whatever the decoder handed back.
-                let normal = usable.flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.92) }.flatMap(UIImage.init(data:))
-                continuation.resume(returning: normal)
+        return times.map { seconds in
+            let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+            guard let image = try? generator.copyCGImage(at: time, actualTime: nil), image.width > 0, image.height > 0 else {
+                return nil
             }
+            // Decoded once more from JPEG: a plain bitmap whatever the decoder handed back.
+            return UIImage(cgImage: image).jpegData(compressionQuality: 0.92).flatMap(UIImage.init(data:))
         }
     }
 
@@ -423,25 +435,11 @@ enum Posters {
     static func strip(_ blob: String, asset: AVAsset, duration: Double, count: Int) async -> [UIImage] {
         if let hit = strips[blob], hit.count == count { return hit }
         guard duration > 0 else { return [] }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 160, height: 160)
-        let times = (0..<count).map { NSValue(time: CMTime(seconds: duration * (Double($0) + 0.5) / Double(count), preferredTimescale: 600)) }
+        nonisolated(unsafe) let asset = asset
+        let times = (0..<count).map { duration * (Double($0) + 0.5) / Double(count) }
         let images: [UIImage] = await withCheckedContinuation { continuation in
-            var found: [Int: UIImage] = [:]
-            var left = times.count
-            let lock = NSLock()
-            let seconds = times.map(\.timeValue.seconds)
-            generator.generateCGImagesAsynchronously(forTimes: times) { requested, image, _, _, _ in
-                lock.lock()
-                // The nearest asked time: some players hand back the time in another timescale.
-                if let image, let index = seconds.indices.min(by: { abs(seconds[$0] - requested.seconds) < abs(seconds[$1] - requested.seconds) }) {
-                    found[index] = UIImage(cgImage: image)
-                }
-                left -= 1
-                let done = left == 0
-                lock.unlock()
-                if done { continuation.resume(returning: (0..<count).compactMap { found[$0] }) }
+            decoder.async {
+                continuation.resume(returning: decode(asset, at: times, maxPixels: 160, exact: false).compactMap { $0 })
             }
         }
         if images.count == count { strips[blob] = images }
@@ -485,12 +483,14 @@ enum MarkDrawing {
                     x: rect.minX + box.x * rect.width, y: rect.minY + box.y * rect.height,
                     width: box.w * rect.width, height: box.h * rect.height)
                 let path = UIBezierPath(roundedRect: frame, cornerRadius: 3 * unit)
-                context.saveGState()
-                context.setShadow(offset: .zero, blur: 2 * unit, color: UIColor.black.withAlphaComponent(0.6).cgColor)
-                color.setStroke()
-                path.lineWidth = max(2, 2.5 * unit)
+                // A dark edge under the ink keeps it legible on any picture.
+                let width = max(2, 2.5 * unit)
+                UIColor.black.withAlphaComponent(0.45).setStroke()
+                path.lineWidth = width + max(2, 2 * unit)
                 path.stroke()
-                context.restoreGState()
+                color.setStroke()
+                path.lineWidth = width
+                path.stroke()
                 badge(mark.number, at: CGPoint(x: frame.minX, y: frame.minY), unit: unit, color: color, context: context)
             case .stroke(let stroke):
                 guard let first = stroke.points.first else { continue }
@@ -513,11 +513,10 @@ enum MarkDrawing {
     static func badge(_ number: Int, at point: CGPoint, unit: CGFloat, color: UIColor, context: CGContext) {
         let size = max(18, 15 * unit)
         let circle = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
-        context.saveGState()
-        context.setShadow(offset: .zero, blur: 2 * unit, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+        UIColor.black.withAlphaComponent(0.45).setFill()
+        UIBezierPath(ovalIn: circle.insetBy(dx: -max(1, unit), dy: -max(1, unit))).fill()
         color.setFill()
         UIBezierPath(ovalIn: circle).fill()
-        context.restoreGState()
         let text = "\(number)" as NSString
         let font = UIFont.systemFont(ofSize: size * 0.62, weight: .bold)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
