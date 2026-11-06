@@ -281,6 +281,23 @@ def smoke(owned, binary):
         assert (wide['agents']['w'], wide['agents']['h']) == (two['agents']['w'], two['agents']['h']), (wide, two)
         print('PASS long titles keep the configured width')
 
+        # A team: the manager's name leads with [Manager], and the member's row names
+        # its manager after its own, the longest a tag gets, still in the same width.
+        def listed():
+            result = subprocess.run([str(binary), 'agent', 'list'], env=owned.env, capture_output=True,
+                                    text=True, timeout=20)
+            return {agent['project']: agent for agent in json.loads(result.stdout)['agents']}
+        keys = {project: agent['conversation_key'] for project, agent in listed().items()}
+        # The manager is told by a prompt the fixture ignores; the team holds either way.
+        subprocess.run([str(binary), 'agent', 'assign', keys['first'], keys['second']], env=owned.env,
+                       capture_output=True, timeout=30)
+        wait_for(lambda: listed()['second'].get('managed_by') == keys['first'],
+                 'The worker did not put the second agent in the first one\'s team')
+        time.sleep(1.5)
+        teamed = wait_for(cards, 'The HUD did not settle after the team formed')
+        assert teamed['agents']['w'] == two['agents']['w'], (teamed, two)
+        print('PASS a team\'s tags keep the configured width')
+
         name = owned.root / 'section/name'
         wait_for(lambda: name.exists() and name.read_text() == 'builds',
                  report('The command section did not run with its name'))
@@ -436,11 +453,12 @@ def main():
         owned = Owned(Path(directory), Path(runtime))
         try:
             smoke(owned, binary)
+        finally:
+            # Kept on failure too, to see what went wrong.
             if args.snapshots:
                 args.snapshots.mkdir(parents=True, exist_ok=True)
                 for picture in (owned.root / 'snapshots').glob('*.png'):
                     shutil.copy(picture, args.snapshots / picture.name)
-        finally:
             # Before the directory, and the server's socket, are removed.
             subprocess.run(owned.tmux + ['kill-server'], capture_output=True)
     print('hyprland HUD smoke passed')

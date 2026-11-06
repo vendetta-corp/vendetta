@@ -139,10 +139,13 @@ fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) ->
     let text = label(&row.text, theme);
     panel::fill(&text);
     line.append(&text);
-    // The tag stays whole; the text before it gives way.
+    // The tag keeps its whole width while the text before it gives way, and
+    // shortens only when the card has no room left, never widening it.
     if !row.tag.is_empty() {
         let tag = label(&row.tag, theme);
         tag.add_css_class("section-tag");
+        tag.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        tag.set_max_width_chars(12);
         line.append(&tag);
     }
     if !row.detail.is_empty() {
@@ -150,7 +153,9 @@ fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) ->
         detail.add_css_class("panel-muted");
         detail.add_css_class("section-detail");
         detail.set_ellipsize(gtk::pango::EllipsizeMode::Start);
-        detail.set_max_width_chars(22);
+        // A layer takes its content's natural width: beside a tag, the place
+        // keeps less room, so the card stays as wide as configured.
+        detail.set_max_width_chars(if row.tag.is_empty() { 22 } else { 12 });
         line.append(&detail);
     }
     cell.append(&line);
