@@ -10,8 +10,22 @@ vi.hoisted(() => {
   });
 });
 vi.mock("./speech", () => ({ Speaker: class {}, VoiceMode: class {} }));
+/** What `keptVoice` saved, as storage would hold it, and blobs the store forgot. */
+const { keptSaves, removedBlobs } = vi.hoisted(() => ({ keptSaves: [] as { clientId: string; message?: string; blobs: string[]; topic?: string; at: number }[][], removedBlobs: [] as string[] }));
+
 vi.mock("./storage", () => ({
-  BlobCache: class {},
+  BlobCache: class {
+    store() {
+      return "";
+    }
+    remove(id: string) {
+      removedBlobs.push(id);
+    }
+    async blob() {
+      return undefined;
+    }
+  },
+  keptVoice: { load: async () => [], save: async (value: (typeof keptSaves)[number]) => void keptSaves.push(structuredClone(value)) },
   base64ToBlob: () => new Blob(),
   blobToBase64: async () => "",
   credentials: { load: () => null, save() {}, clear() {} },
@@ -455,5 +469,59 @@ describe("managers and their teams", () => {
     expect(store.selection).toEqual(["c"]);
     store.endSelecting();
     expect(store.selection).toBeUndefined();
+  });
+});
+
+describe("kept voice notes", () => {
+  const features = { personal_hub: false, narration: false, narration_rewrite: false };
+  const note = { kind: "voice" as const, mime: "audio/wav", data: new Blob(["RIFF"]), fileName: "voice.wav", duration: 2 };
+
+  async function synced() {
+    const connection = connected();
+    connection.receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [{ id: "t1", title: "Coach", state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0 }], messages: [], root_read: "0", queues: [] });
+    // Kept notes load from storage first.
+    await new Promise((resolve) => setTimeout(resolve));
+    return connection;
+  }
+  const owner = (clientId: string, fields: Record<string, unknown> = {}) => ({ id: "500", topic: "t1", from: "owner", ts: Date.now(), kind: "voice", text: "", client_id: clientId, blob: { id: "b500", mime: "audio/wav", size: 4, duration: 2 }, ...fields });
+
+  it("keeps an owner's voice note under its message until Muxscope accepts it", async () => {
+    const { store, receive } = await synced();
+    store.sendVoice("t1", note);
+    const [kept] = keptSaves.at(-1)!;
+    expect(kept).toMatchObject({ topic: "t1", blobs: [`local-${kept.clientId}-0`] });
+    receive({ type: "message", seq: 2, message: owner(kept.clientId) });
+    expect(keptSaves.at(-1)).toMatchObject([{ clientId: kept.clientId, message: "500", blobs: ["b500"] }]);
+    // Rejected, it stays for Retry.
+    receive({ type: "outcome", seq: 3, topic: "t1", id: "500", outcome: "rejected" });
+    expect(keptSaves.at(-1)).toHaveLength(1);
+    receive({ type: "outcome", seq: 4, topic: "t1", id: "500", outcome: "accepted" });
+    expect(keptSaves.at(-1)).toEqual([]);
+  });
+
+  it("stops keeping a note once its transcription arrives, or the owner discards it", async () => {
+    const { store, receive } = await synced();
+    store.sendVoice("t1", note);
+    const clientId = keptSaves.at(-1)![0].clientId;
+    receive({ type: "message", seq: 2, message: owner(clientId) });
+    receive({ type: "edit", seq: 3, message: owner(clientId, { transcript: "Start the next set." }) });
+    expect(keptSaves.at(-1)).toEqual([]);
+    store.keepVoice("t1", note, "Not sent: the chat closed while recording");
+    const unsent = keptSaves.at(-1)![0];
+    const message = store.state.messages.t1.find((m) => m.clientId === unsent.clientId)!;
+    store.discard(message);
+    expect(keptSaves.at(-1)).toEqual([]);
+    expect(removedBlobs).toContain(`local-${unsent.clientId}-0`);
+  });
+
+  it("keeps the newest 20, forgetting the oldest one's audio", async () => {
+    const { store } = await synced();
+    store.keepVoice("t1", note, "Not sent");
+    const first = keptSaves.at(-1)![0].clientId;
+    for (let i = 0; i < 20; i++) store.keepVoice("t1", note, "Not sent");
+    const saved = keptSaves.at(-1)!;
+    expect(saved).toHaveLength(20);
+    expect(saved.some((k) => k.clientId === first)).toBe(false);
+    expect(removedBlobs).toContain(`local-${first}-0`);
   });
 });

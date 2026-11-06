@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_VOICE_MAX_SECONDS, KEPT_VOICE_AGE_MS, KEPT_VOICE_COUNT, type KeptVoice, boundKept, timeLeft, voiceLimit } from "./voice";
+
+describe("the voice limit", () => {
+  it("is 300 s until the server says otherwise, and only a whole positive number", () => {
+    expect(DEFAULT_VOICE_MAX_SECONDS).toBe(300);
+    expect(voiceLimit(undefined)).toBe(300);
+    expect(voiceLimit(900)).toBe(900);
+    expect(voiceLimit(8.7)).toBe(8);
+    for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, "900", null]) expect(voiceLimit(bad)).toBe(300);
+  });
+
+  it("shows the time left only in the last minute, counting down to zero", () => {
+    expect(timeLeft(0, 900)).toBeUndefined();
+    expect(timeLeft(839.9, 900)).toBeUndefined();
+    expect(timeLeft(840, 900)).toBe(60);
+    expect(timeLeft(899.2, 900)).toBe(1);
+    expect(timeLeft(905, 900)).toBe(0);
+    // A limit under a minute shows it from the start.
+    expect(timeLeft(0, 8)).toBe(8);
+    expect(timeLeft(3.5, 8)).toBe(5);
+  });
+});
+
+describe("kept voice notes", () => {
+  const day = 24 * 3600 * 1000;
+  const now = 100 * day;
+  const note = (n: number, age: number): KeptVoice => ({ clientId: `c${n}`, blobs: [`local-c${n}-0`], at: now - age });
+
+  it("keeps the newest 20 within 7 days, in their order, and says which go", () => {
+    const notes = Array.from({ length: 25 }, (_, i) => note(i, i * 1000));
+    const { kept, dropped } = boundKept(notes, now);
+    expect(kept).toHaveLength(KEPT_VOICE_COUNT);
+    expect(kept[0].clientId).toBe("c0");
+    expect(dropped.map((n) => n.clientId)).toEqual(["c20", "c21", "c22", "c23", "c24"]);
+    // Of notes kept at the same moment, the earliest goes first.
+    const same = Array.from({ length: 21 }, (_, i) => note(i, 0));
+    expect(boundKept(same, now).dropped.map((n) => n.clientId)).toEqual(["c0"]);
+  });
+
+  it("forgets notes older than 7 days, however few", () => {
+    const { kept, dropped } = boundKept([note(1, KEPT_VOICE_AGE_MS + 1), note(2, KEPT_VOICE_AGE_MS), note(3, day)], now);
+    expect(kept.map((n) => n.clientId)).toEqual(["c2", "c3"]);
+    expect(dropped.map((n) => n.clientId)).toEqual(["c1"]);
+  });
+});

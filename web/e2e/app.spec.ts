@@ -603,6 +603,96 @@ test("a voice note whose connection drops before Muxscope confirms it reads unco
   await expect(note).toHaveCount(1);
 });
 
+// MARK: The voice limit
+
+/** Voice notes the mock has received: their format and a hash of their audio. */
+const voicesSent = async (): Promise<{ mime: string; size: number; head: string; hash: string; duration?: number }[]> => (await fetch(`${MOCK}/voices`)).json();
+/** A tiny limit, as Muxscope will say it, so a test reaches it in seconds. */
+const tinyLimit = { voiceMaxSeconds: "8" };
+
+test("shows the time left in a recording's last minute, and sends it when the limit is reached", async ({ page }) => {
+  await open(page, "#/topic/t5", tinyLimit);
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  await mic.focus();
+  // From the keyboard it records hands-free, until the limit.
+  await page.keyboard.press("Enter");
+  const bar = page.getByRole("status", { name: "Recording" });
+  const left = bar.getByRole("timer");
+  await expect(left).toHaveText(/^0:0[5-8] left$/);
+  await expect(left).toHaveAccessibleName(/^\d seconds? left$/);
+  await expect(left).toHaveText(/^0:0[0-3] left$/, { timeout: 8000 });
+  // At the limit it stops and sends what was said.
+  await expect(bar).toHaveCount(0, { timeout: 5000 });
+  const sent = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  await expect(sent.locator(".transcript")).toContainText("transcribed");
+  const [voice] = await voicesSent();
+  expect(voice).toMatchObject({ mime: "audio/wav", head: "52494646" });
+  expect(voice.duration).toBeGreaterThanOrEqual(7);
+  expect(voice.duration).toBeLessThanOrEqual(9);
+  // 16 kHz 16-bit mono: about 32 KB a second.
+  expect(voice.size).toBeGreaterThan(7 * 30_000);
+  expect(voice.size).toBeLessThan(9 * 34_000);
+});
+
+test("a voice note from the list stops and sends at the limit, with the time left before it", async ({ page }) => {
+  await open(page, "#/", tinyLimit);
+  await row(page, "Checkout copy").hover();
+  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("timer")).toBeVisible();
+  await expect(page.getByText("Voice note sent to Checkout copy")).toBeVisible({ timeout: 12_000 });
+  await expect(dialog).toHaveCount(0);
+  expect(await voicesSent()).toHaveLength(1);
+});
+
+test("no time left shows until the last minute of the limit", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  await mic.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
+  await page.waitForTimeout(600);
+  await expect(page.getByRole("status", { name: "Recording" }).getByRole("timer")).toHaveCount(0);
+  await page.getByRole("button", { name: "Delete recording" }).click();
+});
+
+test("records compressed audio where this browser can, and sends it as WebM", async ({ page }) => {
+  await open(page, "#/topic/t5", { voiceFormat: JSON.stringify("compressed") });
+  await holdToRecord(page, 1500);
+  const sent = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  await expect(sent.locator(".transcript")).toContainText("transcribed");
+  const [voice] = await voicesSent();
+  // WebM's EBML header, and far smaller than WAV.
+  expect(voice).toMatchObject({ mime: "audio/webm", head: "1a45dfa3" });
+  expect(voice.size).toBeLessThan(1.5 * 16_000);
+});
+
+test("a voice note Muxscope rejects keeps its audio in this browser, and Retry after a reload sends the same audio", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await fetch(`${MOCK}/fail?request=voice&message=transcription`);
+  await holdToRecord(page);
+  const notes = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  await expect(notes.first().locator(".failed-mark")).toBeVisible();
+  await fetch(`${MOCK}/fail?request=voice&clear`);
+  // Kept until Muxscope accepts it, across a reload.
+  const kept = () => page.evaluate(async () => {
+    const open = indexedDB.open("muxscope-state");
+    const db: IDBDatabase = await new Promise((resolve) => (open.onsuccess = () => resolve(open.result)));
+    const read = db.transaction("kv").objectStore("kv").get("keptVoice");
+    return new Promise<{ blobs: string[] }[]>((resolve) => (read.onsuccess = () => resolve(read.result ?? [])));
+  });
+  await expect.poll(async () => (await kept()).length).toBe(1);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await notes.first().locator(".failed-mark").click();
+  await expect(notes).toHaveCount(2);
+  await expect(notes.last().locator(".transcript")).toContainText("transcribed");
+  const [first, again] = await voicesSent();
+  expect(again.hash).toBe(first.hash);
+  // The resend was accepted; the rejected one stays kept for another try.
+  await expect.poll(async () => (await kept()).length).toBe(1);
+});
+
 test("leaving a chat while recording keeps the voice note there unsent", async ({ page }) => {
   await open(page, "#/topic/t5");
   const mic = page.getByRole("button", { name: "Record a voice message" });

@@ -376,6 +376,7 @@ export class VoiceMode {
   private loudSince?: number;
   private quietSince?: number;
   private listeningSince = 0;
+  private ended = false;
   private heardSince = 0;
   private floor?: number;
   private sawRunning = false;
@@ -399,6 +400,7 @@ export class VoiceMode {
   }
 
   end() {
+    this.ended = true;
     clearInterval(this.timer);
     this.recorder.finish(true);
     this.speaker.onFinish = undefined;
@@ -470,15 +472,15 @@ export class VoiceMode {
 
   private send() {
     clearInterval(this.timer);
-    const note = this.recorder.finish();
-    if (!note) {
-      this.listen();
-      return;
-    }
     this.set("sending");
-    this.sawRunning = false;
-    this.host.sendVoice(this.topic, note);
-    this.set("waiting");
+    void this.recorder.finish().then((note) => {
+      // What was said is sent even if voice mode ended while the recording closed.
+      if (note) this.host.sendVoice(this.topic, note);
+      if (this.ended) return;
+      if (!note) return this.listen();
+      this.sawRunning = false;
+      this.set("waiting");
+    });
   }
 
   /** Called for every new message; reads the agent's replies to this chat. */
