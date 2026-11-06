@@ -300,6 +300,8 @@ final class AppModel {
     /// Pending `media` requests by blob, and the grants this device holds.
     @ObservationIgnored var mediaWaiters: [String: [CheckedContinuation<MediaGrant, Never>]] = [:]
     @ObservationIgnored var mediaGrants: [String: MediaGrant] = [:]
+    /// Marked sends not yet confirmed, by client ID: their drafts, kept until Muxscope has them.
+    @ObservationIgnored var pendingMarks: [String: String] = [:]
     /// Sends out, by client ID, each keeping the app running in the background
     /// until Muxscope answers it, so leaving the app right after sending a
     /// voice note does not cut its upload short.
@@ -581,6 +583,7 @@ final class AppModel {
                 letSleep(client)
                 settleSend(client, .failed(message))
             case .sent(let client, let id):
+                if let key = pendingMarks.removeValue(forKey: client) { settleMarkDraft(key) }
                 letSleep(client)
                 settleSend(client, .accepted(id))
             case .alerted(let message):
@@ -773,29 +776,43 @@ final class AppModel {
     @discardableResult
     func postMarks(
         text: String, topic: String?, replyTo: String, marks: [Mark], marked: [Blob],
-        pictures: [(attachment: OutgoingAttachment, numbers: [Int])], clientId: String = UUID().uuidString
+        pictures: [(attachment: OutgoingAttachment, numbers: [Int])], voices: [(clip: Blob, mark: Int?)] = [],
+        draft: String? = nil, clientId: String = UUID().uuidString
     ) -> Bool {
         guard !marks.isEmpty else { return false }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A spoken reply stands for the text.
+        let trimmed = voices.contains { $0.mark == nil } ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var spokenFiles: [JSON] = []
+        for voice in voices {
+            guard let url = blobs.url(voice.clip.id), let data = try? Data(contentsOf: url) else { return false }
+            var value: [String: JSON] = [
+                "kind": "voice", "mime": .string(voice.clip.mime), "data": .string(data.base64EncodedString()),
+            ]
+            if let duration = voice.clip.duration { value["duration"] = .number(Double(duration)) }
+            if let mark = voice.mark { value["marks"] = [.number(Double(mark))] }
+            spokenFiles.append(.object(value))
+        }
+        if let draft { pendingMarks[clientId] = draft }
         for (index, picture) in pictures.enumerated() {
             blobs.store(id: "local-\(clientId)-m\(index)", data: picture.attachment.data, mime: picture.attachment.mime, keep: true)
         }
-        state.addOutgoing(clientId: clientId, topic: topic, text: trimmed, replyTo: replyTo, marks: marks, marked: marked)
+        let spoken = voices.map { Spoken(mark: $0.mark, blob: $0.clip, transcript: nil) }
+        state.addOutgoing(
+            clientId: clientId, topic: topic, text: trimmed, replyTo: replyTo, marks: marks.map { var mark = $0; mark.voice = nil; return mark },
+            marked: marked, spoken: spoken.isEmpty ? nil : spoken)
         var frame: [String: JSON] = [
             "type": "send", "client_id": .string(clientId), "topic": topic.map(JSON.string) ?? .null,
             "reply_to": .string(replyTo), "marks": .array(marks.map(\.json)),
         ]
         if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
-        if !pictures.isEmpty {
-            frame["attachments"] = .array(
-                pictures.map { picture in
-                    [
-                        "kind": "photo", "mime": .string(picture.attachment.mime),
-                        "data": .string(picture.attachment.data.base64EncodedString()),
-                        "marks": .array(picture.numbers.map { .number(Double($0)) }),
-                    ]
-                })
+        let photos: [JSON] = pictures.map { picture in
+            [
+                "kind": "photo", "mime": .string(picture.attachment.mime),
+                "data": .string(picture.attachment.data.base64EncodedString()),
+                "marks": .array(picture.numbers.map { .number(Double($0)) }),
+            ]
         }
+        if !photos.isEmpty || !spokenFiles.isEmpty { frame["attachments"] = .array(photos + spokenFiles) }
         Haptics.send()
         holdAwake(clientId)
         let online = isOnline
@@ -874,11 +891,16 @@ final class AppModel {
                 toast = Toast(text: "Its marked pictures are no longer on this iPhone.", isError: true)
                 return
             }
+            let voices = (message.spoken ?? []).compactMap { spoken in spoken.blob.map { (clip: $0, mark: spoken.mark) } }
             guard
                 postMarks(
                     text: message.text, topic: message.topic, replyTo: message.replyTo ?? "", marks: marks,
-                    marked: message.marked ?? [], pictures: pictures)
-            else { return }
+                    marked: message.marked ?? [], pictures: pictures, voices: voices,
+                    draft: pendingMarks.removeValue(forKey: client))
+            else {
+                toast = Toast(text: "Its recordings are no longer on this iPhone.", isError: true)
+                return
+            }
             state.discard(clientId: client)
             releaseMarkPictures(client)
         case .failed:

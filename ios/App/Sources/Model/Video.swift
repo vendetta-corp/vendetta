@@ -67,6 +67,20 @@ extension AppModel {
         return drafts
     }
 
+    /// A marked send Muxscope has: its draft and recordings go.
+    func settleMarkDraft(_ key: String) {
+        guard let draft = markDrafts[key] else { return }
+        for clip in draft.clips { blobs.release(clip.id) }
+        setMarkDraft(nil, for: key)
+    }
+
+    /// Keeps a recording on this device, outside the caches, until its send is settled.
+    func keepClip(_ attachment: OutgoingAttachment) -> Blob {
+        let id = "local-voice-\(UUID().uuidString)"
+        blobs.store(id: id, data: attachment.data, mime: attachment.mime, keep: true)
+        return Blob(id: id, mime: attachment.mime, size: attachment.data.count, duration: attachment.duration)
+    }
+
     func setMarkDraft(_ draft: MarkDraft?, for message: String) {
         let value = draft?.isEmpty == true ? nil : draft
         guard markDrafts[message] != value else { return }
@@ -88,6 +102,7 @@ extension AppModel {
         var changed = false
         for (id, draft) in markDrafts {
             if let topic = draft.topic, state.topics[topic] == nil, synced {
+                for clip in draft.clips { blobs.release(clip.id) }
                 markDrafts[id] = nil
                 changed = true
                 continue
@@ -96,6 +111,7 @@ extension AppModel {
             guard let number = UInt64(id), !list.contains(where: { $0.id == id }) else { continue }
             let numbers = list.compactMap { UInt64($0.id) }
             if let oldest = numbers.min(), let newest = numbers.max(), oldest < number, number < newest {
+                for clip in draft.clips { blobs.release(clip.id) }
                 markDrafts[id] = nil
                 changed = true
             }

@@ -226,8 +226,37 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             if let blob = frame["page"].string { message["page"] = Self.page(blob)["title"] }
             if let target = frame["reply_to"].string { message["reply_to"] = .string(target) }
+            if frame["marks"].array != nil, ProcessInfo.processInfo.environment["MUX_TRANSCRIBE_FAIL"] != nil,
+                (frame["attachments"].array ?? []).contains(where: { $0["kind"] == "voice" })
+            {
+                push(["type": "send_failed", "client_id": client, "message": "A spoken note couldn't be transcribed. Nothing was sent."])
+                return
+            }
             if let marks = frame["marks"].array {
                 // As the server keeps it: the marks and the media they are on, never the pictures.
+                var spoken: [JSON] = []
+                for (index, clip) in (frame["attachments"].array ?? []).enumerated() where clip["kind"] == "voice" {
+                    let blob = "b\(id)v\(index)"
+                    Self.voiceData[blob] = Data(base64Encoded: clip["data"].string ?? "")
+                    var entry: [String: JSON] = ["blob": ["id": .string(blob), "mime": "audio/mp4", "size": 1000, "duration": clip["duration"]]]
+                    if let mark = clip["marks"].array?.first { entry["mark"] = mark }
+                    spoken.append(.object(entry))
+                }
+                if !spoken.isEmpty {
+                    message["spoken"] = .array(spoken)
+                    // One edit, once the agent has it, brings every transcript.
+                    var heard = message
+                    heard["spoken"] = .array(spoken.map { entry in
+                        guard case .object(var value) = entry else { return entry }
+                        value["transcript"] = .string(value["mark"] == nil ? "Looks good otherwise, thanks." : "Make this part slower.")
+                        return .object(value)
+                    })
+                    heard["outcome"] = "accepted"
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        self.event(["type": "edit", "message": .object(heard)])
+                    }
+                }
                 message["kind"] = "text"
                 message["blobs"] = nil
                 var marked: [JSON] = []
@@ -338,6 +367,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 </body></html>
                 """
             push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(html.utf8).base64EncodedString())])
+        case "fetch" where Self.voiceData[frame["blob"].string ?? ""] != nil:
+            let blob = frame["blob"].string ?? ""
+            push(["type": "blob", "blob": .string(blob), "mime": "audio/mp4", "data": .string(Self.voiceData[blob]!.base64EncodedString())])
         case "fetch":
             let blob = frame["blob"].string ?? ""
             if let picture = Self.pictureData[blob] {
@@ -1003,6 +1035,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The media chat's videos, by blob, as files under MUX_MEDIA.
     static let videoFiles = ["m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov"]
     nonisolated(unsafe) static var mediaRequests = 0
+    /// Spoken notes by blob: those sent, and a seeded one read from MUX_AUDIO.
+    nonisolated(unsafe) static var voiceData: [String: Data] = {
+        guard let path = ProcessInfo.processInfo.environment["MUX_AUDIO"], let data = FileManager.default.contents(atPath: path) else {
+            return [:]
+        }
+        return ["b-spoken-1": data]
+    }()
     static let mediaRefs: [String: JSON] = [
         "m-vid-intro": ["id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4"],
         "m-vid-portrait": ["id": "m-vid-portrait", "mime": "video/quicktime", "size": 1_642_491, "width": 720, "height": 1280, "duration_ms": 4000, "file_name": "portrait.mov"],
@@ -1185,7 +1224,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(
             38, "t-media", "owner", 4, "Nearly there.",
             ["reply_to": .string(plot), "marks": .array(liveMarks), "marked": [refs["m-vid-intro"]!, refs["m-img-plot"]!],
-             "outcome": "accepted", "client_id": "c-live-marks"]))
+             "outcome": "accepted", "client_id": "c-live-marks",
+             "spoken": [["mark": 1, "blob": ["id": "b-spoken-1", "mime": "audio/mp4", "size": 18000, "duration": 3],
+                         "transcript": "Hold it until the logo has settled."]]]))
         // Prompts as the worker tracked them: read, dropped (Escape in its
         // terminal), and one still waiting behind the running turn.
         messages.append(message(
@@ -1276,6 +1317,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         snapshot["features"] = [
             "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
+            "transcription": .bool(ProcessInfo.processInfo.environment["MUX_NO_TRANSCRIPTION"] == nil),
         ]
         snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
