@@ -1606,13 +1606,9 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
     assert!(app_messages(&hub).is_empty());
 
     let id = send(marks.clone(), vec![picture(1, vec![1]), picture(2, vec![3])]).unwrap();
-    // Two pictures are an album: it goes once its members are quiet.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !harness.lock().calls.iter().any(|(name, _)| name == "send_image")
-        && std::time::Instant::now() < deadline
-    {
+    // Two pictures are an album; the app sends it whole, so it goes at once.
+    for _ in 0..6 {
         router.tick().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let calls = harness.lock().calls.clone();
     let sent = calls
@@ -1703,4 +1699,48 @@ Photo 2 plot.png
             .iter()
             .any(|key| live["same"].as_array().unwrap().contains(key))
     );
+}
+
+#[test]
+fn app_albums_go_without_waiting_for_more_members() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().native_images.insert("live-a".into());
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let photo = |shade: u8| crate::app::Attachment {
+        kind: crate::app::AttachmentKind::Photo,
+        mime: "image/png".into(),
+        bytes: tiny_png(shade),
+        file_name: None,
+        duration: None,
+        marks: Vec::new(),
+    };
+    let started = std::time::Instant::now();
+    hub.submit(crate::app::OwnerInput {
+        client_id: "album".into(),
+        topic: Some(topic),
+        text: Some("compare these".into()),
+        reply_to: None,
+        page: None,
+        attachments: vec![photo(1), photo(2), photo(3)],
+        marks: Vec::new(),
+    })
+    .unwrap();
+    for _ in 0..6 {
+        router.tick().unwrap();
+    }
+    let calls = harness.lock().calls.clone();
+    let sent = calls
+        .iter()
+        .find(|(name, _)| name == "send_image")
+        .unwrap_or_else(|| panic!("the album waited: {calls:?}"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    let images: Vec<Vec<u8>> = sent.1["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|image| STANDARD.decode(image["data"].as_str().unwrap()).unwrap())
+        .collect();
+    assert_eq!(images, [tiny_png(1), tiny_png(2), tiny_png(3)]);
+    assert!(sent.1["text"].as_str().unwrap().contains("compare these"));
 }

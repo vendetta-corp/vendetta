@@ -237,7 +237,8 @@ still names; a queued message takes `mentions` the same way.
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
 notes are AAC `.m4a`, WAV, MP3, or Ogg Opus up to 5 minutes and must be sent alone;
-documents are up to 20 MiB. Several attachments form one album. A `press` is
+documents are up to 20 MiB. Several attachments form one album, which goes at
+once: the server has all of it. A `press` is
 accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to a question prompt answers it, one to media sends that media along,
@@ -331,8 +332,7 @@ message, and the pictures that show where:
   in all.
 
 Anything invalid fails the whole send with `send_failed`; nothing reaches the
-agent. Then it goes as any photo prompt does, with the same guards; several
-pictures go once their album is complete, as owner albums do.
+agent. Then it goes as any photo prompt does, with the same guards.
 
 The owner's message is `text` with `marks`, each `blob` as sent, and `marked`,
 those blobs in first-mark order (not in the gallery); clients draw the marks

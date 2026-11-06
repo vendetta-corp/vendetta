@@ -8949,6 +8949,7 @@ mod tests {
                     album: Vec::new(),
                     album_target: None,
                     marks: None,
+                    album_size: None,
                 });
             Ok(text
                 .chain(
@@ -15381,6 +15382,7 @@ mod tests {
             album: Vec::new(),
             album_target: None,
             marks: None,
+            album_size: None,
         }
     }
 

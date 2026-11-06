@@ -3791,6 +3791,7 @@ impl Hub {
         let id = state.next_id();
         let ts = crate::app_devices::now_ms();
         let group = (input.attachments.len() > 1).then(|| format!("m{id}"));
+        let attachment_count = input.attachments.len();
         let mut updates = Vec::new();
         let mut blobs = Vec::new();
         for (index, attachment) in input.attachments.into_iter().enumerate() {
@@ -3866,6 +3867,8 @@ impl Hub {
                 )?;
             }
             update.media_group_id = group.clone();
+            // Every member is queued here at once: nothing more will arrive.
+            update.album_size = group.as_ref().map(|_| attachment_count);
             updates.push(update);
         }
         if updates.is_empty() {
@@ -3979,6 +3982,7 @@ fn incoming(destination: Destination) -> crate::Incoming {
         album: Vec::new(),
         album_target: None,
         marks: None,
+        album_size: None,
     }
 }
 

@@ -1072,6 +1072,7 @@ impl Discord {
             album: Vec::new(),
             album_target: None,
             marks: None,
+            album_size: None,
         };
         if interaction {
             if data["type"] != 3
@@ -1297,6 +1298,7 @@ impl Discord {
             album: Vec::new(),
             album_target: None,
             marks: None,
+            album_size: None,
             history: Some(HistoryCursor {
                 destination: destination.clone(),
                 message_id,
