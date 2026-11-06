@@ -718,3 +718,61 @@ fn a_spoken_send_with_a_command_is_refused_before_transcription() {
         .as_str()
         .is_some_and(|text| text.contains("Nothing was sent"))), "{:?}", harness.lock().sent);
 }
+
+#[test]
+fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
+    for gone in ["deleted", "notice"] {
+        let (_directory, harness, mut router) = idle_fixture();
+        let (gate, _) = gated_transcriber(&mut router);
+        router.transcriber = Some(Arc::new(Scripted {
+            says: HashMap::from([(1, None)]),
+            waits: vec![1],
+            gate: gate.clone(),
+            running: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            most: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            threads: Arc::new(Mutex::new(HashSet::new())),
+        }));
+        spoken_marked(&router, &harness, 1, None);
+        let _ = router.tick();
+        update(&mut router, &harness, 2, "held behind", false);
+        let _ = router.tick();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        match gone {
+            "deleted" => router.state.topics[0].deleted = true,
+            _ => router.state.notices.push(NoticeIntent {
+                destination: destination.clone(),
+                chunk: 0,
+            }),
+        }
+        let sent = harness.lock().sent.len();
+        gate.store(true, std::sync::atomic::Ordering::SeqCst);
+        let started = Instant::now();
+        while harness.lock().acknowledgments.len() < 2 {
+            if started.elapsed() > Duration::from_secs(5) {
+                let acknowledged = harness.lock().acknowledgments.clone();
+                panic!("{gone}: {acknowledged:?}");
+            }
+            let _ = router.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Both have their outcome, and no notice went to a chat that takes none.
+        let acknowledged: Vec<(String, InputOutcome)> = harness
+            .lock()
+            .acknowledgments
+            .iter()
+            .map(|(_, id, outcome)| (id.clone(), *outcome))
+            .collect();
+        assert_eq!(
+            acknowledged,
+            [
+                ("owner-message-1".to_owned(), InputOutcome::Rejected),
+                ("owner-message-2".to_owned(), InputOutcome::Rejected)
+            ],
+            "{gone}"
+        );
+        let after = harness.lock().sent.clone();
+        assert_eq!(after.len(), sent, "{gone}: {after:?}");
+        assert!(mutations(&harness).is_empty());
+        assert!(router.spoken.is_empty());
+    }
+}

@@ -5316,7 +5316,7 @@ impl Router {
                 continue;
             };
             let SpokenSend {
-                mut update,
+                update,
                 key,
                 root,
                 agent,
@@ -5324,11 +5324,46 @@ impl Router {
                 held,
                 ..
             } = self.spoken.remove(index);
+            let settled = self.settle_spoken(update, &key, root, agent, initial, outcome);
+            // The input that waited behind it goes, in order, whatever became of it.
+            let mut flushed = Ok(());
+            for update in held {
+                flushed = flushed.and(self.dispatch_collected_input(&update));
+            }
+            settled?;
+            flushed?;
+        }
+        Ok(())
+    }
+
+    /// A settled send is refused as handle_input would: a deleted chat or one
+    /// with an uncertain notice gets its outcome and no notice.
+    fn refuse_settled(&mut self, update: &Incoming, why: &str) -> Result<()> {
+        let deleted =
+            self.state.topics.iter().any(|topic| {
+                topic.deleted && topic.destination.as_ref() == Some(&update.destination)
+            });
+        if deleted || self.notice_pending(&update.destination) {
+            return self.input_outcome(update, InputOutcome::Rejected);
+        }
+        self.rejected_input(update, why)
+    }
+
+    fn settle_spoken(
+        &mut self,
+        mut update: Incoming,
+        key: &str,
+        root: bool,
+        agent: (String, String, String),
+        initial: Option<Agent>,
+        outcome: crate::spoken::Outcome,
+    ) -> Result<()> {
+        {
             match outcome {
-                crate::spoken::Outcome::Failed(why) => self.rejected_input(&update, &why)?,
+                crate::spoken::Outcome::Failed(why) => self.refuse_settled(&update, &why)?,
                 crate::spoken::Outcome::Heard(texts) => {
                     // Checked again as a voice note is after transcription.
-                    let fresh = self.target(&key, root);
+                    let fresh = self.target(key, root);
                     let question = match &fresh {
                         Ok(fresh) => {
                             fresh.question_pending
@@ -5348,7 +5383,7 @@ impl Router {
                             )
                     });
                     if !same || question {
-                        self.rejected_input(&update, "Agent changed or started a question while transcribing. The marked message was not sent.")?;
+                        self.refuse_settled(&update, "Agent changed or started a question while transcribing. The marked message was not sent.")?;
                     } else {
                         let pending = update
                             .marks
@@ -5371,9 +5406,6 @@ impl Router {
                         self.send_heard(&update, initial.as_ref())?;
                     }
                 }
-            }
-            for update in held {
-                self.dispatch_collected_input(&update)?;
             }
         }
         Ok(())
