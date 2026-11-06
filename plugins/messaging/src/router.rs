@@ -90,7 +90,8 @@ struct SpokenReceipt {
 /// A marked send whose recordings are being transcribed, and the chat's input
 /// that waits behind it.
 struct SpokenSend {
-    job: crate::spoken::Job,
+    /// None once settled, while the input behind it still goes.
+    job: Option<crate::spoken::Job>,
     update: Incoming,
     /// The conversation it goes to, and whether through the root chat.
     key: String,
@@ -1299,6 +1300,8 @@ pub(crate) struct Router {
     /// Two recordings transcribed at once across all of them.
     spoken_places: crate::spoken::Places,
     spoken_deadline: Duration,
+    /// How long a tick sends input that waited behind settled spoken sends.
+    spoken_flush_budget: Duration,
     synthesizer: Option<Box<dyn crate::speech::Synthesizer>>,
     speech_job: Option<SpeechJob>,
     speech_stop: Arc<AtomicBool>,
@@ -1419,6 +1422,7 @@ impl Router {
             spoken: Vec::new(),
             spoken_places: crate::spoken::Places::default(),
             spoken_deadline: crate::spoken::DEADLINE,
+            spoken_flush_budget: Duration::from_secs(2),
             synthesizer: None,
             speech_job: None,
             speech_stop: Arc::new(AtomicBool::new(false)),
@@ -5321,7 +5325,7 @@ impl Router {
         });
         self.save()?;
         self.spoken.push(SpokenSend {
-            job,
+            job: Some(job),
             update: update.clone(),
             key: key.into(),
             root,
@@ -5339,36 +5343,65 @@ impl Router {
     /// Settles each marked send whose recordings are all heard, failed, or
     /// out of time, then the input that waited behind it.
     fn poll_spoken(&mut self) -> Result<()> {
+        let started = Instant::now();
+        let mut result = Ok(());
         let mut index = 0;
-        while index < self.spoken.len() {
-            let Some(outcome) = self.spoken[index].job.poll(Instant::now()) else {
-                index += 1;
-                continue;
-            };
-            let SpokenSend {
-                update,
-                key,
-                root,
-                agent,
-                initial,
-                held,
-                ..
-            } = self.spoken.remove(index);
-            // Saved with the outcome or the claim that follows.
-            self.state.spoken.retain(|receipt| {
-                receipt.destination != update.destination || receipt.sequence != update.sequence
-            });
-            let settled = self.settle_spoken(update, &key, root, agent, initial, outcome);
-            // The input that waited behind it goes, in order, whatever became of it.
-            let mut flushed = Ok(());
-            for update in held {
-                self.release_held_input(&key, update.sequence);
-                flushed = flushed.and(self.dispatch_collected_input(&update));
+        'sends: while index < self.spoken.len() {
+            let outcome = self.spoken[index]
+                .job
+                .as_mut()
+                .and_then(|job| job.poll(Instant::now()));
+            if let Some(outcome) = outcome {
+                let send = &mut self.spoken[index];
+                send.job = None;
+                let (update, key, root, agent, initial) = (
+                    send.update.clone(),
+                    send.key.clone(),
+                    send.root,
+                    send.agent.clone(),
+                    send.initial.take(),
+                );
+                // Saved with the outcome or the claim that follows.
+                self.state.spoken.retain(|receipt| {
+                    receipt.destination != update.destination || receipt.sequence != update.sequence
+                });
+                result =
+                    result.and(self.settle_spoken(update, &key, root, agent, initial, outcome));
             }
-            settled?;
-            flushed?;
+            // The input that waited behind a settled send goes in order, whatever
+            // became of it: at least one a tick, more while the tick has time.
+            let mut went = 0;
+            while self.spoken[index].job.is_none()
+                && (went == 0 || started.elapsed() < self.spoken_flush_budget)
+            {
+                let Some(update) = self.spoken[index].held.pop_front() else {
+                    break;
+                };
+                went += 1;
+                // Out of the list while it goes, so it is not held behind itself.
+                let send = self.spoken.remove(index);
+                self.release_held_input(&send.key, update.sequence);
+                result = result.and(self.dispatch_collected_input(&update));
+                // A new spoken send in the chat: the rest waits behind it.
+                if let Some(next) = self
+                    .spoken
+                    .iter_mut()
+                    .find(|next| next.update.destination == send.update.destination)
+                {
+                    for held in send.held.into_iter().rev() {
+                        next.held.push_front(held);
+                    }
+                    continue 'sends;
+                }
+                self.spoken.insert(index, send);
+            }
+            if self.spoken[index].job.is_none() && self.spoken[index].held.is_empty() {
+                self.spoken.remove(index);
+            } else {
+                index += 1;
+            }
         }
-        Ok(())
+        result
     }
 
     /// Marked sends a restart interrupted while they were transcribed: not
