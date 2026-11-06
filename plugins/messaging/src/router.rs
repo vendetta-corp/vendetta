@@ -4546,10 +4546,11 @@ impl Router {
             );
         }
         // A marked send's second pass was already in order when it first came.
-        let second_pass = update
-            .marks
-            .as_ref()
-            .is_some_and(|pending| pending.heard.is_some());
+        let second_pass = update.heard_voice.is_some()
+            || update
+                .marks
+                .as_ref()
+                .is_some_and(|pending| pending.heard.is_some());
         if self.held_prompts.contains_key(&key) && ordinary_prompt && !second_pass {
             return self.hold_followup_prompt(update, &key);
         }
@@ -5767,7 +5768,9 @@ impl Router {
             return Ok(());
         };
         // Spent before anything else, so no failure below can press it twice.
-        let retry = self.voice_retries.remove(index);
+        let mut retry = self.voice_retries.remove(index);
+        // It goes as new input, in its place among the chat's later input.
+        retry.update.sequence = update.sequence;
         self.callback_notice(update, "Fetching and transcribing the voice note again.");
         let _ = self
             .transport
@@ -10230,6 +10233,54 @@ mod tests {
             "{notice}"
         );
         assert!(mutations(&harness).is_empty());
+    }
+
+    #[test]
+    fn a_retry_goes_after_input_already_held_in_its_chat() {
+        let (directory, harness, mut router) = voice_fixture("idle", "heard on retry");
+        harness.lock().telegram = true;
+        harness.lock().fail_transcription = true;
+        queue_voice(&router, &harness, 1);
+        tick_voice(&mut router).unwrap();
+        let token = retry_button(&harness).expect("a Retry button");
+        harness.lock().fail_transcription = false;
+        // A later prompt waits in memory for the conversation's terminal.
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let key = router.state.topics[0].conversation_key.clone();
+        let process = router.state.topics[0].process_key.clone();
+        let mut later = rich_update(5, destination.clone());
+        later.text = Some("typed later".into());
+        router.hold_resume_prompt(&later, &key, process).unwrap();
+        click(&harness, 6, destination, &token);
+        let _ = tick_voice(&mut router);
+        assert!(
+            !sent_texts(&harness)
+                .iter()
+                .any(|text| text.contains("could not be completed")),
+            "{:#?}",
+            sent_texts(&harness)
+        );
+        let checkpoint: Value =
+            serde_json::from_str(&fs::read_to_string(directory.path().join("state.json")).unwrap())
+                .unwrap();
+        let held = checkpoint["held_inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|receipt| receipt["conversation_key"] == key.as_str())
+            .map(|receipt| receipt["sequences"].clone());
+        // The earlier prompt may have gone meanwhile; the Retry waits after it.
+        assert!(
+            held.as_ref()
+                .and_then(Value::as_array)
+                .is_some_and(|held| held.last() == Some(&json!(6))),
+            "{checkpoint}"
+        );
+        assert!(
+            mutations(&harness)
+                .iter()
+                .all(|(_, args)| args["text"] == "typed later")
+        );
     }
 
     #[test]
