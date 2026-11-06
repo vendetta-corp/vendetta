@@ -1,0 +1,728 @@
+//! The owner's marks on photos and videos an agent sent: their checks, the
+//! block the agent's prompt carries, and reading that block back from a
+//! transcript, so a history copy shows the same marks.
+use anyhow::{Result, bail, ensure};
+use std::{collections::HashMap, fmt::Write as _};
+
+use crate::app_wire::{Mark, MarkRect, MarkStroke};
+
+pub(crate) const MAX_MARKS: usize = 20;
+pub(crate) const MAX_NOTE: usize = 1000;
+const MAX_POINTS: usize = 64;
+const MAX_STROKE_WIDTH: f64 = 0.25;
+/// What the block begins with, after the owner's text and a blank line.
+pub(crate) const START: &str = "Muxscope marks: ";
+const EPSILON: f64 = 1e-6;
+
+/// A marked photo or video, as the server knows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Media {
+    pub video: bool,
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: Option<u32>,
+}
+
+/// Checks marks and the pictures that show them (each picture's mark
+/// numbers, in attachment order) against what they mark.
+pub(crate) fn validate(
+    marks: &[Mark],
+    pictures: &[Vec<u32>],
+    media: &HashMap<String, Media>,
+) -> Result<()> {
+    ensure!(
+        (1..=MAX_MARKS).contains(&marks.len()),
+        "Send 1 to {MAX_MARKS} marks"
+    );
+    for (index, mark) in marks.iter().enumerate() {
+        ensure!(
+            mark.number as usize == index + 1,
+            "Marks are numbered 1 to N in order"
+        );
+        ensure!(
+            mark.note.chars().count() <= MAX_NOTE,
+            "A mark's note is at most {MAX_NOTE} characters"
+        );
+        ensure!(
+            !mark.note.chars().any(|ch| ch.is_control() && ch != '\n'),
+            "A mark's note has a control character"
+        );
+        let Some(item) = media.get(&mark.blob) else {
+            bail!("A mark names media that message does not have");
+        };
+        ensure!(
+            !(mark.rect.is_some() && mark.stroke.is_some()),
+            "A mark has one place"
+        );
+        if let Some(rect) = &mark.rect {
+            let finite = [rect.x, rect.y, rect.w, rect.h]
+                .iter()
+                .all(|value| value.is_finite());
+            ensure!(
+                finite
+                    && rect.x >= 0.0
+                    && rect.y >= 0.0
+                    && rect.w > 0.0
+                    && rect.h > 0.0
+                    && rect.x + rect.w <= 1.0 + EPSILON
+                    && rect.y + rect.h <= 1.0 + EPSILON,
+                "A mark's rectangle must lie within the picture"
+            );
+        }
+        if let Some(stroke) = &mark.stroke {
+            ensure!(
+                (2..=MAX_POINTS).contains(&stroke.points.len()),
+                "A highlight has 2 to {MAX_POINTS} points"
+            );
+            ensure!(
+                stroke.width.is_finite() && stroke.width > 0.0 && stroke.width <= MAX_STROKE_WIDTH,
+                "A highlight's width is above 0 and at most {MAX_STROKE_WIDTH}"
+            );
+            ensure!(
+                stroke
+                    .points
+                    .iter()
+                    .flatten()
+                    .all(|value| value.is_finite() && (0.0..=1.0).contains(value)),
+                "A highlight must lie within the picture"
+            );
+        }
+        let times = (mark.at_ms, mark.start_ms, mark.end_ms);
+        if item.video {
+            let duration = item.duration_ms.unwrap_or(0);
+            match times {
+                (Some(at), None, None) => {
+                    ensure!(at <= duration, "A mark's frame is past the video's end")
+                }
+                (None, Some(start), Some(end)) => ensure!(
+                    start < end && end <= duration,
+                    "A mark's segment must start before it ends, within the video"
+                ),
+                _ => bail!("A mark on a video names a frame or a segment"),
+            }
+        } else {
+            ensure!(times == (None, None, None), "A mark on a photo has no time");
+            ensure!(
+                mark.rect.is_some() || mark.stroke.is_some(),
+                "A mark on a photo has a rectangle or a highlight"
+            );
+        }
+    }
+    let mut shown = vec![0usize; marks.len()];
+    for picture in pictures {
+        ensure!(!picture.is_empty(), "A marked picture names its marks");
+        let mut frame = None;
+        for number in picture {
+            let mark = marks
+                .get((*number as usize).wrapping_sub(1))
+                .filter(|_| *number > 0);
+            let Some(mark) = mark else {
+                bail!("A marked picture names a mark that is not there");
+            };
+            shown[*number as usize - 1] += 1;
+            let at = (mark.blob.as_str(), mark.at_ms.or(mark.start_ms));
+            ensure!(
+                *frame.get_or_insert(at) == at,
+                "A marked picture shows one photo or one video frame"
+            );
+        }
+    }
+    for (mark, count) in marks.iter().zip(shown) {
+        let placed = mark.rect.is_some() || mark.stroke.is_some();
+        ensure!(
+            count <= 1 && (!placed || count == 1),
+            "Each mark with a place is on exactly one picture"
+        );
+    }
+    Ok(())
+}
+
+/// A marked item as the agent reads about it.
+pub(crate) struct Item {
+    pub id: String,
+    pub media: Media,
+    pub name: String,
+    /// Where the agent sent it from, already worded.
+    pub sent_from: String,
+    /// The private copy, already worded.
+    pub pinned: String,
+}
+
+/// Each marked blob, in first-mark order.
+pub(crate) fn order(marks: &[Mark]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for mark in marks {
+        if !ids.contains(&mark.blob) {
+            ids.push(mark.blob.clone());
+        }
+    }
+    ids
+}
+
+fn single_line(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { '?' } else { ch })
+        .collect()
+}
+
+/// `m:ss.mmm`, or `h:mm:ss.mmm` from an hour.
+pub(crate) fn clock(ms: u32) -> String {
+    let (hours, rest) = (ms / 3_600_000, ms % 3_600_000);
+    let (minutes, rest) = (rest / 60_000, rest % 60_000);
+    let (seconds, millis) = (rest / 1000, rest % 1000);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}.{millis:03}")
+    } else {
+        format!("{minutes}:{seconds:02}.{millis:03}")
+    }
+}
+
+/// A mark's region, normalized and clamped: a rectangle's own, or a
+/// highlight's points widened by half its width in pixels.
+fn region(mark: &Mark, media: &Media) -> Option<(f64, f64, f64, f64)> {
+    if let Some(rect) = &mark.rect {
+        return Some((rect.x, rect.y, rect.x + rect.w, rect.y + rect.h));
+    }
+    let stroke = mark.stroke.as_ref()?;
+    let pad_x = stroke.width / 2.0;
+    let pad_y = pad_x * f64::from(media.width) / f64::from(media.height.max(1));
+    let xs = stroke.points.iter().map(|point| point[0]);
+    let ys = stroke.points.iter().map(|point| point[1]);
+    let min = |values: &mut dyn Iterator<Item = f64>| values.fold(f64::INFINITY, f64::min);
+    let max = |values: &mut dyn Iterator<Item = f64>| values.fold(f64::NEG_INFINITY, f64::max);
+    Some((
+        (min(&mut xs.clone()) - pad_x).max(0.0),
+        (min(&mut ys.clone()) - pad_y).max(0.0),
+        (max(&mut xs.clone()) + pad_x).min(1.0),
+        (max(&mut ys.clone()) + pad_y).min(1.0),
+    ))
+}
+
+/// The block the agent's prompt carries after the owner's text. `pictures`
+/// are the marked pictures' mark numbers in attachment order: picture K is
+/// image K of the prompt.
+pub(crate) fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>]) -> String {
+    let mut out = format!(
+        "{START}the owner marked {} {} you sent. Act on each numbered note.",
+        items.len(),
+        if items.len() == 1 { "thing" } else { "things" }
+    );
+    match pictures.len() {
+        0 => {}
+        1 => {
+            out.push_str(" Image 1 below shows where each mark is, with its number, not its note.")
+        }
+        count => {
+            let _ = write!(
+                out,
+                " Images 1-{count} below show where each mark is, with its number, not its note."
+            );
+        }
+    }
+    for (index, item) in items.iter().enumerate() {
+        let media = &item.media;
+        let _ = write!(
+            out,
+            "\n\n{} {} {}\n- Sent from: {}\n- Pinned copy: {}\n- {}x{}",
+            if media.video { "Video" } else { "Photo" },
+            index + 1,
+            single_line(&item.name),
+            single_line(&item.sent_from),
+            single_line(&item.pinned),
+            media.width,
+            media.height,
+        );
+        if let Some(duration) = media.duration_ms.filter(|_| media.video) {
+            let _ = write!(out, ", {} ({duration} ms)", clock(duration));
+        }
+        for mark in marks.iter().filter(|mark| mark.blob == item.id) {
+            let _ = write!(out, "\n- Mark {}", mark.number);
+            match (mark.at_ms, mark.start_ms, mark.end_ms) {
+                (Some(at), _, _) => {
+                    let _ = write!(out, " at {} ({at} ms)", clock(at));
+                }
+                (None, Some(start), Some(end)) => {
+                    let _ = write!(
+                        out,
+                        " from {} to {} ({start}-{end} ms)",
+                        clock(start),
+                        clock(end)
+                    );
+                }
+                _ => {}
+            }
+            if let Some((x0, y0, x1, y1)) = region(mark, media) {
+                let timed = mark.at_ms.is_some() || mark.start_ms.is_some();
+                let (width, height) = (f64::from(media.width), f64::from(media.height));
+                let _ = write!(
+                    out,
+                    "{}{} x {x0:.4}-{x1:.4}, y {y0:.4}-{y1:.4} (pixels {},{} to {},{})",
+                    if timed { "; " } else { " " },
+                    if mark.rect.is_some() {
+                        "rectangle"
+                    } else {
+                        "highlight over"
+                    },
+                    (x0 * width).round(),
+                    (y0 * height).round(),
+                    (x1 * width).round(),
+                    (y1 * height).round(),
+                );
+            }
+            if let Some(picture) = pictures
+                .iter()
+                .position(|picture| picture.contains(&mark.number))
+            {
+                let _ = write!(out, "; image {}", picture + 1);
+            }
+            let _ = write!(
+                out,
+                ". Note: {}",
+                serde_json::to_string(&mark.note).unwrap_or_default()
+            );
+            if let Some(stroke) = &mark.stroke {
+                let _ = write!(out, "\n  Highlight path (width {:.4}):", stroke.width);
+                for point in &stroke.points {
+                    let _ = write!(out, " {:.4},{:.4}", point[0], point[1]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A marked item read back from a block.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Parsed {
+    pub id: String,
+    pub media: Media,
+    pub name: String,
+    /// The pinned copy's file extension, when the block names its file.
+    pub extension: Option<String>,
+}
+
+/// A prompt's marks block read back.
+pub(crate) struct Read<'a> {
+    /// The owner's text before it.
+    pub before: &'a str,
+    /// The block itself, as [`render`] wrote it.
+    pub block: &'a str,
+    pub marks: Vec<Mark>,
+    pub items: Vec<Parsed>,
+}
+
+/// The content key of a marked owner message, over its block: the same for
+/// the live message and its history copy.
+pub(crate) fn key(block: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("owner\nmarks\n{block}"));
+    let hex: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{}{hex}", crate::app_wire::MEDIA_KEY)
+}
+
+/// A prompt's marks block, or `None` when it has none that reads back whole.
+pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
+    let start = if prompt.starts_with(START) {
+        0
+    } else {
+        prompt.find(&format!("\n\n{START}"))? + 2
+    };
+    let before = prompt[..start].trim_end_matches('\n');
+    let whole = &prompt[start..];
+    // The pictures' private files follow the block.
+    let whole = match whole.find("\n\nMessaging photo delivered") {
+        Some(end) => &whole[..end],
+        None => whole,
+    };
+    let block = &whole[START.len()..];
+    let mut marks = Vec::new();
+    let mut items: Vec<Parsed> = Vec::new();
+    for paragraph in block.split("\n\n").skip(1) {
+        let mut lines = paragraph.lines();
+        let header = lines.next()?;
+        let (kind, rest) = header.split_once(' ')?;
+        let video = match kind {
+            "Video" => true,
+            "Photo" => false,
+            _ => return None,
+        };
+        let (number, name) = rest.split_once(' ')?;
+        if number.parse::<usize>().ok()? != items.len() + 1 {
+            return None;
+        }
+        let mut item = Parsed {
+            id: String::new(),
+            media: Media {
+                video,
+                width: 0,
+                height: 0,
+                duration_ms: None,
+            },
+            name: name.to_owned(),
+            extension: None,
+        };
+        let mut lines = lines.peekable();
+        while let Some(line) = lines.next() {
+            let line = line.strip_prefix("- ")?;
+            if line.starts_with("Sent from: ") {
+                continue;
+            }
+            if let Some(pinned) = line.strip_prefix("Pinned copy: ") {
+                let (id, extension) = pinned_id(pinned)?;
+                item.id = id;
+                item.extension = extension;
+            } else if let Some(mark) = line.strip_prefix("Mark ") {
+                let path = lines
+                    .peek()
+                    .and_then(|next| next.strip_prefix("  Highlight path (width "))
+                    .map(str::to_owned);
+                if path.is_some() {
+                    lines.next();
+                }
+                marks.push(parse_mark(mark, path.as_deref(), &item)?);
+            } else {
+                let (size, length) = match line.split_once(", ") {
+                    Some((size, length)) => (size, Some(length)),
+                    None => (line, None),
+                };
+                let (width, height) = size.split_once('x')?;
+                item.media.width = width.parse().ok()?;
+                item.media.height = height.parse().ok()?;
+                if let Some(length) = length {
+                    let ms = length.split_once(" (")?.1.strip_suffix(" ms)")?;
+                    item.media.duration_ms = Some(ms.parse().ok()?);
+                }
+            }
+        }
+        if item.id.is_empty() || item.media.width == 0 || item.media.height == 0 {
+            return None;
+        }
+        items.push(item);
+    }
+    let numbered = marks
+        .iter()
+        .enumerate()
+        .all(|(index, mark)| mark.number as usize == index + 1);
+    (!items.is_empty() && !marks.is_empty() && numbered).then_some(Read {
+        before,
+        block: whole,
+        marks,
+        items,
+    })
+}
+
+/// The blob ID a `Pinned copy:` line names: from its file's hash, or the ID
+/// in parentheses.
+fn pinned_id(pinned: &str) -> Option<(String, Option<String>)> {
+    let id = |hex: &str| {
+        (hex.len() >= 32 && hex[..32].bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| format!("{}{}", crate::media_store::PREFIX, &hex[..32]))
+    };
+    if let Some(inner) = pinned
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" (m-"))
+        .map(|(_, inner)| inner)
+        && !pinned.ends_with("(what the owner saw)")
+    {
+        return Some((id(inner)?, None));
+    }
+    let path = pinned.strip_suffix(" (what the owner saw)")?;
+    let file = path.rsplit('/').next()?;
+    let (stem, extension) = file.split_once('.')?;
+    Some((id(stem)?, Some(extension.to_owned())))
+}
+
+fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<Mark> {
+    let (head, note) = text.split_once(". Note: ")?;
+    let note: String = serde_json::from_str(note).ok()?;
+    let digits = head.bytes().take_while(u8::is_ascii_digit).count();
+    let number: u32 = head[..digits].parse().ok()?;
+    let mut rest = &head[digits..];
+    let mut mark = Mark {
+        number,
+        blob: item.id.clone(),
+        note,
+        at_ms: None,
+        start_ms: None,
+        end_ms: None,
+        rect: None,
+        stroke: None,
+    };
+    if rest.starts_with(" at ") || rest.starts_with(" from ") {
+        let open = rest.find(" (")?;
+        let close = rest[open..].find(" ms)")? + open;
+        let span = &rest[open + 2..close];
+        match span.split_once('-') {
+            Some((start, end)) => {
+                mark.start_ms = Some(start.parse().ok()?);
+                mark.end_ms = Some(end.parse().ok()?);
+            }
+            None => mark.at_ms = Some(span.parse().ok()?),
+        }
+        rest = &rest[close + 4..];
+    }
+    let rest = rest.split("; image ").next()?;
+    let rest = rest.strip_prefix("; ").unwrap_or(rest).trim_start();
+    if !rest.is_empty() {
+        let (shape, rest) = if let Some(rest) = rest.strip_prefix("rectangle x ") {
+            ("rect", rest)
+        } else {
+            ("stroke", rest.strip_prefix("highlight over x ")?)
+        };
+        let (xs, rest) = rest.split_once(", y ")?;
+        let ys = rest.split_once(" (pixels")?.0;
+        let range = |text: &str| -> Option<(f64, f64)> {
+            let (low, high) = text.split_once('-')?;
+            Some((low.parse().ok()?, high.parse().ok()?))
+        };
+        let ((x0, x1), (y0, y1)) = (range(xs)?, range(ys)?);
+        if shape == "rect" {
+            mark.rect = Some(MarkRect {
+                x: x0,
+                y: y0,
+                w: x1 - x0,
+                h: y1 - y0,
+            });
+        } else {
+            let (width, points) = path?.split_once("):")?;
+            let points = points
+                .split_whitespace()
+                .map(|point| {
+                    let (x, y) = point.split_once(',')?;
+                    Some([x.parse().ok()?, y.parse().ok()?])
+                })
+                .collect::<Option<Vec<[f64; 2]>>>()?;
+            mark.stroke = Some(MarkStroke {
+                width: width.parse().ok()?,
+                points,
+            });
+        }
+    }
+    Some(mark)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VIDEO: &str = "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d";
+    const PHOTO: &str = "m-9b1e04c2d7a35f6e8b0c1d2e3f4a5b6c";
+
+    fn media() -> HashMap<String, Media> {
+        HashMap::from([
+            (
+                VIDEO.to_owned(),
+                Media {
+                    video: true,
+                    width: 1920,
+                    height: 1080,
+                    duration_ms: Some(12_480),
+                },
+            ),
+            (
+                PHOTO.to_owned(),
+                Media {
+                    video: false,
+                    width: 1600,
+                    height: 900,
+                    duration_ms: None,
+                },
+            ),
+        ])
+    }
+
+    fn sample() -> Vec<Mark> {
+        vec![
+            Mark {
+                number: 1,
+                blob: VIDEO.into(),
+                note: "Logo pops in too early".into(),
+                at_ms: Some(3200),
+                start_ms: None,
+                end_ms: None,
+                rect: Some(MarkRect {
+                    x: 0.1,
+                    y: 0.2,
+                    w: 0.32,
+                    h: 0.35,
+                }),
+                stroke: None,
+            },
+            Mark {
+                number: 2,
+                blob: VIDEO.into(),
+                note: "Make this part slower".into(),
+                at_ms: None,
+                start_ms: Some(5000),
+                end_ms: Some(7500),
+                rect: None,
+                stroke: None,
+            },
+            Mark {
+                number: 3,
+                blob: PHOTO.into(),
+                note: "Label overlaps the axis".into(),
+                at_ms: None,
+                start_ms: None,
+                end_ms: None,
+                rect: None,
+                stroke: Some(MarkStroke {
+                    width: 0.02,
+                    points: vec![[0.30, 0.10], [0.32, 0.12], [0.41, 0.18], [0.48, 0.22]],
+                }),
+            },
+        ]
+    }
+
+    fn items() -> Vec<Item> {
+        let media = media();
+        vec![
+            Item {
+                id: VIDEO.into(),
+                media: media[VIDEO].clone(),
+                name: "intro.mp4".into(),
+                sent_from: "/home/owner/projects/site/out/intro.mp4".into(),
+                pinned: format!(
+                    "/state/media/{}0011223344556677889900aabbccddee.mp4 (what the owner saw)",
+                    &VIDEO[2..]
+                ),
+            },
+            Item {
+                id: PHOTO.into(),
+                media: media[PHOTO].clone(),
+                name: "plot.png".into(),
+                sent_from: "/home/owner/projects/site/out/plot.png".into(),
+                pinned: format!("kept by Muxscope, not readable in your machine ({PHOTO})"),
+            },
+        ]
+    }
+
+    #[test]
+    fn renders_the_block_agents_read() {
+        let block = render(&sample(), &items(), &[vec![1], vec![3]]);
+        let expected = format!(
+            "Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
+
+Video 1 intro.mp4
+- Sent from: /home/owner/projects/site/out/intro.mp4
+- Pinned copy: /state/media/{}0011223344556677889900aabbccddee.mp4 (what the owner saw)
+- 1920x1080, 0:12.480 (12480 ms)
+- Mark 1 at 0:03.200 (3200 ms); rectangle x 0.1000-0.4200, y 0.2000-0.5500 (pixels 192,216 to 806,594); image 1. Note: \"Logo pops in too early\"
+- Mark 2 from 0:05.000 to 0:07.500 (5000-7500 ms). Note: \"Make this part slower\"
+
+Photo 2 plot.png
+- Sent from: /home/owner/projects/site/out/plot.png
+- Pinned copy: kept by Muxscope, not readable in your machine ({PHOTO})
+- 1600x900
+- Mark 3 highlight over x 0.2900-0.4900, y 0.0822-0.2378 (pixels 464,74 to 784,214); image 2. Note: \"Label overlaps the axis\"
+  Highlight path (width 0.0200): 0.3000,0.1000 0.3200,0.1200 0.4100,0.1800 0.4800,0.2200",
+            &VIDEO[2..]
+        );
+        assert_eq!(block, expected);
+        assert_eq!(clock(3_725_004), "1:02:05.004");
+    }
+
+    #[test]
+    fn reads_the_block_back() {
+        let marks = sample();
+        let block = render(&marks, &items(), &[vec![1], vec![3]]);
+        let prompt = format!(
+            "Close. Fix these.\n\n{block}\n\nMessaging photo delivered as a private local image file (not a native attachment): \"/x.jpg\"\nRead it."
+        );
+        let read = parse(&prompt).unwrap();
+        assert_eq!(read.before, "Close. Fix these.");
+        assert_eq!(read.block, block);
+        assert_eq!(key(read.block), key(&block));
+        let (parsed, found) = (read.marks, read.items);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[1], marks[1]);
+        let rect = parsed[0].rect.as_ref().unwrap();
+        assert!((rect.w - 0.32).abs() < 1e-9 && (rect.h - 0.35).abs() < 1e-9);
+        assert_eq!(parsed[0].at_ms, Some(3200));
+        assert_eq!(parsed[2].stroke, marks[2].stroke);
+        assert_eq!(
+            found
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            [VIDEO, PHOTO]
+        );
+        assert_eq!(found[0].media, media()[VIDEO]);
+        assert_eq!(found[0].extension.as_deref(), Some("mp4"));
+        assert_eq!(
+            (found[1].name.as_str(), found[1].extension.as_ref()),
+            ("plot.png", None)
+        );
+        // A block alone, with no text before it.
+        assert_eq!(parse(&block).unwrap().before, "");
+        // Notes with quotes and newlines survive.
+        let mut tricky = marks.clone();
+        tricky[1].note = "a \"quoted\"\nline. Note: x".into();
+        let quoted = render(&tricky, &items(), &[vec![1], vec![3]]);
+        assert_eq!(parse(&quoted).unwrap().marks[1].note, tricky[1].note);
+        // Anything that does not read back whole is plain text.
+        for broken in [
+            block.replace("Video 1", "Video 2"),
+            block.replace("1920x1080", "wide"),
+            block.replace("Note: \"Make", "Note: Make"),
+            block.replace("- Mark 2", "- Mark 4"),
+            "Just text".to_owned(),
+        ] {
+            assert!(parse(&broken).is_none(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn validates_places_times_and_pictures() {
+        let media = media();
+        let marks = sample();
+        assert!(validate(&marks, &[vec![1], vec![3]], &media).is_ok());
+        // A time-only mark may be on a picture of its frame.
+        assert!(validate(&marks, &[vec![1], vec![3], vec![2]], &media).is_ok());
+        let fails = |change: &dyn Fn(&mut Vec<Mark>), pictures: &[Vec<u32>]| {
+            let mut changed = marks.clone();
+            change(&mut changed);
+            validate(&changed, pictures, &media).is_err()
+        };
+        let ok = [vec![1], vec![3]];
+        assert!(fails(&|m| m[0].number = 2, &ok));
+        assert!(fails(&|m| m[0].note = "x".repeat(MAX_NOTE + 1), &ok));
+        assert!(fails(&|m| m[0].note = "bell\u{7}".into(), &ok));
+        assert!(fails(&|m| m[0].blob = "m-other".into(), &ok));
+        assert!(fails(&|m| m[0].at_ms = Some(20_000), &ok));
+        assert!(fails(&|m| m[1].end_ms = Some(4000), &ok));
+        assert!(fails(&|m| m[1].at_ms = Some(1), &ok));
+        assert!(fails(&|m| m[2].at_ms = Some(1), &ok));
+        assert!(fails(&|m| m[2].stroke = None, &ok));
+        assert!(fails(&|m| m[0].rect.as_mut().unwrap().w = 0.95, &ok));
+        assert!(fails(&|m| m[0].rect.as_mut().unwrap().x = f64::NAN, &ok));
+        assert!(fails(&|m| m[2].stroke.as_mut().unwrap().width = 0.3, &ok));
+        assert!(fails(
+            &|m| m[2].stroke.as_mut().unwrap().points.truncate(1),
+            &ok
+        ));
+        assert!(fails(
+            &|m| m[2].stroke.as_mut().unwrap().points[0] = [1.2, 0.0],
+            &ok
+        ));
+        assert!(fails(&|m| m[0].stroke = m[2].stroke.clone(), &ok));
+        assert!(fails(&|m| m.clear(), &[]));
+        // Pictures: every placed mark on one, one frame each, real numbers.
+        assert!(fails(&|_| {}, &[vec![1]]));
+        assert!(fails(&|_| {}, &[vec![1], vec![3], vec![3]]));
+        assert!(fails(&|_| {}, &[vec![1, 3]]));
+        assert!(fails(&|_| {}, &[vec![1, 2], vec![3]]));
+        assert!(fails(&|_| {}, &[vec![1], vec![3], vec![9]]));
+        assert!(fails(&|_| {}, &[vec![1], vec![3], vec![]]));
+        let too_many: Vec<Mark> = (1..=21)
+            .map(|number| Mark {
+                number,
+                ..marks[1].clone()
+            })
+            .collect();
+        assert!(validate(&too_many, &[], &media).is_err());
+    }
+}

@@ -451,6 +451,7 @@ mod tests {
                                     duration_ms: Some(1),
                                     name: None,
                                     topics: Vec::new(),
+                                    owner: false,
                                     pinned_ms: 0,
                                 },
                                 etag: "m-1".into(),

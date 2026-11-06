@@ -207,6 +207,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
             reply_to: Some(target),
             page: None,
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .unwrap();
         let update = hub.lock().incoming.pop_front().unwrap();
@@ -223,6 +224,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
             reply_to: Some(prompt),
             page: None,
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .is_err()
     );
@@ -241,6 +243,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
             reply_to: Some(reply_to.into()),
             page: None,
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .map(|_| hub.lock().incoming.pop_front().unwrap())
     };
@@ -262,6 +265,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
             reply_to: None,
             page: None,
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .unwrap();
     hub.lock().incoming.clear();
@@ -396,6 +400,7 @@ fn deleted_topics_reject_output_and_input() {
             reply_to: None,
             page: None,
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .is_err()
     );
@@ -420,6 +425,7 @@ fn albums_share_a_group_and_exact_member_ids() {
         bytes: name.as_bytes().to_vec(),
         file_name: Some(name.into()),
         duration: None,
+        marks: Vec::new(),
     };
     let id = hub
         .submit(OwnerInput {
@@ -429,6 +435,7 @@ fn albums_share_a_group_and_exact_member_ids() {
             reply_to: None,
             page: None,
             attachments: vec![document("a.txt"), document("b.txt")],
+            marks: Vec::new(),
         })
         .unwrap();
     let state = hub.lock();
@@ -1207,6 +1214,7 @@ fn pages_send_text_with_their_title_and_file() {
         reply_to: None,
         attachments: Vec::new(),
         page: Some(page.into()),
+        marks: Vec::new(),
     };
     let id = hub.submit(input(Some("EZ curl 32.5x12"), &blob)).unwrap();
     let state = hub.lock();
@@ -1263,6 +1271,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
         reply_to: None,
         attachments: Vec::new(),
         page: Some(blob),
+        marks: Vec::new(),
     })
     .unwrap();
     let prompt = hub.lock().incoming.back().unwrap().text.clone().unwrap();
@@ -2020,4 +2029,83 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         ),
         ("video/quicktime", Some(90), Some(160))
     );
+}
+
+#[test]
+fn marks_name_media_of_the_message_they_reply_to() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic_id = hub.lock().snapshot_json()["topics"][0]["id"]
+        .as_str()
+        .map(str::to_owned);
+    let png = |shade: u8| {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+            encoder.set_color(png::ColorType::Grayscale);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[shade; 4]).unwrap();
+        }
+        bytes
+    };
+    for shade in [1, 2] {
+        app.send_image(
+            &destination,
+            &muxscope_media::Image::from_bytes(png(shade)).unwrap(),
+            None,
+        )
+        .unwrap();
+    }
+    let sent: Vec<wire::Message> = hub.lock().messages.values().flatten().cloned().collect();
+    let mark = |blob: &str| wire::Mark {
+        number: 1,
+        blob: blob.into(),
+        note: "here".into(),
+        at_ms: None,
+        start_ms: None,
+        end_ms: None,
+        rect: Some(wire::MarkRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        }),
+        stroke: None,
+    };
+    let send = |reply_to: &str, blob: &str| {
+        hub.submit(OwnerInput {
+            client_id: "c".into(),
+            topic: topic_id.clone(),
+            text: None,
+            reply_to: Some(reply_to.into()),
+            page: None,
+            attachments: vec![Attachment {
+                kind: AttachmentKind::Photo,
+                mime: "image/png".into(),
+                bytes: png(3),
+                file_name: None,
+                duration: None,
+                marks: vec![1],
+            }],
+            marks: vec![mark(blob)],
+        })
+    };
+    let (first, second) = (&sent[0], &sent[1]);
+    let error = send(&first.id, &second.blobs[0].id).unwrap_err();
+    assert!(error.to_string().contains("does not have"), "{error}");
+    assert!(send(&format!("{}~0", first.id), &first.blobs[0].id).is_err());
+    let id = send(&first.id, &first.blobs[0].id).unwrap();
+    let state = hub.lock();
+    let message = state.message(&topic_id, &id).unwrap();
+    assert_eq!(message.marked, first.blobs);
+    assert!(message.blobs.is_empty() && message.kind == Kind::Text);
+    let update = state.incoming.back().unwrap();
+    assert!(
+        update
+            .marks
+            .as_deref()
+            .unwrap()
+            .starts_with("Muxscope marks: ")
+    );
+    assert!(update.photo.is_some() && update.reply_photo.is_none());
 }

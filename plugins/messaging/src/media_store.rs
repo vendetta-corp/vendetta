@@ -43,6 +43,9 @@ pub(crate) struct Meta {
     /// The chats it was shown in; the root chat is "".
     #[serde(default)]
     pub topics: Vec<String>,
+    /// The owner sent it.
+    #[serde(default)]
+    pub owner: bool,
     pub pinned_ms: i64,
 }
 
@@ -212,7 +215,6 @@ impl Store {
     }
 
     /// The private file of a kept copy.
-    #[allow(dead_code)] // Marks name it next.
     pub(crate) fn path(&self, id: &str) -> Option<PathBuf> {
         self.find(id)
             .map(|(sha, meta)| self.directory.join(file_name(sha, meta)))
@@ -224,7 +226,6 @@ impl Store {
     }
 
     /// Whether a copy was shown in that chat.
-    #[allow(dead_code)] // Marks check it next.
     pub(crate) fn shown_in(&self, id: &str, topic: Option<&str>) -> bool {
         let topic = topic_key(topic);
         self.meta(id)
@@ -267,6 +268,7 @@ impl Store {
         image: &muxscope_media::Image,
         name: Option<String>,
         topic: Option<&str>,
+        owner: bool,
     ) -> Result<String> {
         let bytes = image.bytes();
         let sha = hex(&Sha256::digest(bytes));
@@ -278,6 +280,7 @@ impl Store {
             duration_ms: None,
             name,
             topics: Vec::new(),
+            owner,
             pinned_ms: now_ms(),
         };
         if !self.index.blobs.contains_key(&sha) {
@@ -317,6 +320,7 @@ impl Store {
                     .and_then(|name| name.to_str())
                     .map(str::to_owned),
                 topics: Vec::new(),
+                owner: false,
                 pinned_ms: now_ms(),
             },
         };
@@ -456,6 +460,23 @@ impl Store {
         })
     }
 
+    /// The file a copy was last exported from, in that chat if it was there.
+    pub(crate) fn source(&self, id: &str, topic: Option<&str>) -> Option<PathBuf> {
+        let (sha, _) = self.find(id)?;
+        let topic = topic_key(topic);
+        let exports = || {
+            self.index
+                .exports
+                .iter()
+                .rev()
+                .filter(|export| export.sha == *sha)
+        };
+        exports()
+            .find(|export| export.topic == topic)
+            .or_else(|| exports().next())
+            .map(|export| export.path.clone())
+    }
+
     pub(crate) fn record_export(
         &mut self,
         topic: Option<&str>,
@@ -495,6 +516,7 @@ fn empty_meta() -> Meta {
         duration_ms: None,
         name: None,
         topics: Vec::new(),
+        owner: false,
         pinned_ms: 0,
     }
 }
@@ -570,10 +592,10 @@ mod tests {
         let mut store = Store::open(root.clone()).unwrap();
         let image = png(4, 3, 9);
         let id = store
-            .pin_image(&image, Some("plot.png".into()), Some("7"))
+            .pin_image(&image, Some("plot.png".into()), Some("7"), false)
             .unwrap();
         assert!(is_pinned(&id));
-        assert_eq!(store.pin_image(&image, None, None).unwrap(), id);
+        assert_eq!(store.pin_image(&image, None, None, false).unwrap(), id);
         assert!(store.shown_in(&id, Some("7")) && store.shown_in(&id, None));
         assert!(!store.shown_in(&id, Some("8")));
         let (bytes, meta) = store.read_image(&id).unwrap();
@@ -620,6 +642,8 @@ mod tests {
         file.read_to_end(&mut copy).unwrap();
         assert_eq!(copy, fs::read(fixture()).unwrap());
         assert_eq!(meta.duration_ms, reference.duration_ms);
+        assert_eq!(store.source(&video, Some("9")), Some(source.clone()));
+        assert_eq!(store.source(&id, Some("7")), None);
     }
 
     #[test]
@@ -645,7 +669,9 @@ mod tests {
     fn removes_the_oldest_and_reports_them_gone() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open(dir.path().join("media")).unwrap();
-        let first = store.pin_image(&png(2, 2, 1), None, Some("7")).unwrap();
+        let first = store
+            .pin_image(&png(2, 2, 1), None, Some("7"), false)
+            .unwrap();
         store
             .record_export(Some("7"), "a1", Path::new("/x/one.png"), &first)
             .unwrap();
@@ -658,7 +684,12 @@ mod tests {
         let mut last = String::new();
         for shade in 0..MAX_FILES as u32 {
             last = store
-                .pin_image(&png(2 + shade % 50, 2 + shade / 50, 2), None, Some("7"))
+                .pin_image(
+                    &png(2 + shade % 50, 2 + shade / 50, 2),
+                    None,
+                    Some("7"),
+                    false,
+                )
                 .unwrap();
         }
         assert!(store.meta(&first).is_none() && store.path(&first).is_none());

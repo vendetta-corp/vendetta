@@ -181,6 +181,7 @@ mod tests {
             album_invalid: false,
             album: Vec::new(),
             album_target: Some(("PRIVATE_CONVERSATION".into(), "PRIVATE_PROCESS".into())),
+            marks: None,
         }
     }
 

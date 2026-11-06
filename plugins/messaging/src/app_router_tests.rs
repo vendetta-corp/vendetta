@@ -47,6 +47,7 @@ fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
         reply_to: None,
         page: None,
         attachments: Vec::new(),
+        marks: Vec::new(),
     })
     .unwrap()
 }
@@ -419,8 +420,10 @@ fn app_voice_notes_show_their_transcription() {
             bytes: wav,
             file_name: None,
             duration: Some(1),
+            marks: Vec::new(),
         }],
-    })
+            marks: Vec::new(),
+        })
     .unwrap();
     for _ in 0..4 {
         router.tick().unwrap();
@@ -481,8 +484,10 @@ fn app_photos_reach_native_image_providers() {
             bytes: png.clone(),
             file_name: None,
             duration: None,
+            marks: Vec::new(),
         }],
-    })
+            marks: Vec::new(),
+        })
     .unwrap();
     for _ in 0..4 {
         router.tick().unwrap();
@@ -528,6 +533,7 @@ fn app_root_commands_reply_in_the_root_chat() {
             reply_to: None,
             page: None,
             attachments: Vec::new(),
+            marks: Vec::new(),
         })
         .unwrap();
         router.tick().unwrap();
@@ -1153,6 +1159,7 @@ fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> 
         reply_to: Some(reply_to.into()),
         page: None,
         attachments: Vec::new(),
+        marks: Vec::new(),
     })
     .unwrap()
 }
@@ -1256,6 +1263,7 @@ fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() 
                 reply_to: Some(target.clone()),
                 page: None,
                 attachments: Vec::new(),
+                marks: Vec::new(),
             })
             .unwrap_err();
         assert!(error.to_string().contains("no longer available"), "{target}: {error}");
@@ -1307,6 +1315,7 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
             reply_to: None,
             attachments: Vec::new(),
             page: Some(blob),
+            marks: Vec::new(),
         })
         .unwrap();
     router.tick().unwrap();
@@ -1491,4 +1500,207 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     router.tick().unwrap();
     assert_eq!(app_alerts(&hub).len(), 3);
     assert!(receiver.try_recv().is_err());
+}
+
+fn tiny_png(shade: u8) -> Vec<u8> {
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 4, 2);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[shade; 8]).unwrap();
+    }
+    png
+}
+
+#[test]
+fn app_marks_reach_the_agent_after_the_message_is_gone() {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().native_images.insert("live-a".into());
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    // What the agent sent, kept as its live delivery keeps it; the message
+    // itself went with a restart.
+    let video_path = directory.path().join("intro.mp4");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
+        &video_path,
+    )
+    .unwrap();
+    let (video, photo) = {
+        let mut media = hub.media();
+        let staged =
+            crate::media_store::Store::stage_video(media.directory(), &video_path).unwrap();
+        let video = media.commit(staged, Some(&topic)).unwrap();
+        media
+            .record_export(Some(&topic), "a1", &video_path, &video)
+            .unwrap();
+        let image = muxscope_media::Image::from_bytes(tiny_png(9)).unwrap();
+        let photo = media
+            .pin_image(&image, Some("plot.png".into()), Some(&topic), false)
+            .unwrap();
+        (video, photo)
+    };
+    let mark = |number: u32, blob: &str| crate::app_wire::Mark {
+        number,
+        blob: blob.into(),
+        note: format!("note {number}"),
+        at_ms: None,
+        start_ms: None,
+        end_ms: None,
+        rect: None,
+        stroke: None,
+    };
+    let marks = vec![
+        crate::app_wire::Mark {
+            at_ms: Some(500),
+            rect: Some(crate::app_wire::MarkRect {
+                x: 0.25,
+                y: 0.5,
+                w: 0.5,
+                h: 0.25,
+            }),
+            ..mark(1, &video)
+        },
+        crate::app_wire::Mark {
+            start_ms: Some(100),
+            end_ms: Some(900),
+            ..mark(2, &video)
+        },
+        crate::app_wire::Mark {
+            stroke: Some(crate::app_wire::MarkStroke {
+                width: 0.1,
+                points: vec![[0.2, 0.2], [0.6, 0.4]],
+            }),
+            ..mark(3, &photo)
+        },
+    ];
+    let picture = |shade: u8, marks: Vec<u32>| crate::app::Attachment {
+        kind: crate::app::AttachmentKind::Photo,
+        mime: "image/png".into(),
+        bytes: tiny_png(shade),
+        file_name: None,
+        duration: None,
+        marks,
+    };
+    let send = |marks: Vec<crate::app_wire::Mark>, pictures: Vec<crate::app::Attachment>| {
+        hub.submit(crate::app::OwnerInput {
+            client_id: "marked".into(),
+            topic: Some(topic.clone()),
+            text: Some("Fix these".into()),
+            reply_to: Some("1700000000000500".into()),
+            page: None,
+            attachments: pictures,
+            marks,
+        })
+    };
+    // Refused whole before anything is sent: a mark without its picture,
+    // media this chat never showed, a mark past the video's end.
+    assert!(send(marks.clone(), vec![picture(1, vec![1])]).is_err());
+    let mut elsewhere = marks.clone();
+    elsewhere[2].blob = "m-00000000000000000000000000000000".into();
+    assert!(send(elsewhere, vec![picture(1, vec![1]), picture(2, vec![3])]).is_err());
+    let mut late = marks.clone();
+    late[1].end_ms = Some(60_000);
+    assert!(send(late, vec![picture(1, vec![1]), picture(2, vec![3])]).is_err());
+    assert!(app_messages(&hub).is_empty());
+
+    let id = send(marks.clone(), vec![picture(1, vec![1]), picture(2, vec![3])]).unwrap();
+    // Two pictures are an album: it goes once its members are quiet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !harness.lock().calls.iter().any(|(name, _)| name == "send_image")
+        && std::time::Instant::now() < deadline
+    {
+        router.tick().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let calls = harness.lock().calls.clone();
+    let sent = calls
+        .iter()
+        .find(|(name, _)| name == "send_image")
+        .unwrap_or_else(|| panic!("{calls:?} {:?}", app_messages(&hub)));
+    let prompt = sent.1["text"].as_str().unwrap();
+    let (video_file, photo_file) = {
+        let media = hub.media();
+        (media.path(&video).unwrap(), media.path(&photo).unwrap())
+    };
+    let duration = hub.media().meta(&video).unwrap().duration_ms.unwrap();
+    assert_eq!(
+        prompt,
+        format!(
+            "Fix these
+
+Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
+
+Video 1 intro.mp4
+- Sent from: {}
+- Pinned copy: {} (what the owner saw)
+- 160x90, {} ({duration} ms)
+- Mark 1 at 0:00.500 (500 ms); rectangle x 0.2500-0.7500, y 0.5000-0.7500 (pixels 40,45 to 120,68); image 1. Note: \"note 1\"
+- Mark 2 from 0:00.100 to 0:00.900 (100-900 ms). Note: \"note 2\"
+
+Photo 2 plot.png
+- Sent from: not recorded (a tool result or your project machine)
+- Pinned copy: {} (what the owner saw)
+- 4x2
+- Mark 3 highlight over x 0.1500-0.6500, y 0.1000-0.5000 (pixels 1,0 to 3,1); image 2. Note: \"note 3\"
+  Highlight path (width 0.1000): 0.2000,0.2000 0.6000,0.4000",
+            video_path.display(),
+            video_file.display(),
+            crate::marks::clock(duration),
+            photo_file.display(),
+        )
+    );
+    let images: Vec<Vec<u8>> = sent.1["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|image| STANDARD.decode(image["data"].as_str().unwrap()).unwrap())
+        .collect();
+    assert_eq!(images, [tiny_png(1), tiny_png(2)]);
+
+    // The owner's message keeps the marks; a history copy of the prompt
+    // reads back the same marks and media, and matches it.
+    let messages = app_messages(&hub);
+    let live = messages.iter().find(|message| message["id"] == id).unwrap();
+    assert_eq!(live["kind"], "text");
+    assert!(live.get("blobs").is_none());
+    assert_eq!(live["marks"].as_array().unwrap().len(), 3);
+    assert_eq!(live["marked"][0]["id"], video.as_str());
+    assert_eq!(live["marked"][1]["id"], photo.as_str());
+    let reopened = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let mut app = crate::app::App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
+    let entry = crate::HistoryEntry {
+        owner: true,
+        text: prompt.to_owned(),
+        ts_ms: 1_700_000_000_000,
+        key: 1,
+        response: false,
+        thinking: false,
+        anchor: None,
+        origin: None,
+        files: Vec::new(),
+    };
+    let target = reopened.lock().destination(Some(&topic)).unwrap();
+    crate::Transport::show_history(&mut app, &target, &[entry]).unwrap();
+    let copy = reopened
+        .lock()
+        .messages
+        .values()
+        .flatten()
+        .next()
+        .cloned()
+        .unwrap();
+    let copy = serde_json::to_value(copy).unwrap();
+    assert_eq!(copy["text"], "Fix these");
+    assert_eq!(copy["marked"], live["marked"]);
+    assert_eq!(copy["marks"][1], live["marks"][1]);
+    assert_eq!(copy["marks"][2], live["marks"][2]);
+    assert!(
+        copy["same"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|key| live["same"].as_array().unwrap().contains(key))
+    );
 }
