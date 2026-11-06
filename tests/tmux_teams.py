@@ -228,19 +228,64 @@ def main():
             def nested_under_lead(*members):
                 rows = tree()
                 lead = next((i for i, (_, label) in enumerate(rows) if 'Lead task' in label), None)
-                if lead is None or '⚑' not in rows[lead][1]:
+                # The manager's tag leads its name; members beneath it carry none.
+                if lead is None or '[Manager] Lead task' not in rows[lead][1]:
                     return False
                 depth = rows[lead][0]
                 below = rows[lead + 1:lead + 1 + len(members)]
                 return len(below) == len(members) and all(
                     indent == depth + 2 and any(member in label for member in members)
+                    and '↳' not in label
                     for indent, label in below) and all(
                     sum(member in label for _, label in rows) == 1 for member in members)
 
             wait_for(lambda: nested_under_lead('Worker one', 'beta / Remote task'),
                      'the team did not show beneath its manager')
-            assert 'Worker two' in screen() and '⚑' not in line('Worker two'), screen()
+            assert 'Worker two' in screen() and '[Manager]' not in line('Worker two'), screen()
+            assert '↳' not in line('Worker two'), screen()
             print('PASS members show beneath their manager, the other project\'s named, never twice')
+
+            # Another chooser, with the history panel: there every agent is on its own, so
+            # each member names its manager; the tree beside it still nests them untagged.
+            history_config = temp / 'history.toml'
+            history_config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n'
+                                      + harness + owned_worker.TREE_LAYOUT)
+            tree_chooser = chooser
+            chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'history',
+                           'env', f'XDG_STATE_HOME={state}', str(BINARY), '--socket', socket,
+                           '--client', client_name, '--config', str(history_config))
+            tmux('switch-client', '-c', client_name, '-t', chooser)
+
+            def history_rows():
+                lines = [row.split('││')[0] for row in screen().splitlines()]
+                # Titled "Activity history", or "History" when compact.
+                start = next((i for i, row in enumerate(lines) if 'History' in row or 'history' in row), None)
+                return [] if start is None else lines[start + 1:]
+
+            def history_row(text):
+                return next((row for row in history_rows() if text in row), None)
+
+            wait_for(lambda: all(history_row(name) for name in titles.values()),
+                     'the history did not list every fixture agent')
+            wait_for(lambda: '[Manager] Lead task' in history_row('Lead task')
+                     and 'Worker one ↳ Lead task' in history_row('Worker one')
+                     and 'Remote task ↳ Lead task' in history_row('Remote task'),
+                     'the history did not tag the manager and name each member\'s manager')
+            assert '↳' not in history_row('Worker two') and '[Manager]' not in history_row('Worker two')
+            assert '↳' not in history_row('Lead task'), history_row('Lead task')
+            assert nested_under_lead('Worker one', 'beta / Remote task'), screen()
+            print('\n'.join(['History:', *[row.rstrip() for row in history_rows() if row.strip('│ ')]]))
+            # Narrow, the name gives way and both tags stay.
+            tmux('resize-window', '-t', chooser, '-x', '34')
+            wait_for(lambda: history_row('[Manager]') and (row := history_row('↳ Lead task'))
+                     and '… ↳ Lead task' in row,
+                     'a narrow history row did not keep its tags whole')
+            print('\n'.join(['Narrow:', *screen().splitlines()]))
+            tmux('kill-pane', '-t', chooser)
+            tmux('resize-window', '-t', 'chooser-home:', '-A')
+            chooser = tree_chooser
+            tmux('switch-client', '-c', client_name, '-t', chooser)
+            print('PASS history tags the manager and names each member\'s manager; the tags outlast the name')
 
             # Opening a member's row opens its own pane.
             select_row('Worker one')
@@ -295,7 +340,7 @@ def main():
                      'M on a manager did not confirm dissolving its team')
             key('Enter')
             wait_for(lambda: team() == {}, 'the team was not dissolved')
-            wait_for(lambda: '⚑' not in screen() and all(
+            wait_for(lambda: '[Manager]' not in screen() and all(
                 indent == 2 for indent, label in tree() if 'Worker' in label),
                 'members did not return to their own tabs')
             print('PASS a member never manages; M on a manager dissolves its team')
@@ -354,7 +399,7 @@ def main():
 
             # E on the manager changes them, provider by provider, through the worker.
             def manager_row():
-                return next((row for row in screen().splitlines() if '⚑' in row.split('││')[0]), None)
+                return next((row for row in screen().splitlines() if '[Manager]' in row.split('││')[0]), None)
 
             row = wait_for(manager_row, 'the new manager was not marked in the tree')
             if row[1] != '›':
