@@ -36,11 +36,11 @@ export function compressedFormat(supported: (mime: string) => boolean = (mime) =
 }
 
 /**
- * Whether voice notes go compressed. Muxscope takes WebM only once its server
- * says so; until then notes go as WAV unless this browser asks otherwise
- * (`muxscope.voiceFormat` set to "compressed", as the tests do).
+ * Whether voice notes go compressed where the browser can record it, else WAV.
+ * A browser may ask otherwise with `muxscope.voiceFormat` ("compressed" or
+ * "wav"), as the tests do.
  */
-export const SEND_COMPRESSED = false;
+export const SEND_COMPRESSED = true;
 
 /** This browser's choice of format: compressed, or WAV. */
 export function compressesVoice(): boolean {

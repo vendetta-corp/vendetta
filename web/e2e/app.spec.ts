@@ -633,12 +633,12 @@ test("shows the time left in a recording's last minute, and sends it when the li
   const sent = page.locator(".message--owner").filter({ has: page.locator(".audio") });
   await expect(sent.locator(".transcript")).toContainText("transcribed");
   const [voice] = await voicesSent();
-  expect(voice).toMatchObject({ mime: "audio/wav", head: "52494646" });
+  // Compressed by default: WebM's EBML header, far under WAV's 32 KB a second.
+  expect(voice).toMatchObject({ mime: "audio/webm", head: "1a45dfa3" });
   expect(voice.duration).toBeGreaterThanOrEqual(7);
   expect(voice.duration).toBeLessThanOrEqual(9);
-  // 16 kHz 16-bit mono: about 32 KB a second.
-  expect(voice.size).toBeGreaterThan(7 * 30_000);
-  expect(voice.size).toBeLessThan(9 * 34_000);
+  expect(voice.size).toBeGreaterThan(0);
+  expect(voice.size).toBeLessThan(9 * 16_000);
 });
 
 test("a voice note from the list stops and sends at the limit, with the time left before it", async ({ page }) => {
@@ -706,15 +706,16 @@ test("offers no voice while Muxscope has no transcription", async ({ page }) => 
   await expect(page.getByRole("button", { name: "Record a voice message" })).toBeVisible();
 });
 
-test("records compressed audio where this browser can, and sends it as WebM", async ({ page }) => {
-  await open(page, "#/topic/t5", { voiceFormat: JSON.stringify("compressed") });
+test("records WAV where this browser asks for it, the fallback where nothing compressed records", async ({ page }) => {
+  await open(page, "#/topic/t5", { voiceFormat: JSON.stringify("wav") });
   await holdToRecord(page, 1500);
   const sent = page.locator(".message--owner").filter({ has: page.locator(".audio") });
   await expect(sent.locator(".transcript")).toContainText("transcribed");
   const [voice] = await voicesSent();
-  // WebM's EBML header, and far smaller than WAV.
-  expect(voice).toMatchObject({ mime: "audio/webm", head: "1a45dfa3" });
-  expect(voice.size).toBeLessThan(1.5 * 16_000);
+  // 16 kHz 16-bit mono: about 32 KB a second.
+  expect(voice).toMatchObject({ mime: "audio/wav", head: "52494646" });
+  expect(voice.size).toBeGreaterThan(1.2 * 30_000);
+  expect(voice.size).toBeLessThan(2.5 * 34_000);
 });
 
 test("a voice note Muxscope rejects keeps its audio in this browser, and Retry after a reload sends the same audio", async ({ page }) => {
