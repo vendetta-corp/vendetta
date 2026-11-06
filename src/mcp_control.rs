@@ -1075,7 +1075,10 @@ impl Control {
                 .iter()
                 .any(|entry| {
                     entry.project == project && crate::lifecycle::conversation(entry) == key
-                }))
+                })
+            || history::recorded(key)
+                .iter()
+                .any(|entry| entry.project == project))
     }
 
     /// Each conversation as a manager's brief lists it, from the live agents
@@ -1812,7 +1815,8 @@ impl Control {
         }
         Ok(history::refresh(&panes, &self.unplaced, 2000)
             .iter()
-            .any(|entry| crate::lifecycle::conversation(entry) == key))
+            .any(|entry| crate::lifecycle::conversation(entry) == key)
+            || !history::recorded(key).is_empty())
     }
 
     /// The provider, session, and transcript hint of the live agent or

@@ -752,7 +752,28 @@ fn reclaim(path: &Path) {
     }
 }
 
+/// The journal files a listing of the history reads, the newest first.
+const LISTED_JOURNALS: usize = 256;
+
 fn load(dir: &Path, now: i64) -> Vec<Entry> {
+    load_newest(dir, now, LISTED_JOURNALS)
+}
+
+/// The recorded entries of a conversation, from every journal of the last
+/// seven days, not only those a listing reads: one listed a moment ago
+/// stays known when newer journals move it out of that window.
+pub(crate) fn recorded(key: &str) -> Vec<Entry> {
+    recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
+}
+
+fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
+    load_newest(dir, now, usize::MAX)
+        .into_iter()
+        .filter(|entry| crate::lifecycle::conversation(entry) == key)
+        .collect()
+}
+
+fn load_newest(dir: &Path, now: i64, journals: usize) -> Vec<Entry> {
     let Ok(files) = fs::read_dir(dir) else {
         return vec![];
     };
@@ -799,7 +820,7 @@ fn load(dir: &Path, now: i64) -> Vec<Entry> {
     let journals = Journals::read(
         files
             .into_iter()
-            .take(256)
+            .take(journals)
             .map(|(_, path, stamp)| (path, stamp)),
     );
     let mut entries: Vec<_> = journals
@@ -1742,6 +1763,43 @@ mod tests {
         assert_eq!(loaded[1].activity(), Activity::Input);
         assert!(load(dir.path(), e.updated_ms + MAX_AGE_MS + 1).is_empty());
     }
+    #[test]
+    fn a_conversation_beyond_the_listed_journals_is_still_recorded() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let mut keys = Vec::new();
+        for i in 0..=LISTED_JOURNALS {
+            let mut e = entry();
+            e.pid = 4_000_000 + i as u32;
+            e.session_id = format!("thread-{i}");
+            e.updated_ms = now - 1000;
+            let path = dir.path().join(format!("observed-codex-{i}.json"));
+            fs::write(&path, serde_json::to_vec(&vec![&e]).unwrap()).unwrap();
+            // The first journal is the oldest file, as newer ones moved past it.
+            let modified = old + std::time::Duration::from_secs(i as u64);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            keys.push(crate::lifecycle::conversation(&e));
+        }
+        let listed = load(dir.path(), now);
+        assert!(
+            !listed
+                .iter()
+                .any(|entry| crate::lifecycle::conversation(entry) == keys[0])
+        );
+        assert_eq!(recorded_in(dir.path(), &keys[0], now).len(), 1);
+        assert_eq!(
+            recorded_in(dir.path(), &keys[LISTED_JOURNALS], now).len(),
+            1
+        );
+        assert!(recorded_in(dir.path(), "unknown", now).is_empty());
+    }
+
     #[test]
     fn journals_bound_retention_and_ignore_damaged_files() {
         let dir = crate::test_support::tempdir().unwrap();
