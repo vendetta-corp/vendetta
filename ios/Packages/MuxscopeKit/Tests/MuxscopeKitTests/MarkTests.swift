@@ -143,3 +143,22 @@ final class MarkTests: XCTestCase {
         XCTAssertEqual(b.preview, "Video")
     }
 }
+
+final class MediaGrantTests: XCTestCase {
+    func testURLsResolveAgainstTheEndpointsOrigin() throws {
+        let endpoint = URL(string: "wss://box.tail.ts.net:8743/v1?x=1")!
+        let frame: JSON = ["type": "media_result", "request": "7", "ok": true, "url": "/media/q5H0Xw/intro%20one.mp4", "expires_ms": 1_793_962_800_000]
+        let (request, grant) = try XCTUnwrap(MediaGrant.parse(frame, endpoint: endpoint))
+        XCTAssertEqual(request, "7")
+        XCTAssertEqual(grant, .url(URL(string: "https://box.tail.ts.net:8743/media/q5H0Xw/intro%20one.mp4")!, expires: Date(timeIntervalSince1970: 1_793_962_800)))
+        XCTAssertEqual(MediaGrant.resolve("/media/a/b.mp4", endpoint: URL(string: "ws://127.0.0.1:8743/v1")!)?.absoluteString, "http://127.0.0.1:8743/media/a/b.mp4")
+    }
+
+    func testGoneAndRefusalsAreTold() {
+        let gone: JSON = ["type": "media_result", "request": "8", "ok": false, "gone": true, "message": "This video is no longer kept"]
+        XCTAssertEqual(MediaGrant.parse(gone, endpoint: nil)?.grant, .gone("This video is no longer kept"))
+        let refused: JSON = ["type": "media_result", "request": "9", "ok": false, "message": "Unknown"]
+        XCTAssertEqual(MediaGrant.parse(refused, endpoint: nil)?.grant, .refused("Unknown"))
+        XCTAssertNil(MediaGrant.parse(["type": "blob"], endpoint: nil))
+    }
+}
