@@ -9765,6 +9765,22 @@ mod tests {
             message: &super::super::Rendered,
         ) -> Result<()> {
             let mut harness = self.0.lock();
+            // Discord refuses a control it does not route, before any request.
+            if harness.discord {
+                for row in message.payload["reply_markup"]["inline_keyboard"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    for button in row.as_array().into_iter().flatten() {
+                        let id = button["callback_data"].as_str().unwrap_or_default();
+                        ensure!(
+                            crate::discord::callback_data(id),
+                            "Unexpected Discord action"
+                        );
+                    }
+                }
+            }
             harness.send_attempts += 1;
             ensure!(
                 harness.fail_send_at != Some(harness.send_attempts),
@@ -10075,6 +10091,26 @@ mod tests {
                 .iter()
                 .any(|(_, text)| text.contains("expired"))
         );
+    }
+
+    #[test]
+    fn discord_sends_the_voice_retry_and_takes_its_press() {
+        let (_directory, harness, mut router) = voice_fixture("idle", "heard on retry");
+        harness.lock().discord = true;
+        harness.lock().fail_transcription = true;
+        queue_voice(&router, &harness, 1);
+        tick_voice(&mut router).unwrap();
+        let token = retry_button(&harness).expect("a Retry button Discord sends");
+        assert!(
+            router.state.notices.is_empty(),
+            "the notice's outcome is certain"
+        );
+        harness.lock().fail_transcription = false;
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(&harness, 2, destination, &token);
+        tick_voice(&mut router).unwrap();
+        assert_eq!(mutations(&harness).len(), 1);
+        assert_eq!(mutations(&harness)[0].1["text"], "heard on retry");
     }
 
     #[test]

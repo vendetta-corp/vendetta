@@ -1153,7 +1153,7 @@ impl Discord {
             if !has_control(&message, custom_id, selected)
                 || ((status_callback(selected) || dashboard_callback(selected))
                     && canonical_status(&message, &self.guild).is_err())
-                || (question_callback(selected)
+                || ((question_callback(selected) || retry_callback(selected))
                     && message["flags"].as_u64().unwrap_or(0) & components::FLAG != 0
                     && native_payload(&message, ControlKind::Question, &self.guild).is_err())
                 || (dashboard_callback(selected) && destination.thread.is_some())
@@ -2392,7 +2392,8 @@ impl ControlKind {
     fn action(self, id: &str) -> bool {
         match self {
             Self::None | Self::Inactive => false,
-            Self::Question => question_callback(id),
+            // A question menu, or the Retry on a voice failure notice.
+            Self::Question => question_callback(id) || retry_callback(id),
             Self::Agent => status_callback(id),
             Self::Dashboard => dashboard_callback(id),
         }
@@ -2705,8 +2706,20 @@ fn status_matches(receipt: &Value, desired: &Value, guild: &str) -> bool {
         })
 }
 
-fn callback_data(value: &str) -> bool {
-    status_callback(value) || question_callback(value) || dashboard_callback(value)
+/// The controls a Discord message may carry and a press may name: what the
+/// router sends must be among them, or Discord refuses it.
+pub(crate) fn callback_data(value: &str) -> bool {
+    status_callback(value)
+        || question_callback(value)
+        || retry_callback(value)
+        || dashboard_callback(value)
+}
+
+/// A voice failure notice's Retry: `vr:` and 16 hex digits.
+fn retry_callback(value: &str) -> bool {
+    value
+        .strip_prefix("vr:")
+        .is_some_and(|token| token.len() == 16 && token.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn dashboard_callback(value: &str) -> bool {
@@ -5188,6 +5201,30 @@ mod tests {
         assert_eq!(
             components::text_content(&cleaned),
             components::text_content(&menu())
+        );
+    }
+
+    /// Review (voice): the router's voice-failure notice carries a `vr:` Retry
+    /// button. Discord must send it and deliver its press, or the notice is
+    /// never sent, its intent stays uncertain, and the press is dropped.
+    #[test]
+    fn review_voice_retry_button_is_sent_and_its_press_delivered() {
+        let server = Server::new(ordinary_reply);
+        let mut client = server.connect();
+        let target = client.create("topic", Some("250")).unwrap();
+        let mut rendered = client
+            .render(
+                "Transcribing your voice note failed. Retry fetches and transcribes it again, within the hour.",
+                Format::Plain,
+            )
+            .unwrap()
+            .remove(0);
+        rendered.payload["reply_markup"] = json!({"inline_keyboard": [[{"text": "Retry", "callback_data": "vr:0123456789abcdef"}]]});
+        let sent = client.send_tracked(&target, &rendered);
+        assert!(sent.is_ok(), "{:#}", sent.unwrap_err());
+        assert!(
+            callback_data("vr:0123456789abcdef"),
+            "a Retry press is dropped"
         );
     }
 
