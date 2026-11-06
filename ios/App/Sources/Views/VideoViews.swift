@@ -397,7 +397,7 @@ struct VideoTile: View {
             Label("No longer kept", systemImage: "video.slash").font(.caption).foregroundStyle(.secondary)
                 .allowsHitTesting(false)
         } else if let playback {
-            ZStack {
+            ZStack(alignment: .topTrailing) {
                 if case .gone(let message) = playback.phase {
                     Label(message, systemImage: "video.slash").font(.caption).foregroundStyle(.white)
                 } else if case .failed(let message) = playback.phase {
@@ -406,16 +406,6 @@ struct VideoTile: View {
                     PlayGlyph()
                 }
                 VStack {
-                    HStack {
-                        Spacer()
-                        TileButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Full screen") {
-                            let time = playback.time
-                            let playing = playback.playing
-                            playback.pause()
-                            open(time, playing)
-                        }
-                        .accessibilityIdentifier("video-expand")
-                    }
                     Spacer()
                     HStack(alignment: .bottom) {
                         TileButton(symbol: playback.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: playback.muted ? "Unmute" : "Mute") {
@@ -423,9 +413,11 @@ struct VideoTile: View {
                         }
                         Spacer()
                         DurationPill(ms: max(0, playback.durationMs - playback.timeMs))
+                            .padding(8)
                     }
                 }
-                .padding(8)
+                .padding(2)
+                expandButton
                 VStack {
                     Spacer()
                     GeometryReader { geometry in
@@ -437,19 +429,34 @@ struct VideoTile: View {
                 .allowsHitTesting(false)
             }
         } else {
-            ZStack {
-                PlayGlyph()
-                VStack {
-                    Spacer()
-                    HStack {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    PlayGlyph()
+                    VStack {
                         Spacer()
-                        DurationPill(ms: blob.durationMs ?? 0)
+                        HStack {
+                            Spacer()
+                            DurationPill(ms: blob.durationMs ?? 0)
+                        }
                     }
+                    .padding(8)
                 }
-                .padding(8)
+                .allowsHitTesting(false)
+                if inline && !staticMessages { expandButton }
             }
-            .allowsHitTesting(false)
         }
+    }
+
+    /// Full screen, in the corner, its target clear of the play glyph in the middle.
+    private var expandButton: some View {
+        TileButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Full screen") {
+            let time = playback?.time ?? 0
+            let playing = playback?.playing ?? false
+            playback?.pause()
+            open(time, playing)
+        }
+        .padding(2)
+        .accessibilityIdentifier("video-expand")
     }
 }
 
@@ -482,18 +489,24 @@ struct DurationPill: View {
     }
 }
 
-private struct TileButton: View {
+/// A control on a tile: a 32-point circle in a 44-point target, so it's
+/// easy to hit and never mistaken for the tile's own tap.
+struct TileButton: View {
     let symbol: String
     let label: String
     let action: () -> Void
 
+    static let target: CGFloat = 44
+
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.caption.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(.black.opacity(0.5), in: Circle())
+                .frame(width: 32, height: 32)
+                .background(.black.opacity(0.55), in: Circle())
+                .frame(width: Self.target, height: Self.target)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
