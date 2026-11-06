@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MuxscopeKit
 import Observation
 import UIKit
 import UniformTypeIdentifiers
@@ -107,7 +108,6 @@ enum DocumentPreparation {
 @MainActor
 @Observable
 final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
-    nonisolated static let maxDuration: TimeInterval = 300
     static let minDuration: TimeInterval = 0.6
     static let levelCount = 48
     nonisolated(unsafe) static let settings: [String: Any] = [
@@ -122,8 +122,14 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     private(set) var phase: Phase = .idle
     /// Hands-free: the finger is up and the note waits for Send or Delete.
     var locked = false
-    /// The 5-minute limit stopped the recorder; the note is ready to send.
+    /// The limit stopped the recorder; the note is ready to send.
     private(set) var limitReached = false
+    /// How long a note may run, from Muxscope; a recording takes it as it starts.
+    var limit = TimeInterval(VoiceLimit.standard)
+    /// The limit of the recording under way.
+    @ObservationIgnored private var recordingLimit = TimeInterval(VoiceLimit.standard)
+    /// Seconds left, once the last minute has begun.
+    var remaining: Int? { phase == .recording ? VoiceLimit.remaining(elapsed: elapsed, limit: recordingLimit) : nil }
     private(set) var elapsed: TimeInterval = 0
     private(set) var level: Float = 0
     /// Recent levels, oldest first, for the live waveform.
@@ -167,8 +173,10 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         guard current() else { return true }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice-note-\(UUID().uuidString).m4a")
         let voiceChat = keepsSession
+        let limit = max(Self.minDuration, limit)
+        recordingLimit = limit
         let started = await withCheckedContinuation { (done: CheckedContinuation<Started?, Never>) in
-            Self.audio.async { done.resume(returning: Self.open(url: url, voiceChat: voiceChat)) }
+            Self.audio.async { done.resume(returning: Self.open(url: url, voiceChat: voiceChat, limit: limit)) }
         }
         guard let started else {
             guard current() else { return true }
@@ -193,7 +201,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         return true
     }
 
-    nonisolated private static func open(url: URL, voiceChat: Bool) -> Started? {
+    nonisolated private static func open(url: URL, voiceChat: Bool, limit: TimeInterval) -> Started? {
         do {
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(
@@ -203,7 +211,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
             try? FileManager.default.removeItem(at: url)
             let recorder = try AVAudioRecorder(url: url, settings: settings)
             recorder.isMeteringEnabled = true
-            return recorder.record(forDuration: maxDuration) ? Started(recorder: recorder) : nil
+            return recorder.record(forDuration: limit) ? Started(recorder: recorder) : nil
         } catch {
             return nil
         }
@@ -229,7 +237,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
             if phase == .starting { reset() }
             return nil
         }
-        let duration = limitReached ? Self.maxDuration : recorder.currentTime
+        let duration = limitReached ? recordingLimit : recorder.currentTime
         recorder.stop()
         reset()
         let url = recorder.url

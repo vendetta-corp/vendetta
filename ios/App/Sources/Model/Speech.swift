@@ -448,6 +448,7 @@ final class VoiceMode {
         floor = nil
         listeningSince = Date()
         recorder.keepsSession = true
+        if let model { recorder.limit = TimeInterval(model.voiceLimit) }
         Task {
             guard await recorder.start() else {
                 phase = .paused
