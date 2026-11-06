@@ -40,8 +40,10 @@ public struct WireBlobRef: Codable, Equatable, Sendable {
 	public let file_name: String?
 	/// Seconds of audio.
 	public let duration: UInt32?
+	/// Milliseconds of video.
+	public let duration_ms: UInt32?
 
-	public init(id: String, mime: String, size: UInt32, width: UInt32?, height: UInt32?, file_name: String?, duration: UInt32?) {
+	public init(id: String, mime: String, size: UInt32, width: UInt32?, height: UInt32?, file_name: String?, duration: UInt32?, duration_ms: UInt32?) {
 		self.id = id
 		self.mime = mime
 		self.size = size
@@ -49,6 +51,60 @@ public struct WireBlobRef: Codable, Equatable, Sendable {
 		self.height = height
 		self.file_name = file_name
 		self.duration = duration
+		self.duration_ms = duration_ms
+	}
+}
+
+public struct WireMarkRect: Codable, Equatable, Sendable {
+	public let x: Double
+	public let y: Double
+	public let w: Double
+	public let h: Double
+
+	public init(x: Double, y: Double, w: Double, h: Double) {
+		self.x = x
+		self.y = y
+		self.w = w
+		self.h = h
+	}
+}
+
+/// A freehand highlight: `width` is a fraction of the image's width.
+public struct WireMarkStroke: Codable, Equatable, Sendable {
+	public let width: Double
+	public let points: [[Double]]
+
+	public init(width: Double, points: [[Double]]) {
+		self.width = width
+		self.points = points
+	}
+}
+
+/// The owner's note on a place in a photo or video: a region of a photo, or a
+/// frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video, optionally
+/// with a region on it. Coordinates are 0..1 of the image as displayed, from
+/// its top left.
+public struct WireMark: Codable, Equatable, Sendable {
+	/// Its shown order, 1 to N across the message.
+	public let number: UInt32
+	/// The blob it marks: on a stored message, the server's `m-` copy.
+	public let blob: String
+	public let note: String?
+	public let at_ms: UInt32?
+	public let start_ms: UInt32?
+	public let end_ms: UInt32?
+	public let rect: WireMarkRect?
+	public let stroke: WireMarkStroke?
+
+	public init(number: UInt32, blob: String, note: String?, at_ms: UInt32?, start_ms: UInt32?, end_ms: UInt32?, rect: WireMarkRect?, stroke: WireMarkStroke?) {
+		self.number = number
+		self.blob = blob
+		self.note = note
+		self.at_ms = at_ms
+		self.start_ms = start_ms
+		self.end_ms = end_ms
+		self.rect = rect
+		self.stroke = stroke
 	}
 }
 
@@ -189,6 +245,8 @@ public enum WireSender: String, Codable, Equatable, Sendable {
 public enum WireKind: String, Codable, Equatable, Sendable {
 	case text
 	case image
+	/// An agent's video: its one blob streams through `media`.
+	case video
 	case audio
 	case voice
 	case document
@@ -353,8 +411,13 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// greater across restarts. A `progress` event applies to the revision
 	/// it names as its `base`.
 	public let rev: UInt64?
+	/// The owner's marks on the media of the message replied to.
+	public let marks: [WireMark]?
+	/// The media `marks` name, in first-mark order: drawn with the marks,
+	/// never in the gallery.
+	public let marked: [WireBlobRef]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -388,6 +451,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.refs = refs
 		self.origin = origin
 		self.rev = rev
+		self.marks = marks
+		self.marked = marked
 	}
 }
 

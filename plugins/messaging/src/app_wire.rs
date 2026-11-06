@@ -29,6 +29,8 @@ pub enum Sender {
 pub enum Kind {
     Text,
     Image,
+    /// An agent's video: its one blob streams through `media`.
+    Video,
     Audio,
     Voice,
     Document,
@@ -129,6 +131,51 @@ pub struct BlobRef {
     /// Seconds of audio.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<u32>,
+    /// Milliseconds of video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+}
+
+/// The owner's note on a place in a photo or video: a region of a photo, or a
+/// frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video, optionally
+/// with a region on it. Coordinates are 0..1 of the image as displayed, from
+/// its top left.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    /// Its shown order, 1 to N across the message.
+    pub number: u32,
+    /// The blob it marks: on a stored message, the server's `m-` copy.
+    pub blob: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<MarkRect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<MarkStroke>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MarkRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// A freehand highlight: `width` is a fraction of the image's width.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MarkStroke {
+    pub width: f64,
+    pub points: Vec<[f64; 2]>,
 }
 
 #[typeshare]
@@ -323,6 +370,13 @@ pub struct Message {
     /// it names as its `base`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rev: Rev,
+    /// The owner's marks on the media of the message replied to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
+    /// The media `marks` name, in first-mark order: drawn with the marks,
+    /// never in the gallery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<BlobRef>,
 }
 
 fn is_zero(value: &Rev) -> bool {
@@ -1255,6 +1309,8 @@ impl Message {
             refs: Vec::new(),
             origin: None,
             rev: 0,
+            marks: Vec::new(),
+            marked: Vec::new(),
         }
     }
 

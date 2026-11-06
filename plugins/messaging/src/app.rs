@@ -1719,6 +1719,7 @@ impl App {
                 height: None,
                 file_name: Some(page.name),
                 duration: None,
+                duration_ms: None,
             });
         }
         if !delivered.is_empty() {
@@ -2872,6 +2873,7 @@ impl Transport for App {
             height: (height > 0).then_some(height as u32),
             file_name: None,
             duration: None,
+            duration_ms: None,
         });
         if !self.quiet {
             notify(&mut state, &message);
@@ -3230,6 +3232,7 @@ impl crate::AudioSender for AppAudio {
             height: None,
             file_name: Some("reply.wav".into()),
             duration: None,
+            duration_ms: None,
         });
         notify(&mut state, &message);
         state.push_message(message);
@@ -3450,6 +3453,7 @@ impl Hub {
                     height: None,
                     file_name: attachment.file_name.clone(),
                     duration: attachment.duration,
+                    duration_ms: None,
                 },
             ));
             let mut update = incoming(destination.clone());

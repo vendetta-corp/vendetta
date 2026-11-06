@@ -613,6 +613,8 @@ export function preview(message: Message): string {
   switch (message.kind) {
     case "image":
       return message.text ? `Photo: ${message.text}` : "Photo";
+    case "video":
+      return message.text ? `Video: ${message.text}` : "Video";
     case "album":
       return message.text || `${message.blobs.length} attachments`;
     case "audio":
