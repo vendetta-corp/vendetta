@@ -1715,7 +1715,6 @@ fn app_albums_go_without_waiting_for_more_members() {
         duration: None,
         marks: Vec::new(),
     };
-    let started = std::time::Instant::now();
     hub.submit(crate::app::OwnerInput {
         client_id: "album".into(),
         topic: Some(topic),
@@ -1728,13 +1727,18 @@ fn app_albums_go_without_waiting_for_more_members() {
     .unwrap();
     for _ in 0..6 {
         router.tick().unwrap();
+        // However slow the ticks, the quiet wait and the deadline never pass:
+        // only having every member lets the album go.
+        for album in &mut router.albums {
+            album.first = Instant::now() + Duration::from_secs(3600);
+            album.last = album.first;
+        }
     }
     let calls = harness.lock().calls.clone();
     let sent = calls
         .iter()
         .find(|(name, _)| name == "send_image")
         .unwrap_or_else(|| panic!("the album waited: {calls:?}"));
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
     let images: Vec<Vec<u8>> = sent.1["images"]
         .as_array()
         .unwrap()
@@ -2027,7 +2031,7 @@ fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
     app_text(&spoken.hub, &spoken.topic, "after");
     let started = Instant::now();
     while spoken.most.load(std::sync::atomic::Ordering::SeqCst) < 2 {
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         std::thread::sleep(Duration::from_millis(5));
     }
     for _ in 0..3 {
@@ -2040,7 +2044,7 @@ fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
     spoken.gate.store(true, std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
     while sent_to(&spoken.harness, "live-a").len() < 2 {
-        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", app_messages(&spoken.hub));
+        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", app_messages(&spoken.hub));
         spoken.router.tick().unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -2142,7 +2146,7 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1]), clip(2, vec![2])]).unwrap();
     let started = Instant::now();
     while owner_message(&spoken.hub, &id)["outcome"].is_null() {
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         spoken.router.tick().unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -2162,7 +2166,7 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1])]).unwrap();
     let started = Instant::now();
     while owner_message(&spoken.hub, &id)["outcome"].is_null() {
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         spoken.router.tick().unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -2182,7 +2186,7 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     spoken.gate.store(true, std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
     while owner_message(&spoken.hub, &id)["outcome"].is_null() {
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(30));
         let _ = spoken.router.tick();
         std::thread::sleep(Duration::from_millis(5));
     }

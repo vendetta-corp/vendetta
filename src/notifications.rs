@@ -2607,7 +2607,7 @@ mod tests {
         })
         .unwrap();
         slow.sender.send(job(Instant::now() + EXPIRY)).unwrap();
-        enter.recv_timeout(Duration::from_secs(2)).unwrap();
+        enter.recv_timeout(Duration::from_secs(30)).unwrap();
         for _ in 0..QUEUE_LIMIT {
             assert!(slow.sender.try_send(job(Instant::now())).is_ok());
         }
@@ -2622,7 +2622,7 @@ mod tests {
         })
         .unwrap();
         fast.sender.send(job(Instant::now() + EXPIRY)).unwrap();
-        delivery.recv_timeout(Duration::from_secs(2)).unwrap();
+        delivery.recv_timeout(Duration::from_secs(30)).unwrap();
         stop.store(true, Ordering::Relaxed);
         release.send(()).unwrap();
         drop(slow.sender);

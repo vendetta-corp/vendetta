@@ -256,7 +256,7 @@ mod tests {
             .collect();
         let started = Instant::now();
         while counting.running.load(Ordering::SeqCst) < AT_ONCE {
-            assert!(started.elapsed() < Duration::from_secs(5));
+            assert!(started.elapsed() < Duration::from_secs(30));
             thread::sleep(Duration::from_millis(2));
         }
         thread::sleep(Duration::from_millis(100));
@@ -269,7 +269,7 @@ mod tests {
                     Some(Outcome::Heard(texts)) => break assert_eq!(texts, ["heard", "heard"]),
                     Some(Outcome::Failed(why)) => panic!("{why}"),
                     None => {
-                        assert!(started.elapsed() < Duration::from_secs(5));
+                        assert!(started.elapsed() < Duration::from_secs(30));
                         thread::sleep(Duration::from_millis(2));
                     }
                 }

@@ -588,10 +588,11 @@ mod tests {
         let started = Instant::now();
         assert!(
             sleeper
-                .output(&strings(&["5"]), Duration::from_millis(100))
+                .output(&strings(&["30"]), Duration::from_millis(100))
                 .is_err()
         );
-        assert!(started.elapsed() < Duration::from_secs(2));
+        // Unkilled, the call would last the sleeper's 30 s.
+        assert!(started.elapsed() < Duration::from_secs(10));
         let quick = sleeper.output(&strings(&["0"]), DEADLINE).unwrap();
         assert!(quick.status.success());
     }
