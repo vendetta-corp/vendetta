@@ -10,12 +10,15 @@ struct ProjectView: View {
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
     @State private var newAgent = false
+    /// Filters the project's agents by name.
+    @State private var query = ""
     /// Managers whose teams are folded, as the chat list keeps them.
     @AppStorage(FoldedTeams.storageKey) private var foldedRaw = ""
 
     var body: some View {
         let section = model.pins.arrange(model.listing.tree(starting: model.resumingTopics, project: project)).sections
             .first { $0.title == project }
+            .map { $0.matching(query) }
         let pending = model.startingAgents(in: project)
         let topics = section?.topics ?? []
         // A team with anyone still running is live.
@@ -26,6 +29,7 @@ struct ProjectView: View {
         // Exited conversations without a chat here, ready to resume.
         let resumable = model.history.filter { entry in
             entry.exited && entry.project == project && !(entry.topic.map(chats.contains) ?? false)
+                && TreeSection.matches(entry.title, query)
         }
         let pinned = model.pins.pinned(project: project)
         List {
@@ -56,7 +60,9 @@ struct ProjectView: View {
                     Text("Earlier conversations in this project. Resuming starts a new pane in its Agents window.")
                 }
             }
-            if topics.isEmpty && resumable.isEmpty && pending.isEmpty {
+            if topics.isEmpty && resumable.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
+            } else if topics.isEmpty && resumable.isEmpty && pending.isEmpty {
                 ContentUnavailableView {
                     Label("No Agents", systemImage: "terminal")
                 } description: {
@@ -68,6 +74,7 @@ struct ProjectView: View {
             }
         }
         .navigationTitle(project)
+        .searchable(text: $query, prompt: "Search \(project)")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -80,7 +87,7 @@ struct ProjectView: View {
                 .accessibilityIdentifier("project-pin")
             }
         }
-        .sheet(isPresented: $newAgent) { NewAgentSheet(project: project) }
+        .sheet(isPresented: $newAgent) { NewAgentSheet(project: project, here: true) }
         .confirmationDialog(
             "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible

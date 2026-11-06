@@ -47,7 +47,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(online)
         let tree = model.state.tree()
         XCTAssertEqual(tree.master?.id, "t-master")
-        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop", "peak-coach", "groceries"])
+        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop", "peak-coach", "groceries", "legacy"])
         // An agent in a project machine names it; local agents have none.
         XCTAssertEqual(model.state.topics["t-grocery"]?.machine, WireAgentMachine(name: "groceries", state: .running))
         XCTAssertNil(model.state.topics["t-running"]?.machine)
