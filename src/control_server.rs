@@ -851,12 +851,20 @@ fn dictation_state(hub: &Mutex<Hub>) -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Transcribe {
-    /// Base64 Ogg/Opus, WAV, MP3, or M4A, up to 20 MiB and five minutes.
+    /// Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A, up to 32 MiB.
     audio: String,
+    /// How much of it to transcribe; longer audio is cut there.
+    #[serde(default = "most_seconds")]
+    max_seconds: u32,
 }
 
-/// Transcribe one recording with the configured service. Nothing is retried,
-/// and neither the audio nor the text is kept.
+fn most_seconds() -> u32 {
+    muxscope_transcription::MAX_AUDIO_SECONDS
+}
+
+/// Transcribe the first `max_seconds` of one recording with the configured
+/// service, in segments. Nothing is retried, and neither the audio nor the
+/// text is kept.
 fn transcribe(
     hub: &Mutex<Hub>,
     plugin: Option<String>,
@@ -874,8 +882,13 @@ fn transcribe(
     let bytes = STANDARD
         .decode(request.audio)
         .map_err(|_| anyhow!("audio must be base64"))?;
-    let text = transcriber.transcribe(Audio::from_bytes(bytes)?, stop)?;
-    Ok(json!({"text": text}))
+    let transcript =
+        transcriber.transcribe_up_to(Audio::from_bytes(bytes)?, request.max_seconds, stop)?;
+    Ok(json!({
+        "text": transcript.text,
+        "seconds": transcript.seconds,
+        "cut": transcript.cut,
+    }))
 }
 
 fn send_image(control: &mut Control, params: Value) -> Result<Value> {
@@ -1464,6 +1477,24 @@ mod tests {
         assert_eq!(supervision.health("messaging"), None);
     }
 
+    /// A canonical WAV of `seconds` of a quiet tone at `rate`.
+    fn muxscope_wav(rate: u32, seconds: u32) -> Vec<u8> {
+        let samples = rate * seconds;
+        let mut wav = Vec::with_capacity(44 + samples as usize * 2);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
+        wav.extend_from_slice(b"\x02\0\x10\0data");
+        wav.extend_from_slice(&(samples * 2).to_le_bytes());
+        for index in 0..samples {
+            let value: i16 = if index % 2 == 0 { 100 } else { -100 };
+            wav.extend_from_slice(&value.to_le_bytes());
+        }
+        wav
+    }
+
     #[test]
     fn supervised_plugins_transcribe_with_the_configured_service() {
         let directory = crate::test_support::tempdir().unwrap();
@@ -1502,13 +1533,39 @@ mod tests {
             json!({"available": true, "provider": "command"})
         );
         assert_eq!(
-            client.call("transcribe", audio).unwrap(),
-            json!({"text": wav.len().to_string()})
+            client.call("transcribe", audio.clone()).unwrap(),
+            json!({"text": wav.len().to_string(), "seconds": 0, "cut": false})
+        );
+        // Sixteen minutes at 8 kHz, asked for fifteen: cut, and heard in segments.
+        let long = muxscope_wav(8_000, 960);
+        let reply = client
+            .call(
+                "transcribe",
+                json!({"audio": STANDARD.encode(&long), "max_seconds": 900}),
+            )
+            .unwrap();
+        assert_eq!(
+            (reply["seconds"].clone(), reply["cut"].clone()),
+            (json!(900), json!(true))
+        );
+        let parts: Vec<usize> = reply["text"]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .map(|part| part.parse().unwrap())
+            .collect();
+        assert!(parts.len() >= 7, "{parts:?}");
+        assert_eq!(
+            parts.iter().map(|wav| wav - 44).sum::<usize>(),
+            8_000 * 2 * 900
         );
         for bad in [
             json!({"audio": "not base64!"}),
             json!({"audio": STANDARD.encode(b"private")}),
             json!({}),
+            json!({"audio": STANDARD.encode(&wav), "max_seconds": 0}),
+            json!({"audio": STANDARD.encode(&wav), "max_seconds": 1801}),
+            json!({"audio": STANDARD.encode(&wav), "other": 1}),
         ] {
             assert!(client.call("transcribe", bad).is_err());
         }
