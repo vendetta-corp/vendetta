@@ -1237,6 +1237,28 @@ input[type="range"] {
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
 }
+/* A row's metadata line: the project gives way first, then a member's manager; the provider stays. */
+.row__meta {
+  display: flex;
+  align-items: baseline;
+}
+.row__project {
+  flex: 0 1000 auto;
+  min-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row__meta .row__provider {
+  flex: none;
+}
+/* A member's manager on a row's second line, after its provider. */
+.row__subtitle .row__lead {
+  flex: 0 1 auto;
+  max-width: none;
+  margin-left: var(--space-xs);
+  padding-left: var(--space-xs);
+  border-left: var(--rule-hair) solid var(--color-rule-2);
+}
 .row__resume {
   color: var(--color-muted);
   flex: none;

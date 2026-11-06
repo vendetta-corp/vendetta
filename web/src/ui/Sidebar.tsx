@@ -511,17 +511,19 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
-            <TeamTags topic={live ? entry.topic : undefined} className="row__tag" />
+            <TeamTags topic={live ? entry.topic : undefined} part="manager" className="row__tag" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
             {entry.state === "starting" ? <span className="row__state">{stateLabel.starting}</span> : entry.updatedMs > 0 && <span className="row__time num">{relative(entry.updatedMs)}</span>}
           </span>
           <span className="row__bottom">
-            <span className="row__subtitle">
+            <span className="row__subtitle row__meta">
               {/* A machine is named after its project: its badge stands where the project would. */}
-              {entry.machine ? <MachineMark machine={entry.machine} /> : highlight(entry.project, query)}
+              {entry.machine ? <MachineMark machine={entry.machine} /> : <span className="row__project">{highlight(entry.project, query)}</span>}
               {entry.provider && <span className="row__provider">{PROVIDER_NAMES[entry.provider] ?? entry.provider}</span>}
+              {/* Its manager on this line, so the name keeps the first. */}
+              <TeamTags topic={live ? entry.topic : undefined} part="member" className="row__lead" />
             </span>
             {entry.exited && <DeletesIn deletesMs={entry.deletesMs} className="row__deletes" />}
             {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <StateDot state={entry.state} size={8} />}
