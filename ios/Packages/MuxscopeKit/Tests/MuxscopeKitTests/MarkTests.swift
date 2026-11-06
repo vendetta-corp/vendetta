@@ -162,3 +162,47 @@ final class MediaGrantTests: XCTestCase {
         XCTAssertNil(MediaGrant.parse(["type": "blob"], endpoint: nil))
     }
 }
+
+final class VideoDecodingTests: XCTestCase {
+    func message(_ text: String) throws -> Message { try XCTUnwrap(Message(json: JSON.parse(text))) }
+
+    func testVideosAndMarksDecode() throws {
+        let video = try message("""
+            {"id":"1793959200123","topic":"42","from":"agent","ts":1793959200123,"kind":"video","text":"","format":"plain",
+             "blobs":[{"id":"m-3f2a","mime":"video/mp4","size":4812733,"width":1920,"height":1080,"duration_ms":12480,"file_name":"intro.mp4"}]}
+            """)
+        XCTAssertEqual(video.kind, .video)
+        XCTAssertEqual(video.media.first?.durationMs, 12480)
+        XCTAssertTrue(video.media.first?.isVideo == true)
+        XCTAssertTrue(video.isImagesOnly)
+
+        let owner = try message("""
+            {"id":"1793959300001","topic":"42","from":"owner","ts":1793959300001,"kind":"text","text":"Close.","format":"plain",
+             "reply_to":"1793959200123","client_id":"c-81",
+             "marks":[{"number":1,"blob":"m-3f2a","note":"Logo","at_ms":3200,"rect":{"x":0.1,"y":0.2,"w":0.32,"h":0.35}},
+                      {"number":2,"blob":"m-3f2a","note":"Slower","start_ms":5000,"end_ms":7500},
+                      {"number":3,"blob":"m-9b1e","note":"Axis","stroke":{"width":0.02,"points":[[0.3,0.1],[0.32,0.12]]}}],
+             "marked":[{"id":"m-3f2a","mime":"video/mp4","size":4812733,"width":1920,"height":1080,"duration_ms":12480},
+                       {"id":"m-9b1e","mime":"image/png","size":0,"width":1600,"height":900}]}
+            """)
+        let marks = try XCTUnwrap(owner.marks)
+        XCTAssertEqual(marks.map(\.number), [1, 2, 3])
+        XCTAssertEqual(marks[0].time, .at(3200))
+        XCTAssertEqual(marks[0].region, .rect(MarkRect(x: 0.1, y: 0.2, w: 0.32, h: 0.35)))
+        XCTAssertEqual(marks[1].time, .segment(start: 5000, end: 7500))
+        XCTAssertNil(marks[1].region)
+        XCTAssertEqual(marks[2].region, .stroke(MarkStroke(width: 0.02, points: [MarkPoint(0.3, 0.1), MarkPoint(0.32, 0.12)])))
+        XCTAssertEqual(owner.marked?.map(\.id), ["m-3f2a", "m-9b1e"])
+        XCTAssertEqual(owner.marked?.last?.isGone, true)
+        XCTAssertTrue(owner.media.isEmpty)
+    }
+
+    func testAHistoryReplyCarriesItsVideosAsBlobs() throws {
+        let reply = try message("""
+            {"id":"1","topic":"42","from":"agent","ts":1,"kind":"text","text":"Here it is","format":"markdown","history":true,
+             "blobs":[{"id":"m-3f2a","mime":"video/quicktime","size":10,"duration_ms":1000}]}
+            """)
+        XCTAssertEqual(reply.media.map(\.id), ["m-3f2a"])
+        XCTAssertFalse(reply.isImagesOnly)
+    }
+}

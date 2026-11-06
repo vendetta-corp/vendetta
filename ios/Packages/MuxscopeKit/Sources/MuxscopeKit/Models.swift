@@ -306,7 +306,8 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     init(wire: WireBlobRef) {
         self.init(
             id: wire.id, mime: wire.mime, size: Int(wire.size), width: wire.width.map(Int.init),
-            height: wire.height.map(Int.init), fileName: wire.file_name, duration: wire.duration.map(Int.init))
+            height: wire.height.map(Int.init), fileName: wire.file_name, duration: wire.duration.map(Int.init),
+            durationMs: wire.duration_ms.map(Int.init))
     }
 
     public var aspectRatio: Double? {
@@ -654,6 +655,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         alert = wire.alert.map(AlertSound.init)
         page = wire.page
         timer = wire.timer.map(AgentTimer.init(wire:))
+        marks = wire.marks.flatMap { $0.isEmpty ? nil : $0.map(Mark.init(wire:)) }
+        marked = wire.marked.flatMap { $0.isEmpty ? nil : $0.map(Blob.init(wire:)) }
         anchor = wire.anchor
         refs = wire.refs
         rev = wire.rev
