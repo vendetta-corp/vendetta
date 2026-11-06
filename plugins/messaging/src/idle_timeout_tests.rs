@@ -823,3 +823,39 @@ fn a_spoken_send_a_restart_interrupts_is_rejected_and_its_held_input_reported() 
     let stored = fs::read_to_string(directory.path().join("state.json")).unwrap();
     assert!(!stored.contains("\"spoken\""), "{stored}");
 }
+
+#[test]
+fn input_behind_a_settled_spoken_send_goes_within_a_budget_a_tick_in_order() {
+    let (_directory, harness, mut router) = idle_fixture();
+    let (gate, _) = gated_transcriber(&mut router);
+    router.spoken_flush_budget = Duration::ZERO;
+    spoken_marked(&router, &harness, 1, None);
+    let _ = router.tick();
+    for (sequence, text) in [(2, "B"), (3, "C"), (4, "D")] {
+        update(&mut router, &harness, sequence, text, false);
+    }
+    let _ = router.tick();
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = Instant::now();
+    while mutations(&harness).is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = router.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let texts = |harness: &Arc<Mutex<Harness>>| -> Vec<String> {
+        mutations(harness)
+            .iter()
+            .map(|(_, args)| args["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // The send and one held message in its tick; the rest a tick each, and
+    // what comes meanwhile after them.
+    assert_eq!(texts(&harness).len(), 2, "{:?}", texts(&harness));
+    update(&mut router, &harness, 5, "E", false);
+    let _ = router.tick();
+    assert_eq!(texts(&harness)[1..], ["B", "C"]);
+    let _ = router.tick();
+    let _ = router.tick();
+    assert_eq!(texts(&harness)[1..], ["B", "C", "D", "E"]);
+    assert!(router.spoken.is_empty() && router.state.held_inputs.is_empty());
+}
