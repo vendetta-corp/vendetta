@@ -106,7 +106,8 @@ public enum WebVTT {
 
     /// Tags dropped, as Muxscope drops them from what it keeps.
     static func untagged(_ text: String) -> String {
-        text.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+        // Most lines have no tag: no regular expression for those.
+        text.contains("<") ? text.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression) : text
     }
 
     static func unescape(_ text: String) -> String {
