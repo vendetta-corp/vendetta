@@ -11,6 +11,7 @@ use std::{
 };
 
 pub mod audio;
+pub mod subtitles;
 pub mod video;
 
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
