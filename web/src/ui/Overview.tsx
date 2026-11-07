@@ -171,7 +171,7 @@ function Agents({ agents, now, empty, onResume, onConfirm, latest }: { agents: O
 }
 
 /** Rereads the overview when any agent changes, and each minute for the clock-driven parts. */
-function useOverview() {
+export function useOverview() {
   const linked = useApp((s) => s.link.kind === "online");
   const topics = useApp((s) => s.state.topics);
   useEffect(() => {
@@ -302,16 +302,5 @@ export function OverviewPanel({ full, onClose }: { full?: boolean; onClose?: () 
       </Section>
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </div>
-  );
-}
-
-/** The overview on a phone, full width: there is no canvas there. */
-export function OverviewList() {
-  return (
-    <main className="screen overview" aria-label="Overview">
-      <div className="screen__body">
-        <OverviewPanel full />
-      </div>
-    </main>
   );
 }

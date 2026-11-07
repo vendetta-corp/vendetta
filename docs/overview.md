@@ -74,8 +74,9 @@ chat or its live terminal; hold or right-click anywhere on one with a chat for i
 menu, Open chat and Voice note first, then its chat's actions. Select one to send it
 a message, and double-click it to open its chat. Drag windows
 and frames, pan by dragging the board or inside a window (a finger's flick
-glides on), zoom, fit, tidy, and undo there too. The side panel holds the
-same lists, and narrow screens show the lists alone. The iPhone app shows the
+glides on; two fingers pinch to zoom), zoom, fit, tidy, and undo there too. The side
+panel holds the same lists; on a phone-width screen a Lists button in the board's
+corner, counting what needs you, opens them in a sheet over it. The iPhone app shows the
 board from a grid button. Each window shows your last message, the agent's
 latest reply, and what it is doing, or its terminal. One finger pans from
 anywhere, and a fling glides on; two fingers zoom, a double tap zooms in, and a
