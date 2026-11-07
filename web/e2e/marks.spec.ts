@@ -1,0 +1,288 @@
+// Marks on an agent's photos: the editor, the send panel, the sent pictures,
+// the marked reply, and sends kept until accepted.
+import { mkdirSync } from "node:fs";
+import { type Page, expect, test } from "@playwright/test";
+
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+/** Where screenshots go, when asked for. */
+const SHOTS = process.env.MARKS_SHOTS;
+
+async function open(page: Page, route = "#/") {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online").first()).toBeAttached();
+  await expect(page.locator(".link-dot.link-online").first()).toHaveAttribute("title", "Connected");
+}
+
+async function shot(page: Page, name: string) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  const size = page.viewportSize();
+  await page.screenshot({ path: `${SHOTS}/${name}-${size?.width}x${size?.height}.png` });
+}
+
+/** A reply of `n` photos, live, in the Checkout copy chat. */
+async function photoReply(page: Page, n = 2) {
+  await open(page, "#/topic/t4");
+  const ids: string[] = await (await fetch(`${MOCK}/photo-reply?topic=t4&n=${n}`)).json();
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  await expect(chat.locator(".tile img")).toHaveCount(n);
+  return { chat, ids };
+}
+
+/** Drags across the stage, from and to fractions of the picture. */
+async function drag(page: Page, from: [number, number], to: [number, number], steps = 8) {
+  const box = (await page.locator(".mark-stage__content").boundingBox())!;
+  await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    await page.mouse.move(box.x + box.width * (from[0] + (to[0] - from[0]) * t), box.y + box.height * (from[1] + (to[1] - from[1]) * t + (steps > 8 ? Math.sin(t * 6) * 0.05 : 0)));
+  }
+  await page.mouse.up();
+}
+
+/** Types a new mark's note, once its field has the keyboard. */
+async function note(page: Page, text: string) {
+  await expect(page.getByTestId("note-field")).toBeFocused();
+  await page.keyboard.type(text);
+}
+
+async function openEditor(page: Page, chat: ReturnType<Page["getByRole"]>) {
+  await chat.locator(".tile").first().click();
+  await page.getByTestId("viewer-mark").click();
+  const editor = page.getByRole("dialog", { name: "Marks" });
+  await expect(editor).toBeVisible();
+  // The photo is in, and can be drawn on.
+  await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/);
+  return editor;
+}
+
+type Sent = { text?: string; reply_to?: string; marks: { number: number; blob: string; note: string; rect?: unknown; stroke?: { points: unknown[] } }[]; attachments: { kind: string; mime: string; marks?: number[]; bytes: number }[] };
+
+test("marks two photos of a reply with a box and a highlight, and sends them with their pictures", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const { chat } = await photoReply(page);
+  const editor = await openEditor(page, chat);
+  await expect(editor.getByRole("tab")).toHaveCount(2);
+  await expect(editor.getByText("Draw a box or a highlight on the photo.")).toBeVisible();
+  await shot(page, "editor-empty");
+
+  // A box, with its note typed in place.
+  await drag(page, [0.2, 0.2], [0.5, 0.6]);
+  await expect(editor.getByTestId("mark-row-1")).toBeVisible();
+  await note(page, "Logo too close to the edge");
+  await expect(editor.getByTestId("mark-row-1")).toContainText("Area");
+  await expect(editor.getByTestId("mark-row-1")).toContainText("Logo too close to the edge");
+
+  // The second photo: a highlight, numbered after the first photo's mark.
+  await editor.getByRole("tab").nth(1).click();
+  await editor.getByRole("radio", { name: "Highlight" }).click();
+  await drag(page, [0.2, 0.5], [0.8, 0.55], 30);
+  await note(page, "Make this line bolder");
+  await expect(editor.getByTestId("mark-row-2")).toContainText("Item 2 · Highlight");
+  await expect(editor.getByRole("tab").nth(0).locator(".strip-thumb__count")).toHaveText("1");
+  await expect(editor.getByRole("tab").nth(1).locator(".strip-thumb__count")).toHaveText("1");
+  await shot(page, "editor-marks");
+
+  // Closing keeps the draft: the viewer says so, and it comes back whole.
+  await editor.getByTestId("marks-close").click();
+  await expect(editor).toBeHidden();
+  await chat.locator(".tile").first().click();
+  await expect(page.getByTestId("viewer-mark")).toHaveText("Marks (2)");
+  await page.getByTestId("viewer-mark").click();
+  await expect(editor.locator(".mark-row")).toHaveCount(2);
+
+  // Send: what goes, with optional words.
+  await editor.getByTestId("marks-send").click();
+  await expect(editor.getByTestId("marks-send-panel")).toContainText("2 marks on 2 pictures");
+  await editor.getByTestId("marks-text").fill("Two fixes.");
+  await shot(page, "send-panel");
+  await editor.getByTestId("marks-send-confirm").click();
+  await expect(editor).toBeHidden();
+
+  // One send: both marks numbered across the reply, one JPEG per photo naming its mark.
+  await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
+  const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
+  expect(sent.text).toBe("Two fixes.");
+  expect(sent.marks.map((m) => [m.number, m.blob, m.note])).toEqual([
+    [1, "m-" + "6".repeat(32), "Logo too close to the edge"],
+    [2, "m-" + "7".repeat(32), "Make this line bolder"],
+  ]);
+  expect(sent.marks[0].rect).toBeTruthy();
+  expect(sent.marks[1].stroke!.points.length).toBeGreaterThanOrEqual(2);
+  expect(sent.marks[1].stroke!.points.length).toBeLessThanOrEqual(64);
+  expect(sent.attachments.map((a) => [a.kind, a.mime, a.marks])).toEqual([
+    ["photo", "image/jpeg", [1]],
+    ["photo", "image/jpeg", [2]],
+  ]);
+  // The pictures are at most 2048 pixels long, the marks drawn on them in yellow.
+  const picture = await page.evaluate(async (url) => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 0, 0);
+    // The box's left edge, halfway down.
+    const [r, g, b] = ctx.getImageData(Math.round(canvas.width * 0.2), Math.round(canvas.height * 0.4), 1, 1).data;
+    return { width: image.naturalWidth, height: image.naturalHeight, r, g, b };
+  }, `data:image/jpeg;base64,${Buffer.from(await (await fetch(`${MOCK}/marked-picture?send=0&index=0`)).arrayBuffer()).toString("base64")}`);
+  expect(Math.max(picture.width, picture.height)).toBeLessThanOrEqual(2048);
+  expect(picture.r).toBeGreaterThan(200);
+  expect(picture.g).toBeGreaterThan(170);
+  expect(picture.b).toBeLessThan(90);
+
+  // The reply in the chat: each photo drawn with its marks, then the notes.
+  const marked = chat.getByRole("group", { name: "Marks" }).last();
+  await expect(marked.locator(".marked__picture canvas")).toHaveCount(2);
+  await expect(marked.getByTestId("marked-note-1")).toContainText("Logo too close to the edge");
+  await expect(marked.getByTestId("marked-note-2")).toContainText("Make this line bolder");
+  await expect(chat.locator(".message--owner").last()).toContainText("Two fixes.");
+  // Accepted: the draft is gone.
+  await expect(page.locator(".message--owner").last().getByLabel("Accepted")).toBeVisible();
+  await chat.locator(".tile").first().click();
+  await expect(page.getByTestId("viewer-mark")).toHaveText("Mark");
+  await page.keyboard.press("Escape");
+  await shot(page, "marked-reply");
+  expect(errors).toEqual([]);
+});
+
+test("a marked picture opens the photo it marks", async ({ page }) => {
+  const { chat } = await photoReply(page, 1);
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await note(page, "Here");
+  await editor.getByTestId("marks-send").click();
+  await editor.getByTestId("marks-send-confirm").click();
+  const picture = chat.locator(".marked__picture").last();
+  await expect(picture.locator("canvas")).toBeVisible();
+  await picture.click();
+  await expect(page.getByRole("dialog", { name: "Photos" })).toBeVisible();
+});
+
+test("a refused marked send keeps its draft and goes again whole", async ({ page }) => {
+  const { chat } = await photoReply(page, 1);
+  await fetch(`${MOCK}/fail?request=marks&message=${encodeURIComponent("A mark names media that message does not have")}`);
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await note(page, "Crop here");
+  await editor.getByTestId("marks-send").click();
+  await editor.getByTestId("marks-send-confirm").click();
+  const failed = chat.locator(".message--owner").last();
+  await expect(failed.locator(".failed-mark")).toContainText("A mark names media that message does not have");
+  // Its marks are still shown, and its draft still there.
+  await expect(failed.getByTestId("marked-note-1")).toContainText("Crop here");
+  await fetch(`${MOCK}/fail?request=marks&clear`);
+  await failed.locator(".failed-mark").click();
+  await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
+  const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
+  expect(sent.marks[0].note).toBe("Crop here");
+  expect(sent.attachments.map((a) => [a.kind, a.marks])).toEqual([["photo", [1]]]);
+  // One message, accepted; the failed one replaced.
+  await expect(chat.locator(".message--owner .failed-mark")).toHaveCount(0);
+  await expect(chat.locator(".message--owner").last().getByLabel("Accepted")).toBeVisible();
+});
+
+test("a marked send survives a reload before it is accepted", async ({ page }) => {
+  const { chat } = await photoReply(page, 1);
+  // Offline: the send fails at once and waits, with its pictures, for the owner.
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await note(page, "Brighter");
+  await page.evaluate(() => {
+    // The socket dies quietly: the send can't go.
+    (window as unknown as { WebSocket: { prototype: { send: () => void } } }).WebSocket.prototype.send = () => {
+      throw new Error("closed");
+    };
+  });
+  await editor.getByTestId("marks-send").click();
+  await editor.getByTestId("marks-send-confirm").click();
+  await expect(chat.locator(".message--owner").last().locator(".failed-mark")).toBeVisible();
+  // Saved: the chat with its failed send, and the send with its pictures.
+  const saved = () =>
+    page.evaluate(async () => {
+      const read = (name: string, store: string, key: string) =>
+        new Promise<unknown>((resolve) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => {
+            const get = request.result.transaction(store).objectStore(store).get(key);
+            get.onsuccess = () => resolve(get.result);
+            get.onerror = () => resolve(undefined);
+          };
+          request.onerror = () => resolve(undefined);
+        });
+      const state = (await read("muxscope-state", "kv", "chat")) as { messages?: Record<string, { marks?: unknown[]; delivery?: string }[]> } | undefined;
+      const sends = await read("muxscope-marks", "kv", "sends");
+      return !!sends && Object.values(state?.messages ?? {}).some((list) => list.some((m) => m.marks?.length && m.delivery === "failed"));
+    });
+  await expect.poll(saved).toBe(true);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  const failed = page.getByRole("main", { name: "Checkout copy" }).locator(".message--owner").last();
+  await expect(failed.getByTestId("marked-note-1")).toContainText("Brighter");
+  await failed.locator(".failed-mark").click();
+  await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
+  const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
+  expect(sent.attachments.map((a) => [a.kind, a.marks])).toEqual([["photo", [1]]]);
+});
+
+test("zooms with the wheel and pinches, and a selected box moves and resizes", async ({ page }) => {
+  const { chat } = await photoReply(page, 1);
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.2, 0.2], [0.4, 0.4]);
+  await editor.getByRole("radio", { name: "Select" }).click();
+  // Move the box by its middle.
+  await drag(page, [0.3, 0.3], [0.5, 0.5]);
+  // Resize it by its bottom-right corner.
+  await drag(page, [0.6, 0.6], [0.8, 0.7]);
+  // Ctrl+wheel zooms at the pointer; Fit goes back.
+  const stage = editor.getByTestId("mark-canvas");
+  const box = (await stage.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -400);
+  await page.keyboard.up("Control");
+  await expect.poll(async () => Number(await stage.getAttribute("data-zoom"))).toBeGreaterThan(1.5);
+  await shot(page, "editor-zoomed");
+  await editor.getByRole("button", { name: /Fit/ }).click();
+  await expect(stage).toHaveAttribute("data-zoom", "1.00");
+  await editor.getByTestId("marks-close").click();
+  const draft = await page.evaluate(async () => {
+    const request = indexedDB.open("muxscope-marks");
+    const db: IDBDatabase = await new Promise((resolve) => (request.onsuccess = () => resolve(request.result)));
+    const get = db.transaction("kv").objectStore("kv").get("drafts");
+    return new Promise<Record<string, { marks: { region: { rect: { x: number; y: number; w: number; h: number } } }[] }>>((resolve) => (get.onsuccess = () => resolve(get.result)));
+  });
+  const rect = Object.values(draft)[0].marks[0].region.rect;
+  // Moved by 0.2 each way, then its corner pulled to (0.8, 0.7).
+  expect(rect.x).toBeCloseTo(0.4, 1);
+  expect(rect.y).toBeCloseTo(0.4, 1);
+  expect(rect.x + rect.w).toBeCloseTo(0.8, 1);
+  expect(rect.y + rect.h).toBeCloseTo(0.7, 1);
+});
+
+test("the editor works at phone width", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { chat } = await photoReply(page, 2);
+  const message = chat.locator(".message--agent").filter({ has: page.locator(".tile") }).first();
+  await message.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Mark" }).click();
+  const editor = page.getByRole("dialog", { name: "Marks" });
+  await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/);
+  await drag(page, [0.2, 0.2], [0.6, 0.6]);
+  await note(page, "Too dark");
+  await shot(page, "editor-phone");
+  await editor.getByTestId("marks-send").click();
+  await shot(page, "send-panel-phone");
+  await editor.getByTestId("marks-send-confirm").click();
+  await expect(chat.getByRole("group", { name: "Marks" }).last().locator(".marked__picture canvas")).toBeVisible();
+  await shot(page, "marked-reply-phone");
+  // Nothing scrolls sideways.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
