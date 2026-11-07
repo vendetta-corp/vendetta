@@ -129,6 +129,10 @@ test("in Marks, suggests changes cue by cue, each with its frame, a spoken note 
   await marks.getByRole("button", { name: "Captions off" }).click();
   await page.getByRole("menuitemradio", { name: "Narration" }).click();
   await expect(marks.getByTestId("captions")).toHaveText("Three. Most people never even drove one.");
+  // On the picture, not the black around it.
+  const [words, picture] = await Promise.all([marks.getByTestId("captions").boundingBox(), marks.locator(".mark-stage__content").boundingBox()]);
+  expect(words!.y + words!.height).toBeLessThanOrEqual(picture!.y + picture!.height + 1);
+  expect(words!.y).toBeGreaterThanOrEqual(picture!.y - 1);
 
   const menu = async (cue: number, item: string) => {
     await panel.getByRole("button", { name: `Suggest a change to cue ${cue}` }).click();
@@ -150,6 +154,9 @@ test("in Marks, suggests changes cue by cue, each with its frame, a spoken note 
   await expect(panel.getByTestId("cue-1").locator("s")).toHaveText("One. Most people who hate them never drove one.");
   await expect(panel.getByTestId("cue-1")).toContainText("One. Most never drove one.");
   await expect(marks.getByTestId("mark-row-1")).toBeVisible();
+  // Selected, it keeps its cue's own times: no In Here or Out Here.
+  await expect(marks.getByTestId("mark-row-1")).toHaveClass(/is-selected/);
+  await expect(marks.getByRole("button", { name: "In Here" })).toHaveCount(0);
 
   // Changed back to its own words: no mark.
   await menu(1, "Change");

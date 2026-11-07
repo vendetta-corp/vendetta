@@ -269,3 +269,8 @@
 .marked__words.is-removed {
   text-decoration: line-through;
 }
+.mark-stage__captions {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}

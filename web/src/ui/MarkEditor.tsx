@@ -745,7 +745,8 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
                     </button>
                   )}
                 </div>
-                {selectedMark?.time && "start" in selectedMark.time && (
+                {/* A cue mark keeps its cue's own times. */}
+                {selectedMark?.time && "start" in selectedMark.time && !selectedMark.cue && (
                   <div className="mark-editor__row mark-editor__segment">
                     <span>
                       Segment {selectedMark.number}: {markTime(selectedMark.time.start)}–{markTime(selectedMark.time.end)}
