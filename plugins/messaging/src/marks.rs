@@ -1,4 +1,4 @@
-//! The owner's marks on photos and videos an agent sent: their checks, the
+//! The owner's marks on photos, videos, and audio files an agent sent: their checks, the
 //! block the agent's prompt carries, and reading that block back from a
 //! transcript, so a history copy shows the same marks.
 use anyhow::{Result, bail, ensure};
@@ -30,10 +30,42 @@ pub(crate) struct Voice {
     pub notes: BTreeMap<u32, String>,
 }
 
-/// A marked photo or video, as the server knows it.
+/// What a marked item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MediaKind {
+    Photo,
+    Video,
+    Audio,
+}
+
+impl MediaKind {
+    /// The word an item's header starts with.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Photo => "Photo",
+            Self::Video => "Video",
+            Self::Audio => "Audio",
+        }
+    }
+
+    pub(crate) fn timed(self) -> bool {
+        self != Self::Photo
+    }
+}
+
+/// What the owner did with a kept copy, for its `Pinned copy:` line.
+pub(crate) fn witnessed(kind: MediaKind) -> &'static str {
+    if kind == MediaKind::Audio {
+        "(what the owner heard)"
+    } else {
+        "(what the owner saw)"
+    }
+}
+
+/// A marked photo, video, or audio file, as the server knows it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Media {
-    pub video: bool,
+    pub kind: MediaKind,
     pub width: u32,
     pub height: u32,
     pub duration_ms: Option<u32>,
@@ -104,7 +136,13 @@ pub(crate) fn validate(
             );
         }
         let times = (mark.at_ms, mark.start_ms, mark.end_ms);
-        if item.video {
+        if item.kind == MediaKind::Audio {
+            ensure!(
+                mark.rect.is_none() && mark.stroke.is_none(),
+                "An audio mark is a time or a segment"
+            );
+        }
+        if item.kind.timed() {
             let duration = item.duration_ms.unwrap_or(0);
             match times {
                 (Some(at), None, None) => {
@@ -114,7 +152,7 @@ pub(crate) fn validate(
                     start < end && end <= duration,
                     "A mark's segment must start before it ends, within the video"
                 ),
-                _ => bail!("A mark on a video names a frame or a segment"),
+                _ => bail!("A mark on a video or audio file names a time or a segment"),
             }
         } else {
             ensure!(times == (None, None, None), "A mark on a photo has no time");
@@ -135,6 +173,12 @@ pub(crate) fn validate(
             let Some(mark) = mark else {
                 bail!("A marked picture names a mark that is not there");
             };
+            ensure!(
+                media
+                    .get(&mark.blob)
+                    .is_some_and(|item| item.kind != MediaKind::Audio),
+                "An audio mark has no picture"
+            );
             shown[*number as usize - 1] += 1;
             let at = (mark.blob.as_str(), mark.at_ms.or(mark.start_ms));
             ensure!(
@@ -318,17 +362,21 @@ pub(crate) fn render(
         let media = &item.media;
         let _ = write!(
             out,
-            "\n\n{} {} {}\n- Sent from: {}\n- Pinned copy: {}\n- {}x{}",
-            if media.video { "Video" } else { "Photo" },
+            "\n\n{} {} {}\n- Sent from: {}\n- Pinned copy: {}\n- ",
+            media.kind.word(),
             index + 1,
             single_line(&item.name),
             single_line(&item.sent_from),
             single_line(&item.pinned),
-            media.width,
-            media.height,
         );
-        if let Some(duration) = media.duration_ms.filter(|_| media.video) {
-            let _ = write!(out, ", {} ({duration} ms)", clock(duration));
+        if media.kind != MediaKind::Audio {
+            let _ = write!(out, "{}x{}", media.width, media.height);
+        }
+        if let Some(duration) = media.duration_ms.filter(|_| media.kind.timed()) {
+            if media.kind != MediaKind::Audio {
+                out.push_str(", ");
+            }
+            let _ = write!(out, "{} ({duration} ms)", clock(duration));
         }
         for mark in marks.iter().filter(|mark| mark.blob == item.id) {
             let _ = write!(out, "\n- Mark {}", mark.number);
@@ -457,9 +505,10 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
         let mut lines = paragraph.lines();
         let header = lines.next()?;
         let (kind, rest) = header.split_once(' ')?;
-        let video = match kind {
-            "Video" => true,
-            "Photo" => false,
+        let kind = match kind {
+            "Video" => MediaKind::Video,
+            "Photo" => MediaKind::Photo,
+            "Audio" => MediaKind::Audio,
             _ => return None,
         };
         let (number, name) = rest.split_once(' ')?;
@@ -469,7 +518,7 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
         let mut item = Parsed {
             id: String::new(),
             media: Media {
-                video,
+                kind,
                 width: 0,
                 height: 0,
                 duration_ms: None,
@@ -496,25 +545,37 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
                     lines.next();
                 }
                 let (mark, spoken) = parse_mark(mark, path.as_deref(), &item)?;
+                // An audio file has no picture to place a mark on.
+                if kind == MediaKind::Audio && (mark.rect.is_some() || mark.stroke.is_some()) {
+                    return None;
+                }
                 if let Some(spoken) = spoken {
                     voice.notes.insert(mark.number, spoken);
                 }
                 marks.push(mark);
             } else {
-                let (size, length) = match line.split_once(", ") {
-                    Some((size, length)) => (size, Some(length)),
-                    None => (line, None),
+                let (size, length) = match (kind, line.split_once(", ")) {
+                    (MediaKind::Audio, _) => (None, Some(line)),
+                    (_, Some((size, length))) => (Some(size), Some(length)),
+                    (_, None) => (Some(line), None),
                 };
-                let (width, height) = size.split_once('x')?;
-                item.media.width = width.parse().ok()?;
-                item.media.height = height.parse().ok()?;
+                if let Some(size) = size {
+                    let (width, height) = size.split_once('x')?;
+                    item.media.width = width.parse().ok()?;
+                    item.media.height = height.parse().ok()?;
+                }
                 if let Some(length) = length {
                     let ms = length.split_once(" (")?.1.strip_suffix(" ms)")?;
                     item.media.duration_ms = Some(ms.parse().ok()?);
                 }
             }
         }
-        if item.id.is_empty() || item.media.width == 0 || item.media.height == 0 {
+        let sized = item.media.width > 0 && item.media.height > 0;
+        let whole = match kind {
+            MediaKind::Audio => item.media.duration_ms.is_some(),
+            _ => sized,
+        };
+        if item.id.is_empty() || !whole {
             return None;
         }
         items.push(item);
@@ -544,15 +605,18 @@ fn pinned_id(pinned: &str) -> Option<(String, Option<String>)> {
             .all(|b| b.is_ascii_hexdigit())
             .then(|| format!("{}{hex}", crate::media_store::PREFIX))
     };
+    let witnessed = [MediaKind::Video, MediaKind::Audio]
+        .into_iter()
+        .find_map(|kind| pinned.strip_suffix(witnessed(kind))?.strip_suffix(' '));
     if let Some(inner) = pinned
         .strip_suffix(')')
         .and_then(|rest| rest.rsplit_once(" (m-"))
         .map(|(_, inner)| inner)
-        && !pinned.ends_with("(what the owner saw)")
+        && witnessed.is_none()
     {
         return Some((id(inner)?, None));
     }
-    let path = pinned.strip_suffix(" (what the owner saw)")?;
+    let path = witnessed?;
     let file = path.rsplit('/').next()?;
     let (stem, extension) = file.split_once('.')?;
     Some((id(stem)?, Some(extension.to_owned())))
@@ -666,13 +730,23 @@ mod tests {
     const VIDEO: &str = "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d";
     const PHOTO: &str = "m-9b1e04c2d7a35f6e8b0c1d2e3f4a5b6c";
     const OTHER: &str = "m-55555555555555555555555555555555";
+    const AUDIO: &str = "m-0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b";
+
+    fn audio() -> Media {
+        Media {
+            kind: MediaKind::Audio,
+            width: 0,
+            height: 0,
+            duration_ms: Some(1850),
+        }
+    }
 
     fn media() -> HashMap<String, Media> {
         HashMap::from([
             (
                 VIDEO.to_owned(),
                 Media {
-                    video: true,
+                    kind: MediaKind::Video,
                     width: 1920,
                     height: 1080,
                     duration_ms: Some(12_480),
@@ -681,7 +755,7 @@ mod tests {
             (
                 PHOTO.to_owned(),
                 Media {
-                    video: false,
+                    kind: MediaKind::Photo,
                     width: 1600,
                     height: 900,
                     duration_ms: None,
@@ -934,12 +1008,13 @@ Photo 2 plot.png
             (
                 OTHER.to_owned(),
                 Media {
-                    video: true,
+                    kind: MediaKind::Video,
                     width: 640,
                     height: 360,
                     duration_ms: Some(90_000),
                 },
             ),
+            (AUDIO.to_owned(), audio()),
         ]);
         let mut random = Random(0x0123_4567_89ab_cdef);
         let fraction = |random: &mut Random| random.below(10_001) as f64 / 10_000.0;
@@ -947,7 +1022,7 @@ Photo 2 plot.png
             let count = 1 + random.below(MAX_MARKS as u64) as usize;
             let mut marks = Vec::new();
             for number in 1..=count as u32 {
-                let blob = [VIDEO, PHOTO, OTHER][random.below(3) as usize];
+                let blob = [VIDEO, PHOTO, OTHER, AUDIO][random.below(4) as usize];
                 let item = &media[blob];
                 let mut mark = Mark {
                     number,
@@ -971,7 +1046,7 @@ Photo 2 plot.png
                     rect: None,
                     stroke: None,
                 };
-                if item.video {
+                if item.kind.timed() {
                     let duration = u64::from(item.duration_ms.unwrap());
                     let start = random.below(duration) as u32;
                     if random.below(2) == 0 {
@@ -982,8 +1057,14 @@ Photo 2 plot.png
                             Some(start + 1 + random.below(duration - u64::from(start)) as u32);
                     }
                 }
-                match random.below(if item.video { 3 } else { 2 }) {
-                    0 => {
+                let places = match item.kind {
+                    MediaKind::Video => 3,
+                    MediaKind::Photo => 2,
+                    MediaKind::Audio => 0,
+                };
+                // Audio takes no place.
+                match (places > 0).then(|| random.below(places)) {
+                    Some(0) => {
                         let (a, b) = (fraction(&mut random), fraction(&mut random));
                         let (c, d) = (fraction(&mut random), fraction(&mut random));
                         if a != b && c != d {
@@ -995,7 +1076,7 @@ Photo 2 plot.png
                             });
                         }
                     }
-                    1 => {
+                    Some(1) => {
                         let points = 2 + random.below(63) as usize;
                         mark.stroke = Some(MarkStroke {
                             width: (1 + random.below(2_500)) as f64 / 10_000.0,
@@ -1006,7 +1087,7 @@ Photo 2 plot.png
                     }
                     _ => {}
                 }
-                if !item.video && mark.rect.is_none() && mark.stroke.is_none() {
+                if item.kind == MediaKind::Photo && mark.rect.is_none() && mark.stroke.is_none() {
                     mark.stroke = Some(MarkStroke {
                         width: 0.01,
                         points: vec![[0.1, 0.1], [0.2, 0.2]],
@@ -1027,9 +1108,10 @@ Photo 2 plot.png
                     name: format!("{}.mp4", &id[2..8]),
                     sent_from: "/x".into(),
                     pinned: format!(
-                        "/state/media/{}{}.mp4 (what the owner saw)",
+                        "/state/media/{}{}.mp4 {}",
                         &id[2..],
-                        "0".repeat(32)
+                        "0".repeat(32),
+                        witnessed(media[&id].kind)
                     ),
                     id,
                 })
@@ -1196,5 +1278,94 @@ Photo 2 plot.png
             })
             .collect();
         assert!(validate(&too_many, &[], &media).is_err());
+    }
+
+    #[test]
+    fn audio_marks_are_times_named_by_their_file_and_read_back() {
+        let media = HashMap::from([(AUDIO.to_owned(), audio())]);
+        let at = Mark {
+            number: 1,
+            blob: AUDIO.into(),
+            note: "Cut the attack here".into(),
+            at_ms: Some(420),
+            start_ms: None,
+            end_ms: None,
+            rect: None,
+            stroke: None,
+        };
+        let segment = Mark {
+            number: 2,
+            note: String::new(),
+            at_ms: None,
+            start_ms: Some(900),
+            end_ms: Some(1600),
+            ..at.clone()
+        };
+        let marks = vec![at.clone(), segment.clone()];
+        validate(&marks, &[], &media).unwrap();
+        // No region, no picture, and a time within the file.
+        let boxed = Mark {
+            rect: Some(MarkRect {
+                x: 0.1,
+                y: 0.1,
+                w: 0.2,
+                h: 0.2,
+            }),
+            ..at.clone()
+        };
+        assert!(validate(&[boxed, segment.clone()], &[vec![1]], &media).is_err());
+        assert!(validate(&marks, &[vec![1]], &media).is_err());
+        let late = Mark {
+            at_ms: Some(1851),
+            ..at.clone()
+        };
+        assert!(validate(&[late], &[], &media).is_err());
+        let timeless = Mark {
+            at_ms: None,
+            ..at.clone()
+        };
+        assert!(validate(&[timeless], &[], &media).is_err());
+
+        let items = vec![Item {
+            id: AUDIO.into(),
+            media: audio(),
+            name: "whoosh-2.mp3".into(),
+            sent_from: "/home/owner/film/sfx/whoosh-2.mp3".into(),
+            pinned: format!(
+                "/state/media/{}0011223344556677889900aabbccddee.mp3 (what the owner heard)",
+                &AUDIO[2..]
+            ),
+        }];
+        let voice = Voice {
+            message: false,
+            notes: BTreeMap::from([(2, "the tail is too long, fade it out".to_owned())]),
+        };
+        let block = render(&marks, &items, &[], &voice);
+        let expected = format!(
+            "Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. Spoken notes and messages are transcriptions; read past misheard words.
+
+Audio 1 whoosh-2.mp3
+- Sent from: /home/owner/film/sfx/whoosh-2.mp3
+- Pinned copy: /state/media/{}0011223344556677889900aabbccddee.mp3 (what the owner heard)
+- 0:01.850 (1850 ms)
+- Mark 1 at 0:00.420 (420 ms). Note: \"Cut the attack here\"
+- Mark 2 from 0:00.900 to 0:01.600 (900-1600 ms). Spoken note: \"the tail is too long, fade it out\"",
+            &AUDIO[2..]
+        );
+        assert_eq!(block, expected);
+        let prompt = format!("Use the second, but\n\n{block}");
+        let read = parse(&prompt).unwrap();
+        assert_eq!(read.before, "Use the second, but");
+        assert_eq!(read.marks, marks);
+        assert_eq!(read.voice, voice);
+        assert_eq!(read.items[0].media, audio());
+        assert_eq!(read.items[0].id, AUDIO);
+        assert_eq!(read.items[0].extension.as_deref(), Some("mp3"));
+        // A region on an audio item does not read back.
+        let boxed = prompt.replace(
+            "(420 ms).",
+            "(420 ms); rectangle x 0.1000-0.2000, y 0.1000-0.2000 (pixels 0,0 to 0,0).",
+        );
+        assert!(parse(&boxed).is_none());
     }
 }

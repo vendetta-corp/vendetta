@@ -2335,7 +2335,7 @@ fn spoken_text_comes_back_from_history_exactly() {
     let item = crate::marks::Item {
         id: VIDEO.into(),
         media: crate::marks::Media {
-            video: true,
+            kind: crate::marks::MediaKind::Video,
             width: 2,
             height: 2,
             duration_ms: Some(10),

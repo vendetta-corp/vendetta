@@ -449,7 +449,7 @@ fn media_voice() -> Value {
         &[crate::marks::Item {
             id: video.id.clone(),
             media: crate::marks::Media {
-                video: true,
+                kind: crate::marks::MediaKind::Video,
                 width: 160,
                 height: 90,
                 duration_ms: Some(1000),
