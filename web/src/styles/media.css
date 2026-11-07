@@ -133,8 +133,8 @@ span.video-tile__glyph:has(> .spin) {
   display: flex;
   flex-direction: column;
   color: var(--color-gallery-ink);
-  /* Lighter as a swipe down takes it away. */
-  background: color-mix(in oklch, var(--color-gallery) calc(var(--viewer-shade, 1) * 100%), transparent);
+  /* Solid black at rest, as on iOS; lighter only as a swipe down takes it away. */
+  background: oklch(0% 0 0 / var(--viewer-shade, 1));
   animation: fade var(--dur-short) var(--ease-out);
 }
 .viewer .btn--ghost {

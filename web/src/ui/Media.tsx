@@ -3,6 +3,7 @@ import { Download, ExternalLink, FileText, ImageOff, Music, Pause, Play } from "
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isVideo, isVisual } from "../kit/media";
 import { type Blob, type Message, aspectRatio } from "../kit/models";
+import { keptMedia } from "../model/kept";
 import type { Stream } from "../model/media";
 import { type ViewerItem, openMedia } from "../model/viewer";
 import { fnv } from "../kit/support";
@@ -236,7 +237,7 @@ export function AudioBubble({ blob, owner, url: given }: { blob: Blob; owner: bo
  */
 /** `topic` is the chat it is in, which Marks opens on; none where it can't be marked. */
 export function AudioFile({ blob, topic }: { blob: Blob; topic?: string }) {
-  const [grant, setGrant] = useState<{ url?: string; expires?: number; loading?: boolean; failed?: boolean; gone?: boolean; unplayable?: boolean }>({});
+  const [grant, setGrant] = useState<{ url?: string; expires?: number; kept?: boolean; loading?: boolean; failed?: boolean; gone?: boolean; unplayable?: boolean }>({});
   // A failing player asks for a new URL once; only playing again earns another.
   const retried = useRef(false);
   const element = useRef<HTMLAudioElement>(null);
@@ -249,13 +250,24 @@ export function AudioFile({ blob, topic }: { blob: Blob; topic?: string }) {
       const audio = element.current;
       resume.current = { at: audio?.currentTime ?? 0, play: play || (!!audio && !audio.paused) };
       setGrant((was) => ({ ...was, loading: true, failed: false }));
+      // Played before: its kept copy, with no request.
+      const kept = !fresh && blob.size > 0 ? await keptMedia.url(blob) : undefined;
+      if (kept) {
+        keptMedia.opened(blob.id);
+        setGrant({ url: kept, kept: true });
+        return;
+      }
       const granted = await store.mediaUrl(blob.id, fresh);
       if (!granted) setGrant((was) => ({ ...was, loading: false, failed: true }));
       else if ("gone" in granted) setGrant({ gone: true });
       else setGrant({ url: granted.url, expires: granted.expires });
     },
-    [blob.id],
+    [blob],
   );
+  useEffect(() => {
+    if (!grant.kept) return;
+    return () => keptMedia.closed(blob.id);
+  }, [grant.kept, blob.id]);
   // Asked again five minutes before it expires, keeping the place.
   useEffect(() => {
     if (!grant.expires) return;
@@ -273,6 +285,12 @@ export function AudioFile({ blob, topic }: { blob: Blob; topic?: string }) {
     if (element.current) claimSound(element.current);
   };
   const failed = () => {
+    // A kept copy that won't play goes; the stream takes over.
+    if (grant.kept) {
+      void keptMedia.drop(blob.id);
+      void load(false, true);
+      return;
+    }
     if (retried.current) {
       setGrant({ unplayable: true });
       return;
@@ -316,7 +334,11 @@ export function AudioFile({ blob, topic }: { blob: Blob; topic?: string }) {
           preload="metadata"
           src={grant.url}
           onPlay={started}
-          onPlaying={() => (retried.current = false)}
+          onPlaying={() => {
+            retried.current = false;
+            // Played from its stream: kept whole for next time.
+            if (!grant.kept && grant.url) void keptMedia.keep(blob, grant.url);
+          }}
           onLoadedMetadata={loaded}
           onError={failed}
         />

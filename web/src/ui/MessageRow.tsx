@@ -178,7 +178,7 @@ function FailedMark({ message }: { message: Message }) {
 
 export function ReplyQuote({ message, onClick }: { message: Message; onClick?: () => void }) {
   const text = message.transcript ?? message.text;
-  const short = spoken(message) || text || (message.kind === "voice" ? "Voice message" : message.kind === "image" || message.kind === "album" ? "Photo" : "Message");
+  const short = spoken(message) || text || (message.kind === "voice" ? "Voice message" : message.kind === "image" || message.kind === "album" ? "Photo" : message.kind === "video" ? "Video" : "Message");
   return (
     <button type="button" className="reply-quote" onClick={onClick} disabled={!onClick}>
       <span className="reply-quote__who">{senderName(message)}</span>

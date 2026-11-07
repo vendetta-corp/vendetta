@@ -41,6 +41,7 @@ import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from ".
 import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
 import { closeMedia } from "./viewer";
+import { keptMedia } from "./kept";
 import { MediaGrants } from "./media";
 import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
@@ -686,6 +687,7 @@ export class AppStore {
     await this.blobs.clear();
     this.media.clear();
     await this.marks.clear();
+    await keptMedia.clear();
     this.kept = [];
     await keptVoice.save([]);
     this.state = chat.emptyState();

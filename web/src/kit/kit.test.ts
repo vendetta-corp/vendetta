@@ -345,6 +345,15 @@ describe("messages", () => {
     expect(grouped[3].blobs.map((b) => b.id)).toEqual(["b5", "b6"]);
   });
 
+  it("groups photos and videos sent in a row into one album, as iOS does", () => {
+    const video = fromWire(wire({ id: "2", topic: "t", from: "agent", ts: 2, kind: "video", blobs: [{ id: "m-v", mime: "video/mp4", size: 9, duration_ms: 4000 }] }));
+    const photo = fromWire(wire({ id: "1", topic: "t", from: "agent", ts: 1, kind: "image", blobs: [{ id: "b1", mime: "image/png", size: 1 }] }));
+    const grouped = groupingImages([photo, video]);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].kind).toBe("album");
+    expect(grouped[0].blobs.map((b) => b.id)).toEqual(["b1", "m-v"]);
+  });
+
   it("shows each progress response as its own message, reading its prose", () => {
     const progress: Message = fromWire(
       wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], footer: { text: "Todo" } }),
