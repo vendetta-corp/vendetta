@@ -168,6 +168,8 @@ final class VideoPlayback {
     @ObservationIgnored private var generation = 0
     /// The URL it streams from, while it isn't playing a kept copy.
     @ObservationIgnored private(set) var streaming: URL?
+    /// Playing a kept copy, which the cache then keeps.
+    @ObservationIgnored private var playsCopy = false
     /// Whether a load gives the player its item, or only reads the asset until it plays.
     @ObservationIgnored private var wantsItem = false
     /// How many times it asked for its video: tests read it.
@@ -216,6 +218,8 @@ final class VideoPlayback {
         player.replaceCurrentItem(with: nil)
         asset = nil
         streaming = nil
+        if playsCopy { model?.videoCache.closed(blob.id) }
+        playsCopy = false
         wantsItem = false
         phase = .loading
     }
@@ -258,6 +262,8 @@ final class VideoPlayback {
         // Kept whole on this device: no request, no stream.
         if !fresh, let file = model.videoCache.file(blob) {
             streaming = nil
+            if !playsCopy { model.videoCache.opened(blob.id) }
+            playsCopy = true
             open(AVURLAsset(url: file), at: at, play: play)
             return
         }
@@ -649,6 +655,14 @@ final class VideoCache {
     private var downloads: [String: Task<URL?, Never>] = [:]
     /// Downloads begun, by blob: tests read it.
     private(set) var fetches: [String: Int] = [:]
+    /// Copies open in a player, by blob, with how many: never evicted.
+    private var playing: [String: Int] = [:]
+
+    func opened(_ id: String) { playing[id, default: 0] += 1 }
+
+    func closed(_ id: String) {
+        playing[id] = (playing[id] ?? 1) > 1 ? playing[id]! - 1 : nil
+    }
 
     nonisolated static var standard: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("videos", isDirectory: true)
@@ -766,7 +780,7 @@ final class VideoCache {
             }
             copies.append(VideoKeeping.Copy(id: folder.lastPathComponent, bytes: bytes, used: used))
         }
-        for id in VideoKeeping.evictions(copies, cap: cap, keep: Set(downloads.keys).union([id])) { drop(id) }
+        for id in VideoKeeping.evictions(copies, cap: cap, keep: Set(downloads.keys).union(playing.keys).union([id])) { drop(id) }
     }
 
     func clear() { try? FileManager.default.removeItem(at: directory) }

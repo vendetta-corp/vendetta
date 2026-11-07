@@ -2618,6 +2618,27 @@ final class VideoCacheTests: XCTestCase {
         XCTAssertEqual(fetcher.downloads, 1, "kept: nothing to download")
     }
 
+    /// Review finding 12: a copy a player has open stays, however old.
+    func testACopyInPlayIsNeverEvicted() async {
+        let fetcher = Fetcher()
+        let model = await online(fetcher, cap: Int64(size) * 3 / 2)
+        var older = blob
+        older.id = "m-vid-older"
+        _ = await model.videoCache.keep(older, from: source).value
+        let playing = VideoPlayback(blob: older)
+        await playing.start(model: model, play: true)
+        XCTAssertEqual(playing.asset?.url, model.videoCache.target(older), "plays the copy")
+        try? await Task.sleep(nanoseconds: 1_100_000_000)
+        _ = await model.videoCache.keep(blob, from: source).value
+        XCTAssertNotNil(model.videoCache.file(older), "kept while it plays")
+        playing.stop()
+        // Once let go, it is the first to go.
+        var third = blob
+        third.id = "m-vid-third"
+        _ = await model.videoCache.keep(third, from: source).value
+        XCTAssertNil(model.videoCache.file(older))
+    }
+
     func testTheLeastRecentlyUsedCopyGoesOverTheCap() async {
         let fetcher = Fetcher()
         // Room for one copy and a half.
