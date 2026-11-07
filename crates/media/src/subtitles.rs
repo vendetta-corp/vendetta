@@ -107,6 +107,12 @@ pub fn parse(bytes: &[u8], vtt: bool, duration_ms: u32) -> Result<Vec<Cue>, Refu
         return Err(Refusal::NotText);
     }
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    // A line of spaces between cues separates them as an empty one does.
+    let text: String = text
+        .split('\n')
+        .map(|line| if line.trim().is_empty() { "" } else { line })
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut blocks = text.split("\n\n").map(|block| block.trim_matches('\n'));
     if vtt {
         let header = blocks.next().unwrap_or_default();
@@ -610,5 +616,15 @@ mod tests {
             Err(Refusal::BadCue(1))
         );
         assert_eq!(LOOKED.with(std::cell::Cell::get), 0);
+    }
+
+    #[test]
+    fn a_line_of_spaces_separates_cues() {
+        let srt =
+            "1\n00:00:01,000 --> 00:00:02,000\nA\n  \t\n2\n00:00:03,000 --> 00:00:04,000\nB\n";
+        assert_eq!(
+            parse(srt.as_bytes(), false, 10_000).unwrap(),
+            [cue(1000, 2000, "A"), cue(3000, 4000, "B")]
+        );
     }
 }
