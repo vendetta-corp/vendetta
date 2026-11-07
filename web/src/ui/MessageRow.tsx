@@ -2,7 +2,7 @@
 import { AlertCircle, AppWindow, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, type Origin, images, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, images, isFinal, markLine, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
@@ -246,6 +246,14 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
       {message.text && (message.kind === "text" ? text() : <p className="plain">{linkified(message.text, onLink)}</p>)}
+      {/* The owner's marks, as plain lines: the app draws them over the media. */}
+      {message.marks?.length ? (
+        <ol className="marks-list">
+          {message.marks.map((mark) => (
+            <li key={mark.number}>{markLine(mark, message.marked ?? [], message.spoken)}</li>
+          ))}
+        </ol>
+      ) : null}
       {/* A history copy of a reply carries its audio files. */}
       {message.kind === "text" && message.blobs.filter((b) => b.mime.startsWith("audio/")).map((b) => <AudioFile key={b.id} blob={b} />)}
       {pages.map((b) => (
