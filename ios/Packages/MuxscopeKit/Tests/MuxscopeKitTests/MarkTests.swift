@@ -370,3 +370,29 @@ final class NoteRuleTests: XCTestCase {
         XCTAssertNotNil(draft.problem(media: [Blob(id: "m", mime: "image/png", size: 1)]))
     }
 }
+
+final class VideoKeepingTests: XCTestCase {
+    func copy(_ id: String, _ mib: Int64, _ minutesAgo: Double) -> VideoKeeping.Copy {
+        VideoKeeping.Copy(id: id, bytes: mib << 20, used: Date(timeIntervalSince1970: 1_000_000 - minutesAgo * 60))
+    }
+
+    func testTheLeastRecentlyUsedGoFirstUntilTheRestFit() {
+        let copies = [copy("a", 400, 10), copy("b", 400, 30), copy("c", 400, 1), copy("d", 100, 60)]
+        // 1300 MiB over a 1 GiB cap: d (oldest) then b go, leaving 800.
+        XCTAssertEqual(VideoKeeping.evictions(copies), ["d", "b"])
+        XCTAssertEqual(VideoKeeping.evictions(copies, cap: 2 << 30), [])
+    }
+
+    func testOneKeptOrPlayingStays() {
+        let copies = [copy("old", 700, 60), copy("new", 700, 0)]
+        XCTAssertEqual(VideoKeeping.evictions(copies, keep: ["old"]), ["new"])
+        XCTAssertEqual(VideoKeeping.evictions(copies, keep: ["old", "new"]), [])
+    }
+
+    func testOnlyAWholeDownloadIsKept() {
+        XCTAssertTrue(VideoKeeping.whole(bytes: 2048, size: 2048))
+        XCTAssertFalse(VideoKeeping.whole(bytes: 1024, size: 2048))
+        XCTAssertFalse(VideoKeeping.whole(bytes: 4096, size: 2048))
+        XCTAssertFalse(VideoKeeping.whole(bytes: 0, size: 0))
+    }
+}

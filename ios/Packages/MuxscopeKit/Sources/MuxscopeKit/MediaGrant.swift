@@ -42,3 +42,37 @@ public enum MediaGrant: Equatable, Sendable {
         return URL(string: path, relativeTo: origin)?.absoluteURL
     }
 }
+
+/// The videos kept on this device, one whole copy per blob: what stays
+/// under the cap, and what counts as whole.
+public enum VideoKeeping {
+    public struct Copy: Equatable, Sendable {
+        public var id: String
+        public var bytes: Int64
+        public var used: Date
+
+        public init(id: String, bytes: Int64, used: Date) {
+            self.id = id
+            self.bytes = bytes
+            self.used = used
+        }
+    }
+
+    /// At most this much is kept.
+    public static let cap: Int64 = 1 << 30
+
+    /// The copies to drop so the rest fit under `cap`: the least recently
+    /// used first, never one in `keep` (just kept, or being played).
+    public static func evictions(_ copies: [Copy], cap: Int64 = cap, keep: Set<String> = []) -> [String] {
+        var total = copies.reduce(0) { $0 + $1.bytes }
+        var dropped: [String] = []
+        for copy in copies.sorted(by: { ($0.used, $0.id) < ($1.used, $1.id) }) where total > cap && !keep.contains(copy.id) {
+            dropped.append(copy.id)
+            total -= copy.bytes
+        }
+        return dropped
+    }
+
+    /// A download is kept only when it is as long as the blob says.
+    public static func whole(bytes: Int64, size: Int) -> Bool { size > 0 && bytes == Int64(size) }
+}
