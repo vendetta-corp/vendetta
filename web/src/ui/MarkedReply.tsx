@@ -15,7 +15,7 @@ import { openMedia } from "../model/viewer";
 
 /** A blob as the server lists it, as the app reads it. */
 export function blobOf(ref: Wire.BlobRef): Blob {
-  return { id: ref.id, mime: ref.mime, size: ref.size, width: ref.width, height: ref.height, fileName: ref.file_name, duration: ref.duration, durationMs: ref.duration_ms };
+  return { id: ref.id, mime: ref.mime, size: ref.size, width: ref.width, height: ref.height, fileName: ref.file_name, duration: ref.duration, durationMs: ref.duration_ms, ...(ref.frame_rate ? { frameRate: ref.frame_rate } : {}) };
 }
 
 /** Where the viewer opens: a blob, at a time. */
