@@ -240,6 +240,9 @@ final class VideoPlayback {
             if play { self.play() }
             return
         }
+        // Asked to play: said now, so a sound started while the URL comes pauses
+        // this one, and it doesn't start over it when the URL arrives.
+        if play { self.play() }
         let task = Task { await load(at: at, play: play, fresh: false) }
         loading = task
         await task.value
@@ -294,12 +297,13 @@ final class VideoPlayback {
         self.asset = asset
         // Asked to play before its URL came.
         keepCopy()
-        if wantsItem || play || player.currentItem != nil {
+        // Plays only if it still means to: another sound may have paused it meanwhile.
+        if wantsItem || playing || player.currentItem != nil {
             attach(asset, at: at)
         } else {
             time = at
         }
-        if play { self.play() }
+        if playing { self.play() }
         Task { [weak self] in
             if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
                 self?.duration = seconds
@@ -426,6 +430,8 @@ final class VideoPlayback {
     private var atEnd: Bool { duration > 0 && time >= duration - 0.05 }
 
     func play() {
+        // Gone: nothing to play, and nothing else should pause for it.
+        if case .gone = phase { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         if atEnd { seek(to: 0, exact: true) }
         // Loaded for its frames only: the item comes now.
