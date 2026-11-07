@@ -442,6 +442,83 @@ final class VideoPlayback {
     }
 }
 
+/// The marks editor's playing. It plays the video shown from where the
+/// owner stands, and pauses on the frame showing, read exactly before
+/// anything marks it: a mark lands on the picture the owner sees.
+@MainActor
+@Observable
+final class EditorPlayer {
+    /// Playing here, until a pause has landed on its frame.
+    private(set) var live = false
+    /// Pausing: the frame shown is being read.
+    private(set) var settling = false
+    /// The owner turned the sound off; else it plays with sound, as in the chat.
+    var soundOff = false
+    @ObservationIgnored private var landing: Task<Void, Never>?
+
+    /// Moving: the player's picture shows and the time follows it.
+    var playing: Bool { live && !settling }
+
+    /// Plays from `time`, or from the start once on the last frame.
+    @discardableResult
+    func play(_ playback: VideoPlayback, from time: Double) -> Bool {
+        guard playback.asset != nil, !settling else { return false }
+        let start = VideoFrames.playStart(time, duration: playback.duration, durationMs: playback.blob.durationMs, fps: playback.fps)
+        // Already there (a new item starts at 0): no seek.
+        let at = playback.player.currentItem == nil ? 0 : playback.player.currentTime().seconds
+        if !at.isFinite || abs(at - start) > 0.5 / max(playback.fps, 1) { playback.seek(to: start, exact: true) }
+        live = true
+        playback.muted = soundOff
+        playback.play()
+        return true
+    }
+
+    func toggleSound(_ playback: VideoPlayback) {
+        soundOff.toggle()
+        playback.muted = soundOff
+    }
+
+    /// Where a paused player stands: the start of the frame showing.
+    static func standing(_ playback: VideoPlayback) -> Double {
+        let now = playback.player.currentTime().seconds
+        return VideoFrames.paused(
+            at: now.isFinite ? now : playback.time, duration: playback.duration, durationMs: playback.blob.durationMs, fps: playback.fps)
+    }
+
+    /// Pauses on the frame showing and hands its time to `land`, which reads
+    /// that frame; done once it has. A second pause meanwhile waits for the first.
+    func pause(_ playback: VideoPlayback, land: @escaping @MainActor (Double) async -> Void) async {
+        if let landing { return await landing.value }
+        guard live else { return }
+        let task = Task { @MainActor in
+            playback.pause()
+            await land(Self.standing(playback))
+        }
+        landing = task
+        settling = true
+        await task.value
+        if landing == task {
+            landing = nil
+            settling = false
+            live = false
+        }
+    }
+
+    /// Pauses at once where it stands, for what sets the time itself: a
+    /// scrub, a jump, another video, or leaving. The time it stood at, if it played.
+    @discardableResult
+    func stop(_ playback: VideoPlayback?) -> Double? {
+        guard live else { return nil }
+        landing?.cancel()
+        landing = nil
+        settling = false
+        live = false
+        guard let playback else { return nil }
+        playback.pause()
+        return Self.standing(playback)
+    }
+}
+
 // MARK: Posters and frames
 
 /// The viewer's players: the page shown and its neighbours have one. A player
