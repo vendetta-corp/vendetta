@@ -1934,7 +1934,14 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         None,
     )
     .unwrap();
-    let pinned = app.pin_video(&destination, &anchor, &video).unwrap();
+    let pinned = app
+        .pin_media(
+            &destination,
+            &anchor,
+            muxscope_media::video::Linked::Video,
+            &video,
+        )
+        .unwrap();
     assert!(crate::media_store::is_pinned(&pinned.id));
     assert_eq!(
         (pinned.mime.as_str(), pinned.width, pinned.height),
@@ -1945,7 +1952,16 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
             .duration_ms
             .is_some_and(|ms| (900..=1100).contains(&ms))
     );
-    app.send_video(&destination, &anchor, &pinned).unwrap();
+    app.send_media(
+        &destination,
+        &anchor,
+        &crate::Attached {
+            blob: pinned.clone(),
+            label: String::new(),
+            notify: true,
+        },
+    )
+    .unwrap();
     let live: Vec<wire::Message> = hub.lock().messages.values().flatten().cloned().collect();
     let [_reply, image, shown] = live.as_slice() else {
         panic!("{live:?}")
@@ -1959,7 +1975,13 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
     // history copy, show the copy first kept.
     fs::write(&video, b"rewritten").unwrap();
     assert_eq!(
-        app.pin_video(&destination, &anchor, &video).unwrap(),
+        app.pin_media(
+            &destination,
+            &anchor,
+            muxscope_media::video::Linked::Video,
+            &video
+        )
+        .unwrap(),
         pinned
     );
     let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
@@ -2229,14 +2251,33 @@ fn a_reply_decides_its_videos_once() {
     fs::copy(fixtures.join("tiny-rotated.mov"), &second).unwrap();
     fs::write(&broken, b"not a video").unwrap();
     let anchor = "0123456789abcdef";
-    let kept = app.pin_video(&destination, anchor, &first).unwrap();
+    let kept = app
+        .pin_media(
+            &destination,
+            anchor,
+            muxscope_media::video::Linked::Video,
+            &first,
+        )
+        .unwrap();
     // Together they pass what one reply may keep.
     assert_eq!(
-        app.pin_video(&destination, anchor, &second).unwrap_err(),
+        app.pin_media(
+            &destination,
+            anchor,
+            muxscope_media::video::Linked::Video,
+            &second
+        )
+        .unwrap_err(),
         muxscope_media::video::Refusal::ReplyTooLarge
     );
     assert_eq!(
-        app.pin_video(&destination, anchor, &broken).unwrap_err(),
+        app.pin_media(
+            &destination,
+            anchor,
+            muxscope_media::video::Linked::Video,
+            &broken
+        )
+        .unwrap_err(),
         muxscope_media::video::Refusal::Unsupported
     );
     // Between attempts, after a restart: the kept one is removed, the broken
@@ -2245,14 +2286,33 @@ fn a_reply_decides_its_videos_once() {
     reopened.media().remove(&kept.id);
     fs::copy(fixtures.join("tiny.mp4"), &broken).unwrap();
     let mut app = App::with_hub(reopened, Arc::new(AtomicBool::new(false)));
-    let again = app.pin_video(&destination, anchor, &first).unwrap();
+    let again = app
+        .pin_media(
+            &destination,
+            anchor,
+            muxscope_media::video::Linked::Video,
+            &first,
+        )
+        .unwrap();
     assert_eq!((again.id.as_str(), again.size), (kept.id.as_str(), 0));
     assert_eq!(
-        app.pin_video(&destination, anchor, &broken).unwrap_err(),
+        app.pin_media(
+            &destination,
+            anchor,
+            muxscope_media::video::Linked::Video,
+            &broken
+        )
+        .unwrap_err(),
         muxscope_media::video::Refusal::Unsupported
     );
     assert_eq!(
-        app.pin_video(&destination, anchor, &second).unwrap_err(),
+        app.pin_media(
+            &destination,
+            anchor,
+            muxscope_media::video::Linked::Video,
+            &second
+        )
+        .unwrap_err(),
         muxscope_media::video::Refusal::ReplyTooLarge
     );
 }
@@ -2326,4 +2386,88 @@ fn spoken_text_comes_back_from_history_exactly() {
         assert_eq!(copy.spoken[0].transcript.as_deref(), Some(said));
         assert_eq!(copy.marks.len(), 1, "{said}");
     }
+}
+
+#[test]
+fn reply_audio_is_kept_named_labelled_and_sounds_once() {
+    use muxscope_media::video::{Linked, Refusal};
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = Some(sender);
+    let files = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+    let copy = |from: &str, to: &str| {
+        let path = files.path().join(to);
+        fs::copy(fixtures.join(from), &path).unwrap();
+        path
+    };
+    let wav = copy("tiny.wav", "whoosh-1.wav");
+    let mp3 = copy("tiny.mp3", "whoosh-2.mp3");
+    let alac = copy("tiny-alac.m4a", "whoosh-3.m4a");
+    // An MP4 link without a video track is audio.
+    let aac = copy("tiny.m4a", "whoosh-4.mp4");
+    let anchor = muxscope_protocol::reference::reply_anchor("samples");
+    let soft = app
+        .pin_media(&destination, &anchor, Linked::Audio, &wav)
+        .unwrap();
+    assert!(crate::media_store::is_pinned(&soft.id));
+    assert_eq!(
+        (
+            soft.mime.as_str(),
+            soft.width,
+            soft.height,
+            soft.duration,
+            soft.duration_ms,
+            soft.file_name.as_deref()
+        ),
+        (
+            "audio/wav",
+            None,
+            None,
+            None,
+            Some(250),
+            Some("whoosh-1.wav")
+        )
+    );
+    let named = app
+        .pin_media(&destination, &anchor, Linked::Audio, &mp3)
+        .unwrap();
+    assert_eq!(named.mime, "audio/mpeg");
+    assert_eq!(
+        app.pin_media(&destination, &anchor, Linked::Audio, &alac),
+        Err(Refusal::UnsupportedAudio)
+    );
+    assert_eq!(
+        app.pin_media(&destination, &anchor, Linked::Video, &aac)
+            .unwrap()
+            .mime,
+        "audio/mp4"
+    );
+    let send = |app: &mut App, blob: &wire::BlobRef, label: &str, notify: bool| {
+        app.send_media(
+            &destination,
+            &anchor,
+            &crate::Attached {
+                blob: blob.clone(),
+                label: label.into(),
+                notify,
+            },
+        )
+        .unwrap();
+    };
+    send(&mut app, &soft, "soft", true);
+    send(&mut app, &named, "whoosh-2.mp3", false);
+    let live: Vec<wire::Message> = hub.lock().messages.values().flatten().cloned().collect();
+    let [first, second] = live.as_slice() else {
+        panic!("{live:?}")
+    };
+    assert_eq!((first.kind, first.text.as_str()), (Kind::Audio, "soft"));
+    // A link's text that only repeats the file's name adds nothing.
+    assert_eq!((second.kind, second.text.as_str()), (Kind::Audio, ""));
+    assert_eq!(first.same, [wire::media_key(&anchor, &soft.id)]);
+    assert_eq!(receiver.try_recv().unwrap().body, "Audio whoosh-1.wav");
+    assert!(receiver.try_recv().is_err());
+    // Audio streams through media: fetch refuses it.
+    assert!(app.blob(&soft.id).is_err());
 }

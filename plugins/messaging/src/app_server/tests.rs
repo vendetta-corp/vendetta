@@ -1840,7 +1840,12 @@ fn media_urls_say_gone_only_for_removed_copies_and_end_on_revocation() {
     std::fs::write(&source, &bytes).unwrap();
     let (video, removed) = {
         let mut media = fixture.hub.media();
-        let staged = crate::media_store::Store::stage_video(media.directory(), &source).unwrap();
+        let staged = crate::media_store::Store::stage_media(
+            media.directory(),
+            &source,
+            muxscope_media::video::Linked::Video,
+        )
+        .unwrap();
         let video = media.commit(staged, None).unwrap();
         let mut png = Vec::new();
         {

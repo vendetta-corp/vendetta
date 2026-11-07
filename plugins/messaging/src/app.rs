@@ -2311,6 +2311,14 @@ fn notify(state: &mut State, message: &wire::Message) {
     let body = match message.kind {
         Kind::Image => "Image".to_owned(),
         Kind::Speech => "Voice reply".to_owned(),
+        Kind::Audio => match message
+            .blobs
+            .first()
+            .and_then(|blob| blob.file_name.as_deref())
+        {
+            Some(name) => format!("Audio {name}"),
+            None => "Audio".to_owned(),
+        },
         _ if !message.responses.is_empty() => {
             // Thinking is for the chat, which may hide it, never a notification.
             let said: Vec<&str> = (0..message.responses.len() as u32)
@@ -2958,7 +2966,7 @@ impl Transport for App {
         Ok(())
     }
 
-    fn takes_videos(&self) -> bool {
+    fn takes_media(&self) -> bool {
         true
     }
 
@@ -2966,21 +2974,22 @@ impl Transport for App {
         self.backfilled = Backfilled::default();
     }
 
-    fn pin_video(
+    fn pin_media(
         &mut self,
         destination: &Destination,
         anchor: &str,
+        kind: muxscope_media::video::Linked,
         path: &Path,
     ) -> std::result::Result<wire::BlobRef, muxscope_media::video::Refusal> {
         use muxscope_media::video::Refusal;
         let topic = Self::check(&self.hub.lock(), destination).map_err(|_| Refusal::Unreadable)?;
-        // A reply's videos are decided once, at its first render, so every
-        // later attempt to deliver it renders the same parts.
+        // A reply's videos and audio are decided once, at its first render,
+        // so every later attempt to deliver it renders the same parts.
         let key = (topic.clone(), anchor.to_owned(), path.to_owned());
         if let Some(decided) = self.videos.get(&key) {
             return decided.clone();
         }
-        let decided = self.decide_video(topic.as_deref(), anchor, path);
+        let decided = self.decide_media(topic.as_deref(), anchor, kind, path);
         if self.videos.len() >= MAX_VIDEO_DECISIONS {
             self.videos.clear();
         }
@@ -2988,26 +2997,36 @@ impl Transport for App {
         decided
     }
 
-    fn send_video(
+    fn send_media(
         &mut self,
         destination: &Destination,
         anchor: &str,
-        video: &wire::BlobRef,
+        media: &crate::Attached,
     ) -> Result<()> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let id = state.next_id().to_string();
+        let audio = media.blob.mime.starts_with("audio/");
+        // The link's text, when it says more than the file's name.
+        let label = if audio
+            && !media.label.is_empty()
+            && media.blob.file_name.as_deref() != Some(media.label.as_str())
+        {
+            media.label.clone()
+        } else {
+            String::new()
+        };
         let mut message = wire::Message::new(
             id,
             topic,
             Sender::Agent,
             crate::app_devices::now_ms(),
-            Kind::Video,
-            String::new(),
+            if audio { Kind::Audio } else { Kind::Video },
+            label,
         );
-        message.same.push(wire::media_key(anchor, &video.id));
-        message.blobs.push(video.clone());
-        if !self.quiet {
+        message.same.push(wire::media_key(anchor, &media.blob.id));
+        message.blobs.push(media.blob.clone());
+        if !self.quiet && media.notify {
             notify(&mut state, &message);
         }
         state.push_message(message);
@@ -3400,10 +3419,11 @@ impl Transport for App {
 impl App {
     /// A reply's video, as decided before (kept, kept and since removed, or
     /// refused) or now; a decision is recorded with the store.
-    fn decide_video(
+    fn decide_media(
         &self,
         topic: Option<&str>,
         anchor: &str,
+        kind: muxscope_media::video::Linked,
         path: &Path,
     ) -> std::result::Result<wire::BlobRef, muxscope_media::video::Refusal> {
         use crate::media_store::{Exported, Store};
@@ -3428,8 +3448,8 @@ impl App {
                 .record_reply_refusal(topic, anchor, path, refusal);
             Err(refusal)
         };
-        // A reply's videos together stay well below the store's bound, so
-        // keeping one never removes another before it is sent.
+        // A reply's videos and audio together stay well below the store's
+        // bound, so keeping one never removes another before it is sent.
         let size = match fs::metadata(path) {
             Ok(metadata) => metadata.len(),
             Err(_) => return refuse(Refusal::Unreadable),
@@ -3438,7 +3458,7 @@ impl App {
             return refuse(Refusal::ReplyTooLarge);
         }
         // Copying and hashing take the time; the store is locked only to keep it.
-        let staged = match Store::stage_video(&directory, path) {
+        let staged = match Store::stage_media(&directory, path, kind) {
             Ok(staged) => staged,
             Err(refusal) => return refuse(refusal),
         };
@@ -3549,17 +3569,9 @@ impl App {
         path: &Path,
     ) -> Option<wire::BlobRef> {
         use crate::media_store::Store;
-        let video = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                ["mp4", "m4v", "mov"]
-                    .iter()
-                    .any(|known| extension.eq_ignore_ascii_case(known))
-            });
-        let id = if video {
+        let id = if let Some(kind) = muxscope_media::video::linked(path) {
             let directory = self.hub.media().directory().to_owned();
-            let staged = Store::stage_video(&directory, path).ok()?;
+            let staged = Store::stage_media(&directory, path, kind).ok()?;
             self.hub.media().commit(staged, topic).ok()?
         } else {
             let image = muxscope_media::Image::read(path).ok()?;
