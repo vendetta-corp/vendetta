@@ -11,7 +11,7 @@ Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
 client from `[plugins.messaging.app] web` (by default
 `~/.local/share/muxscope/web` when it holds `index.html`), so the page and its
 WebSocket share an origin. Only regular files inside that folder are served.
-`/media/…` on the same port streams [photos and videos](#photos-and-videos), with
+`/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
 or without a web folder.
 
 ## Authentication
@@ -51,7 +51,7 @@ Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos and videos
-as [private copies](#photos-and-videos).
+as [private copies](#photos-videos-and-audio).
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -219,7 +219,7 @@ the client sends).
 | `press {topic, message, data}` | later `toast {text}` and router output |
 | `read {topic, upto}` | `read` event |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
-| `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos and videos](#photos-and-videos)) |
+| `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `push_token {token, sandbox}` | `push_registered` |
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
@@ -262,7 +262,7 @@ notice says what was done. Approved, the call ends unrun and the agent makes it 
 which runs once; declined, it is refused. The buttons go when the dialog closes in the
 terminal or changes. Other dialogs appear only as topic state and a notice.
 
-### Photos and videos
+### Photos, videos, and audio
 
 An agent's final reply that links local images (as before) or videos, `.mp4`,
 `.m4v`, or `.mov` (absolute, `file://`, or relative to its working directory; at
@@ -276,18 +276,31 @@ deliver the reply shows the same, a copy removed since listed with `size: 0`. Ot
 why. An `album` may mix images and videos; clients tell them apart by `mime`.
 Clients make poster frames themselves, and the gallery lists videos with images.
 
+Audio files linked the same way, `.m4a`, `.mp3`, `.wav`, or `.flac` (and an
+`.mp4`, `.m4v`, or `.mov` without a video track; at most 20 per reply), each come
+as an `audio` message in link order with the reply's videos. Its one blob is
+`{id,mime,size,duration_ms,file_name}`: `audio/mp4` (AAC), `audio/mpeg`,
+`audio/wav` (8-, 16-, or 24-bit PCM, or 32-bit float), or `audio/flac`, up to
+256 MiB, a reply's videos and audio 1 GiB together; ALAC, Opus, and other
+formats stay links with a line saying why. `file_name` is the linked file's
+name, and the message's `text` the link's text when that says more (`[soft](…/whoosh-1.wav)`
+gives `soft`), else empty. Only a reply's first audio message makes a push
+("Audio whoosh-1.wav"); all count as unread. Audio is never in an `album` or the
+gallery. A `speech` message is something else: the agent's reply read aloud, an
+in-memory blob fetched with `fetch`, `duration` in seconds.
+
 The server keeps every photo the app shows, the agent's and the owner's, and
-every video, as a private copy named by its SHA-256 (2 GiB and 512 files in all,
+every video and audio file, as a private copy named by its SHA-256 (2 GiB and 512 files in all,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
 restarts, and always show what the message first showed, whatever happens to
 the file later. A removed copy is gone, never replaced by another. `fetch`
-serves `m-` images; videos are streamed.
+serves `m-` images; videos and audio are streamed.
 
-A history copy of a final reply carries its photos and videos as `blobs` on that
+A history copy of a final reply carries its photos, videos, and audio as `blobs` on that
 Markdown message: the copies its live delivery kept, or, for a reply never
 delivered live, its files as they are when first seen. A removed copy is listed
-with `size: 0`; clients show it unavailable. Each live `image` and `video`
-message of a reply has one content key in `same`, `r` and 16 hex digits, which
+with `size: 0`; clients show it unavailable. Each live `image`, `video`, and
+`audio` message of a reply has one content key in `same`, `r` and 16 hex digits, which
 its reply's history copy also carries: a client holding the reply's live
 messages drops the history copy, as with any shared key, so no photo or video
 shows twice or goes missing.
@@ -298,8 +311,8 @@ shows twice or goes missing.
 `gone: true` only for a copy kept once and removed since. The URL is for this
 device and blob only; revoking the device ends it at once, a response being
 sent included. Ask again whenever a player opens and
-within 5 minutes of expiry. It needs no headers or cookies, so `AVURLAsset` and
-`<video src>` use it as is. `GET` and `HEAD` answer `200`, `206` for one byte
+within 5 minutes of expiry. It needs no headers or cookies, so `AVURLAsset`,
+`<video src>`, and `<audio src>` use it as is. `GET` and `HEAD` answer `200`, `206` for one byte
 range (the whole range asked for, open-ended ones included), or `416`, with
 `Accept-Ranges: bytes`, the content type, and an `ETag`; `404` means the URL is
 unknown, expired, or revoked (ask again), `410` that the copy is gone. Media
@@ -308,7 +321,7 @@ beside the app's own.
 
 ### Marks
 
-A `send` replying to a message with photos or videos may carry `marks`, the
+A `send` replying to a message with photos, videos, or audio may carry `marks`, the
 owner's notes on places in them, numbered in the order shown across the
 message, and the pictures that show where:
 
@@ -327,7 +340,7 @@ message, and the pictures that show where:
 
 - 1 to 20 marks, `number` 1 to N in order, `note` up to 1,000 characters
   (newlines allowed, may be empty).
-- Each `blob` is an `m-` photo or video this chat showed, live or in a history
+- Each `blob` is an `m-` photo, video, or audio file this chat showed, live or in a history
   copy. When the server still holds the `reply_to` message, at least one is on
   it (a reply's photos and videos are messages of their own, so one send marks
   them all); after a restart, a `reply_to` it no longer holds is fine.
@@ -337,6 +350,8 @@ message, and the pictures that show where:
 - On a video: `at_ms` (a frame) or `start_ms` and `end_ms` (a segment), within
   `duration_ms`, and optionally a `rect` or `stroke` on that frame or the
   segment's first.
+- On an audio file: `at_ms` or `start_ms` and `end_ms`, within `duration_ms`;
+  never a `rect`, `stroke`, or picture.
 - `attachments` are only the marked pictures: JPEG or PNG, up to 2048 pixels
   long, one per marked photo or video frame, showing its highlights and their
   numbers, never the notes; `marks` lists the numbers it shows. Every mark with
@@ -372,6 +387,20 @@ Photo 2 plot.png
 - Mark 3 highlight over x 0.2900-0.4900, y 0.0822-0.2378 (pixels 464,74 to 784,214); image 2. Note: "Label overlaps the axis"
   Highlight path (width 0.0200): 0.3000,0.1000 0.3200,0.1200 0.4800,0.2200
 ```
+
+An audio file is an item of its own, named by its file, so its marks say which
+sample they mean; its copy is `(what the owner heard)` and its one line its length:
+
+```
+Audio 3 whoosh-2.mp3
+- Sent from: /home/owner/film/sfx/whoosh-2.mp3
+- Pinned copy: /home/owner/.local/state/muxscope/notifications/media/0e9d….mp3 (what the owner heard)
+- 0:01.850 (1850 ms)
+- Mark 4 at 0:00.420 (420 ms). Note: "Cut the attack here"
+- Mark 5 from 0:00.900 to 0:01.600 (900-1600 ms). Note: "Fade the tail"
+```
+
+The block's images sentence appears only when pictures follow.
 
 A history copy of the prompt is read back from that block: its `text` is what
 precedes it, and it carries the same `marks` and `marked` (a copy no longer kept
