@@ -834,7 +834,7 @@ struct MarkEditor: View {
             if id == current { times[id] = clamped(times[id] ?? 0) }
             if item.blob.isAudioFile {
                 // Its waveform from the kept copy; a plain timeline until there is one.
-                if waves[id] == nil, let file = model.videoCache.file(item.blob), let peaks = await Posters.waveform(file, buckets: 240) {
+                if waves[id] == nil, let peaks = await SoundPeaks.waveform(item.blob, model: model) {
                     waves[id] = peaks
                     strips[id] = SoundPeaks.slices(peaks, count: 12)
                 }

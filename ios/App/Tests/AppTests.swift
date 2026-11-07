@@ -2868,6 +2868,37 @@ final class AudioFileTests: XCTestCase {
         row.stop()
     }
 
+    /// Review finding 10: a sample counts where it falls in the whole sound, however long.
+    func testPeaksLineUpWithTheirPlaceInTheSound() throws {
+        var folder = PeakFolder(total: 10_000, buckets: 10)
+        // Read in uneven chunks: silence, then a burst in the last tenth.
+        folder.add([Int16](repeating: 0, count: 4_321))
+        folder.add([Int16](repeating: 0, count: 4_679))
+        folder.add([Int16](repeating: 12_000, count: 1_000))
+        let peaks = try XCTUnwrap(folder.peaks)
+        XCTAssertEqual(peaks.count, 10)
+        XCTAssertEqual(peaks[9], 1)
+        XCTAssertEqual(peaks.prefix(9).max(), 0)
+        // A file that runs a little long still ends in the last bucket.
+        folder.add([4_000, 4_000])
+        XCTAssertEqual(folder.peaks?.count, 10)
+    }
+
+    func testAWaveformIsReadOncePerBlob() async throws {
+        let model = await online()
+        let blob = audio("tiny.wav", mime: "audio/wav")
+        let target = model.videoCache.target(blob)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: media.appendingPathComponent("tiny.wav"), to: target)
+        SoundPeaks.kept = [:]
+        let reads = SoundPeaks.reads
+        let first = await SoundPeaks.waveform(blob, model: model)
+        XCTAssertEqual(first?.count, 240)
+        let second = await SoundPeaks.waveform(blob, model: model)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(SoundPeaks.reads, reads + 1, "read from the file once")
+    }
+
     func testTheFileExtensionFollowsTheFormat() {
         XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mp4", size: 1)), "m4a")
         XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mpeg", size: 1)), "mp3")
