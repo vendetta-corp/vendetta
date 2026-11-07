@@ -68,6 +68,11 @@ it, across restarts too. One whose connection dropped may have arrived, so check
 chat first; nothing is resent on its own. In the web client, leaving a chat while
 recording keeps the recording there unsent.
 
+A message sent on a link quiet for 15 seconds checks it first: a ping, then a fresh
+connection if nothing answers. Within about 11 seconds it is sent or reads "Offline.
+Not sent."; Retry sends it again. One whose connection dropped after it went reads
+"Not confirmed", and Retry asks before sending it again or discarding it.
+
 Final replies are outlined. Settings can collapse what agents write between your
 prompt and their final reply into one row, which still shows the newest line
 while the agent works. A prompt the agent got elsewhere, from the Master, its
@@ -135,6 +140,9 @@ The same port serves the web client: open
 `~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
 Each browser is its own paired device and, once you enable them in Settings, shows
 desktop notifications while its tab is in the background.
+It keeps attachments not yet sent and voice notes Muxscope has not accepted apart
+from downloaded files, of which it keeps the most recently used 256 MiB, and asks the
+browser not to evict its storage.
 Its address with `?conversation=HASH&reply=ANCHOR` (`reply` optional) opens that chat
 at that reply; Telegram and Discord link there when they have no message of their own.
 
