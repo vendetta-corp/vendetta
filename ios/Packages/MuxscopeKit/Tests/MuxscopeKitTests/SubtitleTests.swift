@@ -221,3 +221,38 @@ final class CueMarkTests: XCTestCase {
         XCTAssertNotNil(past.problem(media: [audio]))
     }
 }
+
+final class CueDraftTests: XCTestCase {
+    let video = "m-v"
+    let track = "m-t"
+    let cue = Cue(number: 2, startMs: 1000, endMs: 2000, text: "Old words")
+
+    func testOneMarkPerCueAndBackToTheTextIsNone() throws {
+        var draft = MarkDraft(message: "1", topic: "t", blobs: [video])
+        let first = try XCTUnwrap(draft.setCue(CueMarks.mark(video: video, track: track, cue: cue, edit: .change, text: "New words")))
+        // Changed again: the same mark, now with the new wording.
+        draft.setCue(CueMarks.mark(video: video, track: track, cue: cue, edit: .change, text: "Newer words"))
+        XCTAssertEqual(draft.marks.count, 1)
+        XCTAssertEqual(draft.marks[0].id, first.id)
+        XCTAssertEqual(draft.marks[0].cue?.suggest, "Newer words")
+        // A remove on the same cue replaces it, keeping a spoken note.
+        var spoken = draft.marks[0]
+        spoken.voice = Blob(id: "local-v", mime: "audio/mp4", size: 1, duration: 1)
+        draft.update(spoken)
+        draft.setCue(CueMarks.mark(video: video, track: track, cue: cue, edit: .remove))
+        XCTAssertEqual(draft.marks.count, 1)
+        XCTAssertEqual(draft.marks[0].cue?.edit, .remove)
+        XCTAssertEqual(draft.marks[0].voice?.id, "local-v")
+        // Adds are their own marks.
+        draft.setCue(CueMarks.added(video: video, track: track, cues: [cue], atMs: 2500, text: "After"))
+        draft.setCue(CueMarks.added(video: video, track: track, cues: [cue], atMs: 2700, text: "After that"))
+        XCTAssertEqual(draft.marks.count, 3)
+        // Edited back to the text with no note: no mark at all.
+        draft.setCue(CueMarks.mark(video: video, track: track, cue: cue, edit: .change, text: "Old words"), editing: draft.marks[0].id)
+        XCTAssertEqual(draft.marks.count, 2)
+        XCTAssertNil(draft.cueMark(video: video, track: track, cue: 2))
+        // An add edited to nothing goes.
+        draft.setCue(nil, editing: draft.marks[1].id)
+        XCTAssertEqual(draft.marks.map(\.cue?.suggest), ["After"])
+    }
+}
