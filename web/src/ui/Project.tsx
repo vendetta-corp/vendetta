@@ -1,10 +1,11 @@
 // One project with all of its agents: live chats, exited chats, and exited
 // conversations to resume, plus its tasks, schedules, and pin.
-import { CalendarClock, ListChecks, Pin, PinOff, Plus } from "lucide-react";
+import { CalendarClock, ListChecks, Pin, PinOff, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
+import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
@@ -25,16 +26,23 @@ export function Project({ project }: { project: string }) {
   const online = useApp((s) => s.link.kind === "online");
   const [confirm, setConfirm] = useState<Confirmation>();
   const [newAgent, setNewAgent] = useState(false);
+  /** Filters the project's agents and resumable conversations by name. */
+  const [query, setQuery] = useState("");
+  useEffect(() => setQuery(""), [project]);
   useEffect(() => {
     if (online) store.refreshHistory();
   }, [online]);
   // As the chat list shows the project: members beneath their managers, wherever they run.
-  const rows = useMemo(() => arrange(chat.tree(state), pins).sections.find((s) => s.title === project)?.rows ?? [], [state, pins, project]);
+  const all = useMemo(() => arrange(chat.tree(state), pins).sections.find((s) => s.title === project)?.rows ?? [], [state, pins, project]);
+  const rows = useMemo(() => matchingRows(all, query), [all, query]);
+  const searching = query.trim() !== "";
   const topics = rows.map((r) => r.topic);
   const live = chat.keepRows(rows, (t) => t.state !== "exited");
   const exited = chat.keepRows(rows, (t) => t.state === "exited");
   // Exited conversations without a chat here, ready to resume.
-  const resumable = (history ?? []).filter((e) => e.exited && e.project === project && !(e.topic && topics.some((t) => t.id === e.topic))).map((e) => shownEntry(e, resuming, state.topics));
+  const resumable = (history ?? [])
+    .filter((e) => e.exited && e.project === project && !(e.topic && all.some((r) => r.topic.id === e.topic)) && nameMatches(e.title, query))
+    .map((e) => shownEntry(e, resuming, state.topics));
   // Earlier conversations come from history; nothing reads as missing before it loads.
   const loadingHistory = !history && !historyError;
   const pinned = pins.projects.includes(project);
@@ -52,7 +60,7 @@ export function Project({ project }: { project: string }) {
         pinned={pins.chats.includes(topic.id)}
         selected={selected === topic.id}
         onConfirm={setConfirm}
-        query=""
+        query={query}
         depth={depth}
         {...teamProps(teams.get(topic.id), true)}
       />
@@ -68,6 +76,10 @@ export function Project({ project }: { project: string }) {
       </header>
       <div className="screen__body">
         <div className="project-page">
+          <span className="search project-search">
+            <Search size={15} aria-hidden />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))} placeholder={`Search ${project}`} aria-label={`Search ${project}`} />
+          </span>
           <nav className="shortcuts-row" aria-label="Project shortcuts">
             {state.personalHub && (
               <a className="shortcut" href={`#/tasks/${encodeURIComponent(project)}`}>
@@ -115,7 +127,7 @@ export function Project({ project }: { project: string }) {
               <p className="muted small">Earlier conversations in this project. Resuming starts a new pane in its Agents window.</p>
               <div className="list">
                 {resumable.map((e) => (
-                  <HistoryRow key={e.id} entry={e} onResume={(entry) => setConfirm(resumeConfirmation(entry))} onConfirm={setConfirm} query="" />
+                  <HistoryRow key={e.id} entry={e} onResume={(entry) => setConfirm(resumeConfirmation(entry))} onConfirm={setConfirm} query={query} />
                 ))}
               </div>
             </section>
@@ -126,7 +138,12 @@ export function Project({ project }: { project: string }) {
               <SkeletonRows count={2} label="Loading earlier conversations" />
             </section>
           )}
-          {!topics.length && !resumable.length && !launches.length && !loadingHistory && (
+          {searching && !topics.length && !resumable.length && !loadingHistory && (
+            <Empty title="No matches">
+              No agent in {project} matches “{query.trim()}”.
+            </Empty>
+          )}
+          {!searching && !topics.length && !resumable.length && !launches.length && !loadingHistory && (
             <Empty title="No agents" action={<Button variant="primary" icon={<Plus size={16} />} onClick={() => setNewAgent(true)}>New agent</Button>}>
               Nothing is running in {project} right now.
             </Empty>

@@ -38,3 +38,12 @@
   flex: none;
   margin-left: auto;
 }
+
+/* A project's page: its search on top, close to the shortcuts below it. */
+.project-search {
+  margin-bottom: calc(-1 * var(--space-sm));
+}
+.project-search input {
+  flex: 1;
+  min-width: 0;
+}

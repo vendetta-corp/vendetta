@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { stateLabel } from "./models";
-import { countsLabel, matchingProjects, projectSummaries } from "./projects";
+import { countsLabel, matchingProjects, matchingRows, nameMatches, projectSummaries } from "./projects";
 import { type HistoryEntry, arrange } from "./support";
 import type * as Wire from "./wire";
 
@@ -100,5 +100,30 @@ describe("the projects view", () => {
     expect(countsLabel(all.find((p) => p.name === "muxscope")!, stateLabel)).toBe("1 approval required, 3 running, 1 ready, 2 exited");
     expect(countsLabel({ counts: {}, exited: 0 }, stateLabel)).toBe("No agents");
     expect(countsLabel({ counts: { starting: 1 }, exited: 0 }, stateLabel)).toBe("1 starting");
+  });
+});
+
+describe("a project's page search", () => {
+  const rows = () => chat.tree(world()).sections.find((s) => s.title === "muxscope")!.rows;
+  const ids = (found: chat.TreeRow[]) => found.map((r) => `${r.depth}${r.topic.id}`);
+
+  it("keeps every row for no query, and matches names in any case", () => {
+    expect(matchingRows(rows(), "  ")).toEqual(rows());
+    expect(nameMatches("Fix the HUD", "hud")).toBe(true);
+    expect(nameMatches("Fix the HUD", "  ")).toBe(true);
+    expect(nameMatches("Fix the HUD", "cart")).toBe(false);
+  });
+
+  it("keeps a matching manager's whole team, and a manager beside its matching members", () => {
+    const all = ids(rows());
+    expect(all).toContain("0lead");
+    expect(all).toContain("1y");
+    // The manager matches: its whole team stays, members from another project included.
+    expect(ids(matchingRows(rows(), "LEAD"))).toEqual(all.filter((r) => r.startsWith("1") || r === "0lead"));
+    // A member matches: its manager stays above it, alone of its team.
+    expect(ids(matchingRows(rows(), "y"))).toEqual(["0lead", "1y"]);
+    // A chat of its own.
+    expect(ids(matchingRows(rows(), "c"))).toEqual(["0c"]);
+    expect(matchingRows(rows(), "nothing here")).toEqual([]);
   });
 });
