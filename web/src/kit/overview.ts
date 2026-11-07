@@ -6,6 +6,7 @@ import type * as Wire from "./wire";
 export type Overview = Wire.Overview;
 export type OverviewAgent = Wire.OverviewAgent;
 export type OverviewMessage = Wire.OverviewMessage;
+export type OverviewProject = Wire.OverviewProject;
 
 export function parseOverview(value: unknown): Overview | undefined {
   const overview = obj(value);

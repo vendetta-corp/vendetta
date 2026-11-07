@@ -32,3 +32,9 @@
   cursor: default;
   opacity: 0.6;
 }
+
+/* The overview's projects: each name, and its counts at the end of the row. */
+.overview__project .overview__counts {
+  flex: none;
+  margin-left: auto;
+}
