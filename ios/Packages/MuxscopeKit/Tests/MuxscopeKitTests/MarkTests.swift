@@ -318,6 +318,27 @@ final class VideoFramesTests: XCTestCase {
         XCTAssertEqual(VideoFrames.clamp(2.5, duration: 6, durationMs: 6000, fps: 30), 2.5)
     }
 
+    func testAPauseStandsOnTheFrameShowing() {
+        // 30 fps: 1.05 s shows frame 31, which starts at 31/30 s.
+        XCTAssertEqual(VideoFrames.paused(at: 1.05, duration: 6, durationMs: 6000, fps: 30), 31.0 / 30, accuracy: 1e-9)
+        // A time on a frame's start stays on it, rounding aside.
+        XCTAssertEqual(VideoFrames.paused(at: 31.0 / 30, duration: 6, durationMs: 6000, fps: 30), 31.0 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.paused(at: 0.4 - 1e-9, duration: 6, durationMs: 6000, fps: 25), 0.4, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.paused(at: -0.2, duration: 6, durationMs: 6000, fps: 30), 0)
+        // Played to the end: the last frame that can be marked.
+        XCTAssertEqual(VideoFrames.paused(at: 6, duration: 6, durationMs: 6000, fps: 30), 6 - 1.0 / 30, accuracy: 1e-9)
+    }
+
+    func testPlayFromTheEndStartsAgain() {
+        XCTAssertEqual(VideoFrames.playStart(2.5, duration: 6, durationMs: 6000, fps: 30), 2.5)
+        XCTAssertEqual(VideoFrames.playStart(6 - 1.0 / 30, duration: 6, durationMs: 6000, fps: 30), 0)
+        XCTAssertEqual(VideoFrames.playStart(6, duration: 6, durationMs: 6000, fps: 30), 0)
+        // A frame before the last still plays on.
+        XCTAssertEqual(VideoFrames.playStart(6 - 2.0 / 30, duration: 6, durationMs: 6000, fps: 30), 6 - 2.0 / 30, accuracy: 1e-9)
+        // Length not known yet: where it stands.
+        XCTAssertEqual(VideoFrames.playStart(1, duration: 0, durationMs: nil, fps: 30), 1)
+    }
+
     func testAFrameThatCantBeReadFallsBackToTheOnesBefore() {
         let attempts = VideoFrames.attempts(1, fps: 25)
         XCTAssertEqual(attempts.count, 4)
