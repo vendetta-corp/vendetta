@@ -3563,8 +3563,7 @@ button.thinking__label {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
-  margin: 0 calc(-1 * var(--space-xs));
-  padding: 4px var(--space-xs);
+  padding: var(--space-xs) 0 2px;
   border: 0;
   border-top: var(--rule-hair) solid var(--color-owner-edge);
   border-radius: 0;
