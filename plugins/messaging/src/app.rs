@@ -3821,6 +3821,7 @@ impl App {
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("vtt"));
         let cues = subs::parse(&bytes, vtt, duration_ms).map_err(|refusal| refusal.to_string())?;
+        let vtt = subs::kept(&cues).map_err(|refusal| refusal.to_string())?;
         // The parts after the video's name, or after the file's first word
         // when it goes with the reply's only video.
         let video_stem = video
@@ -3851,7 +3852,7 @@ impl App {
         };
         let mut media = self.hub.media();
         let id = media
-            .pin_track(&subs::normalize(&cues), name, cues.len() as u32, topic)
+            .pin_track(&vtt, name, cues.len() as u32, topic)
             .map_err(|_| muxscope_media::video::Refusal::Unkept.to_string())?;
         let sha = media
             .sha(&id)

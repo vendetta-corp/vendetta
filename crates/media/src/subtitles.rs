@@ -301,6 +301,16 @@ fn vtt_time(ms: u32) -> String {
     )
 }
 
+/// The WebVTT a track is kept as, within the size [`read_normalized`] reads
+/// back: escaping and added hours can grow a file that fit.
+pub fn kept(cues: &[Cue]) -> Result<String, Refusal> {
+    let vtt = normalize(cues);
+    if vtt.len() > MAX_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    Ok(vtt)
+}
+
 /// Reads back a track [`normalize`] wrote.
 pub fn read_normalized(text: &str) -> Result<Vec<Cue>> {
     let cues = parse(text.as_bytes(), true, u32::MAX - SLACK_MS)
@@ -626,5 +636,24 @@ mod tests {
             parse(srt.as_bytes(), false, 10_000).unwrap(),
             [cue(1000, 2000, "A"), cue(3000, 4000, "B")]
         );
+    }
+
+    #[test]
+    fn a_kept_track_always_reads_back() {
+        // A file under 1 MiB of bare '&', which escaping makes five times larger.
+        let srt: String = (1..=1000)
+            .map(|n| {
+                format!(
+                    "{n}\n00:00:00,000 --> 00:00:01,000\n{}\n\n",
+                    "&".repeat(1000)
+                )
+            })
+            .collect();
+        assert!(srt.len() <= MAX_BYTES);
+        let cues = parse(srt.as_bytes(), false, 10_000).unwrap();
+        assert!(read_normalized(&normalize(&cues)).is_err());
+        assert_eq!(kept(&cues), Err(Refusal::TooLarge));
+        let fine = parse(&fixture("tiny.narration.srt"), false, 1000).unwrap();
+        assert_eq!(read_normalized(&kept(&fine).unwrap()).unwrap(), fine);
     }
 }
