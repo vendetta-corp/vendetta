@@ -248,7 +248,7 @@ function fromWireBlob(blob: Wire.BlobRef): Blob {
     fileName: blob.file_name,
     duration: blob.duration,
     durationMs: blob.duration_ms,
-    frameRate: (blob as { frame_rate?: number }).frame_rate,
+    frameRate: blob.frame_rate,
   };
 }
 

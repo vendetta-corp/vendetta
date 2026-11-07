@@ -7,6 +7,7 @@
 //   clip-hevc.mp4  2 s, 320x180, HEVC (hvc1) at 25 fps, no sound
 //   tone.m4a       3 s, 523 Hz AAC
 // Test controls (GET on the mock's port):
+//   /media/T/NAME?download  served as an attachment under the copy's name
 //   /media-ranges        the byte ranges players asked for so far
 //   /media-asks          how many `media` requests each blob got
 //   /media-expire?ms=N   later grants expire N ms after they are made (default an hour)
@@ -77,6 +78,8 @@ export function serveMedia(request: Request, url: URL): Response | undefined {
     const size = copy.bytes.length;
     const etag = `"${createHash("sha256").update(copy.bytes).digest("hex").slice(0, 16)}"`;
     const headers: Record<string, string> = { "Content-Type": copy.mime, "Accept-Ranges": "bytes", ETag: etag };
+    // `?download` (any value): the same bytes as an attachment under the blob's name.
+    if (url.searchParams.has("download")) headers["Content-Disposition"] = `attachment; filename="${copy.file_name.replace(/["\\]/g, "_")}"`;
     const head = request.method === "HEAD";
     const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") ?? "");
     if (!range) return new Response(head ? null : copy.bytes, { headers: { ...headers, "Content-Length": String(size) } });
