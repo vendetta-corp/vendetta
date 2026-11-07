@@ -222,10 +222,7 @@ struct MarkEditor: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            if let saved = model.markDrafts[message] {
-                draft = saved
-                draft.blobs = items.map(\.id)
-            }
+            if let saved = model.markDrafts[message] { draft = Self.restored(saved, items: items) }
             await load(current)
         }
         .task(id: current) {
@@ -257,6 +254,14 @@ struct MarkEditor: View {
             stopLive()
             videos.values.forEach { $0.stop() }
         }
+    }
+
+    /// A saved draft brought up to the media shown now: their order, and which are sounds.
+    static func restored(_ saved: MarkDraft, items: [MediaItem]) -> MarkDraft {
+        var draft = saved
+        draft.blobs = items.map(\.id)
+        draft.audio = items.filter(\.blob.isAudioFile).map(\.id)
+        return draft
     }
 
     // MARK: Parts
