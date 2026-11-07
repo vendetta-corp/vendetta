@@ -4199,13 +4199,14 @@ impl Hub {
             .as_ref()
             .is_some_and(|topic| state.machines.contains_key(topic));
         // Each track a cue mark names, read from its kept copy.
-        let mut tracks: HashMap<String, marks::Track> = HashMap::new();
-        let mut kept_tracks: Vec<crate::media_store::Track> = Vec::new();
+        let mut tracks = marks::Tracks::new();
+        let mut kept_tracks: Vec<(String, crate::media_store::Track)> = Vec::new();
         for mark in input.marks.iter().filter(|mark| marks::is_cue_mark(mark)) {
             let Some(id) = mark.track.clone() else {
                 continue;
             };
-            if tracks.contains_key(&id) {
+            let key = (mark.blob.clone(), id.clone());
+            if tracks.contains_key(&key) {
                 continue;
             }
             let track = media
@@ -4220,7 +4221,7 @@ impl Hub {
                 _ => format!("kept by Muxscope, not readable in your machine ({id})"),
             };
             tracks.insert(
-                id.clone(),
+                key,
                 marks::Track {
                     id,
                     video: mark.blob.clone(),
@@ -4232,18 +4233,14 @@ impl Hub {
                     pinned,
                 },
             );
-            kept_tracks.push(track);
+            kept_tracks.push((mark.blob.clone(), track));
         }
         // A marked video lists the tracks its marks name.
         for reference in &mut marked {
             let named: Vec<crate::media_store::Track> = kept_tracks
                 .iter()
-                .filter(|track| {
-                    tracks
-                        .get(&crate::media_store::blob_id(&track.sha))
-                        .is_some_and(|known| known.video == reference.id)
-                })
-                .cloned()
+                .filter(|(video, _)| *video == reference.id)
+                .map(|(_, track)| track.clone())
                 .collect();
             reference.subtitles = media.subtitles(&named);
         }
@@ -4289,7 +4286,7 @@ impl Hub {
                         .marks
                         .iter()
                         .filter(|mark| mark.blob == *id)
-                        .filter_map(|mark| tracks.get(mark.track.as_deref()?))
+                        .filter_map(|mark| tracks.get(&(id.clone(), mark.track.clone()?)))
                         .fold(Vec::new(), |mut found: Vec<marks::Track>, track| {
                             if !found.iter().any(|known| known.id == track.id) {
                                 found.push(track.clone());
