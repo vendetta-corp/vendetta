@@ -81,6 +81,23 @@
               "id": "m-22222222222222222222222222222222",
               "mime": "video/mp4",
               "size": 4096,
+              "subtitles": [
+                {
+                  "cues": 3,
+                  "file_name": "intro.narration.srt",
+                  "id": "m-44444444444444444444444444444444",
+                  "label": "Narration",
+                  "role": "narration"
+                },
+                {
+                  "cues": 2,
+                  "file_name": "intro.onscreen.vtt",
+                  "id": "m-55555555555555555555555555555555",
+                  "label": "On-screen text",
+                  "language": "en",
+                  "role": "onscreen"
+                }
+              ],
               "width": 1920
             },
             {

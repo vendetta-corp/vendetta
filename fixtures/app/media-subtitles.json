@@ -1,0 +1,394 @@
+{
+  "description": "A marked send suggesting changes to a video's narration and on-screen text tracks: a changed cue, a removed one, a new one, an on-screen change, and a spoken note on a cue. Its `marked` video lists the tracks the marks name; an edit brings the transcript and the marks key, and its history copy is dropped for the live message.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "600",
+          "text": "Tighten the script"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "idle",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 0
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 1,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "state": "idle",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "message": {
+        "format": "plain",
+        "from": "owner",
+        "id": "600",
+        "kind": "text",
+        "marked": [
+          {
+            "duration_ms": 12480,
+            "file_name": "intro.mp4",
+            "height": 90,
+            "id": "m-22222222222222222222222222222222",
+            "mime": "video/mp4",
+            "size": 5972,
+            "subtitles": [
+              {
+                "cues": 3,
+                "file_name": "intro.narration.srt",
+                "id": "m-44444444444444444444444444444444",
+                "label": "Narration",
+                "role": "narration"
+              },
+              {
+                "cues": 2,
+                "file_name": "intro.onscreen.vtt",
+                "id": "m-55555555555555555555555555555555",
+                "label": "On-screen text",
+                "language": "en",
+                "role": "onscreen"
+              }
+            ],
+            "width": 160
+          }
+        ],
+        "marks": [
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 3,
+            "cue_edit": "change",
+            "end_ms": 10900,
+            "note": "",
+            "number": 1,
+            "start_ms": 8200,
+            "suggest": "Most never drove one.",
+            "track": "m-44444444444444444444444444444444"
+          },
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 1,
+            "cue_edit": "remove",
+            "end_ms": 2500,
+            "note": "too much",
+            "number": 2,
+            "start_ms": 0,
+            "track": "m-44444444444444444444444444444444"
+          },
+          {
+            "at_ms": 11500,
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 3,
+            "cue_edit": "add",
+            "note": "",
+            "number": 3,
+            "suggest": "Link in bio.",
+            "track": "m-44444444444444444444444444444444"
+          },
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 1,
+            "cue_edit": "change",
+            "end_ms": 2500,
+            "note": "",
+            "number": 4,
+            "start_ms": 0,
+            "suggest": "40% OFF",
+            "track": "m-55555555555555555555555555555555"
+          },
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 2,
+            "end_ms": 5400,
+            "note": "",
+            "number": 5,
+            "start_ms": 3000,
+            "track": "m-44444444444444444444444444444444"
+          }
+        ],
+        "reply_to": "550",
+        "same": [
+          "f730d6fe994114af"
+        ],
+        "spoken": [
+          {
+            "blob": {
+              "duration": 2,
+              "id": "b600v0",
+              "mime": "audio/mp4",
+              "size": 4096
+            },
+            "mark": 5
+          }
+        ],
+        "text": "Tighten the script",
+        "topic": "t1",
+        "ts": 1700000000600
+      },
+      "seq": 2,
+      "type": "message"
+    },
+    {
+      "message": {
+        "format": "plain",
+        "from": "owner",
+        "id": "600",
+        "kind": "text",
+        "marked": [
+          {
+            "duration_ms": 12480,
+            "file_name": "intro.mp4",
+            "height": 90,
+            "id": "m-22222222222222222222222222222222",
+            "mime": "video/mp4",
+            "size": 5972,
+            "subtitles": [
+              {
+                "cues": 3,
+                "file_name": "intro.narration.srt",
+                "id": "m-44444444444444444444444444444444",
+                "label": "Narration",
+                "role": "narration"
+              },
+              {
+                "cues": 2,
+                "file_name": "intro.onscreen.vtt",
+                "id": "m-55555555555555555555555555555555",
+                "label": "On-screen text",
+                "language": "en",
+                "role": "onscreen"
+              }
+            ],
+            "width": 160
+          }
+        ],
+        "marks": [
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 3,
+            "cue_edit": "change",
+            "end_ms": 10900,
+            "note": "",
+            "number": 1,
+            "start_ms": 8200,
+            "suggest": "Most never drove one.",
+            "track": "m-44444444444444444444444444444444"
+          },
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 1,
+            "cue_edit": "remove",
+            "end_ms": 2500,
+            "note": "too much",
+            "number": 2,
+            "start_ms": 0,
+            "track": "m-44444444444444444444444444444444"
+          },
+          {
+            "at_ms": 11500,
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 3,
+            "cue_edit": "add",
+            "note": "",
+            "number": 3,
+            "suggest": "Link in bio.",
+            "track": "m-44444444444444444444444444444444"
+          },
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 1,
+            "cue_edit": "change",
+            "end_ms": 2500,
+            "note": "",
+            "number": 4,
+            "start_ms": 0,
+            "suggest": "40% OFF",
+            "track": "m-55555555555555555555555555555555"
+          },
+          {
+            "blob": "m-22222222222222222222222222222222",
+            "cue": 2,
+            "end_ms": 5400,
+            "note": "",
+            "number": 5,
+            "start_ms": 3000,
+            "track": "m-44444444444444444444444444444444"
+          }
+        ],
+        "outcome": "accepted",
+        "reply_to": "550",
+        "same": [
+          "f730d6fe994114af",
+          "rc6bd3958c0eff44c"
+        ],
+        "spoken": [
+          {
+            "blob": {
+              "duration": 2,
+              "id": "b600v0",
+              "mime": "audio/mp4",
+              "size": 4096
+            },
+            "mark": 5,
+            "transcript": "different footage under this line"
+          }
+        ],
+        "text": "Tighten the script",
+        "topic": "t1",
+        "ts": 1700000000600
+      },
+      "seq": 3,
+      "type": "edit"
+    },
+    {
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "history": true,
+          "id": "601",
+          "kind": "text",
+          "marked": [
+            {
+              "duration_ms": 12480,
+              "file_name": "intro.mp4",
+              "height": 90,
+              "id": "m-22222222222222222222222222222222",
+              "mime": "video/mp4",
+              "size": 5972,
+              "subtitles": [
+                {
+                  "cues": 3,
+                  "file_name": "intro.narration.srt",
+                  "id": "m-44444444444444444444444444444444",
+                  "label": "Narration",
+                  "role": "narration"
+                },
+                {
+                  "cues": 2,
+                  "file_name": "intro.onscreen.vtt",
+                  "id": "m-55555555555555555555555555555555",
+                  "label": "On-screen text",
+                  "language": "en",
+                  "role": "onscreen"
+                }
+              ],
+              "width": 160
+            }
+          ],
+          "marks": [
+            {
+              "blob": "m-22222222222222222222222222222222",
+              "cue": 3,
+              "cue_edit": "change",
+              "end_ms": 10900,
+              "note": "",
+              "number": 1,
+              "start_ms": 8200,
+              "suggest": "Most never drove one.",
+              "track": "m-44444444444444444444444444444444"
+            },
+            {
+              "blob": "m-22222222222222222222222222222222",
+              "cue": 1,
+              "cue_edit": "remove",
+              "end_ms": 2500,
+              "note": "too much",
+              "number": 2,
+              "start_ms": 0,
+              "track": "m-44444444444444444444444444444444"
+            },
+            {
+              "at_ms": 11500,
+              "blob": "m-22222222222222222222222222222222",
+              "cue": 3,
+              "cue_edit": "add",
+              "note": "",
+              "number": 3,
+              "suggest": "Link in bio.",
+              "track": "m-44444444444444444444444444444444"
+            },
+            {
+              "blob": "m-22222222222222222222222222222222",
+              "cue": 1,
+              "cue_edit": "change",
+              "end_ms": 2500,
+              "note": "",
+              "number": 4,
+              "start_ms": 0,
+              "suggest": "40% OFF",
+              "track": "m-55555555555555555555555555555555"
+            },
+            {
+              "blob": "m-22222222222222222222222222222222",
+              "cue": 2,
+              "end_ms": 5400,
+              "note": "",
+              "number": 5,
+              "start_ms": 3000,
+              "track": "m-44444444444444444444444444444444"
+            }
+          ],
+          "same": [
+            "f730d6fe994114af",
+            "rc6bd3958c0eff44c"
+          ],
+          "spoken": [
+            {
+              "mark": 5,
+              "transcript": "different footage under this line"
+            }
+          ],
+          "text": "Tighten the script",
+          "topic": "t1",
+          "ts": 1700000000601
+        }
+      ],
+      "seq": 4,
+      "type": "messages"
+    }
+  ]
+}

@@ -284,6 +284,197 @@ fn history_matching() -> Value {
     })
 }
 
+/// A video's narration and on-screen text tracks.
+fn tracks() -> Vec<wire::Subtitle> {
+    vec![
+        wire::Subtitle {
+            id: "m-44444444444444444444444444444444".into(),
+            file_name: "intro.narration.srt".into(),
+            role: wire::SubtitleRole::Narration,
+            label: "Narration".into(),
+            language: None,
+            cues: 3,
+        },
+        wire::Subtitle {
+            id: "m-55555555555555555555555555555555".into(),
+            file_name: "intro.onscreen.vtt".into(),
+            role: wire::SubtitleRole::Onscreen,
+            label: "On-screen text".into(),
+            language: Some("en".into()),
+            cues: 2,
+        },
+    ]
+}
+
+/// A marked send suggesting changes to a video's narration and on-screen
+/// text: a change, a removal, a new cue, an on-screen change, and a note
+/// spoken on a cue; live, then its transcript, then its history copy, which
+/// the live message stands for.
+fn media_subtitles() -> Value {
+    use crate::app_wire::CueEdit;
+    use muxscope_media::subtitles::Cue;
+    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let video = wire::BlobRef {
+        id: "m-22222222222222222222222222222222".into(),
+        mime: "video/mp4".into(),
+        size: 5972,
+        width: Some(160),
+        height: Some(90),
+        file_name: Some("intro.mp4".into()),
+        duration: None,
+        subtitles: tracks(),
+        duration_ms: Some(12_480),
+    };
+    let [narration, onscreen] = &tracks()[..] else {
+        unreachable!()
+    };
+    let cue = |start_ms, end_ms, text: &str| Cue {
+        start_ms,
+        end_ms,
+        text: text.into(),
+    };
+    let track = |subtitle: &wire::Subtitle, cues: Vec<Cue>| crate::marks::Track {
+        id: subtitle.id.clone(),
+        video: video.id.clone(),
+        file_name: subtitle.file_name.clone(),
+        role: subtitle.role,
+        label: subtitle.label.clone(),
+        cues,
+        sent_from: format!("/w/{}", subtitle.file_name),
+        pinned: format!(
+            "/state/media/{}.vtt {}",
+            subtitle.id[2..].repeat(2),
+            crate::marks::TRACK_COPY
+        ),
+    };
+    let narration_track = track(
+        narration,
+        vec![
+            cue(0, 2500, "Hey."),
+            cue(3000, 5400, "Scroll the comments on any post."),
+            cue(8200, 10_900, "Most people never drove one."),
+        ],
+    );
+    let onscreen_track = track(
+        onscreen,
+        vec![cue(0, 2500, "50% OFF"), cue(11_000, 12_400, "Link in bio")],
+    );
+    let mark = |number, subtitle: &wire::Subtitle, cue: u32, edit, times: (u32, u32)| wire::Mark {
+        number,
+        blob: video.id.clone(),
+        note: String::new(),
+        at_ms: None,
+        start_ms: Some(times.0),
+        end_ms: Some(times.1),
+        rect: None,
+        stroke: None,
+        track: Some(subtitle.id.clone()),
+        cue: Some(cue),
+        cue_edit: edit,
+        suggest: None,
+    };
+    let marks = vec![
+        wire::Mark {
+            suggest: Some("Most never drove one.".into()),
+            ..mark(1, narration, 3, Some(CueEdit::Change), (8200, 10_900))
+        },
+        wire::Mark {
+            note: "too much".into(),
+            ..mark(2, narration, 1, Some(CueEdit::Remove), (0, 2500))
+        },
+        wire::Mark {
+            at_ms: Some(11_500),
+            start_ms: None,
+            end_ms: None,
+            suggest: Some("Link in bio.".into()),
+            ..mark(3, narration, 3, Some(CueEdit::Add), (0, 0))
+        },
+        wire::Mark {
+            suggest: Some("40% OFF".into()),
+            ..mark(4, onscreen, 1, Some(CueEdit::Change), (0, 2500))
+        },
+        mark(5, narration, 2, None, (3000, 5400)),
+    ];
+    let block = crate::marks::render(
+        &marks,
+        &[crate::marks::Item {
+            id: video.id.clone(),
+            media: crate::marks::Media {
+                kind: crate::marks::MediaKind::Video,
+                width: 160,
+                height: 90,
+                duration_ms: Some(12_480),
+            },
+            name: "intro.mp4".into(),
+            sent_from: "/w/intro.mp4".into(),
+            pinned: format!("/state/media/{}.mp4 (what the owner saw)", "2".repeat(64)),
+            tracks: vec![narration_track, onscreen_track],
+        }],
+        &[],
+        &crate::marks::Voice {
+            message: false,
+            notes: [(5, "different footage under this line".to_owned())].into(),
+        },
+    );
+    let mut live = message("600", Some("t1"), Sender::Owner, "Tighten the script");
+    live.reply_to = Some("550".into());
+    live.marks = marks.clone();
+    live.marked = vec![video.clone()];
+    live.spoken = vec![wire::Spoken {
+        mark: Some(5),
+        blob: Some(wire::BlobRef {
+            id: "b600v0".into(),
+            mime: "audio/mp4".into(),
+            size: 4096,
+            width: None,
+            height: None,
+            file_name: None,
+            duration: Some(2),
+            subtitles: Vec::new(),
+            duration_ms: None,
+        }),
+        transcript: None,
+    }];
+    let mut heard = live.clone();
+    heard.spoken[0].transcript = Some("different footage under this line".into());
+    heard.same.push(crate::marks::key(&block));
+    heard.outcome = Some(wire::Outcome::Accepted);
+    let mut copy = history(message(
+        "601",
+        Some("t1"),
+        Sender::Owner,
+        "Tighten the script",
+    ));
+    copy.marks = marks;
+    copy.marked = vec![video];
+    copy.spoken = vec![wire::Spoken {
+        mark: Some(5),
+        blob: None,
+        transcript: Some("different footage under this line".into()),
+    }];
+    copy.same.push(crate::marks::key(&block));
+    let frames = vec![
+        snapshot("a", 1, vec![chat], vec![]),
+        event(2, json!({"type": "message", "message": live})),
+        event(3, json!({"type": "edit", "message": heard})),
+        event(4, json!({"type": "messages", "messages": [copy]})),
+    ];
+    json!({
+        "description": "A marked send suggesting changes to a video's narration and on-screen text tracks: a changed cue, a removed one, a new one, an on-screen change, and a spoken note on a cue. Its `marked` video lists the tracks the marks name; an edit brings the transcript and the marks key, and its history copy is dropped for the live message.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "600", "from": "owner", "text": "Tighten the script", "history": false, "delivery": "accepted"},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 0},
+        },
+    })
+}
+
 /// A final reply's photo, video, and audio file: live as their own messages
 /// after its text, in history as blobs on the reply, keyed alike; and a spoken
 /// reply, which is no file.
@@ -309,7 +500,8 @@ fn media_reply() -> Value {
         height: Some(1080),
         file_name: Some("intro.mp4".into()),
         duration: None,
-        subtitles: Vec::new(),
+        // Its narration and on-screen text, linked beside it.
+        subtitles: tracks(),
         duration_ms: Some(12_480),
     };
     let sample = wire::BlobRef {
@@ -948,6 +1140,7 @@ fn client_fixtures_are_current() {
         ("media", media_without_lone()),
         ("media-history", media_history()),
         ("media-voice", media_voice()),
+        ("media-subtitles", media_subtitles()),
         ("catch-up", catch_up()),
         ("receipts", receipts()),
         ("progress", progress()),
