@@ -585,3 +585,30 @@ public enum VideoFrames {
         return (0...tries).map { max(0, time - Double($0) * frame) }.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
     }
 }
+
+/// What one marks session holds: the media of the one reply it opened on.
+public enum MarkGroups {
+    /// Each message's group, by message id. A live reply comes as its text
+    /// message, then its photos and videos as messages of their own: those,
+    /// media alone from the same sender right after it, join it. Anything
+    /// else starts the next group: a message with text (progress, another
+    /// reply), another sender, or a history copy, which holds its own media.
+    public static func groups(_ messages: [Message]) -> [String: String] {
+        var groups: [String: String] = [:]
+        var group: String?
+        var sender: Sender?
+        var open = false
+        for message in messages {
+            let mediaAlone = !message.isHistory && !message.media.isEmpty
+                && message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if group == nil || !open || !mediaAlone || message.from != sender {
+                group = message.id
+                sender = message.from
+            }
+            groups[message.id] = group
+            // A history copy holds its reply whole: nothing after joins it.
+            open = !message.isHistory
+        }
+        return groups
+    }
+}
