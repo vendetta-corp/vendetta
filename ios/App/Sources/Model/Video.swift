@@ -938,8 +938,8 @@ enum Posters {
 
     /// An audio file's loudness in `buckets` peaks of 0...1, read from its
     /// kept copy on the decoder's queue; nil when it can't be read.
-    static func waveform(_ url: URL, buckets: Int) async -> [Float]? {
-        await work.run { () -> [Float]? in
+    static func waveform(_ url: URL, durationMs: Int, buckets: Int) async -> [Float]? {
+        await waves.run { () -> [Float]? in
             let asset = AVURLAsset(url: url)
             guard let track = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { return nil }
             let output = AVAssetReaderTrackOutput(
@@ -951,17 +951,30 @@ enum Posters {
             guard reader.canAdd(output) else { return nil }
             reader.add(output)
             guard reader.startReading() else { return nil }
-            var samples: [Int16] = []
+            // Each sample folds into the bucket of its place in the sound as it is read:
+            // nothing is kept but the peaks, and a long file lines up with its play head.
+            var folder: PeakFolder?
             while let buffer = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(buffer) {
+                if folder == nil {
+                    let rate = CMSampleBufferGetFormatDescription(buffer)
+                        .flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mSampleRate } ?? 44_100
+                    folder = PeakFolder(total: Int(Double(durationMs) / 1000 * rate), buckets: buckets)
+                }
                 let length = CMBlockBufferGetDataLength(block)
                 var chunk = [Int16](repeating: 0, count: length / 2)
                 chunk.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
-                samples.append(contentsOf: chunk)
-                if samples.count > 20_000_000 { break }
+                folder?.add(chunk)
             }
-            return SoundPeaks.peaks(samples, buckets: buckets)
+            return folder?.peaks
         } ?? nil
     }
+
+    /// Waveforms read apart from frames, so posters and frames never wait behind a long sound.
+    #if targetEnvironment(simulator)
+        private static let waves = SerialWork(queue: DispatchQueue.main)
+    #else
+        private static let waves = SerialWork(queue: DispatchQueue(label: "dev.gngeorgiev.muxscope.waveforms", qos: .utility))
+    #endif
 
     /// `count` frames spread over the video, for a scrubber.
     @MainActor
@@ -1103,21 +1116,54 @@ class DrawingView: UIView {
 }
 
 /// Peaks of a sound, and the strip images drawn from them.
-enum SoundPeaks {
-    /// The loudest sample of each of `buckets` equal runs, 0...1, scaled to the loudest.
-    static func peaks(_ samples: [Int16], buckets: Int) -> [Float]? {
-        guard !samples.isEmpty, buckets > 0 else { return nil }
-        let per = max(1, samples.count / buckets)
-        var peaks: [Float] = []
-        var index = 0
-        while index < samples.count && peaks.count < buckets {
-            let run = samples[index..<min(index + per, samples.count)]
-            peaks.append(Float(run.map { abs(Int($0)) }.max() ?? 0) / Float(Int16.max))
-            index += per
-        }
-        let loudest = peaks.max() ?? 0
-        return loudest > 0 ? peaks.map { $0 / loudest } : peaks
+/// Peaks gathered as a sound is read: each sample counts toward the bucket
+/// of its place in the whole, `total` samples long.
+struct PeakFolder {
+    let total: Int
+    let buckets: Int
+    private var loudest: [Int]
+    private var seen = 0
+
+    init(total: Int, buckets: Int) {
+        self.total = max(total, 1)
+        self.buckets = max(buckets, 1)
+        loudest = Array(repeating: 0, count: max(buckets, 1))
     }
+
+    mutating func add(_ samples: [Int16]) {
+        for sample in samples {
+            let bucket = min(buckets - 1, seen * buckets / total)
+            loudest[bucket] = max(loudest[bucket], abs(Int(sample)))
+            seen += 1
+        }
+    }
+
+    /// 0...1, scaled to the loudest.
+    var peaks: [Float]? {
+        guard seen > 0 else { return nil }
+        let top = Float(loudest.max() ?? 0)
+        return loudest.map { top > 0 ? Float($0) / top : 0 }
+    }
+}
+
+enum SoundPeaks {
+    /// Waveforms read this session, by blob: a blob names its content.
+    @MainActor static var kept: [String: [Float]] = [:]
+
+    /// A kept audio file's waveform, read once per blob.
+    @MainActor
+    static func waveform(_ blob: Blob, model: AppModel, buckets: Int = 240) async -> [Float]? {
+        if let hit = kept[blob.id] { return hit }
+        guard let file = model.videoCache.file(blob),
+            let peaks = await Posters.waveform(file, durationMs: blob.durationMs ?? 0, buckets: buckets)
+        else { return nil }
+        reads += 1
+        kept[blob.id] = peaks
+        return peaks
+    }
+
+    /// Waveforms read from files: tests read it.
+    @MainActor static var reads = 0
 
     /// The waveform drawn across `count` images, as the scrubber lays out frames.
     @MainActor
