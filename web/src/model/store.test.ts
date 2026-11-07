@@ -24,7 +24,10 @@ vi.mock("./storage", () => ({
     async blob() {
       return undefined;
     }
+    async prune() {}
+    async unkeep() {}
   },
+  persistStorage: async () => true,
   keptVoice: { load: async () => [], save: async (value: (typeof keptSaves)[number]) => void keptSaves.push(structuredClone(value)) },
   base64ToBlob: () => new Blob(),
   blobToBase64: async () => "",

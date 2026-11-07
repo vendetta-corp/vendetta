@@ -42,7 +42,7 @@ import { AlertPlayer } from "./alerts";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
-import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistence, readLocal, writeLocal } from "./storage";
+import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { type KeptVoice, boundKept } from "../kit/voice";
 
 const FETCH_PREFIX = "fetch:";
@@ -356,6 +356,9 @@ export class AppStore {
       this.keptReady = true;
       this.saveKept();
     });
+    // Unsent attachments and kept voice notes live only here: ask the browser not to evict them.
+    void persistStorage();
+    void this.blobs.prune();
     persistence.load().then((saved) => {
       if (saved && this.state.epoch === "") {
         this.state = saved;
@@ -725,22 +728,22 @@ export class AppStore {
         this.unconfirmed.delete(client);
       }
       const uploads = client ? this.localUploads.get(client) : undefined;
+      // A kept voice note follows its message and its attachments' new names, after a reload too.
+      const note = message?.from === "owner" && client ? this.kept.find((k) => k.clientId === client) : undefined;
       if (message?.from === "owner" && client && uploads) {
-        // Our own uploads are cached under their server IDs without a download.
+        // Our own uploads are cached under their server IDs without a download; a kept note's stays kept.
         const ids = ((message.blobs as { id: string }[] | undefined) ?? (message.blob ? [message.blob as { id: string }] : [])).map((b) => b.id);
         ids.forEach((id, index) => {
           if (!uploads[index]) return;
-          this.blobs.store(id, uploads[index].data);
+          this.blobs.store(id, uploads[index].data, !!note);
           this.blobs.remove(`local-${client}-${index}`);
         });
         this.localUploads.delete(client);
       }
-      // A kept voice note follows its message and its attachments' new names, after a reload too.
-      const note = message?.from === "owner" && client ? this.kept.find((k) => k.clientId === client) : undefined;
       if (note) {
         const ids = ((message.blobs as { id: string }[] | undefined) ?? (message.blob ? [message.blob as { id: string }] : [])).map((b) => b.id);
         // Without our upload in memory, the audio is still under its local name.
-        if (!uploads) ids.forEach((id, index) => void this.blobs.blob(`local-${client}-${index}`).then((data) => data && (this.blobs.store(id, data), this.blobs.remove(`local-${client}-${index}`))));
+        if (!uploads) ids.forEach((id, index) => void this.blobs.blob(`local-${client}-${index}`).then((data) => data && (this.blobs.store(id, data, true), this.blobs.remove(`local-${client}-${index}`))));
         note.message = String(message.id);
         note.blobs = ids;
         this.saveKept();
@@ -1068,9 +1071,12 @@ export class AppStore {
 
   /** Stops keeping a note: accepted, discarded, or sent again as another. Its audio stays as any attachment's. */
   private release(clientId: string) {
-    const before = this.kept.length;
-    this.kept = this.kept.filter((k) => k.clientId !== clientId);
-    if (this.kept.length !== before) this.saveKept();
+    const note = this.kept.find((k) => k.clientId === clientId);
+    if (!note) return;
+    this.kept = this.kept.filter((k) => k !== note);
+    // Muxscope has it: its audio is a download like any other now, under the bound.
+    for (const id of note.blobs) void this.blobs.unkeep(id);
+    this.saveKept();
   }
 
   /** Releases notes Muxscope accepted, or that have their transcription, as the chat now says. */
