@@ -51,8 +51,8 @@ struct MediaItem: Identifiable, Equatable {
     let blob: Blob
     let message: String
     let topic: String?
-    /// The first message of the run it came in: one sender's messages in a
-    /// row, such as a reply and its photos and videos. Marks cover a run.
+    /// The first message of the reply it came in (see `MarkGroups`): a marks
+    /// session holds that one reply's photos and videos.
     var group: String
     var id: String { blob.id }
 
@@ -67,13 +67,9 @@ struct MediaItem: Identifiable, Equatable {
     static func list(_ messages: [Message]) -> [MediaItem] {
         var seen: Set<String> = []
         var items: [MediaItem] = []
-        var group = ""
-        var sender: Sender?
+        let groups = MarkGroups.groups(messages)
         for message in messages {
-            if message.from != sender || group.isEmpty {
-                sender = message.from
-                group = message.id
-            }
+            let group = groups[message.id] ?? message.id
             for blob in message.media where !seen.contains(blob.id) {
                 seen.insert(blob.id)
                 items.append(MediaItem(blob: blob, message: message.id, topic: message.topic, group: group))

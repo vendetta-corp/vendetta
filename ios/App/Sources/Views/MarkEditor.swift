@@ -885,26 +885,39 @@ struct MarkRow: View {
 }
 
 private struct StripThumb: View {
+    @Environment(AppModel.self) private var model
     let item: MediaItem
     let image: UIImage?
     let count: Int
     let current: Bool
+    @State private var poster: UIImage?
+
+    private var glyph: some View {
+        Image(systemName: item.blob.isVideo ? "video" : "photo").foregroundStyle(.secondary)
+    }
 
     var body: some View {
         Color(white: 0.15)
             .frame(width: 48, height: 48)
             .overlay {
-                if let image {
+                if let image = image ?? poster {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if item.blob.isImage {
                     BlobLoader(blob: item.blob, thumbnail: Thumbnails.grid) { url, _ in
                         if let url, let image = Thumbnails.image(url, pixels: Thumbnails.grid) {
                             Image(uiImage: image).resizable().scaledToFill()
+                        } else {
+                            glyph
                         }
                     }
                 } else {
-                    Image(systemName: "video").foregroundStyle(.secondary)
+                    glyph
                 }
+            }
+            // A video's poster, from its kept copy once there is one.
+            .task(id: item.id) {
+                guard item.blob.isVideo, image == nil, poster == nil, !item.blob.isGone else { return }
+                poster = await Posters.poster(item.blob, model: model)
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
