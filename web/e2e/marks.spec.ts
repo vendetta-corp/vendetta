@@ -587,3 +587,52 @@ test("Mark in the viewer opens the editor over it at the viewer's time, and clos
   await expect(viewer(page).locator(".scrubber__tick")).toHaveCount(1);
   await expect(viewer(page).getByTestId("viewer-marks")).toHaveAttribute("data-count", "1");
 });
+
+test("a dropped marked prompt is resent whole, inline and from its menu: marks, picture, and spoken clip", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await fetch(`${MOCK}/features?transcription=true`);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/#/topic/t4");
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  await expect(chat.locator(".tile img")).toHaveCount(1);
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await note(page, "Crop");
+  const mic = editor.getByTestId("mark-mic");
+  const box = (await mic.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(1200);
+  await page.mouse.up();
+  await expect(editor.getByTestId("mark-row-1")).toContainText("Spoken");
+  await editor.getByTestId("marks-send").click();
+  await editor.getByTestId("marks-text").fill("Fix it");
+  await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
+  const sends = async () => (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
+  await expect.poll(async () => (await sends()).length).toBe(1);
+  // Accepted, transcribed, then dropped by the agent: everything this browser kept is gone by now.
+  await expect(chat.locator(".message--owner").last()).toContainText("Spoken note for mark 1");
+  await fetch(`${MOCK}/drop-marked`);
+  const dropped = chat.locator(".message--owner").last();
+  await expect(dropped.locator(".receipt--dropped")).toContainText("Not delivered");
+  await dropped.getByRole("button", { name: "Resend" }).click();
+  await expect.poll(async () => (await sends()).length).toBe(2);
+  const shape = (s: Sent) => ({ text: s.text, reply_to: s.reply_to, marks: s.marks, attachments: s.attachments.map((a) => [a.kind, a.mime, a.marks]) });
+  const [first, again] = await sends();
+  expect(shape(again)).toEqual(shape(first));
+  expect(again.attachments.map((a) => a.kind)).toEqual(["photo", "voice"]);
+  // From the menu, the same.
+  await expect(chat.locator(".message--owner").last()).toContainText("Spoken note for mark 1");
+  await fetch(`${MOCK}/drop-marked`);
+  const droppedAgain = chat.locator(".message--owner").last();
+  await expect(droppedAgain.locator(".receipt--dropped")).toBeVisible();
+  await droppedAgain.locator(".marked__note").first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Resend" }).click();
+  await expect.poll(async () => (await sends()).length).toBe(3);
+  expect(shape((await sends())[2])).toEqual(shape(first));
+});

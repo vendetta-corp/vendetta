@@ -14,6 +14,7 @@ import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./c
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { MarkedReply } from "./MarkedReply";
+import { resendMarked } from "./markResend";
 import { markableItems, openMarks } from "./MarkEditor";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
@@ -27,6 +28,12 @@ const PROGRESS_EXCERPT = 500;
 
 function isPage(blob: Blob) {
   return blob.mime === "text/html";
+}
+
+/** A dropped prompt again, as a new message: a marked one whole, with its pictures and clips. */
+function resendDropped(message: Message) {
+  if (message.marks?.length) void resendMarked(message);
+  else store.send(resendText(message), message.topic);
 }
 
 /** What the agent did with a prompt Muxscope accepted: waiting, read, or dropped, with Resend while the chat takes input. */
@@ -50,13 +57,13 @@ function ReceiptMark({ message }: { message: Message }) {
       return (
         <span className="receipt receipt--dropped">
           <AlertCircle size={12} aria-hidden /> Not delivered
-          {text && (
+          {(text || !!message.marks?.length) && (
             <button
               type="button"
               className="receipt__resend"
               disabled={!open}
               title={open ? "Send it again, as a new message" : "The chat takes no prompt now"}
-              onClick={() => store.send(text, message.topic)}
+              onClick={() => resendDropped(message)}
             >
               Resend
             </button>
@@ -434,7 +441,7 @@ export const MessageRow = memo(function MessageRow({
   /** The row its menu stays with while replies move it. */
   const rowRef = useRef<HTMLDivElement>(null);
   // A dropped prompt is sent again, as a new message, only while the chat takes one.
-  const resendable = useApp((s) => message.receipt === "dropped" && !!resendText(message) && takesPrompt(s, message.topic));
+  const resendable = useApp((s) => message.receipt === "dropped" && (!!resendText(message) || !!message.marks?.length) && takesPrompt(s, message.topic));
   // A prompt someone else sent is not the owner's: no band, delivery, receipt, or Resend.
   const origin = message.from === "owner" ? message.origin : undefined;
   const owner = message.from === "owner" && !origin;
@@ -482,7 +489,7 @@ export const MessageRow = memo(function MessageRow({
       : []),
     ...copyLinks(message.links ?? []),
     ...(message.text && canShare() ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => shareText(message.text) }] : []),
-    ...(owner && resendable && message.delivery !== "failed" && message.delivery !== "rejected" ? [{ label: "Resend", icon: <RotateCw size={15} />, onSelect: () => store.send(resendText(message), message.topic) }] : []),
+    ...(owner && resendable && message.delivery !== "failed" && message.delivery !== "rejected" ? [{ label: "Resend", icon: <RotateCw size={15} />, onSelect: () => resendDropped(message) }] : []),
     // An agent's photos, videos, and sounds: the reply they came in opens in Marks.
     ...(!owner && !preview && markable ? [{ label: "Mark", icon: <Highlighter size={15} />, onSelect: () => openMarks(message.topic, markable) }] : []),
     ...(message.delivery === "failed" && message.refusal
