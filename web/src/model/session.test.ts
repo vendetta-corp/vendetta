@@ -1,0 +1,281 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LinkHealth, type LinkState, type SendDelivery, Session, pathReconnects } from "./session";
+
+/** A WebSocket the test plays the server for. */
+class FakeSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  static all: FakeSocket[] = [];
+  readyState = FakeSocket.CONNECTING;
+  binaryType = "blob";
+  sent: Record<string, unknown>[] = [];
+  throwOnSend = false;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) {
+    FakeSocket.all.push(this);
+  }
+  send(text: string) {
+    if (this.throwOnSend) throw new Error("broken");
+    this.sent.push(JSON.parse(text));
+  }
+  close() {
+    if (this.readyState === FakeSocket.CLOSED) return;
+    this.readyState = FakeSocket.CLOSED;
+    this.onclose?.();
+  }
+  /** The server accepts the connection and welcomes it. */
+  welcome() {
+    this.readyState = FakeSocket.OPEN;
+    this.onopen?.();
+    this.frame({ type: "welcome", epoch: "e", seq: 1 });
+  }
+  frame(value: Record<string, unknown>) {
+    this.onmessage?.({ data: JSON.stringify(value) });
+  }
+  pings() {
+    return this.sent.filter((f) => f.type === "ping").length;
+  }
+}
+
+const latest = () => FakeSocket.all[FakeSocket.all.length - 1];
+
+function session() {
+  const states: LinkState[] = [];
+  const s = new Session({
+    url: "ws://test",
+    credentials: { kind: "token", token: "t" },
+    // Keep the heartbeat out of these timelines.
+    pingInterval: 1000,
+    resume: () => ({ epoch: "", seq: 0 }),
+    onFrame: () => {},
+    onState: (state) => states.push(state),
+  });
+  return { s, states };
+}
+
+/** An online session, its link last heard `quiet` seconds ago. */
+function online(quiet = 0) {
+  const made = session();
+  made.s.start();
+  latest().welcome();
+  vi.advanceTimersByTime(quiet * 1000);
+  return made;
+}
+
+/** Runs a checked send, reporting what became of it and when. */
+function track(s: Session, frame: unknown = { type: "send", client_id: "c1" }) {
+  const started = Date.now();
+  const result: { delivery?: SendDelivery; after?: number } = {};
+  void s.sendChecked(frame).then((delivery) => {
+    result.delivery = delivery;
+    result.after = (Date.now() - started) / 1000;
+  });
+  return result;
+}
+
+/** Lets timers and promise callbacks run for `seconds`. */
+async function pass(seconds: number) {
+  await vi.advanceTimersByTimeAsync(seconds * 1000);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  FakeSocket.all = [];
+  vi.stubGlobal("WebSocket", FakeSocket);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("LinkHealth", () => {
+  it("uses iOS's timings", () => {
+    expect(LinkHealth).toMatchObject({ checkAfter: 15, pingWait: 3, reconnectWait: 8, connectTimeout: 15 });
+    expect(LinkHealth.needsCheck(0, 15_000)).toBe(false);
+    expect(LinkHealth.needsCheck(0, 15_001)).toBe(true);
+  });
+});
+
+describe("a checked send", () => {
+  it("goes at once on a link heard from lately, without a ping", async () => {
+    const { s } = online(10);
+    const result = track(s);
+    await pass(0);
+    expect(result).toEqual({ delivery: "written", after: 0 });
+    expect(latest().pings()).toBe(0);
+    expect(latest().sent.at(-1)).toMatchObject({ type: "send", client_id: "c1" });
+  });
+
+  it("pings a quiet link first and goes once it answers", async () => {
+    const { s } = online(16);
+    const socket = latest();
+    const result = track(s);
+    await pass(0);
+    expect(socket.pings()).toBe(1);
+    expect(socket.sent.some((f) => f.type === "send")).toBe(false);
+    await pass(1);
+    socket.frame({ type: "pong" });
+    await pass(0.1);
+    expect(result.delivery).toBe("written");
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(socket.sent.at(-1)).toMatchObject({ type: "send" });
+  });
+
+  it("replaces a silent link after 3 s and goes on the fresh one", async () => {
+    const { s, states } = online(20);
+    const dead = latest();
+    const result = track(s);
+    await pass(2.9);
+    expect(FakeSocket.all).toHaveLength(1);
+    await pass(0.2);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(dead.readyState).toBe(FakeSocket.CLOSED);
+    expect(states.at(-1)).toEqual({ kind: "connecting" });
+    latest().welcome();
+    await pass(0.1);
+    expect(result.delivery).toBe("written");
+    expect(dead.sent.some((f) => f.type === "send")).toBe(false);
+    expect(latest().sent.at(-1)).toMatchObject({ type: "send", client_id: "c1" });
+  });
+
+  it("fails as not sent after about 11 s when no fresh link comes", async () => {
+    const { s } = online(20);
+    const result = track(s);
+    await pass(10.9);
+    expect(result.delivery).toBeUndefined();
+    await pass(0.3);
+    expect(result.delivery).toBe("notSent");
+    expect(result.after).toBeGreaterThanOrEqual(11);
+    expect(result.after).toBeLessThan(11.2);
+    // Never written anywhere.
+    expect(FakeSocket.all.flatMap((socket) => socket.sent).some((f) => f.type === "send")).toBe(false);
+  });
+
+  it("waits for the link while reconnecting, and goes once it is back", async () => {
+    const { s } = online();
+    latest().close();
+    const result = track(s);
+    await pass(0);
+    // The nudge connects at once instead of waiting out the backoff.
+    expect(FakeSocket.all).toHaveLength(2);
+    await pass(2);
+    latest().welcome();
+    await pass(0.1);
+    expect(result.delivery).toBe("written");
+    expect(result.after).toBeLessThan(2.2);
+  });
+
+  it("fails as not sent after 8 s while a connection never comes", async () => {
+    const { s } = session();
+    s.start();
+    const result = track(s);
+    await pass(7.9);
+    expect(result.delivery).toBeUndefined();
+    await pass(0.2);
+    expect(result.delivery).toBe("notSent");
+  });
+
+  it("is unconfirmed when the write itself fails", async () => {
+    const { s } = online();
+    const socket = latest();
+    socket.throwOnSend = true;
+    const result = track(s);
+    await pass(0);
+    expect(result.delivery).toBe("unconfirmed");
+    expect(socket.readyState).toBe(FakeSocket.CLOSED);
+  });
+
+  it("is not sent once the session stopped", async () => {
+    const { s } = online();
+    s.stop();
+    const result = track(s);
+    await pass(0);
+    expect(result.delivery).toBe("notSent");
+  });
+
+  it("shares one ping between sends checking at once", async () => {
+    const { s } = online(16);
+    const socket = latest();
+    const a = track(s, { type: "send", client_id: "a" });
+    const b = track(s, { type: "send", client_id: "b" });
+    await pass(0.5);
+    expect(socket.pings()).toBe(1);
+    socket.frame({ type: "pong" });
+    await pass(0.1);
+    expect([a.delivery, b.delivery]).toEqual(["written", "written"]);
+  });
+});
+
+describe("the link", () => {
+  it("tries again when a connection is not welcomed within 15 s", async () => {
+    const { s, states } = session();
+    s.start();
+    await pass(14.9);
+    expect(latest().readyState).toBe(FakeSocket.CONNECTING);
+    await pass(0.2);
+    expect(FakeSocket.all[0].readyState).toBe(FakeSocket.CLOSED);
+    expect(states.at(-1)?.kind).toBe("waiting");
+  });
+
+  it("keeps a welcomed connection past 15 s", async () => {
+    online(30);
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(latest().readyState).toBe(FakeSocket.OPEN);
+  });
+
+  it("checks a quiet link on a nudge, replacing it when the ping goes unanswered", async () => {
+    const { s } = online(16);
+    s.nudge();
+    expect(latest().pings()).toBe(1);
+    await pass(3.1);
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it("keeps a quiet link that answers a nudge's ping", async () => {
+    const { s } = online(16);
+    s.nudge();
+    latest().frame({ type: "pong" });
+    await pass(4);
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it("leaves a link heard from lately alone on a nudge", () => {
+    const { s } = online(5);
+    s.nudge();
+    expect(latest().pings()).toBe(0);
+  });
+
+  it("goes down when the network does, and back on a nudge", async () => {
+    const { s, states } = online();
+    s.down();
+    expect(FakeSocket.all[0].readyState).toBe(FakeSocket.CLOSED);
+    expect(states.at(-1)?.kind).toBe("waiting");
+    s.nudge();
+    expect(FakeSocket.all).toHaveLength(2);
+    latest().welcome();
+    expect(states.at(-1)).toEqual({ kind: "online" });
+  });
+
+  it("replaces the connection on reconnect", () => {
+    const { s } = online();
+    s.reconnect();
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(FakeSocket.all[0].readyState).toBe(FakeSocket.CLOSED);
+  });
+});
+
+describe("network changes", () => {
+  it("reconnect when the network comes back or changes kind, never on the first report", () => {
+    expect(pathReconnects({ online: true, via: "wifi" })).toBe(false);
+    expect(pathReconnects({ online: true, via: "wifi" }, { online: false, via: "wifi" })).toBe(true);
+    expect(pathReconnects({ online: true, via: "cellular" }, { online: true, via: "wifi" })).toBe(true);
+    expect(pathReconnects({ online: true, via: "wifi" }, { online: true, via: "wifi" })).toBe(false);
+    expect(pathReconnects({ online: false, via: "" }, { online: true, via: "wifi" })).toBe(false);
+  });
+});
