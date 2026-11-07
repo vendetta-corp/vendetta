@@ -2850,14 +2850,17 @@ test("opens the overview on a phone, where home is the chat list", async ({ page
   await expect(overview).toBeHidden();
   await page.getByRole("button", { name: "Overview" }).click();
   await expect(page).toHaveURL(/#\/overview$/);
-  await expect(overview.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
-  // No canvas fits a phone: the overview lists working and ready agents too, ready ones by their last reply.
-  await expect(overview.locator(".canvas__viewport")).toHaveCount(0);
-  const working = overview.getByRole("region", { name: "Working" }).getByRole("group", { name: "Latest messages" });
+  // The board, with its lists in a sheet: working and ready agents too, ready ones by their last reply.
+  await expect(overview.locator(".canvas__viewport")).toBeVisible();
+  await overview.getByRole("button", { name: /^Lists/ }).click();
+  const lists = page.getByRole("dialog", { name: "Overview lists" });
+  await expect(lists.getByRole("heading", { name: "2 agents need you" })).toBeVisible();
+  const working = lists.getByRole("region", { name: "Working" }).getByRole("group", { name: "Latest messages" });
   await expect(working.locator(".overview__said.is-owner")).toHaveText("Looks good. Keep going and show me the chat first.");
   await expect(working.locator(".overview__said.is-step")).toHaveText("Wiring the ranking into the overview next.");
-  const ready = overview.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Latest messages" });
+  const ready = lists.getByRole("region", { name: "Ready" }).getByRole("group", { name: "Latest messages" });
   await expect(ready.first().locator(".overview__said")).toHaveCount(1);
+  await lists.getByRole("button", { name: "Done" }).click();
   await page.getByRole("link", { name: "Chats" }).click();
   await expect(overview).toBeHidden();
 });
