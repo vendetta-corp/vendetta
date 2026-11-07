@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type DraftMark, MAX_BYTES, addedCue, editHint, editText, editTitle, editedMark, addedHint, cueHeading, cueMark, cueMarksProblem, cueTable, cueWords, hintText, lengthHint, markOnCue, renderedBytes, renumbered, withCue } from "./cues";
+import { type DraftMark, MAX_BYTES, addedCue, editHint, editText, editTitle, editedMark, addedHint, cueHeading, cueMark, cueMarksProblem, cueTable, cueWords, hintText, lengthHint, renderedBytes } from "./cues";
+import { type MarkDraft, addMark, cueMark as cueMarkOn, fromWireMark, newDraft, setCue, wireMark } from "./marks";
 import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 
@@ -23,33 +24,33 @@ const fixture = Object.values(import.meta.glob<{ frames: { type: string; message
 const sent: Wire.Message = fixture.frames.find((f) => f.type === "message")!.message!;
 const blob: Wire.BlobRef = sent.marked![0];
 
-let ids = 0;
-const id = () => `d${++ids}`;
-
-function draft(): DraftMark[] {
-  const blobs = [video];
-  let marks: DraftMark[] = [];
-  const set = (mark: Wire.Mark | undefined, spoken = false) => {
-    const result = withCue(marks, blobs, mark, { id });
-    marks = result.marks.map((entry) => (entry.id === result.set?.id && spoken ? { ...entry, spoken } : entry));
-  };
-  const n = narrationCues;
-  set(cueMark({ video, track: narration, cue: n[2], edit: "change", text: "Most never drove one." }));
-  set(cueMark({ video, track: narration, cue: n[0], edit: "remove", note: "too much" }));
-  set(addedCue({ video, track: narration, cues: n, atMs: 11500, text: "Link in bio." }));
-  set(cueMark({ video, track: onscreen, cue: onscreenCues[0], edit: "change", text: " 40% OFF " }));
-  set(cueMark({ video, track: narration, cue: n[1], spoken: true }), true);
-  return marks;
+/** A cue mark the kit made, set on a draft of the editor's: one per cue, adds their own. */
+function set(draft: MarkDraft, mark: Wire.Mark | undefined, editing?: string, spoken = false): MarkDraft {
+  const made = mark ? fromWireMark(mark) : undefined;
+  const [next] = setCue(draft, made && { blob: made.blob, note: made.note, time: made.time, cue: made.cue, ...(spoken ? { voice: { id: "v", mime: "audio/webm", size: 1, duration: 1 } } : {}) }, editing);
+  return next;
 }
 
-const spokenOf = (marks: DraftMark[]) => marks.filter((m) => m.spoken).map((m) => m.mark.number);
+function draft(): MarkDraft {
+  let d = newDraft("550", "t1", [video]);
+  const n = narrationCues;
+  d = set(d, cueMark({ video, track: narration, cue: n[2], edit: "change", text: "Most never drove one." }));
+  d = set(d, cueMark({ video, track: narration, cue: n[0], edit: "remove", note: "too much" }));
+  d = set(d, addedCue({ video, track: narration, cues: n, atMs: 11500, text: "Link in bio." }));
+  d = set(d, cueMark({ video, track: onscreen, cue: onscreenCues[0], edit: "change", text: " 40% OFF " }));
+  d = set(d, cueMark({ video, track: narration, cue: n[1], spoken: true }), undefined, true);
+  return d;
+}
+
+const wire = (d: MarkDraft) => d.marks.map(wireMark);
+const spokenOf = (d: MarkDraft) => d.marks.filter((m) => m.voice).map((m) => m.number);
 
 describe("cue edits into marks", () => {
   it("send exactly as the fixture", () => {
-    const marks = draft();
-    expect(marks.map((m) => m.mark)).toEqual(sent.marks);
-    expect(cueMarksProblem(marks.map((m) => m.mark), [blob], cues, spokenOf(marks))).toBeUndefined();
-    expect(spokenOf(marks)).toEqual(sent.spoken!.map((s) => s.mark));
+    const d = draft();
+    expect(wire(d)).toEqual(sent.marks);
+    expect(cueMarksProblem(wire(d), [blob], cues, spokenOf(d))).toBeUndefined();
+    expect(spokenOf(d)).toEqual(sent.spoken!.map((s) => s.mark));
   });
 
   it("only make marks of changed cues", () => {
@@ -68,7 +69,7 @@ describe("cue edits into marks", () => {
   });
 
   it("check what Muxscope checks first", () => {
-    const base = draft().map((m) => m.mark);
+    const base = wire(draft());
     const spoken = [5];
     const check = (marks: Wire.Mark[], media = [blob], table: Record<string, Cue[]> = cues) => cueMarksProblem(marks, media, table, spoken);
     const edit = (index: number, fields: Partial<Wire.Mark>) => base.map((m, i) => (i === index ? { ...m, ...fields } : m));
@@ -106,55 +107,48 @@ describe("cue edits into marks", () => {
     expect(renderedBytes(marks, [wide], { [narration]: many })).toBeGreaterThan(MAX_BYTES);
     expect(cueMarksProblem(marks, [wide], { [narration]: many })).toBe("Too much for one message; send fewer marks.");
     // A plain few fit.
-    expect(renderedBytes(draft().map((m) => m.mark), [blob], cues)).toBeLessThan(8 * 1024);
+    expect(renderedBytes(wire(draft()), [blob], cues)).toBeLessThan(8 * 1024);
   });
 
-  it("keep one mark per cue, and words edited back are none", () => {
+  it("keep one mark per cue on the editor's draft, and words edited back are none", () => {
     const v = "m-v";
     const t = "m-t";
     const cue: Cue = { number: 2, startMs: 1000, endMs: 2000, text: "Old words" };
-    let marks: DraftMark[] = [];
-    const set = (mark: Wire.Mark | undefined, editing?: string) => (marks = withCue(marks, [v], mark, { editing, id }).marks);
-    set(cueMark({ video: v, track: t, cue, edit: "change", text: "New words" }));
-    const first = marks[0].id;
-    set(cueMark({ video: v, track: t, cue, edit: "change", text: "Newer words" }));
-    expect(marks.map((m) => [m.id, m.mark.suggest])).toEqual([[first, "Newer words"]]);
+    let d = newDraft("1", "t", [v]);
+    d = set(d, cueMark({ video: v, track: t, cue, edit: "change", text: "New words" }));
+    const first = d.marks[0].id;
+    d = set(d, cueMark({ video: v, track: t, cue, edit: "change", text: "Newer words" }));
+    expect(d.marks.map((m) => [m.id, m.cue?.suggest])).toEqual([[first, "Newer words"]]);
     // A remove on the same cue replaces it, keeping a spoken note.
-    marks = marks.map((m) => ({ ...m, spoken: true }));
-    set(cueMark({ video: v, track: t, cue, edit: "remove" }));
-    expect(marks.map((m) => [m.mark.cue_edit, m.spoken])).toEqual([["remove", true]]);
+    d = { ...d, marks: d.marks.map((m) => ({ ...m, voice: { id: "v", mime: "audio/webm", size: 1 } })) };
+    d = set(d, cueMark({ video: v, track: t, cue, edit: "remove" }));
+    expect(d.marks.map((m) => [m.cue?.edit, !!m.voice])).toEqual([["remove", true]]);
     // Adds are their own marks.
-    set(addedCue({ video: v, track: t, cues: [cue], atMs: 2500, text: "After" }));
-    set(addedCue({ video: v, track: t, cues: [cue], atMs: 2700, text: "After that" }));
-    expect(marks.length).toBe(3);
+    d = set(d, addedCue({ video: v, track: t, cues: [cue], atMs: 2500, text: "After" }));
+    d = set(d, addedCue({ video: v, track: t, cues: [cue], atMs: 2700, text: "After that" }));
+    expect(d.marks.length).toBe(3);
     // Edited back to the text with no note: no mark at all.
-    set(cueMark({ video: v, track: t, cue, edit: "change", text: "Old words" }), marks[0].id);
-    expect(marks.length).toBe(2);
-    expect(markOnCue(marks, v, t, 2)).toBeUndefined();
+    d = set(d, cueMark({ video: v, track: t, cue, edit: "change", text: "Old words" }), d.marks[0].id);
+    expect(d.marks.length).toBe(2);
+    expect(cueMarkOn(d, v, t, 2)).toBeUndefined();
     // An add edited to nothing goes.
-    set(undefined, marks[1].id);
-    expect(marks.map((m) => [m.mark.number, m.mark.suggest])).toEqual([[1, "After"]]);
+    d = set(d, undefined, d.marks[1].id);
+    expect(d.marks.map((m) => [m.number, m.cue?.suggest])).toEqual([[1, "After"]]);
   });
 
   it("number a video's cue marks after its frame marks, in the order made", () => {
-    const other = "m-other";
-    const entry = (seq: number, mark: Partial<Wire.Mark>): DraftMark => ({ id: `e${seq}`, seq, mark: { number: 0, blob: video, note: "", ...mark } });
-    const marks = renumbered(
-      [
-        entry(1, { track: narration, cue: 3, start_ms: 8200, end_ms: 10900 }),
-        entry(2, { at_ms: 9000 }),
-        entry(3, { blob: other, at_ms: 100 }),
-        entry(4, { track: narration, cue: 1, start_ms: 0, end_ms: 2500 }),
-        entry(5, { at_ms: 1000 }),
-      ],
-      [video, other],
-    );
-    expect(marks.map((m) => [m.id, m.mark.number])).toEqual([
-      ["e5", 1],
-      ["e2", 2],
-      ["e1", 3],
-      ["e4", 4],
-      ["e3", 5],
+    let d = newDraft("1", "t", [video, "m-other"]);
+    d = set(d, { number: 0, blob: video, note: "", start_ms: 8200, end_ms: 10900, track: narration, cue: 3 });
+    [d] = addMark(d, { blob: video, note: "a", time: { at: 9000 } });
+    [d] = addMark(d, { blob: "m-other", note: "b", time: { at: 100 } });
+    d = set(d, { number: 0, blob: video, note: "", start_ms: 0, end_ms: 2500, track: narration, cue: 1 });
+    [d] = addMark(d, { blob: video, note: "c", time: { at: 1000 } });
+    expect(d.marks.map((m) => [m.number, m.cue?.cue ?? m.note])).toEqual([
+      [1, "c"],
+      [2, "a"],
+      [3, 3],
+      [4, 1],
+      [5, "b"],
     ]);
   });
 

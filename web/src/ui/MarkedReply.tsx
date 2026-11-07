@@ -3,7 +3,9 @@
 // media there.
 import { RotateCw, VideoOff } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type DraftMark, fromWireMark, isAudioFile, isVideo, markPictures, markSummary, markTime, numberedDraft } from "../kit/marks";
+import { type DraftMark, fromWireMark, isAudioFile, isVideo, markPictures, markSummary, markTime, numberedDraft, wireMark } from "../kit/marks";
+import { cueHeading, cueWords } from "../kit/cues";
+import { useSubtitles } from "../model/subtitles";
 import type { Blob, Message } from "../kit/models";
 import type * as Wire from "../kit/wire";
 import { store, useApp } from "../model/store";
@@ -61,29 +63,22 @@ function Said({ spoken, message }: { spoken: Wire.Spoken; message: Message }) {
   );
 }
 
-/** A cue mark as the owner sent it: what it does, on which track and cue, and the suggested words. */
+/** A cue mark as the owner sent it: what it does, on which track and cue, and the words, current → suggested. */
 function CueMarkText({ mark, video }: { mark: DraftMark; video?: Wire.BlobRef }) {
   const cue = mark.cue!;
   const track = video?.subtitles?.find((t) => t.id === cue.track);
-  const role = track ? { narration: "narration", onscreen: "on-screen text", subtitles: "subtitle" }[track.role] : "subtitle";
-  const at = mark.time && "at" in mark.time ? `, at ${markTime(mark.time.at)}` : "";
-  const heading =
-    cue.edit === "change"
-      ? `Change ${role} cue ${cue.cue}`
-      : cue.edit === "remove"
-        ? `Remove ${role} cue ${cue.cue}`
-        : cue.edit === "add"
-          ? cue.cue === 0
-            ? `New ${role} cue first${at}`
-            : `New ${role} cue after ${cue.cue}${at}`
-          : `Note on ${role} cue ${cue.cue}`;
+  const subtitles = useSubtitles(store.subtitles);
+  // The cue's own words, once its track loads; a new cue has none.
+  const kept = !!track && track.cues > 0 && cue.edit !== "add";
+  useEffect(() => {
+    if (kept) void subtitles.load(track);
+  }, [subtitles, kept, track]);
+  const current = kept ? subtitles.cues[track.id]?.find((c) => c.number === cue.cue)?.text : undefined;
+  const words = cueWords(wireMark(mark), current);
   return (
     <>
-      <span className="marked__where">
-        {heading}
-        {track ? ` · ${track.language ? `${track.label} · ${track.language.toUpperCase()}` : track.label}` : ""}
-      </span>
-      {cue.suggest !== undefined && <span className="marked__words">“{cue.suggest}”</span>}
+      <span className="marked__where">{cueHeading(wireMark(mark), track)}</span>
+      {words && <span className={cx("marked__words", cue.edit === "remove" && "is-removed")}>{words}</span>}
     </>
   );
 }
