@@ -2428,6 +2428,18 @@ final class EditorPlayerTests: XCTestCase {
         playback.stop()
     }
 
+    /// Review finding 7: paused before its item is ready, it stands where Play started it, not at 0.
+    func testAPauseBeforeTheItemIsReadyStandsWhereItPlaysFrom() async {
+        let playback = await loaded()
+        let editor = EditorPlayer()
+        XCTAssertTrue(editor.play(playback, from: 8))
+        XCTAssertNotEqual(playback.player.currentItem?.status, .readyToPlay, "still loading")
+        var landed: Double?
+        await editor.pause(playback) { landed = $0 }
+        XCTAssertEqual(landed ?? -1, 8, accuracy: 1.0 / 30)
+        playback.stop()
+    }
+
     func testAScrubOrLeavingStopsAtOnce() async {
         let playback = await loaded()
         let editor = EditorPlayer()
