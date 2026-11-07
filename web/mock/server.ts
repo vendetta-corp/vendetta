@@ -274,14 +274,18 @@ const spokenReply = blob("audio/wav", tone(1.5, 330), { file_name: "reply.wav" }
  * mixing a photo and videos, a video no browser plays, then a history copy of
  * an earlier reply with its photo, video, and a removed video under the text.
  */
-function videoReply(topic: string) {
+function videoReply(topic: string, lone = false) {
   const { clip, hevc, broken } = mediaFixtures;
+  // Just the clip, as a reply of its own.
+  if (lone) return emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), kind: "video", text: "", format: "plain", blob: clip }) });
   const photo = blob("image/svg+xml", svg(200, "Frame"), { width: 1200, height: 800 });
   const live = [
     add({ topic, from: "agent", ts: Date.now() - 2000, text: "Here are the cuts: [clip](/w/out/clip.mp4) and the album.", format: "markdown", history: true, blobs: [blob("image/svg+xml", svg(30, "Earlier"), { width: 1200, height: 800 }), clip, goneBlob(hevc)] }),
     add({ topic, from: "agent", ts: Date.now(), text: "Here are the cuts.", format: "markdown" }),
     add({ topic, from: "agent", ts: Date.now(), kind: "video", text: "", format: "plain", blob: clip }),
+    add({ topic, from: "agent", ts: Date.now(), text: "And the album.", format: "markdown" }),
     add({ topic, from: "agent", ts: Date.now(), kind: "album", text: "", format: "plain", blobs: [photo, clip, hevc] }),
+    add({ topic, from: "agent", ts: Date.now(), text: "This one is encoded oddly.", format: "markdown" }),
     add({ topic, from: "agent", ts: Date.now(), kind: "video", text: "", format: "plain", blob: broken }),
   ];
   for (const message of live) emit({ type: "message", message });
@@ -2688,7 +2692,7 @@ Bun.serve({
       return new Response("sent");
     }
     if (url.pathname === "/video") {
-      videoReply(url.searchParams.get("topic") ?? "t5");
+      videoReply(url.searchParams.get("topic") ?? "t5", url.searchParams.has("lone"));
       return new Response("sent");
     }
     if (url.pathname === "/audio") {

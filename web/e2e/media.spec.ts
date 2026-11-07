@@ -318,3 +318,16 @@ test("an audio file played once plays again from its kept copy", async ({ page }
   await expect(again.locator("audio")).toHaveAttribute("src", /^blob:/);
   expect(await asks(id)).toBe(asked);
 });
+
+// MARK: The board
+
+test("a board window's chat shows a video reply as its poster and length", async ({ page }) => {
+  await open(page, "#/");
+  await fetch(`${MOCK}/video?topic=t5&lone`);
+  const window = page.getByRole("main", { name: "Overview" }).getByRole("group", { name: "Product photos", exact: true });
+  const tile = window.locator(".glance .video-tile");
+  await expect(tile.locator(".video-tile__surface img")).toHaveAttribute("src", /^blob:/);
+  await expect(tile.locator(".video-tile__pill")).toHaveText("0:04");
+  // The glance is a picture of the chat: nothing in it plays.
+  await expect(tile.locator("video")).toHaveCount(0);
+});
