@@ -334,7 +334,10 @@ within 5 minutes of expiry. It needs no headers or cookies, so `AVURLAsset`,
 `<video src>`, and `<audio src>` use it as is. `GET` and `HEAD` answer `200`, `206` for one byte
 range (the whole range asked for, open-ended ones included), or `416`, with
 `Accept-Ranges: bytes`, the content type, and an `ETag`; `404` means the URL is
-unknown, expired, or revoked (ask again), `410` that the copy is gone. Media
+unknown, expired, or revoked (ask again), `410` that the copy is gone. The same
+URL with `?download` (any value) answers alike with `Content-Disposition:
+attachment`, named as the blob's `file_name` (a track's with `.vtt`), so a browser's
+Save keeps the file under its name; without it the file is served inline. Media
 connections keep alive (15 s idle, 100 requests, 10 minutes), up to 8 at once
 beside the app's own.
 

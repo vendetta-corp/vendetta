@@ -125,8 +125,12 @@ pub(crate) fn url_name(meta: &crate::media_store::Meta) -> String {
 }
 
 pub(crate) fn url(token: &str, name: &str) -> String {
-    let name: String = name
-        .bytes()
+    format!("{PREFIX}{token}/{}", percent(name))
+}
+
+/// Every byte but RFC 3986's unreserved ones percent-encoded.
+fn percent(text: &str) -> String {
+    text.bytes()
         .map(|byte| {
             if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
                 (byte as char).to_string()
@@ -134,8 +138,33 @@ pub(crate) fn url(token: &str, name: &str) -> String {
                 format!("%{byte:02X}")
             }
         })
+        .collect()
+}
+
+/// Whether a request's query asks to save the file: `download`, with any value.
+fn wants_download(target: &str) -> bool {
+    let query = target.split('#').next().unwrap_or_default();
+    query.split_once('?').is_some_and(|(_, query)| {
+        query
+            .split('&')
+            .any(|pair| pair.split('=').next() == Some("download"))
+    })
+}
+
+/// A `Content-Disposition` saving the file as `name` (RFC 6266): an ASCII
+/// fallback with anything else as `_`, and the name itself as UTF-8.
+fn attachment(name: &str) -> String {
+    let fallback: String = name
+        .chars()
+        .map(|char| match char {
+            ' '..='~' if char != '"' && char != '\\' => char,
+            _ => '_',
+        })
         .collect();
-    format!("{PREFIX}{token}/{name}")
+    format!(
+        "attachment; filename=\"{fallback}\"; filename*=UTF-8''{}",
+        percent(name)
+    )
 }
 
 /// What a request's token finds.
@@ -375,6 +404,9 @@ fn answer(
         ("ETag", quoted),
         ("Cache-Control", format!("private, max-age={age}")),
     ];
+    if wants_download(target) {
+        fields.push(("Content-Disposition", attachment(&url_name(&meta))));
+    }
     let (status, start, length) = match range(asked, size) {
         Range::Whole => ("200 OK", 0, size),
         Range::Part(start, end) => {
@@ -540,7 +572,7 @@ mod tests {
                                         height: 1,
                                         duration_ms: Some(1),
                                         frame_rate: None,
-                                        name: None,
+                                        name: Some("clip é.mp4".into()),
                                         cues: None,
                                         topics: Vec::new(),
                                         owner: false,
@@ -600,6 +632,24 @@ mod tests {
     const BYTES: &[u8] = b"0123456789abcdefghij";
 
     #[test]
+    fn downloads_are_asked_by_query_and_named_safely() {
+        assert!(wants_download("/media/t/a.mp4?download"));
+        assert!(wants_download("/media/t/a.mp4?download=1"));
+        assert!(wants_download("/media/t/a.mp4?a=b&download=0#x"));
+        assert!(!wants_download("/media/t/a.mp4"));
+        assert!(!wants_download("/media/t/a.mp4#download"));
+        assert!(!wants_download("/media/t/a.mp4?downloaded=1"));
+        assert_eq!(
+            attachment("say \"hi\"\\.mp4"),
+            "attachment; filename=\"say _hi__.mp4\"; filename*=UTF-8''say%20%22hi%22%5C.mp4"
+        );
+        assert_eq!(
+            attachment("Видео.mov"),
+            "attachment; filename=\"_____.mov\"; filename*=UTF-8''%D0%92%D0%B8%D0%B4%D0%B5%D0%BE.mov"
+        );
+    }
+
+    #[test]
     fn serves_whole_files_ranges_and_refusals_over_keep_alive() {
         let server = server(BYTES);
         let get = |range: &str| format!("GET /media/good/v.mp4 HTTP/1.1\r\nHost: x\r\n{range}\r\n");
@@ -653,6 +703,27 @@ mod tests {
             assert!(full.contains(header), "{header}");
         }
         assert!(responses[6].0.contains("Content-Length: 20\r\n"));
+        for (head, _) in &responses {
+            assert!(!head.contains("Content-Disposition"), "{head}");
+        }
+
+        // Asked to save: the same bytes as an attachment, ranges included.
+        let saved = exchange(
+            &server,
+            &[
+                "GET /media/good/v.mp4?download=1 HTTP/1.1\r\n\r\n",
+                "GET /media/good/v.mp4?x=1&download HTTP/1.1\r\nRange: bytes=0-1\r\n\r\n",
+                "HEAD /media/good/v.mp4?download HTTP/1.1\r\n\r\n",
+                "GET /media/good/v.mp4?downloads=1 HTTP/1.1\r\n\r\n",
+            ],
+        );
+        let disposition = "Content-Disposition: attachment; filename=\"clip _.mp4\"; filename*=UTF-8''clip%20%C3%A9.mp4\r\n";
+        for (head, _) in &saved[..3] {
+            assert!(head.contains(disposition), "{head}");
+        }
+        assert_eq!(saved[0].1, BYTES);
+        assert_eq!(saved[1].1, b"01");
+        assert!(!saved[3].0.contains("Content-Disposition"));
 
         let refusals = exchange(
             &server,
