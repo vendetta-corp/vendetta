@@ -206,3 +206,31 @@ test("the overview lists each project with its agents that need you, work, and a
   await muxscope.click();
   await expect(page).toHaveURL(/#\/project\/muxscope$/);
 });
+
+test("a project's page searches its agents and earlier conversations by name", async ({ page }) => {
+  await open(page, "#/project/muxscope");
+  const screen = page.getByRole("main", { name: "muxscope" });
+  const search = screen.getByRole("searchbox", { name: "Search muxscope" });
+  const titles = screen.locator(".row__title");
+  await expect(titles.first()).toBeVisible();
+  await expect(screen.getByRole("status", { name: "Loading earlier conversations" })).toHaveCount(0);
+  const resume = screen.getByRole("region", { name: "Resume" });
+  await expect(resume.locator(".row__title", { hasText: "Flaky test triage" })).toBeVisible();
+  const before = await titles.count();
+  // An earlier conversation is found by its name too, in any case.
+  await search.fill("flaky");
+  await expect(titles).toHaveText(["Flaky test triage"]);
+  await expect(screen.getByRole("region", { name: "Agents" })).toHaveCount(0);
+  // A member that matches shows beneath its manager.
+  await search.fill("PARITY");
+  await expect(screen.getByRole("region", { name: "Agents" }).locator(".row__title")).toHaveText(["Fix the HUD resize", "Web client parity"]);
+  expect(await titles.count()).toBeLessThan(before);
+  // Nothing matches: says so.
+  await search.fill("zzz");
+  await expect(screen.getByText("No agent in muxscope matches “zzz”.")).toBeVisible();
+  await expect(titles).toHaveCount(0);
+  // Escape clears it.
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(titles).toHaveCount(before);
+});

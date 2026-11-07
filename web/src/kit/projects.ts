@@ -1,6 +1,6 @@
 // The projects view: one row per project, its agents counted by state, as the
 // terminal chooser's projects view counts them.
-import { type ChatState, type Tree, type TreeSection, unread } from "./chatState";
+import { type ChatState, type Tree, type TreeRow, type TreeSection, unread } from "./chatState";
 import type { AgentState } from "./models";
 import type { HistoryEntry } from "./support";
 
@@ -67,6 +67,34 @@ export function projectSummaries(state: ChatState, tree: Tree, history: readonly
 export function matchingProjects(projects: readonly ProjectSummary[], query: string): ProjectSummary[] {
   const q = query.trim().toLowerCase();
   return q ? projects.filter((p) => p.name.toLowerCase().includes(q)) : [...projects];
+}
+
+/** Whether a name holds the query, any case; an empty query holds every name. */
+export function nameMatches(title: string, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return !q || title.toLowerCase().includes(q);
+}
+
+/**
+ * The rows whose names hold the query, as a project's page searches them: a
+ * manager that matches keeps its team, one that does not stays with those of
+ * its members that do.
+ */
+export function matchingRows(rows: readonly TreeRow[], query: string): TreeRow[] {
+  if (!query.trim()) return [...rows];
+  const kept: TreeRow[] = [];
+  for (let i = 0; i < rows.length; ) {
+    let end = i + 1;
+    while (end < rows.length && rows[end].depth === 1) end++;
+    const [lead, ...members] = rows.slice(i, end);
+    if (nameMatches(lead.topic.title, query)) kept.push(lead, ...members);
+    else {
+      const found = members.filter((m) => nameMatches(m.topic.title, query));
+      if (found.length) kept.push(lead, ...found);
+    }
+    i = end;
+  }
+  return kept;
 }
 
 /** What a project's counts say, for a screen reader: "2 running, 1 question waiting, 3 exited". */
