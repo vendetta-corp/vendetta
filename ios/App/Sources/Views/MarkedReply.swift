@@ -42,7 +42,9 @@ struct MarkedReply: View {
             }
             ForEach(Array(plan.enumerated()), id: \.offset) { _, picture in
                 if let blob = media.first(where: { $0.id == picture.blob }) {
-                    MarkedPictureView(blob: blob, timeMs: picture.timeMs, marks: marks.filter { picture.numbers.contains($0.number) })
+                    MarkedPictureView(
+                        blob: blob, timeMs: picture.timeMs, marks: marks.filter { picture.numbers.contains($0.number) },
+                        times: plan.filter { $0.blob == blob.id }.compactMap(\.timeMs))
                         .onTapGesture { viewing = GalleryStart(id: blob.id, time: Double(picture.timeMs ?? 0) / 1000) }
                 }
             }
@@ -98,10 +100,27 @@ struct MarkedPictureView: View {
     let blob: Blob
     let timeMs: Int?
     let marks: [Mark]
+    /// The message's other times on the same video, read in the same pass.
+    var times: [Int] = []
     @State private var image: UIImage?
-    @State private var failed = false
+    @State private var outcome: MarkedFrames.Outcome?
+    @State private var attempt = 0
 
     static let width: CGFloat = 240
+
+    /// What shows until the picture does.
+    enum Placeholder: Equatable {
+        case loading
+        /// Muxscope no longer has it: said only when it says so.
+        case gone
+        /// Couldn't be read this time: tap, come back, or come online to try again.
+        case retry
+    }
+
+    static func placeholder(blob: Blob, outcome: MarkedFrames.Outcome?) -> Placeholder {
+        if blob.isGone || outcome == .gone { return .gone }
+        return outcome == .failed ? .retry : .loading
+    }
 
     private var aspect: Double {
         let measured = image.map { $0.size.width / max($0.size.height, 1) } ?? blob.aspectRatio ?? 4 / 3
@@ -121,11 +140,26 @@ struct MarkedPictureView: View {
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFit()
-                } else if blob.isGone || failed {
-                    Label("No longer available", systemImage: blob.isVideo ? "video.slash" : "photo.badge.exclamationmark")
-                        .font(.caption)
-                } else if !staticMessages {
-                    ProgressView()
+                } else {
+                    switch Self.placeholder(blob: blob, outcome: outcome) {
+                    case .gone:
+                        Label("No longer available", systemImage: blob.isVideo ? "video.slash" : "photo.badge.exclamationmark")
+                            .font(.caption)
+                    case .retry:
+                        Button {
+                            attempt += 1
+                        } label: {
+                            Label("Couldn't load. Retry", systemImage: "arrow.clockwise")
+                                .font(.caption)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("marked-retry")
+                    case .loading:
+                        if !staticMessages { ProgressView() }
+                    }
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -141,40 +175,97 @@ struct MarkedPictureView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
-            .task(id: "\(blob.id)@\(timeMs ?? -1) \(model.isOnline)") {
+            // Again on a tap, when the row comes back into view, and when the app comes back online.
+            .task(id: "\(blob.id)@\(timeMs ?? -1) \(model.isOnline) \(attempt)") {
                 guard image == nil, !blob.isGone, !staticMessages, model.isOnline else { return }
+                if outcome == .failed { outcome = nil }
                 // The picture as sent: its marks drawn in, at the size shown.
                 let marks = marks
-                if let base = await MarkedFrames.image(blob, timeMs: timeMs, model: model) {
+                switch await MarkedFrames.image(blob, timeMs: timeMs, among: times, model: model) {
+                case .image(let base):
                     image = MarkDrawing.render(base, marks: marks, maxPixels: 720)
+                    outcome = image == nil ? .failed : nil
+                case let other:
+                    outcome = other
                 }
-                failed = image == nil
             }
             .accessibilityLabel(blob.isVideo ? "Marked frame" : "Marked photo")
             .accessibilityIdentifier("marked-\(blob.id)-\(timeMs ?? 0)")
     }
 }
 
-/// Photos and video frames shown under sent marks, kept in memory.
+/// Photos and video frames shown under sent marks, kept in memory. A
+/// video's frames in one message come from one asset, read in one pass:
+/// its kept copy once there is one, else its stream.
 enum MarkedFrames {
+    enum Outcome: Equatable {
+        case image(UIImage)
+        /// Muxscope said the copy is gone.
+        case gone
+        /// Not read this time; trying again may.
+        case failed
+    }
+
     @MainActor private static var cache: [String: UIImage] = [:]
+    @MainActor private static var reading: [String: Task<Void, Never>] = [:]
+    /// Assets opened for marked frames, by blob: tests read it.
+    @MainActor private(set) static var opened: [String: Int] = [:]
+
+    private static func key(_ blob: Blob, _ timeMs: Int?) -> String { "\(blob.id)@\(blob.isVideo ? timeMs ?? 0 : -1)" }
 
     @MainActor
-    static func image(_ blob: Blob, timeMs: Int?, model: AppModel) async -> UIImage? {
-        let key = "\(blob.id)@\(timeMs ?? -1)"
-        if let hit = cache[key] { return hit }
-        var image: UIImage?
+    static func image(_ blob: Blob, timeMs: Int?, among times: [Int] = [], model: AppModel) async -> Outcome {
+        let key = key(blob, timeMs)
+        if let hit = cache[key] { return .image(hit) }
+        if blob.isGone || gone(blob, model) { return .gone }
         if blob.isVideo {
-            guard let url = await model.videoURL(blob) else { return nil }
-            image = await Posters.frame(AVURLAsset(url: url), at: Double(timeMs ?? 0) / 1000, maxPixels: 720, exact: true)
-        } else if let url = await model.blobURL(blob.id) {
-            image = await Thumbnails.load(url, pixels: 720)
+            // A read under way for this video may bring this frame too.
+            if let read = reading[blob.id] {
+                await read.value
+                if let hit = cache[key] { return .image(hit) }
+            }
+            let wanted = Set(times + [timeMs ?? 0]).filter { cache[Self.key(blob, $0)] == nil }.sorted()
+            let read = Task { await readFrames(blob, at: wanted, model: model) }
+            reading[blob.id] = read
+            await read.value
+            if reading[blob.id] == read { reading[blob.id] = nil }
+            if let hit = cache[key] { return .image(hit) }
+            return gone(blob, model) ? .gone : .failed
         }
-        if let found = image, found.size.width < 1 || found.size.height < 1 { image = nil }
-        if let image {
-            if cache.count > 40 { cache.removeAll() }
-            cache[key] = image
+        guard let url = await model.blobURL(blob.id), let image = await Thumbnails.load(url, pixels: 720), usable(image) else {
+            return .failed
         }
-        return image
+        store(key, image)
+        return .image(image)
+    }
+
+    @MainActor
+    private static func readFrames(_ blob: Blob, at times: [Int], model: AppModel) async {
+        guard !times.isEmpty, let url = await model.videoURL(blob) else { return }
+        opened[blob.id, default: 0] += 1
+        let frames = await Posters.exactFrames(AVURLAsset(url: url), at: times.map { Double($0) / 1000 }, maxPixels: 720)
+        for (time, frame) in zip(times, frames) {
+            if let frame, usable(frame.image) { store(key(blob, time), frame.image) }
+        }
+    }
+
+    @MainActor
+    private static func gone(_ blob: Blob, _ model: AppModel) -> Bool {
+        if case .gone? = model.mediaGrants[blob.id] { return true }
+        return false
+    }
+
+    private static func usable(_ image: UIImage) -> Bool { image.size.width >= 1 && image.size.height >= 1 }
+
+    @MainActor
+    private static func store(_ key: String, _ image: UIImage) {
+        if cache.count > 40 { cache.removeAll() }
+        cache[key] = image
+    }
+
+    @MainActor
+    static func clear() {
+        cache = [:]
+        opened = [:]
     }
 }
