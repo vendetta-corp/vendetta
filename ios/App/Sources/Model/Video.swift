@@ -369,7 +369,7 @@ final class VideoPlayback {
         if let pending = pendingSeek {
             pendingSeek = nil
             let tolerance = pending.exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
-            player.seek(to: CMTime(seconds: pending.seconds, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in }
+            player.seek(to: VideoFrames.time(pending.seconds), toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in }
         }
         if playing, !atEnd {
             player.play()
@@ -456,7 +456,7 @@ final class VideoPlayback {
             return
         }
         pendingSeek = nil
-        let cm = CMTime(seconds: target, preferredTimescale: 600)
+        let cm = VideoFrames.time(target)
         let tolerance = exact ? CMTime.zero : CMTime(seconds: 0.25, preferredTimescale: 600)
         player.seek(to: cm, toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in }
     }
@@ -904,7 +904,7 @@ enum Posters {
     }
 
     private static func image(_ generator: AVAssetImageGenerator, at seconds: Double) -> UIImage? {
-        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        let time = VideoFrames.time(max(0, seconds))
         guard let image = try? generator.copyCGImage(at: time, actualTime: nil), image.width > 0, image.height > 0 else {
             return nil
         }
@@ -1138,4 +1138,11 @@ enum SoundPeaks {
             }
         }
     }
+}
+
+extension VideoFrames {
+    /// Seconds as a media time, to the microsecond: frame times off a 1/600
+    /// grid (29.97 fps) would otherwise round to just before their frame,
+    /// which an exact read then answers with the frame before.
+    static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 1_000_000) }
 }
