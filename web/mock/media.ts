@@ -51,8 +51,13 @@ export const mediaFixtures = {
   broken: keep(Buffer.from("not a video at all, ".repeat(64)), "video/mp4", "broken.mp4", { width: 320, height: 180, duration_ms: 1000 }),
 };
 
-/** A copy listed as removed, as a history copy lists it. */
+/** Copies the fixtures list as removed: gone on every reset too. */
+const removedAlways = new Set<string>();
+
+/** A copy listed as removed, as a history copy lists it: `media` says it is gone. */
 export function goneBlob(blob: J): J {
+  removedAlways.add(blob.id);
+  removed.add(blob.id);
   return { ...blob, size: 0 };
 }
 
@@ -117,6 +122,7 @@ export function resetMedia() {
   mediaRanges.length = 0;
   grants.clear();
   removed.clear();
+  for (const id of removedAlways) removed.add(id);
   lifetime = 3_600_000;
   for (const k of Object.keys(asks)) delete asks[k];
 }
