@@ -103,8 +103,17 @@ struct Scan {
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
 }
 
-/// How old a scan [`Control::resolve_recent`] reuses may be.
+/// How old a scan a listing reuses may be.
 const RECENT_SCAN: std::time::Duration = std::time::Duration::from_millis(250);
+/// How old a scan may be that only finds the process a read then checks again
+/// by its exact identity ([`Control::resolve_recent`], an idle status): the
+/// worker's watcher scans each second while anyone listens, so its newest
+/// scan serves, and a read never scans just to find its agent.
+const RECENT_READ: std::time::Duration = std::time::Duration::from_millis(1250);
+/// How old a scan the overview and the canvas may draw: the owner's clients
+/// reread them a moment after an `agents` event, so the watcher's scan that
+/// published it serves, and whatever changed since brings another event.
+const BOARD_SCAN: std::time::Duration = RECENT_READ;
 
 /// The newest scan any of one worker's connections took. A read on another
 /// connection reuses it while it is younger than [`RECENT_SCAN`], so the
@@ -805,7 +814,7 @@ impl Control {
     /// Runs a read on the newest scan of the last [`RECENT_SCAN`], this
     /// connection's or the worker's, or on one fresh scan. Never for a write.
     pub(crate) fn read<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
-        self.one_scan(read)
+        self.one_scan(RECENT_SCAN, read)
     }
 
     /// Keeps this control to the host's own agents.
@@ -2044,11 +2053,12 @@ impl Control {
     }
 
     /// Runs a read that composes several listings (the overview, the canvas)
-    /// on one scan of /proc and the hosts instead of one per listing. Never
-    /// for a write: its guards scan freshly.
-    fn one_scan<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+    /// on one scan of /proc and the hosts instead of one per listing: the
+    /// newest no older than `age`, or a fresh one. Never for a write: its
+    /// guards scan freshly.
+    fn one_scan<T>(&mut self, age: std::time::Duration, read: impl FnOnce(&mut Self) -> T) -> T {
         let since = self
-            .recent_scan()
+            .recent_scan(age)
             .map_or_else(std::time::Instant::now, |scan| scan.at);
         let outer = self.scope.replace(since);
         let result = read(self);
@@ -2066,7 +2076,7 @@ impl Control {
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
-        if let Some(scan) = self.recent_scan()
+        if let Some(scan) = self.recent_scan(RECENT_READ)
             && let Some((pane, agent)) = Self::find(&expected, &scan.panes, &scan.unplaced)?
         {
             return Ok((pane, agent));
@@ -2074,10 +2084,10 @@ impl Control {
         self.resolve(id)
     }
 
-    /// The newest scan of the last [`RECENT_SCAN`] a read may reuse: this
+    /// The newest scan no older than `age` a read may reuse: this
     /// connection's, or the worker's when newer. Within a read's scope it
     /// stays the scope's, so every listing it composes is of one moment.
-    fn recent_scan(&mut self) -> Option<Arc<Scan>> {
+    fn recent_scan(&mut self, age: std::time::Duration) -> Option<Arc<Scan>> {
         if self.adopts
             && self.scope.is_none()
             && let Some(scan) = self.shared.as_ref().and_then(SharedScan::latest)
@@ -2086,9 +2096,7 @@ impl Control {
         {
             self.recent = Some(scan);
         }
-        self.recent
-            .clone()
-            .filter(|scan| scan.at.elapsed() < RECENT_SCAN)
+        self.recent.clone().filter(|scan| scan.at.elapsed() < age)
     }
 
     /// That the processes a read reached are still the agent's: its own and
@@ -2169,15 +2177,19 @@ impl Control {
         self.controllable_from(id, false)
     }
 
-    /// [`Self::controllable_scan`], from this connection's scan of the last
-    /// [`RECENT_SCAN`] and the process table it read when `recent`: only for
+    /// [`Self::controllable_scan`], from the newest scan of the last
+    /// [`RECENT_READ`] and the process table it read when `recent`: only for
     /// a status that every action then checks again freshly.
     fn controllable_from(
         &mut self,
         id: &str,
         recent: bool,
     ) -> Result<(Option<Pane>, Agent, Vec<Pane>)> {
-        let scan = if recent { self.recent_scan() } else { None };
+        let scan = if recent {
+            self.recent_scan(RECENT_READ)
+        } else {
+            None
+        };
         let reused = match scan {
             Some(scan) => {
                 let expected = self
@@ -2355,7 +2367,7 @@ impl Control {
     }
 
     /// Whether the agent may be stopped for inactivity, and its activity key.
-    /// `recent` reuses this connection's latest scan, for the status only:
+    /// `recent` reuses the newest recent scan, for the status only:
     /// a stop checks again freshly, twice.
     fn idle_target(&mut self, id: &str, recent: bool) -> Result<(history::Entry, String)> {
         let (pane, agent, panes) = self.controllable_from(id, recent)?;
@@ -2771,7 +2783,7 @@ impl Control {
     /// `ended`; the notes for the schedules that started any; the layout's
     /// view of each; and the Master's project.
     fn canvas_windows(&mut self, ended: bool) -> Result<CanvasParts> {
-        self.one_scan(|this| this.canvas_windows_in(ended))
+        self.one_scan(BOARD_SCAN, |this| this.canvas_windows_in(ended))
     }
 
     fn canvas_windows_in(&mut self, ended: bool) -> Result<CanvasParts> {
@@ -3335,7 +3347,7 @@ impl Control {
             "overview" => {
                 self.require_owner(name)?;
                 empty(&arguments)?;
-                let (agents, history) = self.one_scan(|this| {
+                let (agents, history) = self.one_scan(BOARD_SCAN, |this| {
                     anyhow::Ok((
                         this.call("list_agents", json!({}))?,
                         this.call("list_history", json!({}))?,
@@ -4989,24 +5001,24 @@ mod tests {
         // An older scan never replaces a newer one.
         shared.offer(&scan_at(now, "new"));
         shared.offer(&scan_at(now - std::time::Duration::from_millis(50), "old"));
-        assert_eq!(reader.recent_scan().unwrap().server, "new");
+        assert_eq!(reader.recent_scan(RECENT_SCAN).unwrap().server, "new");
         // The watcher offers its scans but always scans afresh.
-        assert!(watcher.recent_scan().is_none());
+        assert!(watcher.recent_scan(RECENT_SCAN).is_none());
         // Inside a read's scope the scope's scan stays.
         reader.scope = Some(now);
         shared.offer(&scan_at(now + std::time::Duration::from_millis(1), "newer"));
-        assert_eq!(reader.recent_scan().unwrap().server, "new");
+        assert_eq!(reader.recent_scan(RECENT_SCAN).unwrap().server, "new");
         reader.scope = None;
-        assert_eq!(reader.recent_scan().unwrap().server, "newer");
+        assert_eq!(reader.recent_scan(RECENT_SCAN).unwrap().server, "newer");
         // Forgetting refuses every scan taken before it.
         reader.forget_scan();
-        assert!(reader.recent_scan().is_none());
+        assert!(reader.recent_scan(RECENT_SCAN).is_none());
         // Too old to reuse.
         let old = now - RECENT_SCAN - std::time::Duration::from_millis(10);
         let mut late = Control::new(crate::host::open(Some(dir.path().join("no-tmux"))).unwrap())
             .sharing_scans(SharedScan::default());
         late.shared.as_ref().unwrap().offer(&scan_at(old, "stale"));
-        assert!(late.recent_scan().is_none());
+        assert!(late.recent_scan(RECENT_SCAN).is_none());
     }
 
     fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
