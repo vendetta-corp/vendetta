@@ -552,9 +552,6 @@ struct VideoPage: View {
             Color.black.ignoresSafeArea()
             PlayerSurface(player: playback.player, marks: frameMarks, aspect: playback.blob.aspectRatio ?? 16 / 9) { pip = $0 }
                 .ignoresSafeArea()
-            CaptionOverlay(video: playback.blob, time: playback.time)
-                .padding(.bottom, controls ? 170 : 48)
-                .padding(.horizontal, 16)
             switch playback.phase {
             case .gone(let message):
                 ContentUnavailableView(message, systemImage: "video.slash")
@@ -572,6 +569,10 @@ struct VideoPage: View {
                 EmptyView()
             }
             if controls, !isGone { bar.transition(.opacity) }
+            // Above the controls and clear of them, so their shade never dims a caption.
+            CaptionOverlay(video: playback.blob, time: playback.time)
+                .padding(.bottom, controls && !isGone ? 230 : 48)
+                .padding(.horizontal, 16)
         }
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { controls.toggle() } }
