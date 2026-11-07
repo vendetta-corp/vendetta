@@ -2440,6 +2440,19 @@ final class EditorPlayerTests: XCTestCase {
         playback.stop()
     }
 
+    /// Review finding 8: opened at one place, moved to another before the first Play, it plays from there.
+    func testTheFirstPlayStartsWhereTheOwnerStands() async {
+        let model = await online()
+        let playback = VideoPlayback(blob: clip, muted: true)
+        await playback.start(model: model, at: 12, item: false)
+        models.append(model)
+        let editor = EditorPlayer()
+        XCTAssertTrue(editor.play(playback, from: 0))
+        await until { playback.player.currentItem?.status == .readyToPlay && self.now(playback) > 0.1 }
+        XCTAssertLessThan(now(playback), 5, "from 0, not from 12")
+        playback.stop()
+    }
+
     func testAScrubOrLeavingStopsAtOnce() async {
         let playback = await loaded()
         let editor = EditorPlayer()

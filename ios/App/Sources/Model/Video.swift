@@ -500,9 +500,10 @@ final class EditorPlayer {
     func play(_ playback: VideoPlayback, from time: Double) -> Bool {
         guard playback.asset != nil, !settling else { return false }
         let start = VideoFrames.playStart(time, duration: playback.duration, durationMs: playback.blob.durationMs, fps: playback.fps)
-        // Already there (a new item starts at 0): no seek.
-        let at = playback.player.currentItem == nil ? 0 : playback.player.currentTime().seconds
-        if !at.isFinite || abs(at - start) > 0.5 / max(playback.fps, 1) { playback.seek(to: start, exact: true) }
+        // Already there: no seek. With no item yet, the item comes at the
+        // player's last place, so it always goes where the owner stands.
+        let at = playback.player.currentItem == nil ? nil : playback.player.currentTime().seconds
+        if let at, at.isFinite, abs(at - start) <= 0.5 / max(playback.fps, 1) {} else { playback.seek(to: start, exact: true) }
         live = true
         playback.muted = soundOff
         playback.play()
