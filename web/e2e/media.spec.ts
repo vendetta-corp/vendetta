@@ -331,3 +331,15 @@ test("a board window's chat shows a video reply as its poster and length", async
   // The glance is a picture of the chat: nothing in it plays.
   await expect(tile.locator("video")).toHaveCount(0);
 });
+
+test("an HEVC video this browser can't decode says so in the viewer, with Save", async ({ page }) => {
+  const chat = await videoChat(page);
+  const hevc = await page.evaluate(() => MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L60.90"'));
+  test.skip(hevc, "This browser decodes HEVC: the clip plays.");
+  const album = chat.locator(".content").filter({ has: page.locator(".images--three") }).last();
+  await album.locator(".video-tile").nth(1).getByRole("button", { name: /^Video/ }).click();
+  await expect(shown(page)).toContainText("This browser can't play this video's format. Save it to watch it in another app.");
+  const download = page.waitForEvent("download");
+  await shown(page).getByRole("button", { name: "Save" }).click();
+  expect((await download).suggestedFilename()).toBe("clip-hevc.mp4");
+});
