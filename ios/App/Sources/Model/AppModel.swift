@@ -861,7 +861,7 @@ final class AppModel {
     /// A marked send that went before, sent again whole: marks, pictures, recordings, and words.
     private func resendMarks(_ message: Message) -> Bool {
         guard let client = message.clientId, let send = markSends[client],
-            let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic)
+            let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic, audio: send.marked.filter(\.isAudioFile).map(\.id))
         else {
             toast = Toast(text: "Its marked pictures or recordings are no longer on this iPhone.", isError: true)
             return false
@@ -908,8 +908,11 @@ final class AppModel {
     }
 
     /// A marked message's pictures, as this device kept them.
-    private func savedMarkPictures(_ client: String, marks: [Mark], topic: String?) -> [(attachment: OutgoingAttachment, numbers: [Int])]? {
-        let plan = MarkDraft(message: "", topic: topic, blobs: [], numbered: marks).pictures
+    private func savedMarkPictures(_ client: String, marks: [Mark], topic: String?, audio: [String]) -> [(attachment: OutgoingAttachment, numbers: [Int])]? {
+        // Planned as first sent: audio marks are times, never pictures.
+        var draft = MarkDraft(message: "", topic: topic, blobs: [], numbered: marks)
+        draft.audio = audio
+        let plan = draft.pictures
         var pictures: [(attachment: OutgoingAttachment, numbers: [Int])] = []
         for (index, picture) in plan.enumerated() {
             let id = "local-\(client)-m\(index)"
