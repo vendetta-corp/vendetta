@@ -130,6 +130,23 @@ struct MarkEditor: View {
                 // Marks go only on the exact frame.
                 .allowsHitTesting(pictures[key] != nil)
                 .overlay { if player.live, let playback { moving(playback) } }
+                .overlay {
+                    if isVideo, let item {
+                        CaptionOverlay(video: item.blob, time: time).padding(.horizontal, 12).padding(.bottom, 12)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if isVideo, let item, !item.blob.tracks.isEmpty {
+                        CaptionMenu(video: item.blob) { on in
+                            Image(systemName: on ? "captions.bubble.fill" : "captions.bubble")
+                                .font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                                .frame(width: 32, height: 32).background(.black.opacity(0.55), in: Circle())
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .padding(4)
+                        .accessibilityIdentifier("marks-cc")
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if let frameProblem, isVideo {
                         Label(frameProblem, systemImage: "exclamationmark.triangle")

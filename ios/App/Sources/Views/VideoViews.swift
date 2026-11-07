@@ -410,6 +410,20 @@ struct VideoTile: View {
                 } else if !playback.playing {
                     PlayGlyph()
                 }
+                CaptionOverlay(video: blob, time: playback.time, compact: true)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 44)
+                if inline, !blob.tracks.isEmpty {
+                    CaptionMenu(video: blob) { on in
+                        Image(systemName: on ? "captions.bubble.fill" : "captions.bubble")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                            .frame(width: 32, height: 32).background(.black.opacity(0.55), in: Circle())
+                            .frame(width: TileButton.target, height: TileButton.target).contentShape(Rectangle())
+                    }
+                    .padding(2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .accessibilityIdentifier("video-cc")
+                }
                 VStack {
                     Spacer()
                     HStack(alignment: .bottom) {
@@ -538,6 +552,9 @@ struct VideoPage: View {
             Color.black.ignoresSafeArea()
             PlayerSurface(player: playback.player, marks: frameMarks, aspect: playback.blob.aspectRatio ?? 16 / 9) { pip = $0 }
                 .ignoresSafeArea()
+            CaptionOverlay(video: playback.blob, time: playback.time)
+                .padding(.bottom, controls ? 170 : 48)
+                .padding(.horizontal, 16)
             switch playback.phase {
             case .gone(let message):
                 ContentUnavailableView(message, systemImage: "video.slash")
@@ -665,6 +682,12 @@ struct VideoPage: View {
             HStack(spacing: 18) {
                 RoutePicker().frame(width: 32, height: 32)
                     .accessibilityLabel("AirPlay")
+                if !playback.blob.tracks.isEmpty {
+                    CaptionMenu(video: playback.blob) { on in
+                        Image(systemName: on ? "captions.bubble.fill" : "captions.bubble").frame(width: 44, height: 44)
+                    }
+                    .accessibilityIdentifier("video-cc")
+                }
                 if let pip {
                     Button { pip.isPictureInPictureActive ? pip.stopPictureInPicture() : pip.startPictureInPicture() } label: {
                         Image(systemName: "pip.enter").frame(width: 32, height: 32)
@@ -740,3 +763,74 @@ struct RepeatButton: View {
     }
 }
 
+
+// MARK: Captions
+
+/// The cues of the track the owner turned on, drawn at the play head:
+/// AVPlayer doesn't take a side-loaded WebVTT for a progressive MP4.
+struct CaptionOverlay: View {
+    @Environment(AppModel.self) private var model
+    let video: Blob
+    let time: Double
+    var compact = false
+
+    var body: some View {
+        let store = model.subtitles
+        let track = store.chosen(video)
+        VStack {
+            Spacer()
+            if let text = Self.text(store, video: video, time: time) {
+                Text(text)
+                    .font(compact ? .caption.weight(.semibold) : .body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityIdentifier("captions")
+            }
+        }
+        .allowsHitTesting(false)
+        .task(id: track?.id) {
+            if let track { _ = await store.load(track, model: model) }
+        }
+    }
+}
+
+extension CaptionOverlay {
+    /// What shows at `time`: the chosen track's cues there, or nothing while off.
+    static func text(_ store: SubtitleStore, video: Blob, time: Double) -> String? {
+        guard let track = store.chosen(video), let cues = store.cues[track.id] else { return nil }
+        let showing = WebVTT.showing(cues, at: Int((time * 1000).rounded()))
+        return showing.isEmpty ? nil : showing.map(\.text).joined(separator: "\n")
+    }
+}
+
+/// CC: off, or one of the video's tracks; the choice stays for that video on this device.
+struct CaptionMenu<Label: View>: View {
+    @Environment(AppModel.self) private var model
+    let video: Blob
+    @ViewBuilder var label: (Bool) -> Label
+
+    var body: some View {
+        let store = model.subtitles
+        let chosen = store.chosen(video)
+        Menu {
+            Button {
+                store.choose(nil, for: video)
+            } label: {
+                if chosen == nil { SwiftUI.Label("Off", systemImage: "checkmark") } else { Text("Off") }
+            }
+            ForEach(video.tracks) { track in
+                Button {
+                    store.choose(track, for: video)
+                } label: {
+                    if chosen?.id == track.id { SwiftUI.Label(track.title, systemImage: "checkmark") } else { Text(track.title) }
+                }
+            }
+        } label: {
+            label(chosen != nil)
+        }
+        .accessibilityLabel(chosen.map { "Captions, \($0.title)" } ?? "Captions off")
+    }
+}

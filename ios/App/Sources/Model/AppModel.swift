@@ -309,6 +309,8 @@ final class AppModel {
     @ObservationIgnored var mediaGrants: [String: MediaGrant] = [:]
     /// Whole copies of the videos played on this device.
     @ObservationIgnored var videoCache = VideoCache()
+    /// Videos' subtitle tracks, and which one shows over each.
+    @ObservationIgnored var subtitles = SubtitleStore()
     /// Marked sends the agent hasn't accepted yet, by client ID, kept across
     /// launches with their pictures and recordings, so one rejected or failed
     /// goes again whole, and a restart still settles one accepted meanwhile.
@@ -500,6 +502,7 @@ final class AppModel {
         mediaGrants = [:]
         Posters.clear()
         videoCache.clear()
+        subtitles.clear()
         UserDefaults.standard.removeObject(forKey: Self.markDraftsKey)
         UserDefaults.standard.removeObject(forKey: Self.draftsKey)
         UserDefaults.standard.removeObject(forKey: Self.collapsedKey)
