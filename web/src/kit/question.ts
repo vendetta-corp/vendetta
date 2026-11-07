@@ -92,7 +92,8 @@ export function resolutionOf(run: Message[], after: Message[]): Resolution {
  * the first's, with every page, the router's reply prompts between them, and
  * the owner's replies to those in `questionRun`, and how the question ended in
  * `resolution`. Prompts and replies after the last page join only when the
- * receipt of the answer follows them.
+ * receipt of the answer follows them. A receipt right after the run that
+ * answers it stands for the whole run: the receipt, carrying the run.
  */
 export function groupingQuestions(messages: Message[]): Message[] {
   if (!messages.some(isResolvedMenu)) return messages;
@@ -116,13 +117,21 @@ export function groupingQuestions(messages: Message[]): Message[] {
     if (j > end && messages[j]?.answered) end = j;
     const run = messages.slice(i, end);
     const menus = run.filter(isResolvedMenu);
+    const resolution = resolutionOf(run, messages.slice(end));
+    // The receipt of its answer right after stands for the menus, and opens to them.
+    const receipt = messages[end];
+    if (receipt?.answered && resolution !== "resolved") {
+      grouped.push({ ...receipt, questionRun: run, resolution });
+      i = end + 1;
+      continue;
+    }
     grouped.push({
       ...run[0],
       ts: run[run.length - 1].ts,
       text: menus.map((m) => m.text).join("\n\n"),
       buttons: [],
       questionRun: run,
-      resolution: resolutionOf(run, messages.slice(end)),
+      resolution,
     });
     i = end;
   }

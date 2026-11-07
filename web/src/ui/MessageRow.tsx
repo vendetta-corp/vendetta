@@ -490,7 +490,7 @@ export const MessageRow = memo(function MessageRow({
   else if (message.alert && !owner) bubble = <AlertBubble message={message} sound={message.alert} onLink={onLink} highlighted={highlighted} />;
   // A question that takes no more answers is a quiet line, never its text; the answer the agent took, a card.
   else if (!owner && isResolvedMenu(message)) bubble = <ResolvedQuestion message={message} highlighted={highlighted} />;
-  else if (!owner && message.answered) bubble = <AnsweredCard answered={message.answered} highlighted={highlighted} />;
+  else if (!owner && message.answered) bubble = <AnsweredCard answered={message.answered} run={preview ? undefined : message.questionRun} highlighted={highlighted} />;
   else if (!card) {
     const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
     bubble = imagesOnly ? (

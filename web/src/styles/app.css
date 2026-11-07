@@ -3551,6 +3551,39 @@ button.thinking__label {
 .answered__note-label {
   font: 500 var(--text-2xs) / 1.4 var(--font-mono);
 }
+/* What it asked, on one line, when nothing was answered. */
+.answered__asked {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  white-space: pre-wrap;
+}
+/* "Show what was asked": the menus the receipt stands for, read-only. */
+.answered__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  margin: 0 calc(-1 * var(--space-xs));
+  padding: 4px var(--space-xs);
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-owner-edge);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font: 500 var(--text-xs) / 1.4 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.answered__toggle:hover {
+  color: var(--color-ink);
+}
+.answered.is-cancelled .answered__toggle {
+  border-top-color: var(--color-rule);
+}
+.answered__asked-pages {
+  display: grid;
+  gap: var(--space-sm);
+}
 /* Cancelled: nothing went to the agent, so no band; the questions it asked, quiet. */
 .answered.is-cancelled {
   background: transparent;

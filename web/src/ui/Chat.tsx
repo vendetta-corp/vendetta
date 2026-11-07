@@ -151,7 +151,9 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     if (!q || q.length < 2) return [];
     const fold = (t: string) => t.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
     const needle = fold(q);
-    return messages.filter((m) => fold(m.text + "\n" + (m.transcript ?? "")).includes(needle)).map((m) => m.id);
+    // A receipt that stands for its question's menus finds what they asked too.
+    const asked = (m: Message) => (m.answered ? (m.questionRun ?? []).map((r) => "\n" + r.text).join("") : "");
+    return messages.filter((m) => fold(m.text + "\n" + (m.transcript ?? "") + asked(m)).includes(needle)).map((m) => m.id);
   }, [finding, messages]);
 
   // Searching shows every message, so each match can be scrolled to.

@@ -396,13 +396,18 @@ test("answers a question card with the router's own button", async ({ page }) =>
   await card.getByRole("radio", { name: /Top right/ }).click();
   await expect(page.locator(".toast")).toHaveText("Answer submitted.");
   await expect(card).toHaveCount(0);
-  // The menu stays a quiet line, and the answer a card.
-  await expect(page.getByRole("region", { name: "Question answered", exact: true }).locator(".asked__line")).toContainText("Where should the HUD anchor?");
-  await expect(page.getByRole("region", { name: "Answered", exact: true }).locator(".answered__choice")).toHaveText("Top right");
+  // The answer's card stands for the menu, and opens to what it asked.
+  await expect(page.getByRole("region", { name: "Question answered", exact: true })).toHaveCount(0);
+  const answered = page.getByRole("region", { name: "Answered", exact: true });
+  await expect(answered.locator(".answered__choice")).toHaveText("Top right");
+  await answered.getByRole("button", { name: "Show what was asked" }).click();
+  await expect(answered.locator(".asked__prompt")).toContainText("Where should the HUD anchor?");
+  await answered.getByRole("button", { name: "Hide what was asked" }).click();
+  await expect(answered.locator(".asked__page")).toHaveCount(0);
   await expect(page.locator(".message--agent", { hasText: "anchoring it top right" })).toBeVisible();
 });
 
-test("answers a two-question menu, then shows it as one resolved line and the answer as a card, never as text", async ({ page }) => {
+test("answers a two-question menu, then shows the answer as one card that holds what was asked, never as text", async ({ page }) => {
   await open(page, "#/topic/t4");
   await fetch(`${MOCK}/ask?topic=t4`);
   const live = page.locator(".question");
@@ -420,12 +425,8 @@ test("answers a two-question menu, then shows it as one resolved line and the an
   await expect(page.locator(".toast")).toHaveText("Answer submitted.");
   await expect(live).toHaveCount(0);
 
-  // Every page, the prompt, and the reply read as one line.
-  const asked = page.getByRole("region", { name: "Question answered", exact: true });
-  await expect(asked).toHaveCount(1);
-  await expect(asked.locator(".asked__line")).toContainText("Question · answered");
-  await expect(asked.locator(".asked__title")).toHaveText("Target");
-  await expect(asked.locator(".asked__count")).toHaveText("2 questions");
+  // Every page, the prompt, and the reply fold into the answer's card.
+  await expect(page.getByRole("region", { name: "Question answered", exact: true })).toHaveCount(0);
   await expect(page.locator(".message--agent", { hasText: "Reply to this message" })).toHaveCount(0);
   await expect(page.locator(".message--owner", { hasText: "Yesterday" })).toHaveCount(0);
 
@@ -441,33 +442,36 @@ test("answers a two-question menu, then shows it as one resolved line and the an
   for (const text of ["Question answered.", "Review answers", "Custom answer:", "Choose one option.", "Question 1 of 2"]) await expect(chat.getByText(text, { exact: false })).toHaveCount(0);
   await expect(page.locator(".message--agent", { hasText: "bisect from yesterday" })).toBeVisible();
 
-  // Opened, it shows each question as last asked, and what was typed there.
-  await asked.locator(".asked__line").click();
-  await expect(asked.locator(".asked__line")).toHaveAttribute("aria-expanded", "true");
-  await expect(asked.locator(".asked__page")).toHaveCount(2);
-  await expect(asked.locator(".asked__page").nth(0)).toContainText("1 of 2");
-  await expect(asked.locator(".asked__page").nth(0).locator(".asked__options li")).toHaveCount(3);
-  await expect(asked.locator(".asked__page").nth(1).locator(".asked__reply")).toHaveText("Yesterday");
-  await expect(asked.getByRole("radio")).toHaveCount(0);
-  await expect(asked.getByRole("button")).toHaveCount(1);
+  // Opened, it shows each question as last asked, with its options.
+  const toggle = answered.getByRole("button", { name: "Show what was asked" });
+  await toggle.click();
+  await expect(answered.locator(".answered__toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(answered.locator(".asked__page")).toHaveCount(2);
+  await expect(answered.locator(".asked__page").nth(0)).toContainText("1 of 2");
+  await expect(answered.locator(".asked__page").nth(0).locator(".asked__options li")).toHaveCount(3);
+  await expect(answered.getByRole("radio")).toHaveCount(0);
+  await expect(answered.getByRole("button")).toHaveCount(1);
 
-  // After a reload the menus come back resolved, as the server keeps them.
+  // After a reload the menus come back resolved, as the server keeps them, folded again.
   await page.reload();
-  await expect(page.getByRole("region", { name: "Question answered", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Answered", exact: true }).getByRole("button", { name: "Show what was asked" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Question answered", exact: true })).toHaveCount(0);
   await expect(page.locator(".question")).toHaveCount(0);
 });
 
-test("cancels a question: a cancelled line and card, without the text", async ({ page }) => {
+test("cancels a question: one cancelled card that holds what was asked, without the text", async ({ page }) => {
   await open(page, "#/topic/t2");
   await page.locator(".question").getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator(".toast")).toHaveText("Question cancelled.");
   await expect(page.locator(".question")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Question cancelled", exact: true }).locator(".asked__line")).toContainText("Where should the HUD anchor?");
-  const card = page.getByRole("region", { name: "Cancelled", exact: true });
+  const card = page.getByRole("region", { name: "Question cancelled", exact: true });
+  await expect(card).toHaveCount(1);
   await expect(card).toHaveClass(/is-cancelled/);
-  await expect(card.locator(".answered__label")).toHaveText("Cancelled");
-  await expect(card.locator(".answered__question")).toHaveText("Where should the HUD anchor?");
+  await expect(card.locator(".answered__label")).toHaveText("Question cancelled");
+  await expect(card.locator(".answered__asked")).toHaveText("Where should the HUD anchor?");
   await expect(card.locator(".answered__answer")).toHaveCount(0);
+  await card.getByRole("button", { name: "Show what was asked" }).click();
+  await expect(card.locator(".asked__page")).toHaveCount(1);
   await expect(page.getByRole("main", { name: "Fix the HUD resize" }).getByText("Question cancelled.", { exact: true })).toHaveCount(0);
 });
 

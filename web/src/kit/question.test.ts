@@ -85,15 +85,21 @@ describe("resolved question menus", () => {
   it("read as one: the pages, the reply prompts, and the owner's replies, with how the question ended", () => {
     const messages = [final("5"), target(), regression(), prompt("12"), reply("13", "12", "Yesterday"), review(), receipt("15", answer), final("16")];
     const grouped = groupingQuestions(messages);
-    expect(grouped.map((m) => m.id)).toEqual(["5", "10", "15", "16"]);
+    // The receipt right after stands for the menus, as iOS's AnsweredCard does.
+    expect(grouped.map((m) => m.id)).toEqual(["5", "15", "16"]);
     const unit = grouped[1];
+    expect(unit.answered).toEqual(answer);
     expect(unit.questionRun?.map((m) => m.id)).toEqual(["10", "11", "12", "13", "14"]);
     expect(unit.resolution).toBe("answered");
-    expect(unit.buttons).toEqual([]);
-    expect(unit.ts).toBe(14);
-    // Search finds what the pages asked.
-    expect(unit.text).toContain("Where should the release go first?");
-    expect(unit.text).toContain("When did it start?");
+    expect(unit.ts).toBe(15);
+    expect(unit.text).toBe(receipt("15", answer).text);
+    // Without a receipt right after, the menus are one line, which search finds by what the pages asked.
+    const line = groupingQuestions([target(), regression(), final("16")])[0];
+    expect(line.id).toBe("10");
+    expect(line.ts).toBe(11);
+    expect(line.buttons).toEqual([]);
+    expect(line.text).toContain("Where should the release go first?");
+    expect(line.text).toContain("When did it start?");
     expect(questionTitle(unit.questionRun!)).toBe("Target");
     expect(questionCount(unit.questionRun!)).toBe(2);
     // Nothing to group leaves the list as it was.
@@ -103,7 +109,11 @@ describe("resolved question menus", () => {
 
   it("say cancelled, or resolved when the answer came from elsewhere", () => {
     const cancelled = groupingQuestions([target(), regression(), receipt("15", { ...answer, cancelled: true, items: answer.items.map(({ header, question }) => ({ header, question })) })]);
+    expect(cancelled.map((m) => m.id)).toEqual(["15"]);
     expect(cancelled[0].resolution).toBe("cancelled");
+    // A receipt for another question stays its own, after the menus' line.
+    const elsewhere = receipt("15", { cancelled: false, items: [{ question: "Which port?", choices: ["80"] }] });
+    expect(groupingQuestions([target(), elsewhere]).map((m) => [m.id, m.questionRun?.length])).toEqual([["10", 1], ["15", undefined]]);
     // Answered in the terminal: no receipt, the agent just went on.
     expect(groupingQuestions([target(), final("16")])[0].resolution).toBe("resolved");
     expect(groupingQuestions([target()])[0].resolution).toBe("resolved");
@@ -117,7 +127,8 @@ describe("resolved question menus", () => {
 
   it("keep prompts after the last page only when the answer follows them", () => {
     const answered = groupingQuestions([target(), prompt("12"), reply("13", "12", "Yesterday"), receipt("15", answer)]);
-    expect(answered.map((m) => m.id)).toEqual(["10", "15"]);
+    expect(answered.map((m) => m.id)).toEqual(["15"]);
+    expect(answered[0].questionRun?.map((m) => m.id)).toEqual(["10", "12", "13"]);
     // Resolved in the terminal while waiting for the typed answer: the prompt stays its own.
     const left = groupingQuestions([target(), prompt("12"), final("16")]);
     expect(left.map((m) => m.id)).toEqual(["10", "12", "16"]);
