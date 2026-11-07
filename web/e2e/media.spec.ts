@@ -261,3 +261,85 @@ test.describe("on a touch screen", () => {
     await expect(viewer(page)).toHaveCount(0);
   });
 });
+
+// MARK: Kept copies
+
+/** The blobs this browser keeps whole, from their IndexedDB index. */
+const keptIds = (page: Page) =>
+  page.evaluate(
+    async () =>
+      // Opened only once the page made it: opening it first would make it empty, without its store.
+      !(await indexedDB.databases()).some((d) => d.name === "muxscope-kept-media-index")
+        ? []
+        : new Promise<string[]>((resolve) => {
+        const open = indexedDB.open("muxscope-kept-media-index");
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains("index")) return resolve([]);
+          const all = db.transaction("index").objectStore("index").getAllKeys();
+          all.onsuccess = () => resolve(all.result as string[]);
+        };
+        open.onerror = () => resolve([]);
+      }),
+  );
+
+test("a video played once is kept whole, and plays again with its poster and no request", async ({ page }) => {
+  const chat = await videoChat(page);
+  const tile = lone(chat).locator(".video-tile");
+  const blob = (await tile.getAttribute("data-blob"))!;
+  await tile.getByRole("button", { name: /^Video/ }).click();
+  await expect.poll(() => keptIds(page)).toContain(blob);
+  const asked = await asks(blob);
+  // Back in a fresh page: the poster, the player, and the viewer's filmstrip read the copy.
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  const again = lone(page.getByRole("main", { name: "Product photos" })).locator(".video-tile");
+  await expect(again.locator(".video-tile__surface img")).toHaveAttribute("src", /^blob:/);
+  await again.getByRole("button", { name: /^Video/ }).click();
+  await expect(again.locator("video")).toHaveAttribute("src", /^blob:/);
+  await expect.poll(() => again.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.3);
+  await again.getByRole("button", { name: "Full screen" }).click();
+  await expect(shown(page).locator(".scrubber__strip img")).toHaveCount(12);
+  expect(await asks(blob)).toBe(asked);
+});
+
+test("an audio file played once plays again from its kept copy", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/audio?topic=t4`);
+  const row = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio chime-2.wav" });
+  await row.getByRole("button", { name: "Play" }).click();
+  await expect.poll(async () => (await keptIds(page)).length).toBe(1);
+  const [id] = await keptIds(page);
+  const asked = await asks(id);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  const again = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio chime-2.wav" });
+  await again.getByRole("button", { name: "Play" }).click();
+  await expect(again.locator("audio")).toHaveAttribute("src", /^blob:/);
+  expect(await asks(id)).toBe(asked);
+});
+
+// MARK: The board
+
+test("a board window's chat shows a video reply as its poster and length", async ({ page }) => {
+  await open(page, "#/");
+  await fetch(`${MOCK}/video?topic=t5&lone`);
+  const window = page.getByRole("main", { name: "Overview" }).getByRole("group", { name: "Product photos", exact: true });
+  const tile = window.locator(".glance .video-tile");
+  await expect(tile.locator(".video-tile__surface img")).toHaveAttribute("src", /^blob:/);
+  await expect(tile.locator(".video-tile__pill")).toHaveText("0:04");
+  // The glance is a picture of the chat: nothing in it plays.
+  await expect(tile.locator("video")).toHaveCount(0);
+});
+
+test("an HEVC video this browser can't decode says so in the viewer, with Save", async ({ page }) => {
+  const chat = await videoChat(page);
+  const hevc = await page.evaluate(() => MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L60.90"'));
+  test.skip(hevc, "This browser decodes HEVC: the clip plays.");
+  const album = chat.locator(".content").filter({ has: page.locator(".images--three") }).last();
+  await album.locator(".video-tile").nth(1).getByRole("button", { name: /^Video/ }).click();
+  await expect(shown(page)).toContainText("This browser can't play this video's format. Save it to watch it in another app.");
+  const download = page.waitForEvent("download");
+  await shown(page).getByRole("button", { name: "Save" }).click();
+  expect((await download).suggestedFilename()).toBe("clip-hevc.mp4");
+});

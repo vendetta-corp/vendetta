@@ -110,6 +110,9 @@ export interface StreamSources {
   played?(blob: Blob, url: string): void;
   /** A kept copy that won't play: dropped, so the stream takes over. */
   spoiled?(blob: Blob): void;
+  /** A player opened or let go of a kept copy: one open is never dropped to make room. */
+  opened?(blob: Blob): void;
+  closed?(blob: Blob): void;
 }
 
 const UNPLAYABLE_VIDEO = "This browser can't play this video's format. Save it to watch it in another app.";
@@ -212,12 +215,14 @@ export class Stream {
       const kept = await this.sources.kept?.(this.blob);
       if (generation !== this.generation) return;
       if (kept) {
+        if (!this.fromCopy) this.sources.opened?.(this.blob);
         this.fromCopy = true;
         this.streaming = undefined;
         this.attach(kept);
         return;
       }
     }
+    if (this.fromCopy) this.sources.closed?.(this.blob);
     this.fromCopy = false;
     const grant = await this.sources.grants.grant(this.blob.id, fresh);
     if (generation !== this.generation) return;
@@ -324,6 +329,8 @@ export class Stream {
     this.loading = undefined;
     this.resume = undefined;
     this.element.pause();
+    if (this.fromCopy) this.sources.closed?.(this.blob);
+    this.fromCopy = false;
     if (!this.gone && this.state.phase !== "unplayable") {
       this.element.removeAttribute("src");
       this.element.load();

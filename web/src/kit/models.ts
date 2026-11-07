@@ -488,11 +488,11 @@ export function images(message: Message): Blob[] {
   return message.blobs.filter((blob) => blob.mime.startsWith("image/"));
 }
 
-/** Images alone, with nothing else to show. */
+/** Photos and videos alone, with nothing else to show: runs of them group into one album. */
 export function isImagesOnly(message: Message): boolean {
-  const pictures = images(message);
+  const pictures = message.blobs.filter((blob) => blob.mime.startsWith("image/") || blob.mime.startsWith("video/"));
   return (
-    (message.kind === "image" || message.kind === "album") &&
+    (message.kind === "image" || message.kind === "video" || message.kind === "album") &&
     !message.text &&
     message.buttons.length === 0 &&
     !message.replyTo &&
