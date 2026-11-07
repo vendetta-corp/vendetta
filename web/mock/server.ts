@@ -661,6 +661,8 @@ const voices: { mime: string; size: number; head: string; hash: string; duration
 const drops = new Set<string>();
 /** Conversations deleted from history, by conversation key. */
 const deletedHistory = new Set<string>();
+/** Whether history lists the Master's conversation too, as a worker may. */
+let masterInHistory = false;
 /** Auto-delete as the server is configured here: on, after 72 hours, skipping acme-art.shop. */
 const AUTO_DELETE_AFTER = 72 * 3_600_000;
 const AUTO_DELETE_SKIPS = /^acme-art\.shop$/;
@@ -739,6 +741,7 @@ function reset() {
   drops.clear();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
+  masterInHistory = false;
   kept.clear();
   for (const key of INITIAL_KEPT) kept.add(key);
   for (const k of Object.keys(stoppedMs)) delete stoppedMs[k];
@@ -765,7 +768,7 @@ const demoEnded: J[] = [
 /** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
 const historyEntries = (): J[] => {
   const live = Object.values(topics)
-    .filter((t) => !t.master)
+    .filter((t) => !t.master || masterInHistory)
     .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: stoppedMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
   const ended = process.env.MOCK_DEMO ? demoEnded : [
@@ -2590,6 +2593,10 @@ Bun.serve({
       return new Response("reset");
     }
     const url = new URL(request.url);
+    if (url.pathname === "/master-history") {
+      masterInHistory = true;
+      return new Response("listed");
+    }
     if (url.pathname === "/topics") {
       // More agents in one project, as if started elsewhere.
       const group = url.searchParams.get("group") ?? "g-shop";

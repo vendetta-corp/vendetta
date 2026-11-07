@@ -2778,9 +2778,10 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
   const needs = overview.getByRole("region", { name: "Needs you" });
   await expect(needs.getByText("Release notes")).toBeVisible();
   await expect(needs.getByText("Which breakpoint should the HUD use?")).toBeVisible();
-  // Working and ready agents are on the canvas beside it.
+  // Working and ready agents are on the canvas beside it, and listed too, as on a phone.
   await expect(canvasWindow(page, "Web client parity")).toBeVisible();
-  await expect(overview.getByRole("region", { name: "Working" })).toHaveCount(0);
+  await expect(overview.getByRole("region", { name: "Working" }).getByText("Web client parity")).toBeVisible();
+  await expect(overview.getByRole("region", { name: "Ready" })).toBeVisible();
   await expect(overview.getByRole("region", { name: "Coming up" }).getByText("Needs recovery")).toBeVisible();
   const today = overview.getByRole("region", { name: "Today" });
   await expect(today.getByText("Renew the domain")).toBeVisible();
@@ -3338,6 +3339,7 @@ test("tidies the board, and undoes and redoes the owner's moves", async ({ page 
   const dropped = moves[0].moves[0].y;
   await expect.poll(ratio).toBeLessThan(tidy - 0.5);
   await page.getByRole("button", { name: "Tidy" }).click();
+  await page.getByRole("dialog", { name: "Tidy the board?" }).getByRole("button", { name: "Tidy" }).click();
   await expect.poll(() => tidies.length).toBe(1);
   await expect.poll(ratio).toBeCloseTo(tidy, 1);
   // Undo puts back what the tidy moved, redo tidies it again, and the keyboard does the same.
@@ -4351,6 +4353,7 @@ test("a toolbar toggle shows every recent ended agent too, kept for this browser
   await expect.poll(() => moves.length).toBe(1);
   expect(moves[0].exited).toBe(true);
   await page.getByRole("button", { name: "Tidy" }).click();
+  await page.getByRole("dialog", { name: "Tidy the board?" }).getByRole("button", { name: "Tidy" }).click();
   await expect.poll(() => tidies.length).toBe(1);
   expect(tidies[0]).toEqual({ exited: true });
   // The choice holds after a reload, and turned off, only the ended agents that started live ones stay.

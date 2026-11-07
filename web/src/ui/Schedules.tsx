@@ -1,6 +1,6 @@
 // Muxscope's native schedules. Failed or uncertain runs block a schedule until
 // the owner checks the agent and acknowledges; nothing is retried.
-import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, OctagonX, Pencil, Play, Plus, RotateCw, Send, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, OctagonX, Pencil, Play, Plus, Repeat, RotateCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, target } from "../kit/schedules";
 import { formatMoment, localZone, stamp } from "../kit/time";
@@ -71,6 +71,11 @@ function ScheduleRow({ schedule, selected, project }: { schedule: Schedule; sele
           </span>
         )}
         {schedule.lastOutcome && <OutcomeLabel status={schedule.lastOutcome.status} at={schedule.lastOutcome.at} />}
+        {schedule.reuse && (
+          <span className="detail">
+            <Repeat size={12} aria-hidden /> Same agent
+          </span>
+        )}
         <span className="detail">
           <Folder size={12} aria-hidden /> {schedule.tmuxSession}
         </span>
@@ -219,10 +224,10 @@ function Detail({ id, project }: { id: string; project?: string }) {
               <dd className="mono">{schedule.cron}</dd>
             </div>
           )}
-          {(next || schedule.consumed) && (
+          {(next || schedule.consumed || schedule.onDemand) && (
             <div>
               <dt>Next run</dt>
-              <dd>{next ? when(next) : "Already ran"}</dd>
+              <dd>{next ? when(next) : schedule.consumed ? "Already ran" : "When run by hand or a webhook"}</dd>
             </div>
           )}
           <div>

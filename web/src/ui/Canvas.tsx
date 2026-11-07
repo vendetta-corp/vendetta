@@ -724,10 +724,10 @@ function Board({ canvas }: { canvas: Canvas }) {
           </div>
         )
       )}
-      {selectedWindow && view && shows && <Prompt key={selectedWindow.key} window={selectedWindow} rect={toScreen(view, pixels(selectedWindow))} size={size} />}
+      {selectedWindow && view && shows && <Prompt key={selectedWindow.key} window={selectedWindow} rect={toScreen(view, pixels(selectedWindow))} size={size} onConfirm={setConfirm} />}
       {view && shows && (
         <>
-          <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} exited={exited} onExited={(on) => store.setCanvasExited(on)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={tidy} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
+          <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} exited={exited} onExited={(on) => store.setCanvasExited(on)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={() => setConfirm({ title: "Tidy the board?", message: "Lays every window out again in its project’s frame, for every app. Undo puts them back.", confirm: "Tidy", onConfirm: () => void tidy() })} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
           <Minimap canvas={shown} view={view} size={size} dark={dark} panned={panned} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
         </>
       )}
@@ -1162,8 +1162,10 @@ function PeekBody({ window: w, machine }: { window: CanvasWindow; machine?: Agen
 // MARK: The prompt
 
 /** The selected window's prompt box, just below it on screen; it sends the way the chat does. */
-function Prompt({ window: w, rect, size }: { window: CanvasWindow; rect: Rect; size: Size }) {
+function Prompt({ window: w, rect, size, onConfirm }: { window: CanvasWindow; rect: Rect; size: Size; onConfirm: (confirmation: Confirmation) => void }) {
   const topic = useApp((s) => (w.topic ? s.view.topics[w.topic] : undefined));
+  // An ended conversation resumes from here, when history has it, as from its window's menu.
+  const entry = useApp((s) => (w.exited ? s.history?.find((e) => e.exited && e.conversationKey === w.conversation_key) : undefined));
   const opened = useRef(Date.now());
   // What was last sent from here, so its delivery shows.
   const sent = useApp((s) => (w.topic ? lastSent(s.state.messages[w.topic], opened.current) : undefined));
@@ -1196,7 +1198,16 @@ function Prompt({ window: w, rect, size }: { window: CanvasWindow; rect: Rect; s
           </a>
         )}
       </div>
-      {topic && topic.state !== "exited" ? (
+      {w.exited ? (
+        <div className="canvas-prompt__ended">
+          <p className="canvas-prompt__none muted small">This conversation has ended.</p>
+          {entry && (
+            <Button size="sm" icon={<RotateCcw size={14} aria-hidden />} onClick={() => onConfirm(resumeConfirmation(entry))}>
+              Resume
+            </Button>
+          )}
+        </div>
+      ) : topic && topic.state !== "exited" ? (
         <Composer topic={topic.id} setReplyTo={noReply} queueMode={queueMode} setQueueMode={setQueueMode} showsModes={topic.state === "running"} pending={NO_FILES} clearPending={clearPending} />
       ) : (
         <p className="canvas-prompt__none muted small">{w.topic ? "This agent has exited." : "This agent has no chat yet, so it can’t take a prompt from here."}</p>

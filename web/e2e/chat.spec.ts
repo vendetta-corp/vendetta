@@ -296,3 +296,77 @@ test("the alert banner goes after 8 seconds, or at once when swiped up", async (
   await page.mouse.up();
   await expect(page).toHaveURL(/#\/topic\/t7$/);
 });
+
+test("History offers Keep on a conversation, never on the Master's", async ({ page }) => {
+  await open(page);
+  await fetch(`${MOCK}/master-history`);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await page.getByRole("radio", { name: "History" }).click();
+  const rowOf = (title: string) => page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${title}$`) }) });
+  const master = rowOf("Master");
+  await expect(master).toBeVisible();
+  await master.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Open chat" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Keep", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await rowOf("Release notes").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Keep", exact: true })).toBeVisible();
+});
+
+test("an on-demand schedule's next run says when it runs, and a reusing one says Same agent", async ({ page }) => {
+  await open(page, "#/schedules");
+  await page.getByRole("button", { name: "New schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByPlaceholder("daily-health-check").fill("standup");
+  await dialog.getByRole("radio", { name: "On demand" }).click();
+  await dialog.getByRole("radio", { name: "Same agent each time" }).click();
+  await dialog.getByLabel("Provider").selectOption("codex");
+  await dialog.getByLabel("Folder").fill("/home/me/projects/muxscope");
+  await dialog.getByPlaceholder("What the agent should do").fill("Summarize what changed.");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  const row = page.locator(".schedule-row", { hasText: "standup" });
+  await expect(row.locator(".schedule-row__details")).toContainText("Same agent");
+  // A schedule that starts a new agent each time says nothing of the kind.
+  await expect(page.locator(".schedule-row", { hasText: "daily-health-check" })).toBeVisible();
+  await expect(page.locator(".schedule-row", { hasText: "daily-health-check" })).not.toContainText("Same agent");
+  await row.click();
+  const next = page.locator(".schedule-detail dl > div", { hasText: "Next run" });
+  await expect(next.locator("dd")).toHaveText("When run by hand or a webhook");
+});
+
+test("the board's prompt box for an ended conversation offers Resume, as its window's menu does", async ({ page }) => {
+  await open(page, "#/", { canvasMode: JSON.stringify("terminal") });
+  await page.getByRole("button", { name: "Show ended agents" }).click();
+  const coach = page.getByRole("main", { name: "Overview" }).getByRole("group", { name: "Personal coach", exact: true });
+  await expect(coach).toHaveClass(/is-ended/);
+  await coach.locator(".canvas-window__title").click();
+  const prompt = page.getByRole("group", { name: "Prompt Personal coach" });
+  await expect(prompt).toContainText("This conversation has ended.");
+  await prompt.getByRole("button", { name: "Resume" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Resume Personal coach?" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("Tidy asks first, and Cancel leaves the board as it was", async ({ page }) => {
+  const tidies: unknown[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "agents" && frame.action === "canvas_tidy") tidies.push(frame);
+      } catch {}
+    }),
+  );
+  await open(page);
+  await page.getByRole("button", { name: "Tidy" }).click();
+  const dialog = page.getByRole("dialog", { name: "Tidy the board?" });
+  await expect(dialog).toContainText("Lays every window out again in its project’s frame, for every app. Undo puts them back.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.waitForTimeout(300);
+  expect(tidies).toEqual([]);
+  await page.getByRole("button", { name: "Tidy" }).click();
+  await dialog.getByRole("button", { name: "Tidy" }).click();
+  await expect.poll(() => tidies.length).toBe(1);
+});

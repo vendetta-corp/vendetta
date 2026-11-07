@@ -608,6 +608,8 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
   const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
   const muted = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.muted);
+  // The Master's conversation is never the owner's to keep.
+  const master = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.master);
   const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
   // A chat keeps by its chat; an entry without one by its conversation key.
   const chat = live ? entry.topic : undefined;
@@ -626,7 +628,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   const items: MenuItem[] = [
     ...(entry.exited ? [{ label: "Resume", icon: <Play size={15} />, disabled: !!deleting, onSelect: open }] : live ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open }] : []),
     // Without a key there is no conversation to keep.
-    ...(entry.conversationKey || chat
+    ...((entry.conversationKey || chat) && !master
       ? [{ label: entry.kept ? "Don’t keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep }]
       : []),
     ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: () => void remove() }] : []),
