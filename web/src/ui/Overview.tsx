@@ -1,10 +1,10 @@
 // The overview beside the canvas: what needs you, what is scheduled next,
-// today's tasks, and what ended in the last day, as the server prepares them.
+// today's tasks, each project's agents, and what ended in the last day, as the server prepares them.
 // On a phone, where there is no canvas, it lists the working and ready agents too.
 import { PanelRightClose, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Topic, machineDown, stateLabel } from "../kit/models";
-import { type OverviewAgent, type OverviewMessage, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
+import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
 import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SkeletonRows, StateDot, TeamTags, cx } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
@@ -170,6 +170,45 @@ function Agents({ agents, now, empty, onResume, onConfirm, latest }: { agents: O
   );
 }
 
+/** Each project's agents that need the owner, are working, and are ready, each count before its state's dot. */
+function ProjectCounts({ project }: { project: OverviewProject }) {
+  const items = [
+    { state: "question" as const, count: project.attention, label: "need you" },
+    { state: "running" as const, count: project.running, label: "working" },
+    { state: "idle" as const, count: project.ready, label: "ready" },
+  ].filter((item) => item.count > 0);
+  if (!items.length) return null;
+  const label = items.map((item) => `${item.count} ${item.label}`).join(", ");
+  return (
+    <span className="state-counts overview__counts" role="img" aria-label={label} title={label}>
+      {items.map(({ state, count }) => (
+        <span key={state} data-state={state} className="state-count num" aria-hidden>
+          {count}
+          <StateDot state={state} size={7} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Projects({ projects }: { projects: OverviewProject[] }) {
+  if (!projects.length) return <Nothing>No agents are running.</Nothing>;
+  return (
+    <ul className="overview__list">
+      {projects.map((project) => (
+        <li key={project.name}>
+          <a className="overview__item overview__project" href={`#/project/${encodeURIComponent(project.name)}`}>
+            <span className="overview__text">
+              <strong>{project.name}</strong>
+            </span>
+            <ProjectCounts project={project} />
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Rereads the overview when any agent changes, and each minute for the clock-driven parts. */
 export function useOverview() {
   const linked = useApp((s) => s.link.kind === "online");
@@ -296,6 +335,9 @@ export function OverviewPanel({ full, onClose }: { full?: boolean; onClose?: () 
             ))}
           </ul>
         )}
+      </Section>
+      <Section title="Projects">
+        <Projects projects={overview.projects} />
       </Section>
       <Section title="Recently ended" count={overview.ended.length}>
         <Agents agents={overview.ended} now={now} onResume={onResume} onConfirm={setConfirm} empty="No conversation ended in the last day." />

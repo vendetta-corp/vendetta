@@ -192,3 +192,17 @@ test("a project's page starts an agent there with one press", async ({ page }) =
   await expect(page.locator(".toast")).toContainText("Starting an agent in acme-art.shop");
   expect((await launched()).map((l) => l.project)).toEqual(["acme-art.shop"]);
 });
+
+test("the overview lists each project with its agents that need you, work, and are ready, and opens it", async ({ page }) => {
+  await open(page);
+  const overview = page.getByRole("main", { name: "Overview" });
+  const projects = overview.getByRole("region", { name: "Projects" });
+  const muxscope = projects.getByRole("link", { name: /^muxscope/ });
+  await expect(muxscope).toBeVisible();
+  await expect(muxscope.locator(".state-counts")).toHaveAttribute("aria-label", /^\d+ need you(, \d+ working)?(, \d+ ready)?$/);
+  // Only the states it has, each with its dot.
+  const label = (await muxscope.locator(".state-counts").getAttribute("aria-label"))!;
+  await expect(muxscope.locator(".state-count")).toHaveCount(label.split(", ").length);
+  await muxscope.click();
+  await expect(page).toHaveURL(/#\/project\/muxscope$/);
+});
