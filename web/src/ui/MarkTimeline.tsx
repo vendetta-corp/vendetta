@@ -95,7 +95,7 @@ export function Scrubber({
   return (
     <div
       ref={strip}
-      className="scrubber"
+      className="mark-scrubber"
       role="slider"
       tabIndex={0}
       aria-label={label}
@@ -104,7 +104,7 @@ export function Scrubber({
       aria-valuenow={Math.round(time * 1000)}
       data-testid="marks-scrubber"
       onPointerDown={(event) => {
-        if ((event.target as HTMLElement).closest(".scrubber__marker")) return;
+        if ((event.target as HTMLElement).closest(".mark-scrubber__marker")) return;
         if (!duration) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         dragging.current = true;
@@ -123,15 +123,15 @@ export function Scrubber({
         onEnd?.(at(event.clientX));
       }}
     >
-      <div ref={holder} className="scrubber__frames" aria-hidden />
-      {peaks && <canvas ref={wave} className="scrubber__wave" aria-hidden />}
-      {pendingStart !== undefined && <span className="scrubber__pending" style={{ left: fraction(Math.min(pendingStart, time)), width: `calc(${fraction(Math.abs(time - pendingStart))})` }} />}
+      <div ref={holder} className="mark-scrubber__frames" aria-hidden />
+      {peaks && <canvas ref={wave} className="mark-scrubber__wave" aria-hidden />}
+      {pendingStart !== undefined && <span className="mark-scrubber__pending" style={{ left: fraction(Math.min(pendingStart, time)), width: `calc(${fraction(Math.abs(time - pendingStart))})` }} />}
       {markers.map((marker) =>
         marker.end !== undefined ? (
           <button
             key={marker.id}
             type="button"
-            className={cx("scrubber__marker scrubber__marker--range", marker.selected && "is-selected")}
+            className={cx("mark-scrubber__marker mark-scrubber__marker--range", marker.selected && "is-selected")}
             style={{ left: fraction(marker.start), width: `calc(${fraction(marker.end - marker.start)})` }}
             aria-label={`Mark ${marker.number}`}
             onClick={() => onMarker?.(marker)}
@@ -142,7 +142,7 @@ export function Scrubber({
           <button
             key={marker.id}
             type="button"
-            className={cx("scrubber__marker", marker.selected && "is-selected")}
+            className={cx("mark-scrubber__marker", marker.selected && "is-selected")}
             style={{ left: fraction(marker.start) }}
             aria-label={`Mark ${marker.number}`}
             onClick={() => onMarker?.(marker)}
@@ -151,7 +151,7 @@ export function Scrubber({
           </button>
         ),
       )}
-      <span className="scrubber__head" style={{ left: fraction(time) }} aria-hidden />
+      <span className="mark-scrubber__head" style={{ left: fraction(time) }} aria-hidden />
     </div>
   );
 }

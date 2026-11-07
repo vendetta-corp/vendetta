@@ -51,6 +51,18 @@ async function note(page: Page, text: string) {
   await page.keyboard.type(text);
 }
 
+const viewer = (page: Page) => page.getByRole("dialog", { name: "Photos and videos" });
+
+/** Back to the chat: the viewer the editor returned to, if any, closes. */
+async function closeViewer(page: Page) {
+  // The editor closes once its send is made.
+  await expect(page.getByRole("dialog", { name: "Marks" })).toBeHidden({ timeout: 15_000 });
+  if (await viewer(page).isVisible()) {
+    await page.keyboard.press("Escape");
+    await expect(viewer(page)).toBeHidden();
+  }
+}
+
 async function openEditor(page: Page, chat: ReturnType<Page["getByRole"]>) {
   await chat.locator(".tile").first().click();
   await page.getByTestId("viewer-mark").click();
@@ -89,11 +101,13 @@ test("marks two photos of a reply with a box and a highlight, and sends them wit
   await expect(editor.getByRole("tab").nth(1).locator(".strip-thumb__count")).toHaveText("1");
   await shot(page, "editor-marks");
 
-  // Closing keeps the draft: the viewer says so, and it comes back whole.
+  // Closing returns to the viewer, which keeps the draft: it says so, and it comes back whole.
   await editor.getByTestId("marks-close").click();
   await expect(editor).toBeHidden();
-  await chat.locator(".tile").first().click();
+  await expect(viewer(page)).toBeVisible();
   await expect(page.getByTestId("viewer-mark")).toHaveText("Marks (2)");
+  // The first photo shows its mark over it.
+  await expect(viewer(page).getByTestId("viewer-marks").first()).toHaveAttribute("data-count", "1");
   await page.getByTestId("viewer-mark").click();
   await expect(editor.locator(".mark-row")).toHaveCount(2);
 
@@ -103,6 +117,7 @@ test("marks two photos of a reply with a box and a highlight, and sends them wit
   await editor.getByTestId("marks-text").fill("Two fixes.");
   await shot(page, "send-panel");
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   await expect(editor).toBeHidden();
 
   // One send: both marks numbered across the reply, one JPEG per photo naming its mark.
@@ -160,10 +175,14 @@ test("a marked picture opens the photo it marks", async ({ page }) => {
   await note(page, "Here");
   await editor.getByTestId("marks-send").click();
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   const picture = chat.locator(".marked__picture").last();
   await expect(picture.locator("canvas")).toBeVisible();
   await picture.click();
-  await expect(page.getByRole("dialog", { name: "Photos" })).toBeVisible();
+  await expect(viewer(page)).toBeVisible();
+  // Opened from the reply: its marks are drawn, and there is nothing to mark again.
+  await expect(viewer(page).getByTestId("viewer-marks").first()).toHaveAttribute("data-count", "1");
+  await expect(page.getByTestId("viewer-mark")).toHaveCount(0);
 });
 
 test("a refused marked send keeps its draft and goes again whole", async ({ page }) => {
@@ -174,6 +193,7 @@ test("a refused marked send keeps its draft and goes again whole", async ({ page
   await note(page, "Crop here");
   await editor.getByTestId("marks-send").click();
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   const failed = chat.locator(".message--owner").last();
   await expect(failed.locator(".failed-mark")).toContainText("A mark names media that message does not have");
   // Its marks are still shown, and its draft still there.
@@ -203,6 +223,7 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
   });
   await editor.getByTestId("marks-send").click();
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   await expect(chat.locator(".message--owner").last().locator(".failed-mark")).toBeVisible();
   // Saved: the chat with its failed send, and the send with its pictures.
   const saved = () =>
@@ -283,6 +304,7 @@ test("the editor works at phone width", async ({ page }) => {
   await editor.getByTestId("marks-send").click();
   await shot(page, "send-panel-phone");
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   await expect(chat.getByRole("group", { name: "Marks" }).last().locator(".marked__picture canvas")).toBeVisible();
   await shot(page, "marked-reply-phone");
   // Nothing scrolls sideways.
@@ -327,8 +349,8 @@ test("marks a video's frames and a segment on its own player, and sends a pictur
   await expect(editor.getByTestId("mark-row-2")).toContainText("0:00.1 · Area");
   await expect(editor.getByTestId("mark-row-3")).toContainText("0:00.1–0:00.5 · Segment");
   // The timeline shows them: two ticks and a range.
-  await expect(editor.locator(".scrubber__marker")).toHaveCount(3);
-  await expect(editor.locator(".scrubber__marker--range")).toHaveCount(1);
+  await expect(editor.locator(".mark-scrubber__marker")).toHaveCount(3);
+  await expect(editor.locator(".mark-scrubber__marker--range")).toHaveCount(1);
   // Play, then a frame mark pauses first and lands on the frame shown.
   await editor.getByTestId("marks-play").click();
   await expect(editor.getByTestId("marks-playing")).toBeVisible();
@@ -341,6 +363,7 @@ test("marks a video's frames and a segment on its own player, and sends a pictur
   await editor.getByTestId("marks-send").click();
   await expect(editor.getByTestId("marks-send-panel")).toContainText("3 marks on 2 pictures");
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   await expect(editor).toBeHidden();
   await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
   const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as (Sent & { marks: { at_ms?: number; start_ms?: number; end_ms?: number }[] })[];
@@ -360,6 +383,17 @@ test("marks a video's frames and a segment on its own player, and sends a pictur
   await expect(chat.getByRole("group", { name: "Marks" }).last().locator(".marked__picture canvas")).toHaveCount(2, { timeout: 15_000 });
   await expect(chat.getByRole("group", { name: "Marks" }).last().locator(".marked__time")).toHaveText(["0:00.0", "0:00.1"]);
   await shot(page, "marked-reply-video");
+  // A marked frame opens the viewer paused there, its marks drawn and on the filmstrip.
+  await chat.getByRole("group", { name: "Marks" }).last().locator(".marked__picture").nth(1).click();
+  await expect(viewer(page)).toBeVisible();
+  await expect(viewer(page).getByRole("button", { name: "Play" })).toBeVisible();
+  await expect(viewer(page).getByTestId("viewer-marks")).toHaveAttribute("data-count", "2", { timeout: 10_000 });
+  await expect(viewer(page).locator(".scrubber__tick")).toHaveCount(2);
+  await expect(viewer(page).locator(".scrubber__range")).toHaveCount(1);
+  await expect(page.getByTestId("viewer-mark")).toHaveCount(0);
+  // Once its fade-in is over.
+  await page.waitForTimeout(500);
+  await shot(page, "viewer-marks");
   expect(errors).toEqual([]);
 });
 
@@ -388,6 +422,7 @@ test("marks a time and a segment on a sound's waveform", async ({ page }) => {
   await expect(editor.getByTestId("marks-send-panel")).toContainText("2 marks");
   await expect(editor.getByTestId("marks-send-panel")).not.toContainText("picture");
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
   const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as (Sent & { marks: { at_ms?: number; start_ms?: number; end_ms?: number }[] })[];
   expect(sent.marks.map((m) => [m.at_ms, m.start_ms, m.end_ms])).toEqual([
@@ -426,6 +461,7 @@ test("a mark's note is spoken: held on the mic, sent as its voice, and shown wit
   await editor.getByTestId("marks-send").click();
   await expect(editor.getByTestId("marks-send-panel")).toContainText("1 mark on 1 picture · 1 spoken");
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
   const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
   expect(sent.attachments.map((a) => [a.kind, a.mime, a.marks])).toEqual([
@@ -467,6 +503,7 @@ test("a marked reply reads its video once for all its frames, and offers Retry w
   const before = frames.filter((f) => f.type === "media").length;
   await editor.getByTestId("marks-send").click();
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   const chat = page.getByRole("main", { name: "Checkout copy" });
   const marked = chat.getByRole("group", { name: "Marks" }).last();
   await expect(marked.locator(".marked__picture canvas")).toHaveCount(2, { timeout: 15_000 });
@@ -513,6 +550,7 @@ test("the whole reply is spoken in the send panel, in place of words", async ({ 
   await expect(editor.getByRole("button", { name: "Delete spoken reply" })).toBeVisible();
   await expect(editor.getByTestId("marks-text")).toHaveCount(0);
   await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
   await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
   const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
   expect(sent.text).toBeUndefined();
@@ -522,4 +560,30 @@ test("the whole reply is spoken in the send panel, in place of words", async ({ 
   ]);
   const reply = chat.getByTestId("marked-spoken-reply").last();
   await expect(reply).toContainText("please fix the header");
+});
+
+test("Mark in the viewer opens the editor over it at the viewer's time, and closing returns to it", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const [, videoId] = (await (await fetch(`${MOCK}/video-reply?topic=t4`)).json()) as string[];
+  const tile = page.locator(`[data-message="${videoId}"]`);
+  await tile.locator(".video-tile__surface").click();
+  await tile.getByRole("button", { name: "Full screen" }).click();
+  await expect(viewer(page)).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.getByTestId("viewer-mark").click();
+  const editor = page.getByRole("dialog", { name: "Marks" });
+  await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/, { timeout: 15_000 });
+  // Where the viewer paused, not the start.
+  await expect(editor.getByTestId("marks-time")).not.toHaveText("0:00.0");
+  await editor.getByTestId("marks-frame").click();
+  await note(page, "Here");
+  // Escape leaves the note, then the editor, never the viewer under it.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(viewer(page)).toBeVisible();
+  await expect(page.getByTestId("viewer-mark")).toHaveText("Marks (1)");
+  // The draft's mark is a tick on the viewer's filmstrip, and drawn on its paused frame.
+  await expect(viewer(page).locator(".scrubber__tick")).toHaveCount(1);
+  await expect(viewer(page).getByTestId("viewer-marks")).toHaveAttribute("data-count", "1");
 });

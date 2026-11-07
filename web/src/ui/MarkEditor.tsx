@@ -136,6 +136,9 @@ function wireBlob(blob: Blob): Wire.BlobRef {
   };
 }
 
+/** Keys the media viewer acts on, which never reach it while the editor is over it. */
+const VIEWER_KEYS = new Set(["Escape", "ArrowLeft", "ArrowRight", " ", ",", ".", "+", "=", "-", "0"]);
+
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && !!target.closest("input, textarea, [contenteditable]");
 
 export function MarkEditor({ items, start, time: startTime = 0, onClose }: { items: MediaItem[]; start: string; time?: number; onClose: () => void }) {
@@ -535,13 +538,19 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
 
   // MARK: Keys
 
+  // The editor takes the keys while it is open, before the viewer under it sees them.
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (isTyping(event.target)) {
-        if (event.key === "Escape") (event.target as HTMLElement).blur();
+        if (event.key === "Escape") {
+          (event.target as HTMLElement).blur();
+          event.preventDefault();
+        }
         return;
       }
+      // What the viewer would do with them is the editor's now, or nothing.
+      if (VIEWER_KEYS.has(event.key)) event.preventDefault();
       if (event.key === "Escape") close();
       else if ((event.key === "Delete" || event.key === "Backspace") && selected) remove(selected);
       else if (!composing && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -557,8 +566,8 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
       } else return;
       event.preventDefault();
     };
-    window.addEventListener("keydown", keys);
-    return () => window.removeEventListener("keydown", keys);
+    window.addEventListener("keydown", keys, true);
+    return () => window.removeEventListener("keydown", keys, true);
   });
 
   const selectedMark = findMark(draft, selected);
@@ -1110,7 +1119,12 @@ function openTopic(): string | undefined {
 }
 
 /** "Mark", or "Marks (n)" with a draft, for a viewer's photo, video, or sound; nothing where it can't be marked. */
-export function MarkButton({ blob, topic, time, onOpen, className, compact }: { blob: string; topic?: string; time?: number; onOpen?: () => void; className?: string; compact?: boolean }) {
+export function MarkButton({ blob, topic, time, onOpen, className, compact }: { blob: string; topic?: string; time?: number | (() => number | undefined); onOpen?: () => void; className?: string; compact?: boolean }) {
+  // The time is read once `onOpen` has run, as after pausing a player.
+  const go = () => {
+    onOpen?.();
+    openMarks(where, blob, typeof time === "function" ? time() : time);
+  };
   const where = topic ?? openTopic();
   // A primitive per render, as the store's snapshot must be: the reply's key, or none.
   const group = useApp(() => markableItems(where, blob)?.[0].group);
@@ -1118,7 +1132,7 @@ export function MarkButton({ blob, topic, time, onOpen, className, compact }: { 
   if (!group) return null;
   if (compact) {
     return (
-      <button type="button" className={cx("icon-button", className)} aria-label={count > 0 ? `Marks (${count})` : "Mark"} title={count > 0 ? `Marks (${count})` : "Mark"} data-testid={`audio-mark-${blob}`} onClick={() => (onOpen?.(), openMarks(where, blob, time))}>
+      <button type="button" className={cx("icon-button", className)} aria-label={count > 0 ? `Marks (${count})` : "Mark"} title={count > 0 ? `Marks (${count})` : "Mark"} data-testid={`audio-mark-${blob}`} onClick={go}>
         <Highlighter size={15} />
       </button>
     );
@@ -1128,10 +1142,7 @@ export function MarkButton({ blob, topic, time, onOpen, className, compact }: { 
       type="button"
       className={cx("btn btn--ghost btn--md", className)}
       data-testid="viewer-mark"
-      onClick={() => {
-        onOpen?.();
-        openMarks(where, blob, time);
-      }}
+      onClick={go}
     >
       {count > 0 ? `Marks (${count})` : "Mark"}
     </button>

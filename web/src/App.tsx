@@ -19,6 +19,7 @@ import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
 import { MediaViewerHost } from "./ui/MediaViewer";
 import { MarkEditorHost } from "./ui/MarkEditor";
+import "./ui/markViewer";
 
 function useWidth(): number {
   const [width, setWidth] = useState(window.innerWidth);
