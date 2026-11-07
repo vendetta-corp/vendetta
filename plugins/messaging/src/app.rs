@@ -3646,8 +3646,43 @@ impl App {
                     (path.clone(), kept.and_then(|blob| blob.duration_ms))
                 })
                 .collect();
-            if !subtitles.is_empty() {
-                self.decide_tracks(topic, anchor, &videos, &subtitles);
+            // Files not decided yet count in this tick's budget, as copies do;
+            // the rest wait for a later tick.
+            let mut now = Vec::new();
+            let mut deferred = false;
+            for (path, label) in subtitles {
+                let key = (topic.map(str::to_owned), (*anchor).to_owned(), path.clone());
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let known = self.tracks.contains_key(&key)
+                    || videos.iter().any(|(video, _)| {
+                        self.hub
+                            .media()
+                            .tracks(topic, anchor, video)
+                            .iter()
+                            .any(|track| track.file_name == name)
+                    });
+                if !known {
+                    let size = fs::metadata(&path).map_or(0, |metadata| metadata.len());
+                    let budget = &self.backfilled;
+                    if budget.files >= HISTORY_FILES_PER_TICK
+                        || (budget.files > 0 && budget.bytes + size > HISTORY_BYTES_PER_TICK)
+                    {
+                        deferred = true;
+                        break;
+                    }
+                    self.backfilled.files += 1;
+                    self.backfilled.bytes += size;
+                }
+                now.push((path, label));
+            }
+            if !now.is_empty() {
+                self.decide_tracks(topic, anchor, &videos, &now);
+            }
+            if deferred {
+                return Err(crate::HistoryDeferred.into());
             }
         }
         let mut found = HashMap::new();

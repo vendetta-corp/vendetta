@@ -2480,3 +2480,44 @@ fn reply_audio_is_kept_named_labelled_and_sounds_once() {
     // Audio streams through media: fetch refuses it.
     assert!(app.blob(&soft.id).is_err());
 }
+
+#[test]
+fn history_tracks_are_decided_within_the_budget_per_tick() {
+    let (_directory, _hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let files = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+    let video = files.path().join("intro.mp4");
+    fs::copy(fixtures.join("tiny.mp4"), &video).unwrap();
+    let mut paths = vec![video.clone()];
+    let mut text = format!("Cut [intro]({})", video.display());
+    for part in ["aa", "ab", "ac", "ad", "ae", "af"] {
+        let path = files.path().join(format!("intro.{part}.srt"));
+        fs::copy(fixtures.join("tiny.narration.srt"), &path).unwrap();
+        text.push_str(&format!(" [t]({})", path.display()));
+        paths.push(path);
+    }
+    let anchor = muxscope_protocol::reference::reply_anchor(&text);
+    let entries = vec![crate::HistoryEntry {
+        owner: false,
+        anchor: Some(anchor),
+        text,
+        ts_ms: 1_700_000_000_000,
+        key: 1,
+        response: false,
+        thinking: false,
+        origin: None,
+        files: paths,
+    }];
+    // The video and three tracks fill the first tick; the rest wait.
+    crate::Transport::new_tick(&mut app);
+    let error = app.show_history(&destination, &entries).unwrap_err();
+    assert!(
+        error.downcast_ref::<crate::HistoryDeferred>().is_some(),
+        "{error}"
+    );
+    assert_eq!(app.tracks.len(), 3);
+    crate::Transport::new_tick(&mut app);
+    app.show_history(&destination, &entries).unwrap();
+    assert_eq!(app.tracks.len(), 6);
+}
