@@ -5,12 +5,20 @@ import { NO_LONGER_KEPT, duration, isGone } from "../kit/media";
 import type { Blob } from "../kit/models";
 import { type StreamSources, Stream, poster, posterHeld, saveMedia } from "../model/media";
 import { store } from "../model/store";
+import { keptMedia } from "../model/kept";
 import { useLent } from "../model/viewer";
 import { claimSound } from "./Media";
 import { Spinner, cx } from "./common";
 
-/** Where every player and poster reads from. */
-export const mediaSources: StreamSources = { grants: store.media };
+/** Where every player, poster, and frame reads from: a kept copy first, else a stream, kept once played. */
+export const mediaSources: StreamSources = {
+  grants: store.media,
+  kept: (blob) => keptMedia.url(blob),
+  played: (blob, url) => void keptMedia.keep(blob, url),
+  spoiled: (blob) => void keptMedia.drop(blob.id),
+  opened: (blob) => keptMedia.opened(blob.id),
+  closed: (blob) => keptMedia.closed(blob.id),
+};
 
 /** A video's player, which stops every other sound when it plays with sound. */
 export function videoStream(blob: Blob): Stream {
