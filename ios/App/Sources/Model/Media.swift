@@ -276,6 +276,28 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     }
 }
 
+/// One sound at a time: whatever starts playing pauses whatever played
+/// before, be it a video, an audio file, a voice note, or a spoken reply.
+@MainActor
+enum SoundFocus {
+    private static var holder: (owner: ObjectIdentifier, pause: () -> Void)?
+
+    /// `owner` starts making sound; the one before it pauses.
+    static func claim(_ owner: AnyObject, pause: @escaping () -> Void) {
+        let id = ObjectIdentifier(owner)
+        if let holder, holder.owner != id {
+            Self.holder = nil
+            holder.pause()
+        }
+        holder = (id, pause)
+    }
+
+    /// `owner` went quiet.
+    static func release(_ owner: AnyObject) {
+        if holder?.owner == ObjectIdentifier(owner) { holder = nil }
+    }
+}
+
 /// One shared player so starting a message stops the previous one.
 @MainActor
 @Observable
@@ -299,6 +321,7 @@ final class AudioPlayback: NSObject, AVAudioPlayerDelegate {
             player.play()
             self.player = player
             playing = id
+            SoundFocus.claim(self) { [weak self] in self?.stop() }
             AudioUse.hold(self, true)
             timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 Task { @MainActor in
@@ -319,6 +342,7 @@ final class AudioPlayback: NSObject, AVAudioPlayerDelegate {
         playing = nil
         progress = 0
         AudioUse.hold(self, false)
+        SoundFocus.release(self)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
