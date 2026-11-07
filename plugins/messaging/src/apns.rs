@@ -218,8 +218,10 @@ fn truncate(text: &str, limit: usize) -> String {
     out
 }
 
-pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
-    let body = if settings.preview && !notice.body.trim().is_empty() {
+/// A notice's title and body as every push channel words them: a short
+/// preview when allowed, else what kind of message waits.
+pub(crate) fn wording(preview: bool, notice: &Notice) -> (String, String) {
+    let body = if preview && !notice.body.trim().is_empty() {
         truncate(&notice.body, PREVIEW_CHARS)
     } else if notice.question {
         "Question waiting".into()
@@ -228,8 +230,13 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
     } else {
         "New message".into()
     };
+    (truncate(&notice.title, 80), body)
+}
+
+pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
+    let (title, body) = wording(settings.preview, notice);
     let mut aps = json!({
-        "alert": {"title": truncate(&notice.title, 80), "body": body},
+        "alert": {"title": title, "body": body},
         "sound": "default",
         "badge": notice.badge,
         "thread-id": notice.topic.clone().unwrap_or_else(|| "root".into()),

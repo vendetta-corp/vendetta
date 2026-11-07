@@ -94,8 +94,9 @@ Agents can sound an alert, such as "back to work in 20 minutes", with
 or start a timer, such as a break between tasks, with `muxscope timer 90s
 [TEXT]` (see the `muxscope-alerts` skill). It arrives in the agent's chat, or the
 root chat outside an agent, and plays its sound even with notifications muted:
-live on a device in the foreground, and as a time-sensitive push on the others when
-`[plugins.messaging.app.apns]` is set up. One
+live on a device in the foreground, and as a time-sensitive push on the others: the
+iPhone app's when `[plugins.messaging.app.apns]` is set up, a browser's once Push
+notifications is on in its Settings. One
 set ten seconds or more ahead shows in the chat at once as a countdown, which
 you can cancel there; `muxscope alert --cancel ID` cancels it too. Pending
 alerts live in the worker's memory; restarting it drops them.
@@ -134,7 +135,9 @@ The same port serves the web client: open
 `muxscope-messaging app pair`. `install.sh` builds it (with Bun) into
 `~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
 Each browser is its own paired device and, once you enable them in Settings, shows
-desktop notifications while its tab is in the background.
+desktop notifications while its tab is in the background. Push notifications, also in
+Settings, reach it with no tab open, as the iPhone app's pushes do, and a click opens
+the chat; on an iPhone the web client must be added to the Home Screen first.
 Its address with `?conversation=HASH&reply=ANCHOR` (`reply` optional) opens that chat
 at that reply; Telegram and Discord link there when they have no message of their own.
 

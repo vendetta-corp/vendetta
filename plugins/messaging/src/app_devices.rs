@@ -44,6 +44,9 @@ pub(crate) struct Device {
     pub last_seen_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<PushToken>,
+    /// A browser's Web Push subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_push: Option<crate::web_push::Subscription>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -247,6 +250,7 @@ impl Store {
                 created_ms: now_ms(),
                 last_seen_ms: now_ms(),
                 push: None,
+                web_push: None,
             });
             Ok(Ok(()))
         })?;
@@ -287,7 +291,11 @@ impl Devices {
                     && device
                         .push
                         .as_ref()
-                        .is_none_or(|push| valid_push_token(&push.token)),
+                        .is_none_or(|push| valid_push_token(&push.token))
+                    && device
+                        .web_push
+                        .as_ref()
+                        .is_none_or(|subscription| subscription.valid()),
                 "Invalid app device record"
             );
         }

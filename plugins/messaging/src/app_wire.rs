@@ -834,6 +834,10 @@ pub struct Features {
     /// The most voice one send carries, in seconds: one note, or all of a
     /// marked send's clips together. Clients stop recording there and send.
     pub voice_max_seconds: u32,
+    /// The VAPID public key (base64url) a browser subscribes to Web Push
+    /// with; absent while Web Push is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_push_key: Option<String>,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.

@@ -26,6 +26,7 @@ mod replies;
 pub mod router;
 mod speech;
 mod telegram;
+mod web_push;
 
 use muxscope_credentials::TokenSource;
 
@@ -240,6 +241,9 @@ pub struct AppSettings {
     /// The private `wss://` URL devices use, shown when pairing.
     pub public_url: String,
     pub apns: Option<apns::ApnsSettings>,
+    /// Web Push for browsers that subscribe; on by default.
+    #[serde(default)]
+    pub web_push: web_push::WebPushSettings,
     /// Show tool calls in the app's progress like Claude Code: one line per
     /// call with a short summary of its input, never its output. Overrides
     /// `[plugins.messaging.progress] tool_calls` for the app alone.
@@ -310,6 +314,7 @@ pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Resu
         if let Some(apns) = &app.apns {
             apns::validate(apns)?;
         }
+        web_push::validate(&app.web_push)?;
     }
     Ok(())
 }
@@ -1226,6 +1231,7 @@ mod tests {
                     listen: app_listen(),
                     public_url: "wss://example.invalid/app".into(),
                     apns: None,
+                    web_push: Default::default(),
                     tool_calls,
                     web: None,
                 },

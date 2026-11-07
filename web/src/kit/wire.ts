@@ -491,6 +491,11 @@ export interface Features {
 	 * marked send's clips together. Clients stop recording there and send.
 	 */
 	voice_max_seconds: number;
+	/**
+	 * The VAPID public key (base64url) a browser subscribes to Web Push
+	 * with; absent while Web Push is off.
+	 */
+	web_push_key?: string;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */

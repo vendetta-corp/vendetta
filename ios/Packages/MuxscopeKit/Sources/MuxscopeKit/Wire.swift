@@ -800,13 +800,17 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The most voice one send carries, in seconds: one note, or all of a
 	/// marked send's clips together. Clients stop recording there and send.
 	public let voice_max_seconds: UInt32
+	/// The VAPID public key (base64url) a browser subscribes to Web Push
+	/// with; absent while Web Push is off.
+	public let web_push_key: String?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
 		self.transcription = transcription
 		self.voice_max_seconds = voice_max_seconds
+		self.web_push_key = web_push_key
 	}
 }
 

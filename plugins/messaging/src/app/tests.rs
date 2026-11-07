@@ -733,7 +733,7 @@ fn thinking_responses_are_marked_and_never_pushed() {
     let destination = topic(&mut app);
     let topic = destination.thread.clone();
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     let id = app
         .send_tracked(
             &destination,
@@ -1451,7 +1451,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
 fn timers_show_once_and_are_found_by_their_alert() {
     let (_directory, hub, mut app) = hub();
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     let destination = topic(&mut app);
     let chat = destination.thread.clone();
     app.timer_started(
@@ -2403,7 +2403,7 @@ fn reply_audio_is_kept_named_labelled_and_sounds_once() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     let files = tempfile::tempdir().unwrap();
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
     let copy = |from: &str, to: &str| {
