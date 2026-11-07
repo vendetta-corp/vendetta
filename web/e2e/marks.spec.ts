@@ -451,3 +451,38 @@ test("without transcription the mic is dimmed and says why", async ({ page }) =>
   await editor.getByRole("button", { name: "Voice notes unavailable" }).click();
   await expect(page.locator(".toast")).toHaveText("Voice notes need transcription in Muxscope. Type the note instead.");
 });
+
+test("a marked reply reads its video once for all its frames, and offers Retry when that fails", async ({ page }) => {
+  const frames: { type?: string; blob?: string }[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => frames.push(JSON.parse(String(f.payload)))));
+  const editor = await videoEditor(page);
+  await editor.getByTestId("marks-frame").click();
+  await note(page, "One");
+  for (let i = 0; i < 3; i++) await editor.getByTestId("marks-forward").click();
+  await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/);
+  await drag(page, [0.3, 0.3], [0.7, 0.7]);
+  await note(page, "Two");
+  const before = frames.filter((f) => f.type === "media").length;
+  await editor.getByTestId("marks-send").click();
+  await editor.getByTestId("marks-send-confirm").click();
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const marked = chat.getByRole("group", { name: "Marks" }).last();
+  await expect(marked.locator(".marked__picture canvas")).toHaveCount(2, { timeout: 15_000 });
+  await expect(chat.locator(".message--owner").last().getByLabel("Accepted")).toBeVisible();
+  await expect(marked.locator(".marked__picture canvas")).toHaveCount(2);
+  // Both frames from one read of the video.
+  expect(frames.filter((f) => f.type === "media").length - before).toBe(1);
+
+  // In a fresh page, nothing kept: Muxscope refuses the URL, and the frames say Retry, never gone.
+  await fetch(`${MOCK}/fail?request=media.undefined&message=Busy`);
+  await page.reload();
+  const again = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Marks" }).last();
+  await expect(again.getByTestId("marked-retry")).toHaveCount(2, { timeout: 15_000 });
+  await expect(again).not.toContainText("No longer available");
+  await fetch(`${MOCK}/fail?request=media.undefined&clear`);
+  await again.getByTestId("marked-retry").first().click();
+  // That one read brings the other frame too, which shows on its own Retry without asking again.
+  await expect(again.locator(".marked__picture canvas")).toHaveCount(1, { timeout: 15_000 });
+  await again.getByTestId("marked-retry").click();
+  await expect(again.locator(".marked__picture canvas")).toHaveCount(2);
+});
