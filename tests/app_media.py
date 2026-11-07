@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Videos and marks through the app endpoint, against real OMP.
+"""Videos, audio files, and marks through the app endpoint, against real OMP.
 
 After cargo build --release --locked:
     python3 tests/app_media.py
@@ -12,7 +12,10 @@ plugin's loopback port on one keep-alive connection; sends marks on the video
 and the photo with two pictures, and checks the exact prompt and images the
 model receives; restarts the plugin and checks the history copies carry the
 same media and marks, and that marks still go, by the kept copies, to a reply
-the plugin no longer holds; sends spoken mark notes and a spoken message through
+the plugin no longer holds; checks a reply's audio files (a WAV, an MP3, and a
+refused ALAC file) as `audio` messages with their names and link text, streams
+the MP3's ranges, sends a typed and a spoken mark on it and checks the exact
+prompt, and their history copies after the restart; sends spoken mark notes and a spoken message through
 a stand-in `[transcription] command`, failing whole on a failing clip and
 serving another chat while a slow clip is heard, and checks the exact prompt
 and the transcripts on the owner's message; and that revoking the device ends
@@ -39,6 +42,7 @@ from app_transport import Client, free_port, png, wait_for
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'fixtures/media/tiny.mp4'
 MEDIA_PROMPT = 'OWNED_MEDIA_PLEASE'
+AUDIO_PROMPT = 'OWNED_AUDIO_PLEASE'
 # What the stand-in transcriber hears in a clip, by its length in tenths of a
 # second: a failure, or a wait for the gate file.
 HEARD = {2: 'slow this down', 4: 'make the intro calmer', 8: 'late but fine'}
@@ -109,6 +113,13 @@ def main():
         shutil.copyfile(FIXTURE, video_path)
         photo_path.write_bytes(png(8))
         media_reply = f'Here is the intro: ![plot]({photo_path}) and [the video]({video_path})'
+        sfx = root / 'project/sfx'
+        sfx.mkdir()
+        wav_path, mp3_path, alac_path = sfx / 'whoosh-1.wav', sfx / 'whoosh-2.mp3', sfx / 'whoosh-3.m4a'
+        for source, target in (('tiny.wav', wav_path), ('tiny.mp3', mp3_path), ('tiny-alac.m4a', alac_path)):
+            shutil.copyfile(ROOT / 'fixtures/media' / source, target)
+        audio_reply = (f'Three whooshes: [soft]({wav_path}), [whoosh-2.mp3]({mp3_path}), '
+                       f'[long]({alac_path})')
 
         class Model(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -123,6 +134,8 @@ def main():
                     reply = 'Marks noted.'
                 elif MEDIA_PROMPT in text:
                     reply = media_reply
+                elif AUDIO_PROMPT in text:
+                    reply = audio_reply
                 else:
                     reply = 'Owned short reply.'
                 self.send_response(200)
@@ -308,6 +321,44 @@ def main():
             video_path.write_bytes(b'rewritten by the agent')
             stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
             assert get(Range='bytes=0-1')[2] == fixture[:2]
+            stream.close()
+
+            # A reply's audio files: each its own message, named, with its link's
+            # text when that says more; an ALAC file stays a link with a line.
+            client.send({'type': 'send', 'client_id': 'owned-audio', 'topic': chat, 'text': AUDIO_PROMPT})
+            message(lambda m: m.get('topic') == chat and m['format'] == 'markdown'
+                    and m['text'] == audio_reply, 'the audio reply did not arrive')
+            refusal = message(lambda m: m.get('topic') == chat and 'whoosh-3.m4a was not attached' in m['text'],
+                              'no line for the ALAC file')
+            assert refusal['text'] == 'Audio whoosh-3.m4a was not attached: not AAC M4A, MP3, PCM WAV, or FLAC.', \
+                refusal['text']
+            soft = message(lambda m: m.get('topic') == chat and m['kind'] == 'audio'
+                           and m['blobs'][0]['file_name'] == 'whoosh-1.wav', 'no WAV message')
+            hard = message(lambda m: m.get('topic') == chat and m['kind'] == 'audio'
+                           and m['blobs'][0]['file_name'] == 'whoosh-2.mp3', 'no MP3 message')
+            assert soft['text'] == 'soft' and hard['text'] == '', (soft, hard)
+            assert int(soft['id']) < int(hard['id'])
+            wav_blob, mp3_blob = soft['blobs'][0], hard['blobs'][0]
+            mp3 = mp3_path.read_bytes()
+            assert wav_blob == {'id': 'm-' + hashlib.sha256(wav_path.read_bytes()).hexdigest()[:32],
+                                'mime': 'audio/wav', 'size': wav_path.stat().st_size, 'duration_ms': 250,
+                                'file_name': 'whoosh-1.wav'}, wav_blob
+            assert (mp3_blob['mime'], mp3_blob['size'], mp3_blob['duration_ms']) == ('audio/mpeg', len(mp3), 432)
+            assert 'width' not in mp3_blob and len(hard['same']) == 1 and hard['same'][0].startswith('r'), hard
+            refused = fetch(mp3_blob['id'])
+            assert refused['type'] == 'error' and 'media' in refused['message'], refused
+            granted = request('media', 'media_result', blob=mp3_blob['id'])
+            assert granted['ok'] and granted['url'].endswith('/whoosh-2.mp3'), granted
+            url = granted['url']
+            stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            status, headers, body = get(Range='bytes=0-3')
+            assert (status, body, headers['Content-Type']) == (206, mp3[:4], 'audio/mpeg'), headers
+            status, headers, body = get(Range='bytes=4-')
+            assert (status, body) == (206, mp3[4:]), status
+            status, headers, body = get()
+            assert (status, body) == (200, mp3), status
+            stream.close()
+            print('PASS a reply\'s audio files come as named audio messages and stream their ranges')
 
             # Marks on the video and the photo, with a picture of the frame and of the photo.
             pictures = [png(4), png(6)]
@@ -370,6 +421,48 @@ def main():
             assert [b['id'] for b in owner['marked']] == [video_blob['id'], photo_blob['id']], owner
             print("PASS the owner's message keeps its marks and the media they mark")
 
+            # Marks on an audio file: a typed time and a spoken segment.
+            received.clear()
+            audio_marks = [
+                {'number': 1, 'blob': mp3_blob['id'], 'note': 'Cut the attack here', 'at_ms': 100},
+                {'number': 2, 'blob': mp3_blob['id'], 'note': '', 'start_ms': 200, 'end_ms': 400},
+            ]
+            boxed = [dict(audio_marks[0], rect={'x': 0.1, 'y': 0.1, 'w': 0.2, 'h': 0.2}), audio_marks[1]]
+
+            def send_audio_marks(client_id, marks):
+                client.send({'type': 'send', 'client_id': client_id, 'topic': chat, 'text': 'Use the second, but',
+                             'reply_to': hard['id'], 'marks': marks, 'attachments': [
+                                 {'kind': 'voice', 'mime': 'audio/wav', 'data': base64.b64encode(wav(2)).decode(),
+                                  'duration': 1, 'marks': [2]}]})
+                return client.until(lambda f: seen.append(f) or (f['type'] in ('sent', 'send_failed')
+                                                                 and f['client_id'] == client_id), 'send reply')
+
+            failed = send_audio_marks('owned-audio-boxed', boxed)
+            assert failed['type'] == 'send_failed' and 'time or a segment' in failed['message'], failed
+            audio_sent = send_audio_marks('owned-audio-marks', audio_marks)
+            assert audio_sent['type'] == 'sent', audio_sent
+            wait_for(lambda: received, 'the audio marks did not reach the agent', timeout=60)
+            pinned_mp3 = media_dir / (hashlib.sha256(mp3).hexdigest() + '.mp3')
+            assert pinned_mp3.read_bytes() == mp3
+            expected = (
+                'Use the second, but\n\n'
+                'Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. '
+                'Spoken notes and messages are transcriptions; read past misheard words.\n\n'
+                'Audio 1 whoosh-2.mp3\n'
+                f'- Sent from: {mp3_path}\n'
+                f'- Pinned copy: {pinned_mp3} (what the owner heard)\n'
+                '- 0:00.432 (432 ms)\n'
+                '- Mark 1 at 0:00.100 (100 ms). Note: "Cut the attack here"\n'
+                '- Mark 2 from 0:00.200 to 0:00.400 (200-400 ms). Spoken note: "slow this down"'
+            )
+            assert text_of(received[0]) == expected, f'{text_of(received[0])!r}\n!=\n{expected!r}'
+            assert not images_of(received[0])
+            audio_owner = message(lambda m: m['id'] == audio_sent['id'], 'the audio-marked message')
+            assert [b['id'] for b in audio_owner['marked']] == [mp3_blob['id']], audio_owner
+            received.clear()
+            print('PASS typed and spoken audio marks reach the agent, naming the file:')
+            print(expected)
+
             # A restarted plugin holds none of these messages; its history copies
             # carry the same media and marks, and marks still go by the kept copies.
             client.close()
@@ -399,10 +492,21 @@ def main():
                 except AssertionError:
                     pass
                 copy = next((m for m in held if m['text'] == media_reply), None)
-                marked = next((m for m in held if m.get('marks')), None)
-                return copy and marked and (copy, marked)
+                marked = next((m for m in held if m.get('marks') and m['text'] == 'Fix these.'), None)
+                audio_copy = next((m for m in held if m['text'] == audio_reply), None)
+                audio_marked = next((m for m in held if m.get('marks') and m['text'] == 'Use the second, but'),
+                                    None)
+                found = (copy, marked, audio_copy, audio_marked)
+                return all(found) and found
 
-            copy, marked = wait_for(history, 'the restarted plugin showed no history', timeout=90)
+            copy, marked, audio_copy, audio_marked = wait_for(history, 'the restarted plugin showed no history',
+                                                              timeout=90)
+            assert audio_copy['blobs'] == [wav_blob, mp3_blob], audio_copy['blobs']
+            assert set(hard['same']) <= set(audio_copy['same']), audio_copy
+            assert audio_marked['marks'] == audio_owner['marks'], audio_marked
+            assert audio_marked['marked'] == audio_owner['marked'], audio_marked
+            assert [s['transcript'] for s in audio_marked['spoken']] == ['slow this down'], audio_marked
+            print('PASS the audio reply and its marks come back as history copies')
             assert [b['id'] for b in copy['blobs']] == [photo_blob['id'], video_blob['id']], copy
             assert copy['anchor'] == anchor and set(video['same']) <= set(copy['same']), copy
             assert marked['text'] == 'Fix these.', marked
