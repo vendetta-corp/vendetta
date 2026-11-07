@@ -34,6 +34,8 @@ struct MarkEditor: View {
     @State private var pendingIn: Double?
     @State private var scrubbing = false
     @State private var strips: [String: [UIImage]] = [:]
+    /// Playing here: nothing is drawn on the moving picture; what places a mark pauses first.
+    @State private var player = EditorPlayer()
 
     /// The draft's key: the run of messages the media came in.
     private var message: String { items.first?.group ?? "" }
@@ -56,7 +58,10 @@ struct MarkEditor: View {
 
     private var item: MediaItem? { items.first { $0.id == current } }
     private var isVideo: Bool { item?.blob.isVideo == true }
-    private var time: Double { times[current] ?? 0 }
+    private var time: Double {
+        if player.playing, let playback { return playback.time }
+        return times[current] ?? 0
+    }
     private var timeMs: Int { Int((time * 1000).rounded()) }
     private var playback: VideoPlayback? { videos[current] }
 
@@ -110,6 +115,7 @@ struct MarkEditor: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Marks go only on the exact frame.
                 .allowsHitTesting(pictures[key] != nil)
+                .overlay { if player.live, let playback { moving(playback) } }
                 .overlay(alignment: .bottom) {
                     if let frameProblem, isVideo {
                         Label(frameProblem, systemImage: "exclamationmark.triangle")
@@ -120,7 +126,7 @@ struct MarkEditor: View {
                     }
                 }
                 .overlay {
-                    if pictures[key] == nil, shownImage == nil || !scrubbing {
+                    if !player.live, pictures[key] == nil, shownImage == nil || !scrubbing {
                         ProgressView().tint(.white)
                     }
                 }
@@ -163,6 +169,7 @@ struct MarkEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(composing ? "Edit" : "Send") {
+                        stopLive()
                         withAnimation(.snappy) { composing.toggle() }
                         selected = nil
                         writing = false
@@ -181,12 +188,18 @@ struct MarkEditor: View {
             }
             await load(current)
         }
-        .onChange(of: current) { _, id in
+        .onChange(of: current) { old, id in
+            stopLive(old)
             selected = nil
             pendingIn = nil
             Task { await load(id) }
         }
+        .onChange(of: playback?.playing ?? false) { _, playing in
+            // Played to the end: it stops there, on the last frame, ready to mark.
+            if player.playing, !playing { pause() }
+        }
         .onDisappear {
+            stopLive()
             videos.values.forEach { $0.stop() }
         }
     }
@@ -213,22 +226,70 @@ struct MarkEditor: View {
         return pictures[item.id]
     }
 
+    /// The editor's player while it plays: a touch pauses it on the frame shown.
+    private func moving(_ playback: VideoPlayback) -> some View {
+        ZStack(alignment: .topTrailing) {
+            PlayerSurface(player: playback.player, aspect: aspect)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { _ in pause() })
+                .accessibilityElement()
+                .accessibilityLabel("Playing video")
+                .accessibilityHint("Pauses on this frame to mark it")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { pause() }
+                .accessibilityIdentifier("marks-playing")
+            // As the chat's player: sound on, and a way to turn it off.
+            TileButton(symbol: player.soundOff ? "speaker.slash.fill" : "speaker.wave.2.fill", label: player.soundOff ? "Unmute" : "Mute") {
+                player.toggleSound(playback)
+            }
+            .padding(6)
+            .accessibilityIdentifier("marks-mute")
+        }
+    }
+
+    /// Play and pause, large and apart from the frame buttons.
+    private var playButton: some View {
+        let playing = player.playing
+        return Button {
+            playing ? pause() : play()
+        } label: {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.title2)
+                .foregroundStyle(.black)
+                .frame(width: 52, height: 52)
+                .background(.white, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(playback?.asset == nil)
+        .opacity(playback?.asset == nil ? 0.4 : 1)
+        .accessibilityLabel(playing ? "Pause" : "Play")
+        .accessibilityIdentifier("marks-play")
+    }
+
     private var videoControls: some View {
         VStack(spacing: 6) {
+            HStack(spacing: 12) {
+            playButton
             Scrubber(
                 duration: playback?.duration ?? 0, time: time, frames: strips[current] ?? [], markers: markers,
                 pendingStart: pendingIn,
-                began: { scrubbing = true },
+                began: {
+                    stopLive()
+                    scrubbing = true
+                },
                 moved: { seconds in
                     times[current] = clamped(seconds)
                     showFrame(exact: false)
                 },
                 ended: { seconds in
+                    stopLive()
                     scrubbing = false
                     times[current] = clamped(seconds)
                     showFrame(exact: true)
                 },
                 tapped: { marker in
+                    stopLive()
                     selected = marker.id
                     times[current] = clamped(marker.start)
                     showFrame(exact: true)
@@ -236,25 +297,26 @@ struct MarkEditor: View {
                 }
             )
             .frame(height: ScrubberView.stripHeight + 22)
+            }
             HStack(spacing: 4) {
-                RepeatButton(symbol: "backward.frame.fill", label: "Previous frame") { step(-1) }
+                RepeatButton(symbol: "backward.frame.fill", label: "Previous frame") { onFrame { step(-1) } }
                     .accessibilityIdentifier("marks-back")
                 Text(MarkFormat.time(timeMs))
                     .font(.subheadline.monospacedDigit())
                     .frame(minWidth: 64)
                     .accessibilityIdentifier("marks-time")
-                RepeatButton(symbol: "forward.frame.fill", label: "Next frame") { step(1) }
+                RepeatButton(symbol: "forward.frame.fill", label: "Next frame") { onFrame { step(1) } }
                     .accessibilityIdentifier("marks-forward")
                 Spacer()
                 Button {
-                    addFrameMark()
+                    onFrame { addFrameMark() }
                 } label: {
                     Label("Frame", systemImage: "plus.square.on.square")
                 }
                 .accessibilityIdentifier("marks-frame")
                 if let pendingIn {
                     Button {
-                        addSegment(from: pendingIn)
+                        onFrame { addSegment(from: pendingIn) }
                     } label: {
                         Label("Out", systemImage: "arrow.right.to.line")
                     }
@@ -267,8 +329,10 @@ struct MarkEditor: View {
                     .accessibilityLabel("Cancel segment")
                 } else {
                     Button {
-                        pendingIn = time
-                        Haptics.select()
+                        onFrame {
+                            pendingIn = time
+                            Haptics.select()
+                        }
                     } label: {
                         Label("In", systemImage: "arrow.left.to.line")
                     }
@@ -283,8 +347,8 @@ struct MarkEditor: View {
                     Text("Segment \(mark.number): \(MarkFormat.time(start))–\(MarkFormat.time(end))")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("In Here") { setSegment(id, start: timeMs, end: end) }
-                    Button("Out Here") { setSegment(id, start: start, end: timeMs) }
+                    Button("In Here") { onFrame { setSegment(id, start: timeMs, end: end) } }
+                    Button("Out Here") { onFrame { setSegment(id, start: start, end: timeMs) } }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
@@ -445,7 +509,7 @@ struct MarkEditor: View {
                         MarkRow(mark: mark, selected: mark.id == selected, media: items.count > 1 ? index(of: mark.blob) : nil)
                             .id(mark.id)
                             .contentShape(Rectangle())
-                            .onTapGesture { jump(to: mark) }
+                            .onTapGesture { onFrame { jump(to: mark) } }
                             .contextMenu {
                                 Button { edit(mark) } label: { Label("Edit Note", systemImage: "text.bubble") }
                                 Button(role: .destructive) { remove(mark.id) } label: { Label("Delete", systemImage: "trash") }
@@ -548,6 +612,48 @@ struct MarkEditor: View {
         showFrame(exact: true)
     }
 
+    // MARK: Playing
+
+    /// Plays from where the owner stands; from the start once on the last frame.
+    private func play() {
+        guard let playback else { return }
+        if player.play(playback, from: time) {
+            writing = false
+            frameTask?.cancel()
+        }
+    }
+
+    /// Pauses on the frame shown and reads it exactly, the picture marks go on.
+    private func pause() { Task { await settle() } }
+
+    private func settle() async {
+        guard let playback else { return }
+        let blob = current
+        await player.pause(playback) { at in
+            times[blob] = at
+            showFrame(exact: true)
+            await frameTask?.value
+        }
+    }
+
+    /// Pauses at once where it stands, for what moves the time itself.
+    private func stopLive(_ id: String? = nil) {
+        let id = id ?? current
+        if let at = player.stop(videos[id]) { times[id] = at }
+    }
+
+    /// What places or edits a mark at the time shown: while playing, it pauses
+    /// first and waits for the exact frame, so the mark lands on the picture seen.
+    private func onFrame(_ action: @escaping () -> Void) {
+        guard player.live else { return action() }
+        let id = current
+        Task {
+            await settle()
+            guard current == id else { return }
+            action()
+        }
+    }
+
     // MARK: Pictures
 
     private func load(_ id: String) async {
@@ -558,6 +664,7 @@ struct MarkEditor: View {
                 player.stop()
                 videos[other] = nil
             }
+            // Silent while only its frames are read; Play turns the sound on, as in the chat.
             let playback = videos[id] ?? VideoPlayback(blob: item.blob, muted: true)
             videos[id] = playback
             // Its frames need only the asset; the player gets its item on Play.
