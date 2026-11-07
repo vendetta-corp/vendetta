@@ -488,3 +488,38 @@ test("a marked reply reads its video once for all its frames, and offers Retry w
   await again.getByTestId("marked-retry").click();
   await expect(again.locator(".marked__picture canvas")).toHaveCount(2);
 });
+
+test("the whole reply is spoken in the send panel, in place of words", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await fetch(`${MOCK}/features?transcription=true`);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/#/topic/t4");
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
+  await fetch(`${MOCK}/heard?text=${encodeURIComponent("please fix the header")}`);
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await note(page, "Here");
+  await editor.getByTestId("marks-send").click();
+  const mic = editor.getByRole("button", { name: "Speak the reply" });
+  // A tap starts it and the next tap keeps it.
+  await mic.click();
+  await expect(editor.locator(".mic__bar")).toBeVisible();
+  await page.waitForTimeout(1200);
+  await editor.getByRole("button", { name: "Stop recording" }).click();
+  await expect(editor.getByRole("button", { name: "Delete spoken reply" })).toBeVisible();
+  await expect(editor.getByTestId("marks-text")).toHaveCount(0);
+  await editor.getByTestId("marks-send-confirm").click();
+  await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
+  const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
+  expect(sent.text).toBeUndefined();
+  expect(sent.attachments.map((a) => [a.kind, a.marks])).toEqual([
+    ["photo", [1]],
+    ["voice", undefined],
+  ]);
+  const reply = chat.getByTestId("marked-spoken-reply").last();
+  await expect(reply).toContainText("please fix the header");
+});
