@@ -1,0 +1,250 @@
+{
+  "description": "A marked send with a spoken note on a video frame and a typed note on an audio file's segment: its clip plays live, an edit brings the transcript and the marks key, and its history copy, which carries the transcript without audio, is dropped for the live message.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "500",
+          "text": "Fix the intro"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "idle",
+        "title": "Fix it"
+      }
+    ],
+    "unread": {
+      "t1": 0
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "muxscope"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 1,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "state": "idle",
+          "title": "Fix it"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "message": {
+        "format": "plain",
+        "from": "owner",
+        "id": "500",
+        "kind": "text",
+        "marked": [
+          {
+            "duration_ms": 1000,
+            "file_name": "intro.mp4",
+            "height": 90,
+            "id": "m-22222222222222222222222222222222",
+            "mime": "video/mp4",
+            "size": 5972,
+            "width": 160
+          },
+          {
+            "duration_ms": 432,
+            "file_name": "whoosh-2.mp3",
+            "id": "m-33333333333333333333333333333333",
+            "mime": "audio/mpeg",
+            "size": 864
+          }
+        ],
+        "marks": [
+          {
+            "at_ms": 500,
+            "blob": "m-22222222222222222222222222222222",
+            "note": "",
+            "number": 1
+          },
+          {
+            "blob": "m-33333333333333333333333333333333",
+            "end_ms": 432,
+            "note": "fade the tail",
+            "number": 2,
+            "start_ms": 200
+          }
+        ],
+        "reply_to": "450",
+        "same": [
+          "ef373741ad397406"
+        ],
+        "spoken": [
+          {
+            "blob": {
+              "duration": 2,
+              "id": "b500v0",
+              "mime": "audio/mp4",
+              "size": 4096
+            },
+            "mark": 1
+          }
+        ],
+        "text": "Fix the intro",
+        "topic": "t1",
+        "ts": 1700000000500
+      },
+      "seq": 2,
+      "type": "message"
+    },
+    {
+      "message": {
+        "format": "plain",
+        "from": "owner",
+        "id": "500",
+        "kind": "text",
+        "marked": [
+          {
+            "duration_ms": 1000,
+            "file_name": "intro.mp4",
+            "height": 90,
+            "id": "m-22222222222222222222222222222222",
+            "mime": "video/mp4",
+            "size": 5972,
+            "width": 160
+          },
+          {
+            "duration_ms": 432,
+            "file_name": "whoosh-2.mp3",
+            "id": "m-33333333333333333333333333333333",
+            "mime": "audio/mpeg",
+            "size": 864
+          }
+        ],
+        "marks": [
+          {
+            "at_ms": 500,
+            "blob": "m-22222222222222222222222222222222",
+            "note": "",
+            "number": 1
+          },
+          {
+            "blob": "m-33333333333333333333333333333333",
+            "end_ms": 432,
+            "note": "fade the tail",
+            "number": 2,
+            "start_ms": 200
+          }
+        ],
+        "outcome": "accepted",
+        "reply_to": "450",
+        "same": [
+          "ef373741ad397406",
+          "r2723765dbb6990f9"
+        ],
+        "spoken": [
+          {
+            "blob": {
+              "duration": 2,
+              "id": "b500v0",
+              "mime": "audio/mp4",
+              "size": 4096
+            },
+            "mark": 1,
+            "transcript": "slow this down"
+          }
+        ],
+        "text": "Fix the intro",
+        "topic": "t1",
+        "ts": 1700000000500
+      },
+      "seq": 3,
+      "type": "edit"
+    },
+    {
+      "messages": [
+        {
+          "format": "plain",
+          "from": "owner",
+          "history": true,
+          "id": "501",
+          "kind": "text",
+          "marked": [
+            {
+              "duration_ms": 1000,
+              "file_name": "intro.mp4",
+              "height": 90,
+              "id": "m-22222222222222222222222222222222",
+              "mime": "video/mp4",
+              "size": 5972,
+              "width": 160
+            },
+            {
+              "duration_ms": 432,
+              "file_name": "whoosh-2.mp3",
+              "id": "m-33333333333333333333333333333333",
+              "mime": "audio/mpeg",
+              "size": 864
+            }
+          ],
+          "marks": [
+            {
+              "at_ms": 500,
+              "blob": "m-22222222222222222222222222222222",
+              "note": "",
+              "number": 1
+            },
+            {
+              "blob": "m-33333333333333333333333333333333",
+              "end_ms": 432,
+              "note": "fade the tail",
+              "number": 2,
+              "start_ms": 200
+            }
+          ],
+          "same": [
+            "ef373741ad397406",
+            "r2723765dbb6990f9"
+          ],
+          "spoken": [
+            {
+              "mark": 1,
+              "transcript": "slow this down"
+            }
+          ],
+          "text": "Fix the intro",
+          "topic": "t1",
+          "ts": 1700000000501
+        }
+      ],
+      "seq": 4,
+      "type": "messages"
+    }
+  ]
+}
