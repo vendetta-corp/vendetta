@@ -1,11 +1,16 @@
 // What this browser keeps: credentials and small preferences in localStorage,
 // chat history, attachments, and narrated audio in IndexedDB.
-import { createStore, del, get, set, clear, keys } from "idb-keyval";
+import { createStore, del, entries, get, set, clear, keys } from "idb-keyval";
 import { type ChatState, STATE_VERSION, restoreState } from "../kit/chatState";
 import type { KeptVoice } from "../kit/voice";
 
 const state = createStore("muxscope-state", "kv");
+/** Attachments downloaded from Muxscope: a cache, bounded, any of it fetched again on demand. */
 const blobStore = createStore("muxscope-blobs", "blobs");
+/** Each download's size and when it was last used, by ID, for the bound. */
+const blobIndex = createStore("muxscope-blob-index", "index");
+/** What only this browser has: uploads not yet sent and voice notes kept until Muxscope accepts them. Never bounded. */
+const outboxStore = createStore("muxscope-outbox", "blobs");
 const narrationStore = createStore("muxscope-narration", "audio");
 
 export interface StoredCredentials {
@@ -84,9 +89,37 @@ export const keptVoice = {
   },
 };
 
-/** Attachments by server ID, held as Blobs with object URLs made on demand. */
+/** How much downloaded attachment data this browser keeps, least recently used going first. */
+export const DOWNLOADS_LIMIT = 256 * 1024 * 1024;
+
+/** A download's size and last use, as the index keeps them. */
+export interface DownloadUse {
+  size: number;
+  used: number;
+}
+
+/** The downloads to forget, least recently used first, so the rest fit within `limit` bytes. */
+export function overLimit(index: [string, DownloadUse][], limit: number = DOWNLOADS_LIMIT): string[] {
+  let total = index.reduce((sum, [, use]) => sum + use.size, 0);
+  const drop: string[] = [];
+  for (const [id, use] of [...index].sort((a, b) => a[1].used - b[1].used)) {
+    if (total <= limit) break;
+    drop.push(id);
+    total -= use.size;
+  }
+  return drop;
+}
+
+/**
+ * Attachments by ID, held as Blobs with object URLs made on demand. Uploads
+ * not yet sent (`local-…`) and kept voice notes live apart from downloads,
+ * which are bounded to `DOWNLOADS_LIMIT`.
+ */
 export class BlobCache {
   private urls = new Map<string, string>();
+  private pruneTimer?: ReturnType<typeof setTimeout>;
+
+  constructor(private limit: number = DOWNLOADS_LIMIT) {}
 
   url(id: string): string | undefined {
     return this.urls.get(id);
@@ -95,31 +128,57 @@ export class BlobCache {
   async load(id: string): Promise<string | undefined> {
     const cached = this.urls.get(id);
     if (cached) return cached;
+    const value = await this.blob(id);
+    if (!value) return undefined;
+    const url = URL.createObjectURL(value);
+    this.urls.set(id, url);
+    return url;
+  }
+
+  /** Keeps one attachment: in the outbox when `kept` (an upload not yet sent, by default), else as a download. */
+  store(id: string, data: Blob, kept: boolean = id.startsWith("local-")): string {
+    const url = URL.createObjectURL(data);
+    const old = this.urls.get(id);
+    if (old) URL.revokeObjectURL(old);
+    this.urls.set(id, url);
+    if (kept) set(id, data, outboxStore).catch(() => {});
+    else void this.download(id, data);
+    return url;
+  }
+
+  private async download(id: string, data: Blob) {
     try {
-      const value = (await get(id, blobStore)) as Blob | undefined;
-      if (!value) return undefined;
-      const url = URL.createObjectURL(value);
-      this.urls.set(id, url);
-      return url;
+      await set(id, data, blobStore);
+      await set(id, { size: data.size, used: Date.now() } satisfies DownloadUse, blobIndex);
+    } catch {
+      return;
+    }
+    this.schedulePrune();
+  }
+
+  async blob(id: string): Promise<Blob | undefined> {
+    try {
+      const kept = (await get(id, outboxStore)) as Blob | undefined;
+      if (kept) return kept;
+      const downloaded = (await get(id, blobStore)) as Blob | undefined;
+      // Used again: last to go.
+      if (downloaded) set(id, { size: downloaded.size, used: Date.now() } satisfies DownloadUse, blobIndex).catch(() => {});
+      return downloaded;
     } catch {
       return undefined;
     }
   }
 
-  store(id: string, data: Blob): string {
-    const url = URL.createObjectURL(data);
-    const old = this.urls.get(id);
-    if (old) URL.revokeObjectURL(old);
-    this.urls.set(id, url);
-    set(id, data, blobStore).catch(() => {});
-    return url;
-  }
-
-  async blob(id: string): Promise<Blob | undefined> {
+  /** No longer kept, as a voice note Muxscope accepted: it stays as a download, under the bound. */
+  async unkeep(id: string) {
+    if (id.startsWith("local-")) return;
     try {
-      return (await get(id, blobStore)) as Blob | undefined;
+      const data = (await get(id, outboxStore)) as Blob | undefined;
+      if (!data) return;
+      await this.download(id, data);
+      await del(id, outboxStore);
     } catch {
-      return undefined;
+      /* it stays kept */
     }
   }
 
@@ -128,13 +187,47 @@ export class BlobCache {
     const url = this.urls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.urls.delete(id);
+    del(id, outboxStore).catch(() => {});
     del(id, blobStore).catch(() => {});
+    del(id, blobIndex).catch(() => {});
+  }
+
+  private schedulePrune() {
+    clearTimeout(this.pruneTimer);
+    this.pruneTimer = setTimeout(() => void this.prune(), 2000);
+  }
+
+  /** Forgets the least recently used downloads beyond the bound. Downloads the index has not seen are counted first. */
+  async prune() {
+    try {
+      const index = new Map((await entries(blobIndex)) as [string, DownloadUse][]);
+      for (const id of (await keys(blobStore)) as string[]) {
+        if (index.has(id)) continue;
+        const data = (await get(id, blobStore)) as Blob | undefined;
+        if (data) index.set(id, { size: data.size, used: 0 });
+      }
+      for (const id of overLimit([...index], this.limit)) {
+        await del(id, blobStore);
+        await del(id, blobIndex);
+      }
+    } catch {
+      /* tried again after the next download */
+    }
   }
 
   async clear() {
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
-    await clear(blobStore).catch(() => {});
+    await Promise.all([clear(blobStore), clear(blobIndex), clear(outboxStore)].map((p) => p.catch(() => {})));
+  }
+}
+
+/** Asks the browser to keep this site's storage under pressure, so unsent attachments survive. */
+export async function persistStorage(): Promise<boolean> {
+  try {
+    return (await navigator.storage?.persist?.()) ?? false;
+  } catch {
+    return false;
   }
 }
 

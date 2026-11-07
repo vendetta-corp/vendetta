@@ -15,6 +15,7 @@ import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, team
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
+import { ConnectionBanner } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
@@ -1545,6 +1546,7 @@ export function Sidebar() {
           )}
         </div>
       </div>
+      <ConnectionBanner />
       <div className="sidebar__list" ref={list}>
         {tab === "history" ? (
           <HistoryList query={query} onResume={onResume} onConfirm={setConfirm} />

@@ -11,6 +11,48 @@ export type LinkState =
   /** The server refused this device; reconnecting will not help. */
   | { kind: "refused"; code: string; message: string };
 
+/** When a send checks the link before it goes, and how long it waits, in seconds. */
+const CHECK_AFTER = 15;
+
+export const LinkHealth = {
+  /** A link silent this long may be dead without knowing it: a send pings first. */
+  checkAfter: CHECK_AFTER,
+  /** How long a send waits for the server to answer that ping. */
+  pingWait: 3,
+  /** How long a send waits for a fresh connection before it fails as not sent. */
+  reconnectWait: 8,
+  /** How long a connection may take from opening to being welcomed before it is tried again. */
+  connectTimeout: 15,
+  /** Whether a send must check the link: nothing came from the server for `after` seconds. */
+  needsCheck(lastFrame: number, now: number = Date.now(), after: number = CHECK_AFTER): boolean {
+    return now - lastFrame > after * 1000;
+  },
+};
+
+/**
+ * What became of one send written through `Session.sendChecked`: written to a
+ * live connection, never left this browser, or a write that failed on the link,
+ * which Muxscope may or may not have.
+ */
+export type SendDelivery = "written" | "notSent" | "unconfirmed";
+
+/** The network as the browser reports it: usable or not, and over which kind of link. */
+export interface NetworkPath {
+  online: boolean;
+  /** What `navigator.connection` says of the link, as far as it says. */
+  via: string;
+}
+
+/**
+ * Whether moving to `next` from `previous` should replace the connection at
+ * once: the network came back, or now runs over another kind of link, where the
+ * old socket is likely dead. The first report only says how things are.
+ */
+export function pathReconnects(next: NetworkPath, previous?: NetworkPath): boolean {
+  if (!next.online || !previous) return false;
+  return !previous.online || previous.via !== next.via;
+}
+
 export interface SessionOptions {
   url: string;
   credentials: Credentials;
@@ -36,6 +78,12 @@ export class Session {
   private stopped = false;
   private lastFrame = Date.now();
   private authenticated = false;
+  /** Counts connections that reached the server, so a wait can tell a fresh one. */
+  private connections = 0;
+  /** Bounds one attempt from opening the socket to being welcomed. */
+  private connectTimer?: ReturnType<typeof setTimeout>;
+  /** A check of a quiet link under way, which sends and nudges share. */
+  private checking?: Promise<boolean>;
   /** The next hello asks for the full state instead of resuming. */
   private fresh = false;
   state: LinkState = { kind: "idle" };
@@ -53,23 +101,46 @@ export class Session {
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
+    clearTimeout(this.connectTimer);
     clearInterval(this.pinger);
     this.socket?.close();
     this.socket = undefined;
     this.set({ kind: "idle" });
   }
 
-  /** Reconnect now, e.g. after the network or the tab came back. */
+  /** Reconnect now, e.g. after the network or the tab came back. A quiet
+   *  link that looks open is checked as a send checks it: a ping, and a fresh
+   *  connection if that goes unanswered. */
   nudge() {
     if (this.stopped || this.state.kind === "refused") return;
     this.backoff.reset();
     if (this.state.kind === "waiting") {
       clearTimeout(this.timer);
       this.connect();
-    } else if (this.state.kind === "online" && Date.now() - this.lastFrame > 30_000) {
-      // A sleeping laptop leaves a socket that looks open; prove it with a ping.
-      this.socket?.send(JSON.stringify({ type: "ping" }));
+    } else if (this.state.kind === "online" && LinkHealth.needsCheck(this.lastFrame)) {
+      void this.check(LinkHealth.checkAfter, LinkHealth.pingWait);
     }
+  }
+
+  /** The network may have moved under an open link: ping it now, whether
+   *  quiet or not, and replace it if nothing answers in time. */
+  probe() {
+    if (this.stopped || this.state.kind !== "online") return;
+    void this.check(0, LinkHealth.pingWait);
+  }
+
+  /** The network went away: the link is down, and waits to be tried again. */
+  down() {
+    if (this.stopped || this.state.kind === "refused" || this.state.kind === "waiting") return;
+    const old = this.socket;
+    if (old) {
+      old.onclose = old.onmessage = old.onerror = null;
+      old.close();
+      this.socket = undefined;
+    }
+    clearInterval(this.pinger);
+    clearTimeout(this.connectTimer);
+    this.retry();
   }
 
   /** Replace the connection at once, as when the page returns from being
@@ -107,6 +178,82 @@ export class Session {
     }
   }
 
+  /**
+   * Sends a message the owner wrote, checking the link first when it has been
+   * silent: a ping, and a fresh connection if that goes unanswered. Written at
+   * most once and never again on its own: a send that finds no live link in
+   * time is not sent, and one whose write fails is unconfirmed.
+   */
+  async sendChecked(
+    frame: unknown,
+    staleAfter: number = LinkHealth.checkAfter,
+    pingWait: number = LinkHealth.pingWait,
+    reconnectWait: number = LinkHealth.reconnectWait,
+  ): Promise<SendDelivery> {
+    const text = JSON.stringify(frame);
+    if (!(await this.live(staleAfter, pingWait, reconnectWait))) return "notSent";
+    const socket = this.socket;
+    // A closing socket drops what it is given: nothing left.
+    if (this.state.kind !== "online" || !socket || socket.readyState !== WebSocket.OPEN) return "notSent";
+    try {
+      socket.send(text);
+      return "written";
+    } catch {
+      socket.close();
+      return "unconfirmed";
+    }
+  }
+
+  /** Whether a live connection is at hand, after a ping or a reconnect if needed. */
+  private async live(staleAfter: number, pingWait: number, reconnectWait: number): Promise<boolean> {
+    if (this.stopped || this.state.kind === "refused") return false;
+    if (this.isOpen() && !LinkHealth.needsCheck(this.lastFrame, Date.now(), staleAfter)) return true;
+    const before = this.connections;
+    if (this.isOpen()) {
+      if (await this.check(staleAfter, pingWait)) return true;
+    } else {
+      this.nudge();
+    }
+    return this.wait(reconnectWait, () => this.connections > before && this.state.kind === "online");
+  }
+
+  /** Pings a quiet link and replaces it if nothing answers in `pingWait`: true when it answered. */
+  private check(staleAfter: number, pingWait: number): Promise<boolean> {
+    if (!this.isOpen()) return Promise.resolve(false);
+    if (!LinkHealth.needsCheck(this.lastFrame, Date.now(), staleAfter)) return Promise.resolve(true);
+    this.checking ??= (async () => {
+      const heard = this.lastFrame;
+      const socket = this.socket;
+      try {
+        socket?.send(JSON.stringify({ type: "ping" }));
+      } catch {
+        /* the wait below finds it silent */
+      }
+      const answered = await this.wait(pingWait, () => this.lastFrame > heard && this.state.kind === "online");
+      // Silent: the link is dead without knowing it. Replace it.
+      if (!answered && this.socket === socket) this.reconnect();
+      return answered;
+    })().finally(() => (this.checking = undefined));
+    return this.checking;
+  }
+
+  private isOpen(): boolean {
+    return this.state.kind === "online" && this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  /** Waits up to `seconds` for `condition`, checking it as time passes. */
+  private wait(seconds: number, condition: () => boolean): Promise<boolean> {
+    const deadline = Date.now() + seconds * 1000;
+    return new Promise((resolve) => {
+      const step = () => {
+        if (condition()) return resolve(true);
+        if (this.stopped || Date.now() >= deadline) return resolve(false);
+        setTimeout(step, 50);
+      };
+      step();
+    });
+  }
+
   private set(state: LinkState) {
     if (JSON.stringify(state) === JSON.stringify(this.state)) return;
     this.state = state;
@@ -127,6 +274,11 @@ export class Session {
     this.socket = socket;
     socket.binaryType = "arraybuffer";
     let refused = false;
+    // A socket stuck connecting, or never welcomed, is tried again.
+    clearTimeout(this.connectTimer);
+    this.connectTimer = setTimeout(() => {
+      if (this.socket === socket && !this.authenticated) socket.close();
+    }, LinkHealth.connectTimeout * 1000);
     socket.onopen = () => {
       this.lastFrame = Date.now();
       let first: Record<string, unknown>;
@@ -185,6 +337,8 @@ export class Session {
       if (type === "paired" && typeof frame.token === "string") this.credentials = { kind: "token", token: frame.token };
       if (!this.authenticated && (type === "snapshot" || type === "welcome")) {
         this.authenticated = true;
+        clearTimeout(this.connectTimer);
+        this.connections++;
         this.backoff.reset();
         this.set({ kind: "online" });
       }
@@ -192,6 +346,7 @@ export class Session {
     };
     socket.onclose = () => {
       clearInterval(this.pinger);
+      if (this.socket === socket) clearTimeout(this.connectTimer);
       if (this.socket === socket) this.socket = undefined;
       if (refused || this.stopped) return;
       this.retry();
