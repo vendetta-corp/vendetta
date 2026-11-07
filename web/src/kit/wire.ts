@@ -22,9 +22,9 @@ export interface BlobRef {
 	width?: number;
 	height?: number;
 	file_name?: string;
-	/** Seconds of audio. */
+	/** Seconds of a voice note or spoken reply. */
 	duration?: number;
-	/** Milliseconds of video. */
+	/** Milliseconds of a video or audio file. */
 	duration_ms?: number;
 }
 
@@ -42,9 +42,10 @@ export interface MarkStroke {
 }
 
 /**
- * The owner's note on a place in a photo or video: a region of a photo, or a
- * frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video, optionally
- * with a region on it. Coordinates are 0..1 of the image as displayed, from
+ * The owner's note on a place in a photo, video, or audio file: a region of a
+ * photo, a frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video,
+ * optionally with a region on it, or a time or segment of an audio file, with
+ * no region. Coordinates are 0..1 of the image as displayed, from
  * its top left.
  */
 export interface Mark {
@@ -134,7 +135,7 @@ export interface Plan {
 
 export type Sender = "agent" | "owner";
 
-export type Kind = "text" | "image" | "video" | "audio" | "voice" | "document" | "album";
+export type Kind = "text" | "image" | "video" | "audio" | "speech" | "voice" | "document" | "album";
 
 /** How a message's text is shown. */
 export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";

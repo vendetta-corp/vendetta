@@ -113,12 +113,12 @@ Events (`type`):
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
 
 A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`),
-`ts` (ms), `kind` (`text`, `image`, `video`, `audio`, `voice`, `document`, `album`),
+`ts` (ms), `kind` (`text`, `image`, `video`, `audio`, `speech`, `voice`, `document`, `album`),
 `text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
-`[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?}]` (`duration` an audio's
-seconds, `duration_ms` a video's), `client_id`, `outcome`, `receipt`, `edited`,
+`[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?}]` (`duration` a voice note's or
+spoken reply's seconds, `duration_ms` a video's or audio file's), `client_id`, `outcome`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,

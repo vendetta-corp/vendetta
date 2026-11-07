@@ -240,7 +240,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
   return (
     <div className="content">
       {(message.kind === "image" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} />}
-      {(message.kind === "audio" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
+      {(message.kind === "audio" || message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}

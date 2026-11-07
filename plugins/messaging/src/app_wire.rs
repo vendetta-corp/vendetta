@@ -45,7 +45,10 @@ pub enum Kind {
     Image,
     /// An agent's video: its one blob streams through `media`.
     Video,
+    /// An agent's audio file: its one blob streams through `media`.
     Audio,
+    /// The agent's reply read aloud: an in-memory blob, through `fetch`.
+    Speech,
     Voice,
     Document,
     Album,
@@ -142,17 +145,18 @@ pub struct BlobRef {
     pub height: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
-    /// Seconds of audio.
+    /// Seconds of a voice note or spoken reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<u32>,
-    /// Milliseconds of video.
+    /// Milliseconds of a video or audio file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u32>,
 }
 
-/// The owner's note on a place in a photo or video: a region of a photo, or a
-/// frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video, optionally
-/// with a region on it. Coordinates are 0..1 of the image as displayed, from
+/// The owner's note on a place in a photo, video, or audio file: a region of a
+/// photo, a frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video,
+/// optionally with a region on it, or a time or segment of an audio file, with
+/// no region. Coordinates are 0..1 of the image as displayed, from
 /// its top left.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
