@@ -234,6 +234,8 @@ export interface Blob {
   duration?: number;
   /** Milliseconds of a video or audio file. */
   durationMs?: number;
+  /** A video's frames a second, once the server says. */
+  frameRate?: number;
 }
 
 function fromWireBlob(blob: Wire.BlobRef): Blob {
@@ -246,6 +248,7 @@ function fromWireBlob(blob: Wire.BlobRef): Blob {
     fileName: blob.file_name,
     duration: blob.duration,
     durationMs: blob.duration_ms,
+    frameRate: blob.frame_rate,
   };
 }
 
