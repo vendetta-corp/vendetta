@@ -607,13 +607,20 @@ final class SubtitleStore {
         if let hit = cues[track.id] { return hit }
         if let task = loading[track.id] { return await task.value }
         let file = directory.appendingPathComponent("\(track.id).vtt")
+        // Read and parsed off the main thread: a track may be a megabyte.
+        let parse = { (data: Data?) async -> [Cue]? in
+            guard let data else { return nil }
+            return await Task.detached(priority: .userInitiated) { String(data: data, encoding: .utf8).flatMap(WebVTT.parse) }.value
+        }
         let task = Task { () -> [Cue]? in
-            if let text = try? String(contentsOf: file, encoding: .utf8), let parsed = WebVTT.parse(text) { return parsed }
+            let kept = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: file) }.value
+            if let parsed = await parse(kept) { return parsed }
             for fresh in [false, true] {
                 guard let url = await model.media(track.id, fresh: fresh).url else { return nil }
                 let data: Data? =
-                    url.isFileURL ? try? Data(contentsOf: url) : try? await URLSession.shared.data(from: url).0
-                guard let data, let text = String(data: data, encoding: .utf8), let parsed = WebVTT.parse(text) else {
+                    url.isFileURL
+                    ? await Task.detached { try? Data(contentsOf: url) }.value : try? await URLSession.shared.data(from: url).0
+                guard let data, let parsed = await parse(data) else {
                     model.dropGrant(track.id)
                     continue
                 }
