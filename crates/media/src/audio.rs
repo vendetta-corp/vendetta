@@ -285,9 +285,38 @@ fn same_stream(first: &Frame, next: &Frame) -> bool {
     first.version == next.version && first.rate == next.rate
 }
 
+/// A buffered reader that keeps its buffer across forward seeks: a seek from
+/// the start always drops it, which would read 64 KiB for each frame header.
+struct Walk<R> {
+    reader: BufReader<R>,
+    at: u64,
+}
+
+impl<R: Read + Seek> Walk<R> {
+    fn goto(&mut self, at: u64) -> Result<()> {
+        match i64::try_from(at.wrapping_sub(self.at)) {
+            Ok(ahead) if at >= self.at => self.reader.seek_relative(ahead)?,
+            _ => {
+                self.reader.seek(SeekFrom::Start(at))?;
+            }
+        }
+        self.at = at;
+        Ok(())
+    }
+
+    fn read_exact(&mut self, buffer: &mut [u8]) -> Result<()> {
+        self.reader.read_exact(buffer)?;
+        self.at += buffer.len() as u64;
+        Ok(())
+    }
+}
+
 fn mp3<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Info> {
-    let mut reader = BufReader::with_capacity(64 * 1024, reader);
     reader.seek(SeekFrom::Start(0))?;
+    let mut reader = Walk {
+        reader: BufReader::with_capacity(64 * 1024, reader),
+        at: 0,
+    };
     let mut start = 0u64;
     let mut id3 = [0u8; 10];
     if len >= 10 {
@@ -305,11 +334,11 @@ fn mp3<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Info> {
         }
     }
     ensure!(start + 4 <= len, "Truncated MP3 file");
-    let read_header = |reader: &mut BufReader<&mut R>, at: u64| -> Result<Option<[u8; 4]>> {
+    let read_header = |reader: &mut Walk<&mut R>, at: u64| -> Result<Option<[u8; 4]>> {
         if at + 4 > len {
             return Ok(None);
         }
-        reader.seek(SeekFrom::Start(at))?;
+        reader.goto(at)?;
         let mut header = [0u8; 4];
         reader.read_exact(&mut header)?;
         Ok(Some(header))
@@ -331,7 +360,7 @@ fn mp3<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Info> {
         (false, true) => 9,
     };
     let body = usize::try_from(first.length).unwrap_or(0).min(2048);
-    reader.seek(SeekFrom::Start(start))?;
+    reader.goto(start)?;
     let mut first_frame = vec![0u8; body];
     reader.read_exact(&mut first_frame)?;
     let tag = |at: usize, name: &[u8]| first_frame.get(at..at + name.len()) == Some(name);
@@ -564,5 +593,49 @@ mod tests {
         let mut cut = vbr[..first.length as usize * 2].to_vec();
         cut.truncate(first.length as usize * 2);
         assert_eq!(probed(&cut).unwrap().duration_ms, full);
+    }
+
+    /// A reader that counts the bytes it hands out.
+    struct Counted {
+        inner: Cursor<Vec<u8>>,
+        read: u64,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.inner.read(buffer)?;
+            self.read += count as u64;
+            Ok(count)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(to)
+        }
+    }
+
+    #[test]
+    fn mp3_walk_reads_the_file_about_once() {
+        // MPEG-2.5 Layer III, 8 kbps at 8 kHz, mono, no Xing: 72-byte frames.
+        let header = [0xff, 0xe3, 0x18, 0xc0];
+        let mut bytes = Vec::new();
+        for _ in 0..10_000 {
+            bytes.extend(header);
+            bytes.extend([0u8; 68]);
+        }
+        let len = bytes.len() as u64;
+        let mut counted = Counted {
+            inner: Cursor::new(bytes),
+            read: 0,
+        };
+        let info = probe(&mut counted, len).unwrap();
+        // 10,000 frames of 576 samples at 8 kHz.
+        assert_eq!(info.duration_ms, 720_000);
+        assert!(
+            counted.read <= 2 * len,
+            "{} bytes read for {len}",
+            counted.read
+        );
     }
 }
