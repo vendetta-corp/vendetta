@@ -34,6 +34,8 @@ struct MarkEditor: View {
     @State private var pendingIn: Double?
     @State private var scrubbing = false
     @State private var strips: [String: [UIImage]] = [:]
+    /// Audio files' waveforms, from their kept copies.
+    @State private var waves: [String: [Float]] = [:]
     /// Playing here: nothing is drawn on the moving picture; what places a mark pauses first.
     @State private var player = EditorPlayer()
 
@@ -50,14 +52,20 @@ struct MarkEditor: View {
         self.items = items
         _current = State(initialValue: start)
         let message = items.first?.group ?? ""
-        _draft = State(initialValue: draft ?? MarkDraft(message: message, topic: items.first?.topic, blobs: items.map(\.id)))
+        var initial = draft ?? MarkDraft(message: message, topic: items.first?.topic, blobs: items.map(\.id))
+        initial.audio = items.filter(\.blob.isAudioFile).map(\.id)
+        _draft = State(initialValue: initial)
         var times: [String: Double] = [:]
-        for item in items where item.blob.isVideo { times[item.id] = item.id == start ? time : 0 }
+        for item in items where item.blob.isVideo || item.blob.isAudioFile { times[item.id] = item.id == start ? time : 0 }
         _times = State(initialValue: times)
     }
 
     private var item: MediaItem? { items.first { $0.id == current } }
     private var isVideo: Bool { item?.blob.isVideo == true }
+    /// An agent's audio file: times and segments only, on its waveform.
+    private var isAudio: Bool { item?.blob.isAudioFile == true }
+    /// A video or an audio file: marks have times.
+    private var isTimed: Bool { isVideo || isAudio }
     private var time: Double {
         if player.playing, let playback { return playback.time }
         return times[current] ?? 0
@@ -70,7 +78,7 @@ struct MarkEditor: View {
     /// The marks on the picture shown: the photo's, or those of this frame.
     private var shown: [Mark] {
         draft.marks(on: current).filter { mark in
-            guard isVideo else { return true }
+            guard isTimed else { return true }
             guard let time = mark.time else { return false }
             return abs(time.frameMs - timeMs) <= frameSlop
         }
@@ -101,6 +109,12 @@ struct MarkEditor: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if items.count > 1 { mediaStrip }
+                if isAudio, let item {
+                    AudioStage(
+                        blob: item.blob, peaks: waves[item.id], time: time, duration: playback?.duration ?? 0,
+                        playing: player.playing, marks: draft.marks(on: item.id), selected: selected)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
                 MarkCanvas(
                     image: shownImage,
                     aspect: aspect, marks: shown, selected: selected, tool: tool,
@@ -130,6 +144,7 @@ struct MarkEditor: View {
                         ProgressView().tint(.white)
                     }
                 }
+                }
                 if composing {
                     SendPanel(
                         draft: $draft, sending: sending, problem: problem, recorder: recorder,
@@ -150,7 +165,7 @@ struct MarkEditor: View {
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
-                    if isVideo { videoControls }
+                    if isTimed { videoControls }
                     tools
                     noteField
                     list
@@ -311,7 +326,7 @@ struct MarkEditor: View {
                 Button {
                     onFrame { addFrameMark() }
                 } label: {
-                    Label("Frame", systemImage: "plus.square.on.square")
+                    Label(isAudio ? "Time" : "Frame", systemImage: "plus.square.on.square")
                 }
                 .accessibilityIdentifier("marks-frame")
                 if let pendingIn {
@@ -372,13 +387,18 @@ struct MarkEditor: View {
 
     private var tools: some View {
         HStack(spacing: 10) {
-            Picker("Tool", selection: $tool) {
-                ForEach(MarkTool.allCases) { tool in
-                    Label(tool.label, systemImage: tool.symbol).tag(tool)
+            // A sound has no picture to draw on.
+            if isAudio {
+                Spacer()
+            } else {
+                Picker("Tool", selection: $tool) {
+                    ForEach(MarkTool.allCases) { tool in
+                        Label(tool.label, systemImage: tool.symbol).tag(tool)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("marks-tool")
             }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("marks-tool")
             if let selected, draft.mark(selected) != nil {
                 Button(role: .destructive) {
                     remove(selected)
@@ -500,7 +520,10 @@ struct MarkEditor: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if draft.marks.isEmpty {
-                        Text(isVideo ? "Draw on the frame, or add a frame or an In and Out segment." : "Draw a box or a highlight on the photo.")
+                        Text(
+                            isAudio
+                                ? "Add a time, or an In and Out segment, then its note."
+                                : isVideo ? "Draw on the frame, or add a frame or an In and Out segment." : "Draw a box or a highlight on the photo.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(16)
@@ -606,8 +629,9 @@ struct MarkEditor: View {
 
     private func step(_ frames: Int) {
         guard let playback else { return }
-        // Land on a frame's start, so frames stay apart, and never past the last readable one.
-        let next = ((time + Double(frames) / playback.fps) * playback.fps).rounded() / playback.fps
+        // Land on a frame's start, so frames stay apart, and never past the last readable one; a sound steps by tenths.
+        let rate = isAudio ? 10 : playback.fps
+        let next = ((time + Double(frames) / rate) * rate).rounded() / rate
         times[current] = clamped(next)
         showFrame(exact: true)
     }
@@ -629,8 +653,10 @@ struct MarkEditor: View {
     private func settle() async {
         guard let playback else { return }
         let blob = current
+        let audio = isAudio
         await player.pause(playback) { at in
             times[blob] = at
+            guard !audio else { return }
             showFrame(exact: true)
             await frameTask?.value
         }
@@ -658,8 +684,8 @@ struct MarkEditor: View {
 
     private func load(_ id: String) async {
         guard let item = items.first(where: { $0.id == id }) else { return }
-        if item.blob.isVideo {
-            // Only the video shown keeps a player.
+        if item.blob.isVideo || item.blob.isAudioFile {
+            // Only the video or sound shown keeps a player.
             for (other, player) in videos where other != id {
                 player.stop()
                 videos[other] = nil
@@ -670,6 +696,14 @@ struct MarkEditor: View {
             // Its frames need only the asset; the player gets its item on Play.
             await playback.start(model: model, at: times[id] ?? 0, item: false)
             if id == current { times[id] = clamped(times[id] ?? 0) }
+            if item.blob.isAudioFile {
+                // Its waveform from the kept copy; a plain timeline until there is one.
+                if waves[id] == nil, let file = model.videoCache.file(item.blob), let peaks = await Posters.waveform(file, buckets: 240) {
+                    waves[id] = peaks
+                    strips[id] = SoundPeaks.slices(peaks, count: 12)
+                }
+                return
+            }
             showFrame(exact: true)
             if strips[id] == nil, let asset = playback.asset {
                 strips[id] = await Posters.strip(id, asset: asset, duration: playback.duration, count: 12)
@@ -683,7 +717,7 @@ struct MarkEditor: View {
     }
 
     private func showFrame(exact: Bool) {
-        guard let playback, let asset = playback.asset else { return }
+        guard isVideo, let playback, let asset = playback.asset else { return }
         let key = self.key
         let blob = current
         let seconds = time
@@ -896,11 +930,23 @@ private struct StripThumb: View {
         Image(systemName: item.blob.isVideo ? "video" : "photo").foregroundStyle(.secondary)
     }
 
+    /// A sound: a waveform glyph and its name.
+    private var audio: some View {
+        VStack(spacing: 2) {
+            Image(systemName: "waveform").font(.callout).foregroundStyle(.white)
+            Text(item.blob.fileName ?? "Audio").font(.system(size: 8)).foregroundStyle(.secondary).lineLimit(2)
+                .multilineTextAlignment(.center).truncationMode(.middle)
+        }
+        .padding(2)
+    }
+
     var body: some View {
         Color(white: 0.15)
             .frame(width: 48, height: 48)
             .overlay {
-                if let image = image ?? poster {
+                if item.blob.isAudioFile {
+                    audio
+                } else if let image = image ?? poster {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if item.blob.isImage {
                     BlobLoader(blob: item.blob, thumbnail: Thumbnails.grid) { url, _ in
@@ -933,7 +979,60 @@ private struct StripThumb: View {
                         .offset(x: 4, y: -4)
                 }
             }
-            .accessibilityLabel(item.blob.isVideo ? "Video" : "Photo")
+            .accessibilityLabel(item.blob.isAudioFile ? "Audio \(item.blob.fileName ?? "")" : item.blob.isVideo ? "Video" : "Photo")
             .accessibilityIdentifier("marks-item-\(item.id)")
+    }
+}
+
+/// An audio file in the marks editor: its name, its waveform (or a plain
+/// line until the file is on the device), the play head, and its marks' times.
+private struct AudioStage: View {
+    let blob: Blob
+    let peaks: [Float]?
+    let time: Double
+    let duration: Double
+    let playing: Bool
+    let marks: [Mark]
+    let selected: String?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: playing ? "waveform" : "waveform.circle").font(.largeTitle).foregroundStyle(.secondary)
+            Text(blob.fileName ?? "Audio").font(.headline).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.center)
+            Canvas { context, size in
+                let mid = size.height / 2
+                if let peaks, !peaks.isEmpty {
+                    let step = size.width / CGFloat(peaks.count)
+                    for (index, peak) in peaks.enumerated() {
+                        let height = max(2, CGFloat(peak) * size.height)
+                        let bar = CGRect(x: CGFloat(index) * step, y: mid - height / 2, width: max(1, step - 1), height: height)
+                        context.fill(Path(bar), with: .color(.white.opacity(0.75)))
+                    }
+                } else {
+                    context.fill(Path(CGRect(x: 0, y: mid - 1, width: size.width, height: 2)), with: .color(.white.opacity(0.4)))
+                }
+                guard duration > 0 else { return }
+                for mark in marks {
+                    let color = Color(uiColor: MarkDrawing.ink).opacity(mark.id == selected ? 1 : 0.7)
+                    switch mark.time {
+                    case .at(let ms):
+                        let x = size.width * CGFloat(Double(ms) / 1000 / duration)
+                        context.fill(Path(CGRect(x: x - 1.5, y: 0, width: 3, height: size.height)), with: .color(color))
+                    case .segment(let start, let end):
+                        let a = size.width * CGFloat(Double(start) / 1000 / duration)
+                        let b = size.width * CGFloat(Double(end) / 1000 / duration)
+                        context.fill(Path(CGRect(x: a, y: 0, width: max(2, b - a), height: size.height)), with: .color(color.opacity(0.35)))
+                    case nil: break
+                    }
+                }
+                let x = size.width * CGFloat(min(max(time / duration, 0), 1))
+                context.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(.white))
+            }
+            .frame(height: 120)
+            .padding(.horizontal, 16)
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("marks-audio")
     }
 }
