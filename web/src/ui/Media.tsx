@@ -336,11 +336,11 @@ export function AudioFile({ blob }: { blob: Blob }) {
   const name = blob.fileName ?? "Audio";
   const gone = blob.size === 0 || grant.gone;
   const load = useCallback(
-    async (play: boolean) => {
+    async (play: boolean, fresh = false) => {
       const audio = element.current;
       resume.current = { at: audio?.currentTime ?? 0, play: play || (!!audio && !audio.paused) };
       setGrant((was) => ({ ...was, loading: true, failed: false }));
-      const granted = await store.mediaUrl(blob.id);
+      const granted = await store.mediaUrl(blob.id, fresh);
       if (!granted) setGrant((was) => ({ ...was, loading: false, failed: true }));
       else if ("gone" in granted) setGrant({ gone: true });
       else setGrant({ url: granted.url, expires: granted.expires });
@@ -351,7 +351,7 @@ export function AudioFile({ blob }: { blob: Blob }) {
   useEffect(() => {
     if (!grant.expires) return;
     // Never sooner than a minute: a clock ahead of the server's would ask again at once, forever.
-    const timer = setTimeout(() => void load(false), Math.max(60_000, grant.expires - 5 * 60_000 - Date.now()));
+    const timer = setTimeout(() => void load(false, true), Math.max(60_000, grant.expires - 5 * 60_000 - Date.now()));
     return () => clearTimeout(timer);
   }, [grant.expires, load]);
   useEffect(
@@ -369,7 +369,7 @@ export function AudioFile({ blob }: { blob: Blob }) {
       return;
     }
     retried.current = true;
-    void load(false);
+    void load(false, true);
   };
   const loaded = () => {
     const audio = element.current;
