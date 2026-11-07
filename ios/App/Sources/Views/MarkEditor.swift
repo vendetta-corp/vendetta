@@ -560,7 +560,8 @@ struct MarkEditor: View {
             }
             let playback = videos[id] ?? VideoPlayback(blob: item.blob, muted: true)
             videos[id] = playback
-            await playback.start(model: model, at: times[id] ?? 0)
+            // Its frames need only the asset; the player gets its item on Play.
+            await playback.start(model: model, at: times[id] ?? 0, item: false)
             if id == current { times[id] = clamped(times[id] ?? 0) }
             showFrame(exact: true)
             if strips[id] == nil, let asset = playback.asset {
@@ -651,7 +652,7 @@ struct MarkEditor: View {
         if blob.isVideo {
             // A video not shown gets a player just for its frame.
             let playback = videos[blob.id] ?? VideoPlayback(blob: blob, muted: true)
-            await playback.start(model: model)
+            await playback.start(model: model, item: false)
             defer { if videos[blob.id] !== playback { playback.stop() } }
             guard let asset = playback.asset else { return nil }
             return await Posters.exactFrame(asset, at: Double(picture.timeMs ?? 0) / 1000, fps: playback.fps, maxPixels: 2048)?.image
