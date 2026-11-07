@@ -782,6 +782,20 @@ pub(crate) trait Transport: Send {
     ) -> std::result::Result<app_wire::BlobRef, muxscope_media::video::Refusal> {
         Err(muxscope_media::video::Refusal::Unsupported)
     }
+    /// Matches a reply's subtitle files (resolved, with their link's text) to
+    /// its videos (resolved, with their place in `attached` when kept), keeps
+    /// them, and lists every kept video's tracks on its blob; each file that
+    /// stays a link gives a line. Decided once per reply.
+    fn attach_tracks(
+        &mut self,
+        _destination: &Destination,
+        _anchor: &str,
+        _videos: &[(std::path::PathBuf, Option<usize>)],
+        _attached: &mut [Attached],
+        _subtitles: &[(std::path::PathBuf, String)],
+    ) -> Vec<String> {
+        Vec::new()
+    }
     /// Shows a video or audio file `pin_media` kept, after its reply's text,
     /// with its link's text; `notify` false arrives without a sound.
     fn send_media(

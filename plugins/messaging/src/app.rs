@@ -1648,6 +1648,9 @@ pub(crate) struct App {
         (Option<String>, String, PathBuf),
         std::result::Result<wire::BlobRef, muxscope_media::video::Refusal>,
     >,
+    /// Each reply subtitle file decided in this process, by chat, reply, and
+    /// file: kept, or the line saying why not.
+    tracks: HashMap<(Option<String>, String, PathBuf), Option<String>>,
 }
 
 /// Reply videos remembered in memory; the store's index keeps them too.
@@ -1702,6 +1705,7 @@ impl App {
             quiet: false,
             backfilled: Backfilled::default(),
             videos: HashMap::new(),
+            tracks: HashMap::new(),
         }
     }
 
@@ -2998,6 +3002,38 @@ impl Transport for App {
         decided
     }
 
+    fn attach_tracks(
+        &mut self,
+        destination: &Destination,
+        anchor: &str,
+        videos: &[(PathBuf, Option<usize>)],
+        attached: &mut [crate::Attached],
+        subtitles: &[(PathBuf, String)],
+    ) -> Vec<String> {
+        let Ok(topic) = Self::check(&self.hub.lock(), destination) else {
+            return Vec::new();
+        };
+        let topic = topic.as_deref();
+        let durations: Vec<(PathBuf, Option<u32>)> = videos
+            .iter()
+            .map(|(path, place)| {
+                let kept = place
+                    .and_then(|place| attached.get(place))
+                    .filter(|media| media.blob.size > 0)
+                    .and_then(|media| media.blob.duration_ms);
+                (path.clone(), kept)
+            })
+            .collect();
+        let notes = self.decide_tracks(topic, anchor, &durations, subtitles);
+        let media = self.hub.media();
+        for (path, place) in videos {
+            if let Some(found) = place.and_then(|place| attached.get_mut(place)) {
+                found.blob.subtitles = media.subtitles(&media.tracks(topic, anchor, path));
+            }
+        }
+        notes
+    }
+
     fn send_media(
         &mut self,
         destination: &Destination,
@@ -3501,7 +3537,6 @@ impl App {
         topic: Option<&str>,
         entries: &[crate::HistoryEntry],
     ) -> Result<HashMap<usize, Vec<wire::BlobRef>>> {
-        use crate::media_store::Exported;
         use std::os::unix::fs::MetadataExt;
         let replies: Vec<(usize, &str, &crate::HistoryEntry)> = entries
             .iter()
@@ -3518,7 +3553,10 @@ impl App {
         // remove older ones, never one this reply list shows.
         for (_, anchor, entry) in &replies {
             for path in &entry.files {
-                if self.hub.media().exported(topic, anchor, path).is_some() {
+                // Tracks go with their videos, below.
+                if muxscope_media::subtitles::is_subtitle(path)
+                    || self.hub.media().exported(topic, anchor, path).is_some()
+                {
                     continue;
                 }
                 let Ok(metadata) = fs::metadata(path) else {
@@ -3545,22 +3583,242 @@ impl App {
                 }
             }
         }
+        // A reply's tracks, decided with its videos as a live delivery would.
+        for (_, anchor, entry) in &replies {
+            let labels: HashMap<String, String> =
+                muxscope_media::video::media_references(&entry.text)
+                    .into_iter()
+                    .filter_map(|reference| {
+                        let (_, path) =
+                            muxscope_media::video::media_reference_path(&reference.target)?;
+                        Some((
+                            path.file_name()?.to_string_lossy().into_owned(),
+                            reference.label,
+                        ))
+                    })
+                    .collect();
+            let subtitles: Vec<(PathBuf, String)> = entry
+                .files
+                .iter()
+                .filter(|path| muxscope_media::subtitles::is_subtitle(path))
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned());
+                    let label = name.and_then(|name| labels.get(&name).cloned());
+                    (path.clone(), label.unwrap_or_default())
+                })
+                .collect();
+            let videos: Vec<(PathBuf, Option<u32>)> = entry
+                .files
+                .iter()
+                .filter(|path| {
+                    muxscope_media::video::linked(path)
+                        == Some(muxscope_media::video::Linked::Video)
+                })
+                .map(|path| {
+                    let kept = self
+                        .hub
+                        .media()
+                        .export_ref(topic, anchor, path)
+                        .filter(|blob| blob.mime.starts_with("video/") && blob.size > 0);
+                    (path.clone(), kept.and_then(|blob| blob.duration_ms))
+                })
+                .collect();
+            if !subtitles.is_empty() {
+                self.decide_tracks(topic, anchor, &videos, &subtitles);
+            }
+        }
         let mut found = HashMap::new();
         let media = self.hub.media();
         for (index, anchor, entry) in replies {
             let blobs: Vec<wire::BlobRef> = entry
                 .files
                 .iter()
-                .filter_map(|path| match media.exported(topic, anchor, path)? {
-                    Exported::Kept(id) => media.blob_ref(&id),
-                    Exported::Gone(reference) => Some(reference),
-                })
+                .filter_map(|path| media.export_ref(topic, anchor, path))
                 .collect();
             if !blobs.is_empty() {
                 found.insert(index, blobs);
             }
         }
         Ok(found)
+    }
+
+    /// Matches a reply's subtitle files to its videos (a duration when kept)
+    /// and keeps each on its video's export, once per chat, reply, and file;
+    /// returns a line for each that stays a link.
+    fn decide_tracks(
+        &mut self,
+        topic: Option<&str>,
+        anchor: &str,
+        videos: &[(PathBuf, Option<u32>)],
+        subtitles: &[(PathBuf, String)],
+    ) -> Vec<String> {
+        use muxscope_media::subtitles::{self as subs, Matching};
+        let stem = |path: &Path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let kept: Vec<(&PathBuf, u32)> = videos
+            .iter()
+            .filter_map(|(path, duration)| Some((path, (*duration)?)))
+            .collect();
+        let stems: Vec<String> = kept.iter().map(|(path, _)| stem(path)).collect();
+        let stems: Vec<&str> = stems.iter().map(String::as_str).collect();
+        let mut notes = Vec::new();
+        for (path, label) in subtitles {
+            let key = (topic.map(str::to_owned), anchor.to_owned(), path.clone());
+            if let Some(decided) = self.tracks.get(&key) {
+                notes.extend(decided.clone());
+                continue;
+            }
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let refuse = |why: String| Some(format!("Subtitles {name} were not attached: {why}."));
+            // Named for a video that stayed a link: never the only kept one instead.
+            let named_kept = stems.iter().any(|kept| subs::named(&name, kept).is_some());
+            let named_unkept = videos.iter().any(|(video, duration)| {
+                duration.is_none() && subs::named(&name, &stem(video)).is_some()
+            });
+            let decided = match subs::video_for(&name, &stems) {
+                _ if named_unkept && !named_kept => refuse("its video was not attached".into()),
+                Err(Matching::None) => {
+                    let linked = videos
+                        .iter()
+                        .any(|(video, _)| subs::named(&name, &stem(video)).is_some());
+                    refuse(if linked {
+                        "its video was not attached".into()
+                    } else {
+                        "no video in this reply matches its name".into()
+                    })
+                }
+                Err(Matching::Several(found)) => refuse(format!(
+                    "it matches more than one video ({})",
+                    found
+                        .iter()
+                        .map(|&index| kept[index]
+                            .0
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                Ok(index) => {
+                    let (video, duration) = kept[index];
+                    self.keep_track(topic, anchor, video, duration, path, &name, label)
+                        .err()
+                        .and_then(refuse)
+                }
+            };
+            if self.tracks.len() >= MAX_VIDEO_DECISIONS {
+                self.tracks.clear();
+            }
+            self.tracks.insert(key, decided.clone());
+            notes.extend(decided);
+        }
+        notes
+    }
+
+    /// Reads, checks, and keeps one subtitle file as a track of `video`.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_track(
+        &self,
+        topic: Option<&str>,
+        anchor: &str,
+        video: &Path,
+        duration_ms: u32,
+        path: &Path,
+        name: &str,
+        label: &str,
+    ) -> std::result::Result<(), String> {
+        use muxscope_media::subtitles as subs;
+        let known = self.hub.media().tracks(topic, anchor, video);
+        if known.iter().any(|track| track.file_name == name) {
+            return Ok(());
+        }
+        let video_name = video
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if known.len() >= subs::MAX_TRACKS {
+            return Err(format!(
+                "{video_name} already has {} subtitle tracks",
+                subs::MAX_TRACKS
+            ));
+        }
+        let unreadable = || muxscope_media::video::Refusal::Unreadable.to_string();
+        let (mut file, metadata) = muxscope_media::video::open(path).map_err(|_| unreadable())?;
+        if metadata.len() > subs::MAX_BYTES as u64 {
+            return Err(subs::Refusal::TooLarge.to_string());
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::by_ref(&mut file)
+            .take(subs::MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| unreadable())?;
+        let vtt = path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("vtt"));
+        let cues = subs::parse(&bytes, vtt, duration_ms).map_err(|refusal| refusal.to_string())?;
+        // The parts after the video's name, or after the file's first word
+        // when it goes with the reply's only video.
+        let video_stem = video
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let named = subs::named(name, &video_stem)
+            .or_else(|| subs::named(name, name.split('.').next().unwrap_or_default()))
+            .unwrap_or(subs::Named {
+                role: subs::Role::Subtitles,
+                language: None,
+                words: None,
+            });
+        // The link's text, unless it only repeats the name or a part of it.
+        let repeats = name
+            .to_lowercase()
+            .split('.')
+            .chain(std::iter::once(name.to_lowercase().as_str()))
+            .any(|part| part == label.to_lowercase());
+        let label = if !label.is_empty() && !repeats && label != video_stem {
+            label.to_owned()
+        } else {
+            named
+                .words
+                .clone()
+                .unwrap_or_else(|| named.role.name().to_owned())
+        };
+        let mut media = self.hub.media();
+        let id = media
+            .pin_track(&subs::normalize(&cues), name, cues.len() as u32, topic)
+            .map_err(|_| muxscope_media::video::Refusal::Unkept.to_string())?;
+        let sha = media
+            .sha(&id)
+            .ok_or_else(|| muxscope_media::video::Refusal::Unkept.to_string())?;
+        media
+            .add_track(
+                topic,
+                anchor,
+                video,
+                crate::media_store::Track {
+                    sha,
+                    file_name: name.to_owned(),
+                    role: match named.role {
+                        subs::Role::Narration => wire::SubtitleRole::Narration,
+                        subs::Role::Onscreen => wire::SubtitleRole::Onscreen,
+                        subs::Role::Subtitles => wire::SubtitleRole::Subtitles,
+                    },
+                    label,
+                    language: named.language,
+                    source: path.to_owned(),
+                },
+            )
+            .map_err(|_| muxscope_media::video::Refusal::Unkept.to_string())
     }
 
     fn pin_history_file(

@@ -40,6 +40,9 @@ pub(crate) struct Meta {
     pub duration_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A subtitle track's cues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cues: Option<u32>,
     /// The chats it was shown in; the root chat is "".
     #[serde(default)]
     pub topics: Vec<String>,
@@ -66,6 +69,22 @@ struct Export {
     name: Option<String>,
     #[serde(default)]
     size: u64,
+    /// A video's subtitle tracks, in link order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tracks: Vec<Track>,
+}
+
+/// A subtitle track a video's export carries: what the app lists, and where
+/// the agent sent it from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Track {
+    pub sha: String,
+    pub file_name: String,
+    pub role: wire::SubtitleRole,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    pub source: PathBuf,
 }
 
 /// A reply's linked video that was not kept, and why: decided once, so the
@@ -154,6 +173,7 @@ fn extension(mime: &str) -> &'static str {
         "image/jpeg" => "jpg",
         "image/png" => "png",
         "image/webp" => "webp",
+        "text/vtt" => "vtt",
         _ => "bin",
     }
 }
@@ -278,6 +298,11 @@ fn evict(index: &mut Index, keep: &str) -> Vec<(String, Meta)> {
 }
 
 impl Store {
+    /// A kept copy's full hash.
+    pub(crate) fn sha(&self, id: &str) -> Option<String> {
+        self.find(id).map(|(sha, _)| sha.clone())
+    }
+
     fn find(&self, id: &str) -> Option<(&String, &Meta)> {
         if !is_pinned(id) {
             return None;
@@ -359,6 +384,7 @@ impl Store {
             height: image.height() as u32,
             duration_ms: None,
             name,
+            cues: None,
             topics: Vec::new(),
             owner,
             pinned_ms: now_ms(),
@@ -374,6 +400,118 @@ impl Store {
             return self.commit(staged, topic);
         }
         self.commit_known(&sha, topic)
+    }
+
+    /// Keeps a normalized subtitle track, or finds it kept, and notes the chat.
+    pub(crate) fn pin_track(
+        &mut self,
+        vtt: &str,
+        name: &str,
+        cues: u32,
+        topic: Option<&str>,
+    ) -> Result<String> {
+        let bytes = vtt.as_bytes();
+        let sha = hex(&Sha256::digest(bytes));
+        if self.index.blobs.contains_key(&sha) {
+            return self.commit_known(&sha, topic);
+        }
+        let staged = Staged {
+            temporary: self.temporary()?,
+            sha,
+            meta: Meta {
+                mime: "text/vtt".into(),
+                size: bytes.len() as u64,
+                width: 0,
+                height: 0,
+                duration_ms: None,
+                name: Some(name.to_owned()),
+                cues: Some(cues),
+                topics: Vec::new(),
+                owner: false,
+                pinned_ms: now_ms(),
+            },
+        };
+        write_new(&staged.temporary, bytes)?;
+        self.commit(staged, topic)
+    }
+
+    /// Adds a track to the newest export of a reply's video, once by name.
+    pub(crate) fn add_track(
+        &mut self,
+        topic: Option<&str>,
+        anchor: &str,
+        video: &Path,
+        track: Track,
+    ) -> Result<()> {
+        let topic = topic_key(topic);
+        let at = self
+            .index
+            .exports
+            .iter()
+            .rposition(|export| {
+                export.topic == topic && export.anchor == anchor && export.path == video
+            })
+            .context("The video was not kept")?;
+        if self.index.exports[at]
+            .tracks
+            .iter()
+            .any(|known| known.file_name == track.file_name)
+        {
+            return Ok(());
+        }
+        let sha = track.sha.clone();
+        self.apply(&sha, |index| {
+            index.exports[at].tracks.push(track);
+            Ok(())
+        })
+    }
+
+    /// The tracks a reply's video carries.
+    pub(crate) fn tracks(&self, topic: Option<&str>, anchor: &str, video: &Path) -> Vec<Track> {
+        let topic = topic_key(topic);
+        self.index
+            .exports
+            .iter()
+            .rev()
+            .find(|export| export.topic == topic && export.anchor == anchor && export.path == video)
+            .map(|export| export.tracks.clone())
+            .unwrap_or_default()
+    }
+
+    /// Tracks as the app lists them: a removed copy has no cues.
+    pub(crate) fn subtitles(&self, tracks: &[Track]) -> Vec<wire::Subtitle> {
+        tracks
+            .iter()
+            .map(|track| wire::Subtitle {
+                id: blob_id(&track.sha),
+                file_name: track.file_name.clone(),
+                role: track.role,
+                label: track.label.clone(),
+                language: track.language.clone(),
+                cues: self
+                    .index
+                    .blobs
+                    .get(&track.sha)
+                    .and_then(|meta| meta.cues)
+                    .unwrap_or(0),
+            })
+            .collect()
+    }
+
+    /// What a reply's exported file shows: its copy, or `size: 0` once
+    /// removed, a video with its tracks.
+    pub(crate) fn export_ref(
+        &self,
+        topic: Option<&str>,
+        anchor: &str,
+        path: &Path,
+    ) -> Option<wire::BlobRef> {
+        let mut reference = match self.exported(topic, anchor, path)? {
+            Exported::Kept(id) => self.blob_ref(&id)?,
+            Exported::Gone(reference) => reference,
+        };
+        reference.subtitles = self.subtitles(&self.tracks(topic, anchor, path));
+        Some(reference)
     }
 
     fn temporary(&self) -> Result<PathBuf> {
@@ -405,6 +543,7 @@ impl Store {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .map(str::to_owned),
+                cues: None,
                 topics: Vec::new(),
                 owner: false,
                 pinned_ms: now_ms(),
@@ -450,7 +589,7 @@ impl Store {
             .seek(SeekFrom::Start(0))
             .map_err(|_| Refusal::Unreadable)?;
         let probed = video::probe_linked(kind, &mut output, total).map_err(|_| match kind {
-            video::Linked::Video => Refusal::Unsupported,
+            video::Linked::Video | video::Linked::Subtitles => Refusal::Unsupported,
             video::Linked::Audio => Refusal::UnsupportedAudio,
         })?;
         let mut staged = staged;
@@ -678,8 +817,15 @@ impl Store {
             duration_ms: meta.duration_ms,
             name: meta.name.clone(),
             size: meta.size,
+            tracks: Vec::new(),
         };
-        if self.index.exports.contains(&export) {
+        let same = |known: &Export| {
+            Export {
+                tracks: Vec::new(),
+                ..known.clone()
+            } == export
+        };
+        if self.index.exports.iter().any(same) {
             return Ok(());
         }
         let sha = sha.clone();
@@ -714,6 +860,7 @@ fn empty_meta() -> Meta {
         height: 0,
         duration_ms: None,
         name: None,
+        cues: None,
         topics: Vec::new(),
         owner: false,
         pinned_ms: 0,

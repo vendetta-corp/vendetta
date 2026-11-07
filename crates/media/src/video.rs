@@ -31,6 +31,8 @@ const AUDIO_EXTENSIONS: [&str; 4] = ["m4a", "mp3", "wav", "flac"];
 pub enum Linked {
     Video,
     Audio,
+    /// An SRT or WebVTT track for one of the reply's videos.
+    Subtitles,
 }
 
 impl Linked {
@@ -39,6 +41,7 @@ impl Linked {
         match self {
             Self::Video => "Video",
             Self::Audio => "Audio",
+            Self::Subtitles => "Subtitles",
         }
     }
 }
@@ -205,6 +208,8 @@ pub fn linked(path: &Path) -> Option<Linked> {
         Some(Linked::Video)
     } else if is(&AUDIO_EXTENSIONS) {
         Some(Linked::Audio)
+    } else if crate::subtitles::is_subtitle(path) {
+        Some(Linked::Subtitles)
     } else {
         None
     }
@@ -244,6 +249,7 @@ pub enum Probed {
 pub fn probe_linked<R: Read + Seek>(kind: Linked, reader: &mut R, len: u64) -> Result<Probed> {
     match kind {
         Linked::Audio => crate::audio::probe(reader, len).map(Probed::Audio),
+        Linked::Subtitles => bail!("A subtitle file is text, not media"),
         Linked::Video => {
             let (ftyp, moov) = read_boxes(reader, len)?;
             let movie = parse_moov(&moov)?;
@@ -748,6 +754,10 @@ pub(crate) mod tests {
         assert_eq!(media_reference_path("local://a.mp4"), None);
         assert_eq!(media_reference_path("/tmp/a.mp4?x"), None);
         assert_eq!(media_reference_path("/tmp/a.opus"), None);
+        assert_eq!(
+            media_reference_path("/tmp/intro.en.SRT"),
+            Some((Linked::Subtitles, PathBuf::from("/tmp/intro.en.SRT")))
+        );
         // One bad link never costs the reply its other media.
         let long = format!("/{}.mp4", "a".repeat(4100));
         assert_eq!(
