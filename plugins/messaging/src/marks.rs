@@ -1,13 +1,14 @@
 //! The owner's marks on photos, videos, and audio files an agent sent: their checks, the
 //! block the agent's prompt carries, and reading that block back from a
 //! transcript, so a history copy shows the same marks.
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
 };
 
-use crate::app_wire::{Mark, MarkRect, MarkStroke};
+use crate::app_wire::{CueEdit, Mark, MarkRect, MarkStroke, SubtitleRole};
+use muxscope_media::subtitles::Cue;
 
 pub(crate) const MAX_MARKS: usize = 20;
 pub(crate) const MAX_NOTE: usize = 1000;
@@ -20,6 +21,145 @@ const EPSILON: f64 = 1e-6;
 /// What the header says when the owner's message above the block was spoken.
 const SPOKEN_MESSAGE: &str = " The owner's message above was spoken.";
 const SPOKEN: &str = " Spoken notes and messages are transcriptions; read past misheard words.";
+/// What the header says for each role a cue mark touches.
+const NARRATION: &str = " Narration cues are the voice-over's words: re-voice the lines that change and re-time the cut.";
+const ONSCREEN: &str = " On-screen text cues are text drawn on the frames: change the text shown.";
+const CAPTIONS: &str = " Subtitle cues are captions: change the caption text.";
+const SUGGESTED: &str = " Suggested: lines are the owner's exact wording.";
+/// A suggested cue's text.
+pub(crate) const MAX_SUGGEST: usize = muxscope_media::subtitles::MAX_CUE_CHARS;
+/// The block's typed parts, before any spoken note.
+pub(crate) const MAX_TYPED_BLOCK: usize = 48 * 1024;
+
+/// A subtitle track a cue mark is on, as the server knows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Track {
+    pub id: String,
+    /// The video it belongs to.
+    pub video: String,
+    pub file_name: String,
+    pub role: SubtitleRole,
+    pub label: String,
+    pub cues: Vec<Cue>,
+    /// Where the agent sent it from, already worded.
+    pub sent_from: String,
+    /// The private copy, already worded.
+    pub pinned: String,
+}
+
+/// How the prompt names a role: in a track's line, and before "cue".
+fn role_words(role: SubtitleRole) -> (&'static str, &'static str) {
+    match role {
+        SubtitleRole::Narration => ("narration", "narration"),
+        SubtitleRole::Onscreen => ("on-screen text", "on-screen text"),
+        SubtitleRole::Subtitles => ("subtitles", "subtitle"),
+    }
+}
+
+/// Whether a mark is on a subtitle cue.
+pub(crate) fn is_cue_mark(mark: &Mark) -> bool {
+    mark.track.is_some() || mark.cue.is_some() || mark.cue_edit.is_some() || mark.suggest.is_some()
+}
+
+fn check_text(text: &str, what: &str) -> Result<()> {
+    ensure!(
+        (1..=MAX_SUGGEST).contains(&text.chars().count()),
+        "{what} is 1 to {MAX_SUGGEST} characters"
+    );
+    ensure!(
+        text.lines().count() <= muxscope_media::subtitles::MAX_CUE_LINES,
+        "{what} has at most {} lines",
+        muxscope_media::subtitles::MAX_CUE_LINES
+    );
+    ensure!(
+        !text.chars().any(|ch| ch.is_control() && ch != '\n'),
+        "{what} has a control character"
+    );
+    Ok(())
+}
+
+/// Checks one cue mark against its track.
+fn validate_cue(
+    mark: &Mark,
+    item: &Media,
+    tracks: &HashMap<String, Track>,
+    spoken: &[u32],
+) -> Result<()> {
+    let track = mark
+        .track
+        .as_ref()
+        .and_then(|id| tracks.get(id))
+        .filter(|track| track.video == mark.blob && item.kind == MediaKind::Video)
+        .context("A cue mark names a track of the video it marks")?;
+    ensure!(
+        mark.rect.is_none() && mark.stroke.is_none(),
+        "A cue mark has no region"
+    );
+    let cue = mark.cue.context("A cue mark names its cue")?;
+    let count = track.cues.len() as u32;
+    let exact = |mark: &Mark| -> Result<&Cue> {
+        let found = track
+            .cues
+            .get((cue as usize).wrapping_sub(1))
+            .filter(|_| (1..=count).contains(&cue))
+            .context("A cue mark names a cue the track does not have")?;
+        ensure!(
+            mark.at_ms.is_none()
+                && mark.start_ms == Some(found.start_ms)
+                && mark.end_ms == Some(found.end_ms),
+            "A cue mark gives its cue's own times"
+        );
+        Ok(found)
+    };
+    match mark.cue_edit {
+        Some(CueEdit::Change) => {
+            let found = exact(mark)?;
+            let suggest = mark
+                .suggest
+                .as_deref()
+                .context("A changed cue has its new text")?;
+            check_text(suggest, "A suggested cue")?;
+            ensure!(suggest != found.text, "That cue already says this");
+        }
+        Some(CueEdit::Remove) => {
+            exact(mark)?;
+            ensure!(mark.suggest.is_none(), "A removed cue has no new text");
+        }
+        Some(CueEdit::Add) => {
+            ensure!(cue <= count, "A new cue follows a cue the track has");
+            let after = if cue == 0 {
+                0
+            } else {
+                track.cues[cue as usize - 1].start_ms
+            };
+            let at = mark.at_ms.context("A new cue starts somewhere")?;
+            ensure!(
+                at >= after && at <= item.duration_ms.unwrap_or(0),
+                "A new cue starts after the cue it follows, within the video"
+            );
+            ensure!(
+                mark.start_ms.is_none() && mark.end_ms.is_none(),
+                "A new cue has a start alone"
+            );
+            check_text(
+                mark.suggest.as_deref().context("A new cue has its text")?,
+                "A new cue",
+            )?;
+        }
+        None => {
+            exact(mark)?;
+            ensure!(
+                mark.suggest.is_none(),
+                "A cue's new text says what to do with it"
+            );
+            ensure!(
+                !mark.note.is_empty() || spoken.contains(&mark.number),
+                "A note on a cue says something"
+            );
+        }
+    }
+    Ok(())
+}
 
 /// The owner's voice in a marked send, transcribed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -77,6 +217,8 @@ pub(crate) fn validate(
     marks: &[Mark],
     pictures: &[Vec<u32>],
     media: &HashMap<String, Media>,
+    tracks: &HashMap<String, Track>,
+    spoken: &[u32],
 ) -> Result<()> {
     ensure!(
         (1..=MAX_MARKS).contains(&marks.len()),
@@ -95,17 +237,13 @@ pub(crate) fn validate(
             !mark.note.chars().any(|ch| ch.is_control() && ch != '\n'),
             "A mark's note has a control character"
         );
-        // Cue marks come with subtitle support; until then they send nothing.
-        ensure!(
-            mark.track.is_none()
-                && mark.cue.is_none()
-                && mark.cue_edit.is_none()
-                && mark.suggest.is_none(),
-            "Marks on subtitle cues are not supported yet"
-        );
         let Some(item) = media.get(&mark.blob) else {
             bail!("A mark names media that message does not have");
         };
+        if is_cue_mark(mark) {
+            validate_cue(mark, item, tracks, spoken)?;
+            continue;
+        }
         ensure!(
             !(mark.rect.is_some() && mark.stroke.is_some()),
             "A mark has one place"
@@ -170,6 +308,16 @@ pub(crate) fn validate(
             );
         }
     }
+    // One change, removal, or note per cue; any number of new cues.
+    let mut cues = std::collections::HashSet::new();
+    for mark in marks.iter().filter(|mark| is_cue_mark(mark)) {
+        if mark.cue_edit != Some(CueEdit::Add) {
+            ensure!(
+                cues.insert((mark.track.clone(), mark.cue)),
+                "One mark per cue, besides new cues"
+            );
+        }
+    }
     let mut shown = vec![0usize; marks.len()];
     for picture in pictures {
         ensure!(!picture.is_empty(), "A marked picture names its marks");
@@ -181,6 +329,7 @@ pub(crate) fn validate(
             let Some(mark) = mark else {
                 bail!("A marked picture names a mark that is not there");
             };
+            ensure!(!is_cue_mark(mark), "A cue mark has no picture");
             ensure!(
                 media
                     .get(&mark.blob)
@@ -215,6 +364,8 @@ pub(crate) struct Item {
     pub sent_from: String,
     /// The private copy, already worded.
     pub pinned: String,
+    /// Its tracks that cue marks name, in first-mark order.
+    pub tracks: Vec<Track>,
 }
 
 /// A marked send on its way to the agent: checked, with the owner's voice
@@ -360,6 +511,31 @@ pub(crate) fn render(
             );
         }
     }
+    // What a change means on each role the cue marks touch.
+    let roles: Vec<SubtitleRole> = items
+        .iter()
+        .flat_map(|item| item.tracks.iter())
+        .filter(|track| {
+            marks
+                .iter()
+                .any(|mark| mark.track.as_deref() == Some(&track.id))
+        })
+        .map(|track| track.role)
+        .collect();
+    for (role, sentence) in [
+        (SubtitleRole::Narration, NARRATION),
+        (SubtitleRole::Onscreen, ONSCREEN),
+        (SubtitleRole::Subtitles, CAPTIONS),
+    ] {
+        if roles.contains(&role) {
+            out.push_str(sentence);
+        }
+    }
+    if marks.iter().any(|mark| {
+        matches!(mark.cue_edit, Some(CueEdit::Change | CueEdit::Add)) && mark.track.is_some()
+    }) {
+        out.push_str(SUGGESTED);
+    }
     if voice.message {
         out.push_str(SPOKEN_MESSAGE);
     }
@@ -386,7 +562,22 @@ pub(crate) fn render(
             }
             let _ = write!(out, "{} ({duration} ms)", clock(duration));
         }
+        for track in &item.tracks {
+            let _ = write!(
+                out,
+                "\n- Track {} ({}) {}\n  Sent from: {}\n  Pinned copy: {}",
+                json(&track.label),
+                role_words(track.role).0,
+                single_line(&track.file_name),
+                single_line(&track.sent_from),
+                single_line(&track.pinned),
+            );
+        }
         for mark in marks.iter().filter(|mark| mark.blob == item.id) {
+            if is_cue_mark(mark) {
+                render_cue(&mut out, mark, item, voice.notes.get(&mark.number));
+                continue;
+            }
             let _ = write!(out, "\n- Mark {}", mark.number);
             match (mark.at_ms, mark.start_ms, mark.end_ms) {
                 (Some(at), _, _) => {
@@ -452,6 +643,77 @@ pub(crate) fn render(
     out
 }
 
+fn json(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_default()
+}
+
+/// A cue mark's lines: what to do to which cue of which track, the notes,
+/// then the cue's text and the owner's.
+fn render_cue(out: &mut String, mark: &Mark, item: &Item, spoken: Option<&String>) {
+    let Some(track) = item
+        .tracks
+        .iter()
+        .find(|track| Some(&track.id) == mark.track.as_ref())
+    else {
+        return;
+    };
+    let words = role_words(track.role).1;
+    let named = format!("{} ({})", json(&track.label), single_line(&track.file_name));
+    let cue = mark.cue.unwrap_or(0);
+    let current = track
+        .cues
+        .get((cue as usize).wrapping_sub(1))
+        .map(|cue| cue.text.as_str());
+    let _ = write!(out, "\n- Mark {}: ", mark.number);
+    match (mark.cue_edit, mark.at_ms, mark.start_ms, mark.end_ms) {
+        (Some(CueEdit::Add), Some(at), _, _) => {
+            let article = if words.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            let _ = write!(
+                out,
+                "add {article} {words} cue to {named} after cue {cue}, at {} ({at} ms).",
+                clock(at)
+            );
+        }
+        (edit, _, Some(start), Some(end)) => {
+            let verb = match edit {
+                Some(CueEdit::Change) => "change",
+                Some(CueEdit::Remove) => "remove",
+                _ => "note on",
+            };
+            let _ = write!(
+                out,
+                "{verb} {words} cue {cue} of {named}, from {} to {} ({start}-{end} ms).",
+                clock(start),
+                clock(end)
+            );
+        }
+        _ => {}
+    }
+    if !mark.note.is_empty() {
+        let _ = write!(out, " Note: {}", json(&mark.note));
+    }
+    if let Some(spoken) = spoken {
+        let _ = write!(
+            out,
+            "{}Spoken note: {}",
+            if mark.note.is_empty() { " " } else { ". " },
+            json(spoken)
+        );
+    }
+    if mark.cue_edit != Some(CueEdit::Add)
+        && let Some(current) = current
+    {
+        let _ = write!(out, "\n  Current:   {}", json(current));
+    }
+    if let Some(suggest) = &mark.suggest {
+        let _ = write!(out, "\n  Suggested: {}", json(suggest));
+    }
+}
+
 /// A marked item read back from a block.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Parsed {
@@ -460,6 +722,17 @@ pub(crate) struct Parsed {
     pub name: String,
     /// The pinned copy's file extension, when the block names its file.
     pub extension: Option<String>,
+    /// Its tracks the block lists.
+    pub tracks: Vec<ParsedTrack>,
+}
+
+/// A track read back from a block.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ParsedTrack {
+    pub id: String,
+    pub file_name: String,
+    pub role: SubtitleRole,
+    pub label: String,
 }
 
 /// A prompt's marks block read back.
@@ -533,6 +806,7 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
             },
             name: name.to_owned(),
             extension: None,
+            tracks: Vec::new(),
         };
         let mut lines = lines.peekable();
         while let Some(line) = lines.next() {
@@ -544,6 +818,50 @@ pub(crate) fn parse(prompt: &str) -> Option<Read<'_>> {
                 let (id, extension) = pinned_id(pinned)?;
                 item.id = id;
                 item.extension = extension;
+            } else if let Some(rest) = line.strip_prefix("Track ") {
+                let (label, rest) = json_string(rest)?;
+                let (words, file_name) = rest.strip_prefix(" (")?.split_once(") ")?;
+                let role = [
+                    SubtitleRole::Narration,
+                    SubtitleRole::Onscreen,
+                    SubtitleRole::Subtitles,
+                ]
+                .into_iter()
+                .find(|role| role_words(*role).0 == words)?;
+                lines.next()?.strip_prefix("  Sent from: ")?;
+                let pinned = lines.next()?.strip_prefix("  Pinned copy: ")?;
+                let (id, _) = pinned_id(pinned)?;
+                item.tracks.push(ParsedTrack {
+                    id,
+                    file_name: file_name.to_owned(),
+                    role,
+                    label,
+                });
+            } else if let Some((number, rest)) = line
+                .strip_prefix("Mark ")
+                .and_then(|mark| mark.split_once(": "))
+                .filter(|(number, _)| number.bytes().all(|b| b.is_ascii_digit()))
+            {
+                let mut text = |label: &str| {
+                    let found = lines
+                        .peek()
+                        .and_then(|next| next.strip_prefix(label))
+                        .and_then(json_string)
+                        .filter(|(_, rest)| rest.is_empty())
+                        .map(|(text, _)| text);
+                    if found.is_some() {
+                        lines.next();
+                    }
+                    found
+                };
+                let current = text("  Current:   ");
+                let suggested = text("  Suggested: ");
+                let (mark, spoken) =
+                    parse_cue(number.parse().ok()?, rest, &item, current, suggested)?;
+                if let Some(spoken) = spoken {
+                    voice.notes.insert(mark.number, spoken);
+                }
+                marks.push(mark);
             } else if let Some(mark) = line.strip_prefix("Mark ") {
                 let path = lines
                     .peek()
@@ -615,7 +933,8 @@ fn pinned_id(pinned: &str) -> Option<(String, Option<String>)> {
     };
     let witnessed = [MediaKind::Video, MediaKind::Audio]
         .into_iter()
-        .find_map(|kind| pinned.strip_suffix(witnessed(kind))?.strip_suffix(' '));
+        .find_map(|kind| pinned.strip_suffix(witnessed(kind))?.strip_suffix(' '))
+        .or_else(|| pinned.strip_suffix(TRACK_COPY)?.strip_suffix(' '));
     if let Some(inner) = pinned
         .strip_suffix(')')
         .and_then(|rest| rest.rsplit_once(" (m-"))
@@ -628,6 +947,109 @@ fn pinned_id(pinned: &str) -> Option<(String, Option<String>)> {
     let file = path.rsplit('/').next()?;
     let (stem, extension) = file.split_once('.')?;
     Some((id(stem)?, Some(extension.to_owned())))
+}
+
+/// What a track's `Pinned copy:` line ends with.
+pub(crate) const TRACK_COPY: &str = "(normalized WebVTT, what the owner saw)";
+
+/// A cue mark's line after `Mark K: `, with the `Current:` and `Suggested:`
+/// texts that followed it.
+fn parse_cue(
+    number: u32,
+    text: &str,
+    item: &Parsed,
+    current: Option<String>,
+    suggested: Option<String>,
+) -> Option<(Mark, Option<String>)> {
+    let (edit, rest) = if let Some(rest) = text.strip_prefix("change ") {
+        (Some(CueEdit::Change), rest)
+    } else if let Some(rest) = text.strip_prefix("remove ") {
+        (Some(CueEdit::Remove), rest)
+    } else if let Some(rest) = text.strip_prefix("note on ") {
+        (None, rest)
+    } else {
+        let rest = text
+            .strip_prefix("add a ")
+            .or_else(|| text.strip_prefix("add an "))?;
+        (Some(CueEdit::Add), rest)
+    };
+    let adding = edit == Some(CueEdit::Add);
+    let (words, rest) = rest.split_once(if adding { " cue to " } else { " cue " })?;
+    let (cue, rest) = if adding {
+        (None, rest)
+    } else {
+        let (cue, rest) = rest.split_once(" of ")?;
+        (Some(cue.parse::<u32>().ok()?), rest)
+    };
+    let (label, rest) = json_string(rest)?;
+    let rest = rest.strip_prefix(" (")?;
+    let (file_name, rest) = rest.split_once(if adding { ") after cue " } else { "), from " })?;
+    let track = item
+        .tracks
+        .iter()
+        .find(|track| track.file_name == file_name && track.label == label)?;
+    if role_words(track.role).1 != words {
+        return None;
+    }
+    let mut mark = Mark {
+        number,
+        blob: item.id.clone(),
+        note: String::new(),
+        at_ms: None,
+        start_ms: None,
+        end_ms: None,
+        rect: None,
+        stroke: None,
+        track: Some(track.id.clone()),
+        cue,
+        cue_edit: edit,
+        suggest: None,
+    };
+    let ms = |text: &str| -> Option<u32> { text.parse().ok() };
+    let rest = if adding {
+        let (after, rest) = rest.split_once(", at ")?;
+        mark.cue = Some(ms(after)?);
+        let (_, rest) = rest.split_once(" (")?;
+        let (at, rest) = rest.split_once(" ms).")?;
+        mark.at_ms = Some(ms(at)?);
+        rest
+    } else {
+        let (_, rest) = rest.split_once(" (")?;
+        let (range, rest) = rest.split_once(" ms).")?;
+        let (start, end) = range.split_once('-')?;
+        mark.start_ms = Some(ms(start)?);
+        mark.end_ms = Some(ms(end)?);
+        rest
+    };
+    let mut spoken = None;
+    let rest = match rest.strip_prefix(" Note: ") {
+        Some(rest) => {
+            let (note, rest) = json_string(rest)?;
+            mark.note = note;
+            rest.strip_prefix(".").unwrap_or(rest)
+        }
+        None => rest,
+    };
+    if let Some(rest) = rest.strip_prefix(" Spoken note: ") {
+        let (said, rest) = json_string(rest)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        spoken = Some(said);
+    } else if !rest.is_empty() {
+        return None;
+    }
+    // Each kind has exactly its own texts.
+    let whole = match edit {
+        Some(CueEdit::Change) => current.is_some() && suggested.is_some(),
+        Some(CueEdit::Remove) | None => current.is_some() && suggested.is_none(),
+        Some(CueEdit::Add) => current.is_none() && suggested.is_some(),
+    };
+    if !whole {
+        return None;
+    }
+    mark.suggest = suggested;
+    Some((mark, spoken))
 }
 
 /// A JSON string at the start of `text`, and what follows it.
@@ -843,6 +1265,7 @@ mod tests {
                     "/state/media/{}0011223344556677889900aabbccddee.mp4 (what the owner saw)",
                     &VIDEO[2..]
                 ),
+                tracks: Vec::new(),
             },
             Item {
                 id: PHOTO.into(),
@@ -850,6 +1273,7 @@ mod tests {
                 name: "plot.png".into(),
                 sent_from: "/home/owner/projects/site/out/plot.png".into(),
                 pinned: format!("kept by Muxscope, not readable in your machine ({PHOTO})"),
+                tracks: Vec::new(),
             },
         ]
     }
@@ -1128,7 +1552,65 @@ Photo 2 plot.png
                 .filter(|mark| mark.rect.is_some() || mark.stroke.is_some())
                 .map(|mark| vec![mark.number])
                 .collect();
-            validate(&marks, &pictures, &media).unwrap();
+            // Some of the video's marks are on its tracks' cues instead.
+            let tracks = tracks();
+            let mut used = std::collections::HashSet::new();
+            for mark in marks.iter_mut().filter(|mark| mark.blob == VIDEO) {
+                if random.below(3) != 0
+                    || !pictures
+                        .iter()
+                        .all(|picture| !picture.contains(&mark.number))
+                {
+                    continue;
+                }
+                let track = [NARRATION_ID, ONSCREEN_ID][random.below(2) as usize];
+                let cues = &tracks[track].cues;
+                let cue = 1 + random.below(cues.len() as u64) as u32;
+                let mut edit = [
+                    Some(CueEdit::Change),
+                    Some(CueEdit::Remove),
+                    Some(CueEdit::Add),
+                    None,
+                ][random.below(4) as usize];
+                if edit != Some(CueEdit::Add) && !used.insert((track, cue)) {
+                    edit = Some(CueEdit::Add);
+                }
+                let found = &cues[cue as usize - 1];
+                let mut lines = 0;
+                let text: String = {
+                    let length = 1 + random.below(30) as usize;
+                    random.text(length)
+                }
+                .chars()
+                .map(|ch| match ch {
+                    '\n' if lines < 7 => {
+                        lines += 1;
+                        '\n'
+                    }
+                    ch if ch.is_control() => 'x',
+                    ch => ch,
+                })
+                .collect();
+                mark.rect = None;
+                mark.stroke = None;
+                mark.track = Some(track.into());
+                mark.cue = Some(cue);
+                mark.cue_edit = edit;
+                (mark.at_ms, mark.start_ms, mark.end_ms) =
+                    (None, Some(found.start_ms), Some(found.end_ms));
+                match edit {
+                    Some(CueEdit::Change) => mark.suggest = Some(text),
+                    Some(CueEdit::Add) => {
+                        (mark.at_ms, mark.start_ms, mark.end_ms) =
+                            (Some(found.start_ms), None, None);
+                        mark.suggest = Some(text);
+                    }
+                    Some(CueEdit::Remove) => {}
+                    None if mark.note.is_empty() => mark.note = "n".into(),
+                    None => {}
+                }
+            }
+            validate(&marks, &pictures, &media, &tracks, &[]).unwrap();
             let items: Vec<Item> = order(&marks)
                 .into_iter()
                 .map(|id| Item {
@@ -1141,6 +1623,16 @@ Photo 2 plot.png
                         "0".repeat(32),
                         witnessed(media[&id].kind)
                     ),
+                    tracks: [NARRATION_ID, ONSCREEN_ID]
+                        .into_iter()
+                        .filter(|track| {
+                            id == VIDEO
+                                && marks
+                                    .iter()
+                                    .any(|mark| mark.track.as_deref() == Some(*track))
+                        })
+                        .map(|track| tracks[track].clone())
+                        .collect(),
                     id,
                 })
                 .collect();
@@ -1185,7 +1677,8 @@ Photo 2 plot.png
                         back.at_ms,
                         back.start_ms,
                         back.end_ms,
-                        &back.stroke
+                        &back.stroke,
+                        (&back.track, back.cue, back.cue_edit, &back.suggest)
                     ),
                     (
                         &mark.number,
@@ -1194,7 +1687,8 @@ Photo 2 plot.png
                         mark.at_ms,
                         mark.start_ms,
                         mark.end_ms,
-                        &mark.stroke
+                        &mark.stroke,
+                        (&mark.track, mark.cue, mark.cue_edit, &mark.suggest)
                     ),
                     "{block}"
                 );
@@ -1261,13 +1755,22 @@ Photo 2 plot.png
     fn validates_places_times_and_pictures() {
         let media = media();
         let marks = sample();
-        assert!(validate(&marks, &[vec![1], vec![3]], &media).is_ok());
+        assert!(validate(&marks, &[vec![1], vec![3]], &media, &HashMap::new(), &[]).is_ok());
         // A time-only mark may be on a picture of its frame.
-        assert!(validate(&marks, &[vec![1], vec![3], vec![2]], &media).is_ok());
+        assert!(
+            validate(
+                &marks,
+                &[vec![1], vec![3], vec![2]],
+                &media,
+                &HashMap::new(),
+                &[]
+            )
+            .is_ok()
+        );
         let fails = |change: &dyn Fn(&mut Vec<Mark>), pictures: &[Vec<u32>]| {
             let mut changed = marks.clone();
             change(&mut changed);
-            validate(&changed, pictures, &media).is_err()
+            validate(&changed, pictures, &media, &HashMap::new(), &[]).is_err()
         };
         let ok = [vec![1], vec![3]];
         assert!(fails(&|m| m[0].number = 2, &ok));
@@ -1305,7 +1808,7 @@ Photo 2 plot.png
                 ..marks[1].clone()
             })
             .collect();
-        assert!(validate(&too_many, &[], &media).is_err());
+        assert!(validate(&too_many, &[], &media, &HashMap::new(), &[]).is_err());
     }
 
     #[test]
@@ -1334,7 +1837,7 @@ Photo 2 plot.png
             ..at.clone()
         };
         let marks = vec![at.clone(), segment.clone()];
-        validate(&marks, &[], &media).unwrap();
+        validate(&marks, &[], &media, &HashMap::new(), &[]).unwrap();
         // No region, no picture, and a time within the file.
         let boxed = Mark {
             rect: Some(MarkRect {
@@ -1345,18 +1848,27 @@ Photo 2 plot.png
             }),
             ..at.clone()
         };
-        assert!(validate(&[boxed, segment.clone()], &[vec![1]], &media).is_err());
-        assert!(validate(&marks, &[vec![1]], &media).is_err());
+        assert!(
+            validate(
+                &[boxed, segment.clone()],
+                &[vec![1]],
+                &media,
+                &HashMap::new(),
+                &[]
+            )
+            .is_err()
+        );
+        assert!(validate(&marks, &[vec![1]], &media, &HashMap::new(), &[]).is_err());
         let late = Mark {
             at_ms: Some(1851),
             ..at.clone()
         };
-        assert!(validate(&[late], &[], &media).is_err());
+        assert!(validate(&[late], &[], &media, &HashMap::new(), &[]).is_err());
         let timeless = Mark {
             at_ms: None,
             ..at.clone()
         };
-        assert!(validate(&[timeless], &[], &media).is_err());
+        assert!(validate(&[timeless], &[], &media, &HashMap::new(), &[]).is_err());
 
         let items = vec![Item {
             id: AUDIO.into(),
@@ -1367,6 +1879,7 @@ Photo 2 plot.png
                 "/state/media/{}0011223344556677889900aabbccddee.mp3 (what the owner heard)",
                 &AUDIO[2..]
             ),
+            tracks: Vec::new(),
         }];
         let voice = Voice {
             message: false,
@@ -1399,5 +1912,266 @@ Audio 1 whoosh-2.mp3
             "(420 ms); rectangle x 0.1000-0.2000, y 0.1000-0.2000 (pixels 0,0 to 0,0).",
         );
         assert!(parse(&boxed).is_none());
+    }
+
+    const NARRATION_ID: &str = "m-5d1c0b9a8f7e6d5c4b3a29180f1e2d3c";
+    const ONSCREEN_ID: &str = "m-8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d";
+
+    fn cue(start_ms: u32, end_ms: u32, text: &str) -> Cue {
+        Cue {
+            start_ms,
+            end_ms,
+            text: text.into(),
+        }
+    }
+
+    fn tracks() -> HashMap<String, Track> {
+        let track = |id: &str, file: &str, role, label: &str, cues| Track {
+            id: id.into(),
+            video: VIDEO.into(),
+            file_name: file.into(),
+            role,
+            label: label.into(),
+            cues,
+            sent_from: format!("/home/owner/ads/out/{file}"),
+            pinned: format!(
+                "/state/media/{}{}.vtt {TRACK_COPY}",
+                &id[2..],
+                "0".repeat(32)
+            ),
+        };
+        HashMap::from([
+            (
+                NARRATION_ID.to_owned(),
+                track(
+                    NARRATION_ID,
+                    "intro.narration.srt",
+                    SubtitleRole::Narration,
+                    "Narration",
+                    vec![
+                        cue(0, 2500, "Hey."),
+                        cue(3000, 5400, "Scroll the comments on any Tesla post."),
+                        cue(
+                            8200,
+                            10_900,
+                            "Most people who hate Teslas have never even driven one.",
+                        ),
+                    ],
+                ),
+            ),
+            (
+                ONSCREEN_ID.to_owned(),
+                track(
+                    ONSCREEN_ID,
+                    "intro.onscreen.srt",
+                    SubtitleRole::Onscreen,
+                    "On-screen text",
+                    vec![cue(0, 2500, "50% OFF"), cue(11_000, 12_400, "Link in bio")],
+                ),
+            ),
+        ])
+    }
+
+    fn cue_mark(number: u32, track: &str, cue: u32, edit: Option<CueEdit>) -> Mark {
+        let found = &tracks()[track].cues[(cue as usize).max(1) - 1];
+        Mark {
+            number,
+            blob: VIDEO.into(),
+            note: String::new(),
+            at_ms: None,
+            start_ms: Some(found.start_ms),
+            end_ms: Some(found.end_ms),
+            rect: None,
+            stroke: None,
+            track: Some(track.into()),
+            cue: Some(cue),
+            cue_edit: edit,
+            suggest: None,
+        }
+    }
+
+    fn cue_marks() -> Vec<Mark> {
+        vec![
+            Mark {
+                suggest: Some("Most of them never drove one.".into()),
+                ..cue_mark(1, NARRATION_ID, 3, Some(CueEdit::Change))
+            },
+            Mark {
+                note: "too much".into(),
+                ..cue_mark(2, NARRATION_ID, 1, Some(CueEdit::Remove))
+            },
+            Mark {
+                start_ms: None,
+                end_ms: None,
+                at_ms: Some(11_500),
+                suggest: Some("Link in bio.".into()),
+                ..cue_mark(3, NARRATION_ID, 3, Some(CueEdit::Add))
+            },
+            Mark {
+                suggest: Some("40% OFF".into()),
+                ..cue_mark(4, ONSCREEN_ID, 1, Some(CueEdit::Change))
+            },
+            Mark {
+                note: "different footage under this line".into(),
+                ..cue_mark(5, NARRATION_ID, 2, None)
+            },
+        ]
+    }
+
+    #[test]
+    fn cue_marks_check_each_kind_against_the_track() {
+        let media = media();
+        let tracks = tracks();
+        let marks = cue_marks();
+        validate(&marks, &[], &media, &tracks, &[]).unwrap();
+        let fails = |change: &dyn Fn(&mut Mark), index: usize| {
+            let mut changed = marks.clone();
+            change(&mut changed[index]);
+            validate(&changed, &[], &media, &tracks, &[]).is_err()
+        };
+        // Times other than the cue's own, a cue it lacks, a region.
+        assert!(fails(&|mark| mark.start_ms = Some(8201), 0));
+        assert!(fails(&|mark| mark.cue = Some(4), 0));
+        assert!(fails(&|mark| mark.cue = Some(0), 0));
+        assert!(fails(
+            &|mark| mark.rect = Some(MarkRect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.5,
+                h: 0.5
+            }),
+            0
+        ));
+        // A change that says what the cue says, or nothing, or too much.
+        assert!(fails(
+            &|mark| mark.suggest =
+                Some("Most people who hate Teslas have never even driven one.".into()),
+            0
+        ));
+        assert!(fails(&|mark| mark.suggest = None, 0));
+        assert!(fails(
+            &|mark| mark.suggest = Some("x".repeat(MAX_SUGGEST + 1)),
+            0
+        ));
+        assert!(fails(&|mark| mark.suggest = Some("a\u{7}".into()), 0));
+        assert!(fails(&|mark| mark.suggest = Some("a\n".repeat(9)), 0));
+        // A removal with new text; a new cue before its cue, without text,
+        // past the video, or with an end.
+        assert!(fails(&|mark| mark.suggest = Some("x".into()), 1));
+        assert!(fails(&|mark| mark.at_ms = Some(8000), 2));
+        assert!(fails(&|mark| mark.suggest = None, 2));
+        assert!(fails(&|mark| mark.at_ms = Some(12_481), 2));
+        assert!(fails(&|mark| mark.end_ms = Some(12_000), 2));
+        assert!(fails(&|mark| mark.cue = Some(4), 2));
+        // A track of another video, or none.
+        assert!(fails(&|mark| mark.blob = PHOTO.into(), 3));
+        assert!(fails(&|mark| mark.track = Some(OTHER.into()), 3));
+        // A note alone needs something said: typed, or spoken.
+        assert!(fails(&|mark| mark.note.clear(), 4));
+        let mut quiet = marks.clone();
+        quiet[4].note.clear();
+        assert!(validate(&quiet, &[], &media, &tracks, &[5]).is_ok());
+        // One mark per cue, but any number of new ones; no pictures.
+        let mut twice = marks.clone();
+        twice[4] = Mark {
+            note: "again".into(),
+            ..cue_mark(5, NARRATION_ID, 3, None)
+        };
+        assert!(validate(&twice, &[], &media, &tracks, &[]).is_err());
+        let mut adds = marks.clone();
+        adds[4] = Mark {
+            number: 5,
+            at_ms: Some(12_000),
+            ..marks[2].clone()
+        };
+        assert!(validate(&adds, &[], &media, &tracks, &[]).is_ok());
+        assert!(validate(&marks, &[vec![1]], &media, &tracks, &[]).is_err());
+    }
+
+    fn cue_items() -> Vec<Item> {
+        let tracks = tracks();
+        vec![Item {
+            tracks: vec![tracks[NARRATION_ID].clone(), tracks[ONSCREEN_ID].clone()],
+            ..items()[0].clone()
+        }]
+    }
+
+    #[test]
+    fn cue_marks_say_which_change_on_which_track_and_read_back() {
+        let marks = cue_marks();
+        let voice = Voice {
+            message: false,
+            notes: BTreeMap::from([(5, "the red car shot".to_owned())]),
+        };
+        let block = render(&marks, &cue_items(), &[], &voice);
+        let narration = &tracks()[NARRATION_ID].pinned;
+        let onscreen = &tracks()[ONSCREEN_ID].pinned;
+        let expected = format!(
+            "Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. Narration cues are the voice-over's words: re-voice the lines that change and re-time the cut. On-screen text cues are text drawn on the frames: change the text shown. Suggested: lines are the owner's exact wording. Spoken notes and messages are transcriptions; read past misheard words.
+
+Video 1 intro.mp4
+- Sent from: /home/owner/projects/site/out/intro.mp4
+- Pinned copy: /state/media/{}0011223344556677889900aabbccddee.mp4 (what the owner saw)
+- 1920x1080, 0:12.480 (12480 ms)
+- Track \"Narration\" (narration) intro.narration.srt
+  Sent from: /home/owner/ads/out/intro.narration.srt
+  Pinned copy: {narration}
+- Track \"On-screen text\" (on-screen text) intro.onscreen.srt
+  Sent from: /home/owner/ads/out/intro.onscreen.srt
+  Pinned copy: {onscreen}
+- Mark 1: change narration cue 3 of \"Narration\" (intro.narration.srt), from 0:08.200 to 0:10.900 (8200-10900 ms).
+  Current:   \"Most people who hate Teslas have never even driven one.\"
+  Suggested: \"Most of them never drove one.\"
+- Mark 2: remove narration cue 1 of \"Narration\" (intro.narration.srt), from 0:00.000 to 0:02.500 (0-2500 ms). Note: \"too much\"
+  Current:   \"Hey.\"
+- Mark 3: add a narration cue to \"Narration\" (intro.narration.srt) after cue 3, at 0:11.500 (11500 ms).
+  Suggested: \"Link in bio.\"
+- Mark 4: change on-screen text cue 1 of \"On-screen text\" (intro.onscreen.srt), from 0:00.000 to 0:02.500 (0-2500 ms).
+  Current:   \"50% OFF\"
+  Suggested: \"40% OFF\"
+- Mark 5: note on narration cue 2 of \"Narration\" (intro.narration.srt), from 0:03.000 to 0:05.400 (3000-5400 ms). Note: \"different footage under this line\". Spoken note: \"the red car shot\"
+  Current:   \"Scroll the comments on any Tesla post.\"",
+            &VIDEO[2..]
+        );
+        assert_eq!(block, expected);
+        let prompt = format!("Fix these.\n\n{block}");
+        let read = parse(&prompt).unwrap();
+        assert_eq!(read.marks, marks);
+        assert_eq!(read.voice, voice);
+        assert_eq!(
+            read.items[0].tracks,
+            [
+                ParsedTrack {
+                    id: NARRATION_ID.into(),
+                    file_name: "intro.narration.srt".into(),
+                    role: SubtitleRole::Narration,
+                    label: "Narration".into(),
+                },
+                ParsedTrack {
+                    id: ONSCREEN_ID.into(),
+                    file_name: "intro.onscreen.srt".into(),
+                    role: SubtitleRole::Onscreen,
+                    label: "On-screen text".into(),
+                },
+            ]
+        );
+        // A multi-line suggestion with quotes stays on its one line.
+        let mut tricky = marks.clone();
+        tricky[0].suggest = Some("He said \"no\".\nThen left.".into());
+        let block = render(&tricky, &cue_items(), &[], &voice);
+        assert!(
+            block.contains("  Suggested: \"He said \\\"no\\\".\\nThen left.\"\n"),
+            "{block}"
+        );
+        assert_eq!(parse(&block).unwrap().marks, tricky);
+        // A removal that gained a Suggested: line, or a change that lost one,
+        // reads back as text.
+        let broken = expected.replace(
+            "  Current:   \"Hey.\"",
+            "  Current:   \"Hey.\"\n  Suggested: \"x\"",
+        );
+        assert!(parse(&broken).is_none());
+        let lost = expected.replace("\n  Suggested: \"40% OFF\"", "");
+        assert!(parse(&lost).is_none());
     }
 }

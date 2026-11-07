@@ -514,6 +514,33 @@ impl Store {
         Some(reference)
     }
 
+    /// A track a video showed in this chat, by the video's and track's IDs.
+    pub(crate) fn track_of(&self, topic: Option<&str>, video: &str, track: &str) -> Option<Track> {
+        let topic = topic_key(topic);
+        self.index
+            .exports
+            .iter()
+            .rev()
+            .filter(|export| export.topic == topic && blob_id(&export.sha) == video)
+            .flat_map(|export| export.tracks.iter())
+            .find(|known| blob_id(&known.sha) == track)
+            .cloned()
+    }
+
+    /// A kept track's normalized WebVTT.
+    pub(crate) fn read_track(&self, id: &str) -> Option<String> {
+        let (mut file, meta) = self.open_file(id)?;
+        if meta.mime != "text/vtt" {
+            return None;
+        }
+        let mut text = String::new();
+        Read::by_ref(&mut file)
+            .take(2 * muxscope_media::subtitles::MAX_BYTES as u64)
+            .read_to_string(&mut text)
+            .ok()?;
+        (text.len() as u64 == meta.size).then_some(text)
+    }
+
     fn temporary(&self) -> Result<PathBuf> {
         let suffix = hex(&crate::app_devices::random_bytes::<8>()?);
         Ok(self.directory.join(format!(".pin-{suffix}.tmp")))
