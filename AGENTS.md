@@ -562,8 +562,9 @@ owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
 App media or marks changes also run `python3 tests/app_media.py`, which has real OMP on
-synthetic loopback model traffic link a photo, a video, and audio files, streams their ranges,
-sends marks and checks the exact prompt, and checks the history copies after a restart;
+synthetic loopback model traffic link a photo, a video, audio files, and a video's subtitle
+tracks, streams their ranges, sends marks and cue suggestions and checks the exact prompt, and
+checks the history copies after a restart;
 then spoken marks through a stand-in `[transcription] command`, a failing and a slow clip.
 Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
 the real plugin against a stand-in worker listing a machine agent. With Docker, also run
