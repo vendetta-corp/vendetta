@@ -17,6 +17,7 @@ import "@fontsource/jetbrains-mono/latin-600.css";
 import "@fontsource/jetbrains-mono/cyrillic-600.css";
 import "./styles/app.css";
 import "./styles/push.css";
+import "./styles/media.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
