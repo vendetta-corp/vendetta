@@ -14,6 +14,7 @@ import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
+import { ReplyHint, useSwipeToReply } from "./touch";
 
 /** Collapsed long messages show about this much; they start expanded. */
 export const EXCERPT = 1200;
@@ -373,6 +374,8 @@ export const MessageRow = memo(function MessageRow({
   const loading = useApp((s) => s.speaker.current?.id === message.id && s.speaker.loading);
   const paused = useApp((s) => s.speaker.paused);
   const menu = useMenu();
+  // A finger swiped right across a message replies to it.
+  const swipe = useSwipeToReply(!preview && onReply ? () => onReply(message) : undefined);
   // A prompt someone else sent is not the owner's: no band, delivery, receipt, or Resend.
   const origin = message.from === "owner" ? message.origin : undefined;
   const owner = message.from === "owner" && !origin;
@@ -446,8 +449,9 @@ export const MessageRow = memo(function MessageRow({
 
   return (
     <div
-      className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced")}
+      className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced", swipe.offset > 0 && "is-swiping")}
       data-message={message.id}
+      onPointerDown={swipe.onPointerDown}
       onContextMenu={(event) => {
         // A held or right-clicked link gets the browser's own menu for that link.
         if (!preview && !(event.target as HTMLElement).closest("a[href]")) menu.fromContext(event);
@@ -456,7 +460,8 @@ export const MessageRow = memo(function MessageRow({
         if (!preview && onReply && !(event.target as HTMLElement).closest("button, a, input, iframe, pre, .md-table")) onReply(message);
       }}
     >
-      <div className="message__stack">
+      <ReplyHint offset={swipe.offset} />
+      <div className="message__stack" style={swipe.offset ? { transform: `translateX(${swipe.offset}px)` } : undefined}>
         {target && <ReplyQuote message={target} onClick={onJump ? () => onJump(target.id) : undefined} />}
         {owner && message.page && (
           <span className="from-page">
