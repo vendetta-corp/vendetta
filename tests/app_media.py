@@ -285,6 +285,8 @@ def main():
             duration = video_blob['duration_ms']
             assert 900 <= duration <= 1100, video_blob
             assert video_blob['file_name'] == 'intro.mp4'
+            assert video_blob['frame_rate'] == 10.0, video_blob
+            assert 'frame_rate' not in photo_blob, photo_blob
             assert photo_blob['id'] == 'm-' + hashlib.sha256(photo_path.read_bytes()).hexdigest()[:32]
             anchor = reply['anchor']
             assert len(video['same']) == 1 and video['same'][0].startswith('r'), video
@@ -327,8 +329,17 @@ def main():
             assert (status, body, headers['Content-Length']) == (200, b'', str(len(fixture))), headers
             status, headers, _ = get(Range=f'bytes={len(fixture)}-')
             assert (status, headers['Content-Range']) == (416, f'bytes */{len(fixture)}'), headers
+            assert 'Content-Disposition' not in headers, headers
+            # Asked to save, the same URL answers as an attachment named as the blob.
+            url = granted['url'] + '?download=1'
+            status, headers, body = get()
+            assert (status, body) == (200, fixture), status
+            assert headers['Content-Disposition'] == \
+                'attachment; filename="intro.mp4"; filename*=UTF-8\'\'intro.mp4', headers
+            url = granted['url']
             stream.close()
             print('PASS the video streams byte ranges on one keep-alive connection, HEAD and 416 included')
+            print('PASS the video blob carries its frame rate, and ?download saves it under its name')
 
             # The agent rewrites its file: the message still plays what it showed.
             video_path.write_bytes(b'rewritten by the agent')
