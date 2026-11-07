@@ -328,6 +328,11 @@ export interface Message {
   step?: boolean;
   /** A step that is the agent's thinking: shown apart, never read aloud or previewed. */
   thought?: boolean;
+  /** The owner's marks on media the agent sent, and that media as the server keeps it. */
+  marks?: Wire.Mark[];
+  marked?: Wire.BlobRef[];
+  /** A marked send's spoken notes and message, transcribed once heard. */
+  spoken?: Wire.Spoken[];
 }
 
 /** One question of an answer, as asked, with what was picked or typed. */
@@ -391,6 +396,8 @@ export function fromWire(message: Wire.Message): Message {
     edited: message.edited,
     delivery: origin ? undefined : (message.outcome ?? (own ? "queued" : undefined)),
     receipt: own ? message.receipt : undefined,
+    ...(message.marks?.length ? { marks: message.marks, marked: message.marked ?? [] } : {}),
+    ...(message.spoken?.length ? { spoken: message.spoken } : {}),
     history: history || undefined,
     transcript: message.transcript,
     links: message.links,
@@ -640,10 +647,12 @@ export function preview(message: Message): string {
   }
 }
 
-/** A text message without text, media, or buttons. */
+/** A text message without text, media, marks, or buttons. */
 export function isBlank(message: Message): boolean {
   return (
     message.kind === "text" &&
+    !message.marks?.length &&
+    !message.spoken?.length &&
     !message.text.trim() &&
     !message.responses?.length &&
     message.blobs.length === 0 &&
@@ -665,4 +674,40 @@ export function sameRun(a: Message, b: Message): boolean {
     a.format !== "progress" &&
     b.format !== "progress"
   );
+}
+
+/** Seconds as m:ss.s, for a mark's time. */
+function at(ms: number): string {
+  const tenths = Math.floor(ms / 100);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+  return `${minutes}:${seconds}`;
+}
+
+/**
+ * One mark as plain text: what it marks, where, what the owner suggested, and
+ * the note, typed and spoken. Drawing marks over their media is the app's.
+ */
+export function markLine(mark: Wire.Mark, marked: Wire.BlobRef[], spoken?: Wire.Spoken[]): string {
+  const blob = marked.find((b) => b.id === mark.blob);
+  const name = blob?.file_name ?? (blob?.mime.startsWith("video/") ? "Video" : blob?.mime.startsWith("audio/") ? "Audio" : "Photo");
+  const track = mark.track ? blob?.subtitles?.find((t) => t.id === mark.track) : undefined;
+  let where: string;
+  if (mark.track) {
+    const label = track?.label ?? "a track";
+    const verb = mark.cue_edit === "change" ? "Change" : mark.cue_edit === "remove" ? "Remove" : mark.cue_edit === "add" ? "Add" : "Note on";
+    where = mark.cue_edit === "add" ? `Add a cue to ${label} after cue ${mark.cue ?? 0}, at ${at(mark.at_ms ?? 0)}` : `${verb} cue ${mark.cue ?? 0} of ${label}`;
+  } else if (mark.at_ms !== undefined) {
+    where = `At ${at(mark.at_ms)}`;
+  } else if (mark.start_ms !== undefined && mark.end_ms !== undefined) {
+    where = `${at(mark.start_ms)}–${at(mark.end_ms)}`;
+  } else {
+    where = "A region";
+  }
+  const parts = [`${mark.number}. ${name} · ${where}`];
+  if (mark.suggest !== undefined) parts.push(`“${mark.suggest}”`);
+  if (mark.note) parts.push(mark.note);
+  const said = spoken?.find((s) => s.mark === mark.number)?.transcript;
+  if (said) parts.push(`🎤 ${said}`);
+  return parts.join(" — ");
 }

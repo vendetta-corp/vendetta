@@ -2644,6 +2644,27 @@ Bun.serve({
         return new Response(page.id);
       });
     }
+    if (url.pathname === "/marks") {
+      // A video with its narration and on-screen tracks, then the owner's suggestions on their cues.
+      const topic = url.searchParams.get("topic") ?? "t4";
+      const tracks = [
+        { id: "m-" + "4".repeat(32), file_name: "intro.narration.srt", role: "narration", label: "Narration", cues: 3 },
+        { id: "m-" + "5".repeat(32), file_name: "intro.onscreen.vtt", role: "onscreen", label: "On-screen text", language: "en", cues: 2 },
+      ];
+      const video = { id: "m-" + "2".repeat(32), mime: "video/mp4", size: 5972, width: 160, height: 90, duration_ms: 12480, file_name: "intro.mp4", subtitles: tracks };
+      const shown = add({ topic, from: "agent", ts: Date.now(), kind: "video", text: "", format: "plain", blob: video });
+      const marks = [
+        { number: 1, blob: video.id, note: "", track: tracks[0].id, cue: 3, cue_edit: "change", start_ms: 8200, end_ms: 10900, suggest: "Most never drove one." },
+        { number: 2, blob: video.id, note: "too much", track: tracks[0].id, cue: 1, cue_edit: "remove", start_ms: 0, end_ms: 2500 },
+        { number: 3, blob: video.id, note: "", track: tracks[0].id, cue: 3, cue_edit: "add", at_ms: 11500, suggest: "Link in bio." },
+        { number: 4, blob: video.id, note: "", track: tracks[1].id, cue: 1, cue_edit: "change", start_ms: 0, end_ms: 2500, suggest: "40% OFF" },
+        { number: 5, blob: video.id, note: "", track: tracks[0].id, cue: 2, start_ms: 3000, end_ms: 5400 },
+      ];
+      const owner = add({ topic, from: "owner", ts: Date.now(), text: "", format: "plain", reply_to: shown.id, marks, marked: [video], spoken: [{ mark: 5, transcript: "different footage under this line" }], outcome: "accepted" });
+      emit({ type: "message", message: shown });
+      emit({ type: "message", message: owner });
+      return new Response("sent");
+    }
     if (url.pathname === "/audio") {
       audioReply(url.searchParams.get("topic") ?? "t4");
       return new Response("sent");

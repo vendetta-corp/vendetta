@@ -2769,6 +2769,17 @@ button.thinking__label {
   font-size: var(--text-xs);
   color: var(--color-muted);
 }
+.marks-list {
+  margin: var(--space-xs) 0 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .audio-file {
   display: grid;
   gap: var(--space-xs);
