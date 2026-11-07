@@ -245,6 +245,14 @@ describe("the link", () => {
     expect(FakeSocket.all).toHaveLength(1);
   });
 
+  it("pings an open link at once on a probe, however lately heard, and replaces it when silent", async () => {
+    const { s } = online(1);
+    s.probe();
+    expect(latest().pings()).toBe(1);
+    await pass(3.1);
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
   it("leaves a link heard from lately alone on a nudge", () => {
     const { s } = online(5);
     s.nudge();

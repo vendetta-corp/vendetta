@@ -40,7 +40,7 @@ import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from ".
 import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
 import type { VoiceNote } from "./recorder";
-import { type Credentials, type LinkState, Session } from "./session";
+import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistence, readLocal, writeLocal } from "./storage";
 import { type KeptVoice, boundKept } from "../kit/voice";
@@ -170,8 +170,22 @@ export interface Inspection {
 
 export const TERMINAL_PREFIX = "Terminal snapshot";
 
+/** Seconds hidden after which a page coming back replaces its link instead of checking it. */
+const FOREGROUND_RECONNECT = 5;
+
+/** `navigator.connection`, where the browser has it (Chromium). */
+function networkInformation(): (EventTarget & { type?: string }) | undefined {
+  return typeof navigator === "undefined" ? undefined : (navigator as { connection?: EventTarget & { type?: string } }).connection;
+}
+
+/** The network now: online or not, and the kind of link as the browser says it. */
+function currentPath(): NetworkPath {
+  const connection = networkInformation();
+  return { online: typeof navigator === "undefined" || navigator.onLine !== false, via: connection?.type ?? "" };
+}
+
 /** A send whose connection dropped before Muxscope confirmed it: shown failed, to send again by hand. */
-export const UNCONFIRMED = "Not confirmed: the connection dropped";
+export const UNCONFIRMED = "Not confirmed";
 /** Seconds a dropped connection's sends wait for the next one to say whether Muxscope has them. */
 const UNCONFIRMED_WAIT = 10;
 
@@ -370,14 +384,23 @@ export class AppStore {
     document.addEventListener("visibilitychange", focus);
     let hiddenAt = 0;
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") hiddenAt = Date.now();
-      // Hidden long enough to be suspended, as on a phone, the socket may be
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      // Away long enough to be suspended, as on a phone, the socket is likely
       // dead without knowing it: replace it at once rather than wait for it to fail.
-      else if (hiddenAt && Date.now() - hiddenAt > 30_000) this.session?.reconnect();
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
+      if (away > FOREGROUND_RECONNECT * 1000 && this.session) this.session.reconnect();
+      else this.reconnectNow();
     });
     window.addEventListener("focus", focus);
     window.addEventListener("blur", focus);
-    window.addEventListener("online", () => this.reconnectNow());
+    window.addEventListener("online", () => this.pathChanged());
+    window.addEventListener("offline", () => this.pathChanged());
+    networkInformation()?.addEventListener?.("change", () => this.pathChanged(currentPath(), true));
+    this.networkPath = currentPath();
     window.addEventListener("pagehide", () => this.flush());
   }
 
@@ -586,6 +609,23 @@ export class AppStore {
   /** A refresh asked for the full state, which has not arrived yet. */
   get isRefreshing(): boolean {
     return this.refreshing.length > 0;
+  }
+
+  /** The network as last reported, so a change can tell what moved. */
+  private networkPath?: NetworkPath;
+
+  /** The network changed: gone, the link reads as down; back, or over another
+   *  kind of link, the connection is replaced at once with the backoff reset.
+   *  `moved` is a change the browser reported without saying the kind of
+   *  link, as desktop Chromium does: the link is pinged and replaced if silent. */
+  pathChanged(next: NetworkPath = currentPath(), moved = false) {
+    const previous = this.networkPath;
+    this.networkPath = next;
+    if (!next.online) return this.session?.down();
+    if (pathReconnects(next, previous)) {
+      if (this.session) this.session.reconnect();
+      else this.start();
+    } else if (moved && !next.via) this.session?.probe();
   }
 
   reconnectNow() {
@@ -851,11 +891,22 @@ export class AppStore {
           }),
         );
       }
-      if (!this.sendFrame(frame)) this.failLocal(clientId, "Offline. Not sent.");
-      else this.inFlight.add(clientId);
+      await this.sendOwned(frame, clientId);
     })();
     this.scheduleSave();
     return clientId;
+  }
+
+  /**
+   * Sends a frame the owner wrote, checking a silent link first, and fails it
+   * at once when it could not go: offline, it was not sent; a failed write may
+   * have reached Muxscope, so it is unconfirmed. Never sent again on its own.
+   */
+  async sendOwned(frame: Record<string, unknown>, clientId: string): Promise<SendDelivery> {
+    const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
+    if (delivery === "written") this.inFlight.add(clientId);
+    else this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
+    return delivery;
   }
 
   /** Puts the owner's message in the chat, its attachments kept in this browser until it is sent or discarded. Returns its client ID. */

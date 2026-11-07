@@ -35,13 +35,13 @@ vi.mock("./storage", () => ({
 }));
 
 import { writeLocal } from "./storage";
-import { AppStore } from "./store";
+import { AppStore, UNCONFIRMED } from "./store";
 
 /** A store whose frames go to `sent` instead of a connection, and which takes frames as if from the server. */
 function connected() {
   const store = new AppStore();
   const sent: Record<string, unknown>[] = [];
-  Object.assign(store, { session: { send: (frame: Record<string, unknown>) => sent.push(frame) > 0 } });
+  Object.assign(store, { session: { send: (frame: Record<string, unknown>) => sent.push(frame) > 0, sendChecked: async (frame: Record<string, unknown>) => (sent.push(frame), "written") } });
   const receive = (frame: Record<string, unknown>) => (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(frame);
   return { store, sent, receive };
 }
@@ -541,5 +541,79 @@ describe("kept voice notes", () => {
     expect(saved).toHaveLength(20);
     expect(saved.some((k) => k.clientId === first)).toBe(false);
     expect(removedBlobs).toContain(`local-${first}-0`);
+  });
+});
+
+describe("the owner's sends", () => {
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
+  const snapshot = { type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [{ id: "t1", title: "Coach", state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0 }], messages: [], root_read: "0", queues: [] };
+
+  /** A store whose checked sends end as `delivery`. */
+  function sending(delivery: string) {
+    const store = new AppStore();
+    const checked: Record<string, unknown>[] = [];
+    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), delivery) } });
+    (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(snapshot);
+    return { store, checked };
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve));
+  const mine = (store: AppStore, clientId: string) => store.state.messages.t1.find((m) => m.clientId === clientId)!;
+
+  it("go through the checked path and wait for Muxscope once written", async () => {
+    const { store, checked } = sending("written");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    expect(checked).toMatchObject([{ type: "send", client_id: clientId, text: "Hi" }]);
+    expect(mine(store, clientId).delivery).toBe("sending");
+  });
+
+  it("read as not sent when no link could be had", async () => {
+    const { store } = sending("notSent");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: "Offline. Not sent." });
+  });
+
+  it("read as not confirmed when the write failed", async () => {
+    const { store } = sending("unconfirmed");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    expect(UNCONFIRMED).toBe("Not confirmed");
+  });
+
+  it("read as not sent without a session", async () => {
+    const store = new AppStore();
+    (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(snapshot);
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    expect(mine(store, clientId).error).toBe("Offline. Not sent.");
+  });
+});
+
+describe("network changes", () => {
+  function watched() {
+    const store = new AppStore();
+    const calls: string[] = [];
+    Object.assign(store, { session: { reconnect: () => calls.push("reconnect"), down: () => calls.push("down"), probe: () => calls.push("probe"), nudge: () => calls.push("nudge") } });
+    store.pathChanged({ online: true, via: "wifi" });
+    calls.length = 0;
+    return { store, calls };
+  }
+
+  it("take the link down when offline and replace it when back", () => {
+    const { store, calls } = watched();
+    store.pathChanged({ online: false, via: "" });
+    store.pathChanged({ online: true, via: "" });
+    expect(calls).toEqual(["down", "reconnect"]);
+  });
+
+  it("replace the link when it moves to another kind, and probe it when the browser does not say which", () => {
+    const { store, calls } = watched();
+    store.pathChanged({ online: true, via: "cellular" }, true);
+    store.pathChanged({ online: true, via: "cellular" }, true);
+    store.pathChanged({ online: true, via: "" }, true);
+    store.pathChanged({ online: true, via: "" }, true);
+    expect(calls).toEqual(["reconnect", "reconnect", "probe"]);
   });
 });
