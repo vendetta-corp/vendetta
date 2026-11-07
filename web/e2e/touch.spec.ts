@@ -295,3 +295,32 @@ test("two fingers pinch the board's zoom", async ({ page }) => {
   await cdp.detach();
   await expect.poll(async () => Number((await zoom.getAttribute("aria-label"))!.match(/(\d+)%/)![1])).toBeGreaterThan(before * 1.5);
 });
+
+test("the Master's history row offers no Keep when swiped, as its menu does not", async ({ page }) => {
+  await open(page);
+  await fetch(`${MOCK}/master-history`);
+  await page.getByRole("radio", { name: "History" }).click();
+  await page.locator(".sidebar__list").evaluate((el) => el.scrollTo({ top: 0 }));
+  const masterRow = page.locator(".sidebar .row--history").filter({ has: page.locator(".row__title", { hasText: /^Master$/ }) });
+  await pull(page, page.locator(".sidebar__list"), 200);
+  await expect(masterRow).toBeVisible();
+  await swipeOn(page, masterRow, -160);
+  await expect(actionsOf(masterRow)).toHaveCount(0);
+  // Another live agent's row still offers it.
+  const coach = page.locator(".sidebar .row--history", { hasText: "Training coach" });
+  await swipeOn(page, coach, -160);
+  await expect(actionsOf(coach)).toHaveText(["Keep"]);
+});
+
+test("pulling a project's page down rereads its history", async ({ page }) => {
+  const history = sent(page, "agents");
+  await open(page, "#/project/muxscope");
+  const body = page.locator(".screen__body", { has: page.locator(".project-page") });
+  await expect(body).toBeVisible();
+  await page.waitForTimeout(500);
+  const reads = () => history.filter((f) => f.action === "history").length;
+  const before = reads();
+  await pull(page, body, 200);
+  await expect(body.getByRole("status", { name: "Refreshing" })).toBeVisible();
+  await expect.poll(reads).toBe(before + 1);
+});

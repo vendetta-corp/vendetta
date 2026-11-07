@@ -644,7 +644,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
                 { label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => void remove() },
               ]
             : []),
-          ...(entry.conversationKey || chat ? [{ label: entry.kept ? "Don’t Keep" : "Keep", icon: entry.kept ? <BookmarkOff size={18} /> : <Bookmark size={18} />, onSelect: () => !keeping && keep() }] : []),
+          ...((entry.conversationKey || chat) && !master ? [{ label: entry.kept ? "Don’t Keep" : "Keep", icon: entry.kept ? <BookmarkOff size={18} /> : <Bookmark size={18} />, onSelect: () => !keeping && keep() }] : []),
         ],
   });
   return (
