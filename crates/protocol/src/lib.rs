@@ -53,7 +53,7 @@ pub use state::{
     private_state_directory, runtime_directory, state_directory, state_directory_of,
 };
 pub use titles::omp_title;
-pub use watchdog::{HUNG, Heartbeat};
+pub use watchdog::{HUNG, Heartbeat, few_arenas};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
     socket_path, write_frame,

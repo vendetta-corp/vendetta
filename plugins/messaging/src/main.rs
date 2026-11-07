@@ -78,6 +78,7 @@ extern "C" fn on_terminate(_: i32) {
 }
 
 fn main() {
+    muxscope_protocol::few_arenas();
     if let Err(error) = run() {
         eprintln!("Error: {error:#}");
         std::process::exit(1);

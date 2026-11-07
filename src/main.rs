@@ -249,6 +249,7 @@ enum Action {
 }
 
 fn main() -> Result<()> {
+    muxscope_protocol::few_arenas();
     let cli = Cli::parse();
     if matches!(cli.command, Some(Action::ClaudeBridge)) {
         return claude_bridge::run();

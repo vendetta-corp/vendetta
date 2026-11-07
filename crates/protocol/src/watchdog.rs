@@ -40,6 +40,7 @@ impl Heartbeat {
         let mut watches = WATCHES.lock().unwrap();
         static MONITOR: OnceLock<()> = OnceLock::new();
         MONITOR.get_or_init(|| {
+            few_arenas();
             thread::Builder::new()
                 .name("watchdog".into())
                 .spawn(monitor)
@@ -62,9 +63,37 @@ fn hung(watches: &[Arc<Watch>], now: u64) -> Option<(&str, Duration)> {
     })
 }
 
+/// How often freed heap memory goes back to the system.
+const TRIM: Duration = Duration::from_secs(60);
+
+/// Keeps glibc's allocator to a few arenas. By default each thread that
+/// allocates gets its own, up to eight per core, and each keeps the freed
+/// memory of its busiest moment: a process with dozens of threads, as the
+/// worker and its plugins are, holds several times what it uses. Call first in
+/// `main`; a process with a [`Heartbeat`] calls it when its first one starts.
+pub fn few_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
+/// Hands the heap's free pages back to the system.
+fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 fn monitor() {
+    let mut trimmed = Instant::now();
     loop {
         thread::sleep(Duration::from_millis(250));
+        if trimmed.elapsed() >= TRIM {
+            trim_heap();
+            trimmed = Instant::now();
+        }
         let live: Vec<_> = {
             let mut watches = WATCHES.lock().unwrap();
             watches.retain(|watch| watch.strong_count() > 0);
