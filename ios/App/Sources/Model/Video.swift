@@ -53,6 +53,13 @@ extension AppModel {
         for blob in Array(mediaWaiters.keys) { settleMedia(Self.mediaPrefix + blob, .refused("Offline")) }
     }
 
+    /// Where a video plays from: its kept copy once there is one, with no
+    /// request, else the stream Muxscope grants.
+    func videoURL(_ blob: Blob) async -> URL? {
+        if let file = videoCache.file(blob) { return file }
+        return await media(blob.id).url
+    }
+
     /// Forgets a grant the server no longer honors (a 404), so the next ask is fresh.
     func dropGrant(_ blob: String) {
         if case .url? = mediaGrants[blob] { mediaGrants[blob] = nil }
@@ -159,6 +166,8 @@ final class VideoPlayback {
     @ObservationIgnored private var loading: Task<Void, Never>?
     /// One more each stop: a load begun before a stop never lands after it.
     @ObservationIgnored private var generation = 0
+    /// The URL it streams from, while it isn't playing a kept copy.
+    @ObservationIgnored private(set) var streaming: URL?
     /// Whether a load gives the player its item, or only reads the asset until it plays.
     @ObservationIgnored private var wantsItem = false
     /// How many times it asked for its video: tests read it.
@@ -205,6 +214,7 @@ final class VideoPlayback {
         pendingSeek = nil
         player.replaceCurrentItem(with: nil)
         asset = nil
+        streaming = nil
         wantsItem = false
         phase = .loading
     }
@@ -244,6 +254,12 @@ final class VideoPlayback {
         loads += 1
         let generation = self.generation
         guard let model else { return }
+        // Kept whole on this device: no request, no stream.
+        if !fresh, let file = model.videoCache.file(blob) {
+            streaming = nil
+            open(AVURLAsset(url: file), at: at, play: play)
+            return
+        }
         let grant = await model.media(blob.id, fresh: fresh)
         guard generation == self.generation else { return }
         switch grant {
@@ -255,24 +271,36 @@ final class VideoPlayback {
             if phase == .loading || asset == nil { phase = .failed(message) }
             return
         case .url(let url, let expires):
-            let asset = AVURLAsset(url: url)
-            self.asset = asset
-            if wantsItem || play || player.currentItem != nil {
-                attach(asset, at: at)
-            } else {
-                time = at
-            }
-            if play { self.play() }
+            streaming = url
+            open(AVURLAsset(url: url), at: at, play: play)
             scheduleRefresh(expires)
-            Task { [weak self] in
-                if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
-                    self?.duration = seconds
-                }
-                if let track = try? await asset.loadTracks(withMediaType: .video).first,
-                    let rate = try? await track.load(.nominalFrameRate), rate > 0
-                {
-                    self?.fps = Double(rate)
-                }
+        }
+    }
+
+    /// Played: kept whole for next time, downloaded beside the stream. A
+    /// player already open goes on streaming; the next one plays the copy.
+    private func keepCopy() {
+        if playing, let streaming { model?.videoCache.keep(blob, from: streaming) }
+    }
+
+    private func open(_ asset: AVURLAsset, at: Double, play: Bool) {
+        self.asset = asset
+        // Asked to play before its URL came.
+        keepCopy()
+        if wantsItem || play || player.currentItem != nil {
+            attach(asset, at: at)
+        } else {
+            time = at
+        }
+        if play { self.play() }
+        Task { [weak self] in
+            if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
+                self?.duration = seconds
+            }
+            if let track = try? await asset.loadTracks(withMediaType: .video).first,
+                let rate = try? await track.load(.nominalFrameRate), rate > 0
+            {
+                self?.fps = Double(rate)
             }
         }
     }
@@ -355,6 +383,8 @@ final class VideoPlayback {
         retries += 1
         let resume = time
         let wasPlaying = playing
+        // A kept copy that won't play goes; the stream takes over.
+        if streaming == nil, asset?.url.isFileURL == true { model?.videoCache.drop(blob.id) }
         model?.dropGrant(blob.id)
         await load(at: resume, play: wasPlaying, fresh: true)
     }
@@ -392,6 +422,7 @@ final class VideoPlayback {
         // Loaded for its frames only: the item comes now.
         if player.currentItem == nil, let asset { attach(asset, at: time) }
         playing = true
+        keepCopy()
         // Until the item is ready, the next tick starts it.
         guard player.currentItem?.status == .readyToPlay else { return }
         player.play()
@@ -519,6 +550,136 @@ final class EditorPlayer {
     }
 }
 
+// MARK: Kept videos
+
+/// Whole copies of the videos the owner played, one per blob under Caches,
+/// named by blob: a blob names its content, so a copy is never stale. A
+/// download begins when a video plays, never just because it was shown,
+/// goes to a temporary file, and is kept only once whole. At most
+/// `VideoKeeping.cap` is kept, the least recently used going first; iOS may
+/// also purge Caches.
+@MainActor
+final class VideoCache {
+    /// Downloads `url` whole; returns a temporary file the caller owns.
+    typealias Fetch = @Sendable (URL) async throws -> URL
+
+    let directory: URL
+    let cap: Int64
+    private let fetch: Fetch
+    private var downloads: [String: Task<URL?, Never>] = [:]
+    /// Downloads begun, by blob: tests read it.
+    private(set) var fetches: [String: Int] = [:]
+
+    nonisolated static var standard: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("videos", isDirectory: true)
+    }
+
+    init(directory: URL = VideoCache.standard, cap: Int64 = VideoKeeping.cap, fetch: @escaping Fetch = VideoCache.download) {
+        self.directory = directory
+        self.cap = cap
+        self.fetch = fetch
+    }
+
+    nonisolated static func download(_ url: URL) async throws -> URL {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("video-\(UUID().uuidString)")
+        if url.isFileURL {
+            try FileManager.default.copyItem(at: url, to: temp)
+            return temp
+        }
+        let (file, response) = try await URLSession.shared.download(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            try? FileManager.default.removeItem(at: file)
+            throw URLError(.badServerResponse)
+        }
+        try FileManager.default.moveItem(at: file, to: temp)
+        return temp
+    }
+
+    private func folder(_ id: String) -> URL { directory.appendingPathComponent(id, isDirectory: true) }
+
+    /// Its copy's place, named as the video was, for Share and Save to Photos.
+    func target(_ blob: Blob) -> URL {
+        let ext = blob.mime == "video/quicktime" ? "mov" : "mp4"
+        let base = (blob.fileName.map { ($0 as NSString).deletingPathExtension } ?? blob.id).replacingOccurrences(of: "/", with: "-")
+        return folder(blob.id).appendingPathComponent("\(base.isEmpty ? blob.id : base).\(ext)")
+    }
+
+    /// The whole copy, if this device has it; marked as just used.
+    func file(_ blob: Blob) -> URL? {
+        let url = target(blob)
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+            VideoKeeping.whole(bytes: size.int64Value, size: blob.size)
+        else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return url
+    }
+
+    /// The download under way for a blob, if any.
+    func downloading(_ id: String) -> Task<URL?, Never>? { downloads[id] }
+
+    /// Downloads the whole video once, in the background, from the URL it
+    /// streams from; one download per blob. The copy, once kept.
+    @discardableResult
+    func keep(_ blob: Blob, from url: URL) -> Task<URL?, Never> {
+        if let download = downloads[blob.id] { return download }
+        if let file = file(blob) { return Task { file } }
+        fetches[blob.id, default: 0] += 1
+        let fetch = fetch
+        let target = target(blob)
+        let task = Task { [weak self] () -> URL? in
+            guard let temp = try? await fetch(url) else { return nil }
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let size = (try? FileManager.default.attributesOfItem(atPath: temp.path))?[.size] as? NSNumber
+            // A short or long download is no copy at all.
+            guard let size, VideoKeeping.whole(bytes: size.int64Value, size: blob.size) else { return nil }
+            let folder = target.deletingLastPathComponent()
+            let part = folder.appendingPathComponent(".\(target.lastPathComponent).part")
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: part)
+                try FileManager.default.moveItem(at: temp, to: part)
+                try? FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: part, to: target)
+            } catch {
+                try? FileManager.default.removeItem(at: part)
+                return nil
+            }
+            self?.trim(keeping: blob.id)
+            return target
+        }
+        downloads[blob.id] = task
+        Task { [weak self] in
+            _ = await task.value
+            self?.downloads[blob.id] = nil
+        }
+        return task
+    }
+
+    /// A copy that won't play goes, so the next player streams.
+    func drop(_ id: String) { try? FileManager.default.removeItem(at: folder(id)) }
+
+    /// Drops the least recently used copies over the cap.
+    func trim(keeping id: String) {
+        let manager = FileManager.default
+        guard let folders = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        var copies: [VideoKeeping.Copy] = []
+        for folder in folders {
+            let files = (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            var bytes: Int64 = 0
+            var used = Date.distantPast
+            for file in files {
+                guard let attributes = try? manager.attributesOfItem(atPath: file.path) else { continue }
+                bytes += (attributes[.size] as? NSNumber)?.int64Value ?? 0
+                used = max(used, attributes[.modificationDate] as? Date ?? .distantPast)
+            }
+            copies.append(VideoKeeping.Copy(id: folder.lastPathComponent, bytes: bytes, used: used))
+        }
+        for id in VideoKeeping.evictions(copies, cap: cap, keep: Set(downloads.keys).union([id])) { drop(id) }
+    }
+
+    func clear() { try? FileManager.default.removeItem(at: directory) }
+}
+
 // MARK: Posters and frames
 
 /// The viewer's players: the page shown and its neighbours have one. A player
@@ -594,7 +755,7 @@ enum Posters {
     @MainActor
     static func poster(_ blob: Blob, model: AppModel) async -> UIImage? {
         if let hit = cached(blob.id) { return hit }
-        guard let url = await model.media(blob.id).url else { return nil }
+        guard let url = await model.videoURL(blob) else { return nil }
         let asset = AVURLAsset(url: url)
         guard let image = await frame(asset, at: 0, maxPixels: 900, exact: false) else { return nil }
         memory.setObject(image, forKey: blob.id as NSString, cost: cost(image))
