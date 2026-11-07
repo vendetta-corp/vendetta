@@ -105,6 +105,26 @@ struct Scan {
 
 /// How old a scan [`Control::resolve_recent`] reuses may be.
 const RECENT_SCAN: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The newest scan any of one worker's connections took. A read on another
+/// connection reuses it while it is younger than [`RECENT_SCAN`], so the
+/// subscribers an `agents` event wakes list the scan that published it
+/// instead of each scanning again. Writes never read it.
+#[derive(Clone, Default)]
+pub(crate) struct SharedScan(Arc<std::sync::Mutex<Option<Arc<Scan>>>>);
+
+impl SharedScan {
+    fn offer(&self, scan: &Arc<Scan>) {
+        let mut latest = self.0.lock().unwrap();
+        if latest.as_ref().is_none_or(|held| held.at < scan.at) {
+            *latest = Some(scan.clone());
+        }
+    }
+
+    fn latest(&self) -> Option<Arc<Scan>> {
+        self.0.lock().unwrap().clone()
+    }
+}
 /// How much history the canvas looks through for ended agents, how many
 /// ended ones it adds when asked, and the most windows it shows.
 const CANVAS_HISTORY: usize = 500;
@@ -125,7 +145,13 @@ pub struct Control {
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
     /// The last snapshot, for [`Self::resolve_recent`].
-    recent: Option<Scan>,
+    recent: Option<Arc<Scan>>,
+    /// Where this connection's scans go for the worker's other connections.
+    shared: Option<SharedScan>,
+    /// Whether this connection's reads take the worker's newer scans.
+    adopts: bool,
+    /// When [`Self::forget_scan`] last ran: no older scan is taken.
+    forgotten: Option<std::time::Instant>,
     /// Set by [`Self::one_scan`]: snapshots since then are reused.
     scope: Option<std::time::Instant>,
     agents: HashMap<String, Identity>,
@@ -734,6 +760,9 @@ impl Control {
             monitor: Monitor::default(),
             unplaced: Vec::new(),
             recent: None,
+            shared: None,
+            adopts: false,
+            forgotten: None,
             scope: None,
             agents: HashMap::new(),
             tmux_sessions: HashMap::new(),
@@ -756,6 +785,27 @@ impl Control {
             local_only: false,
             machine_link: false,
         }
+    }
+
+    /// Offer this connection's scans to the worker's other connections, and
+    /// let its reads reuse theirs.
+    pub(crate) fn sharing_scans(mut self, shared: SharedScan) -> Self {
+        self.shared = Some(shared);
+        self.adopts = true;
+        self
+    }
+
+    /// Offer this control's scans without reusing others': the watcher,
+    /// whose every scan must see the moment it runs.
+    pub(crate) fn publishing_scans(mut self, shared: SharedScan) -> Self {
+        self.shared = Some(shared);
+        self
+    }
+
+    /// Runs a read on the newest scan of the last [`RECENT_SCAN`], this
+    /// connection's or the worker's, or on one fresh scan. Never for a write.
+    pub(crate) fn read<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        self.one_scan(read)
     }
 
     /// Keeps this control to the host's own agents.
@@ -817,6 +867,7 @@ impl Control {
     pub(crate) fn forget_scan(&mut self) {
         self.recent = None;
         self.scope = None;
+        self.forgotten = Some(std::time::Instant::now());
     }
 
     pub(crate) fn server_key(&self) -> Result<String> {
@@ -1041,13 +1092,17 @@ impl Control {
                 }
             }
         }
-        self.recent = Some(Scan {
+        let scan = Arc::new(Scan {
             at: std::time::Instant::now(),
             server: server.clone(),
             panes: panes.clone(),
             unplaced: self.unplaced.clone(),
             processes: self.monitor.processes(),
         });
+        if let Some(shared) = &self.shared {
+            shared.offer(&scan);
+        }
+        self.recent = Some(scan);
         Ok((server, panes))
     }
 
@@ -1992,7 +2047,10 @@ impl Control {
     /// on one scan of /proc and the hosts instead of one per listing. Never
     /// for a write: its guards scan freshly.
     fn one_scan<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = self.scope.replace(std::time::Instant::now());
+        let since = self
+            .recent_scan()
+            .map_or_else(std::time::Instant::now, |scan| scan.at);
+        let outer = self.scope.replace(since);
         let result = read(self);
         self.scope = outer;
         result
@@ -2008,13 +2066,29 @@ impl Control {
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
-        if let Some(scan) = &self.recent
-            && scan.at.elapsed() < RECENT_SCAN
+        if let Some(scan) = self.recent_scan()
             && let Some((pane, agent)) = Self::find(&expected, &scan.panes, &scan.unplaced)?
         {
             return Ok((pane, agent));
         }
         self.resolve(id)
+    }
+
+    /// The newest scan of the last [`RECENT_SCAN`] a read may reuse: this
+    /// connection's, or the worker's when newer. Within a read's scope it
+    /// stays the scope's, so every listing it composes is of one moment.
+    fn recent_scan(&mut self) -> Option<Arc<Scan>> {
+        if self.adopts
+            && self.scope.is_none()
+            && let Some(scan) = self.shared.as_ref().and_then(SharedScan::latest)
+            && self.recent.as_ref().is_none_or(|own| own.at < scan.at)
+            && self.forgotten.is_none_or(|at| at < scan.at)
+        {
+            self.recent = Some(scan);
+        }
+        self.recent
+            .clone()
+            .filter(|scan| scan.at.elapsed() < RECENT_SCAN)
     }
 
     /// That the processes a read reached are still the agent's: its own and
@@ -2103,8 +2177,9 @@ impl Control {
         id: &str,
         recent: bool,
     ) -> Result<(Option<Pane>, Agent, Vec<Pane>)> {
-        let reused = match &self.recent {
-            Some(scan) if recent && scan.at.elapsed() < RECENT_SCAN => {
+        let scan = if recent { self.recent_scan() } else { None };
+        let reused = match scan {
+            Some(scan) => {
                 let expected = self
                     .agents
                     .get(id)
@@ -4891,6 +4966,47 @@ mod tests {
         let next = "{\"type\":\"user\",\"timestamp\":\"2026-10-23T08:00:00Z\"}\n";
         fs::write(&path, format!("{turn}{ledger}{next}")).unwrap();
         assert_ne!(idle, idle_activity_key(&identity, &path).unwrap());
+    }
+
+    fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
+        Arc::new(Scan {
+            at,
+            server: server.into(),
+            panes: Vec::new(),
+            unplaced: Vec::new(),
+            processes: Arc::new(HashMap::new()),
+        })
+    }
+
+    #[test]
+    fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
+        let shared = SharedScan::default();
+        let mut reader = Control::new(host.clone()).sharing_scans(shared.clone());
+        let mut watcher = Control::new(host).publishing_scans(shared.clone());
+        let now = std::time::Instant::now() - std::time::Duration::from_millis(100);
+        // An older scan never replaces a newer one.
+        shared.offer(&scan_at(now, "new"));
+        shared.offer(&scan_at(now - std::time::Duration::from_millis(50), "old"));
+        assert_eq!(reader.recent_scan().unwrap().server, "new");
+        // The watcher offers its scans but always scans afresh.
+        assert!(watcher.recent_scan().is_none());
+        // Inside a read's scope the scope's scan stays.
+        reader.scope = Some(now);
+        shared.offer(&scan_at(now + std::time::Duration::from_millis(1), "newer"));
+        assert_eq!(reader.recent_scan().unwrap().server, "new");
+        reader.scope = None;
+        assert_eq!(reader.recent_scan().unwrap().server, "newer");
+        // Forgetting refuses every scan taken before it.
+        reader.forget_scan();
+        assert!(reader.recent_scan().is_none());
+        // Too old to reuse.
+        let old = now - RECENT_SCAN - std::time::Duration::from_millis(10);
+        let mut late = Control::new(crate::host::open(Some(dir.path().join("no-tmux"))).unwrap())
+            .sharing_scans(SharedScan::default());
+        late.shared.as_ref().unwrap().offer(&scan_at(old, "stale"));
+        assert!(late.recent_scan().is_none());
     }
 
     fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {

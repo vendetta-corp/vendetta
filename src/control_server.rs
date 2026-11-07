@@ -131,6 +131,8 @@ struct Hub {
     shown: Shown,
     /// What became of the prompts each connection's `send_message` accepted.
     prompts: Arc<Mutex<crate::prompts::Prompts>>,
+    /// The newest scan of any connection, which other connections' reads reuse.
+    scans: crate::mcp_control::SharedScan,
 }
 
 /// The connections of plugins that show agents' replies, holding alerts until
@@ -468,6 +470,10 @@ fn serve(
     // Inside a machine, the host's link acts for the owner, whose own rights
     // the host checked before forwarding.
     let reporter = crate::machines::report::is_reporter(peer_pid);
+    let (prompts, scans) = {
+        let hub = hub.lock().unwrap();
+        (hub.prompts.clone(), hub.scans.clone())
+    };
     let mut control = Control::new(crate::host::open(Some(tmux_socket.to_path_buf()))?)
         .supervised({
             let supervision = supervision.clone();
@@ -479,7 +485,8 @@ fn serve(
         })
         .peer(peer_pid)
         .machine_link(reporter)
-        .prompts(hub.lock().unwrap().prompts.clone());
+        .prompts(prompts)
+        .sharing_scans(scans);
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let result = (|| -> Result<()> {
@@ -495,6 +502,13 @@ fn serve(
                     Ok(json!({}))
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
+                // A subscriber's listing right after an `agents` event is of the
+                // watcher's scan that published it; whatever changed since, the
+                // next event tells. A connection that hears no events, such as a
+                // command run right after starting an agent, lists afresh.
+                "list_agents" | "list_history" if subscription.is_some() => {
+                    control.read(|control| control.call(&method, params))
+                }
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
                 "transcription" => transcription(hub, supervision.plugin(peer_pid)),
@@ -1050,9 +1064,10 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
         }
         if hub.lock().unwrap().active() {
             if control.is_none() {
+                let scans = hub.lock().unwrap().scans.clone();
                 control = crate::host::open(Some(tmux_socket.to_path_buf()))
                     .ok()
-                    .map(|host| (Control::new(host.clone()), host));
+                    .map(|host| (Control::new(host.clone()).publishing_scans(scans), host));
             }
             if let Some((control, host)) = control.as_mut() {
                 let vault = hub.lock().unwrap().vault.clone();
