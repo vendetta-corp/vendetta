@@ -202,3 +202,43 @@ test("suggests changes cue by cue: change with its length, remove, add after or 
   await expect(chat.getByRole("group", { name: "Subtitles of count.mp4" }).getByRole("button", { name: "Suggestions (3)" })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("the inline player has the CC menu and draws the chosen track's captions as it plays", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await open(page);
+  const id = await (await fetch(`${MOCK}/subs?topic=t4`)).text();
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const tile = chat.locator(`.video-tile[data-blob="${id}"]`);
+  // Off until chosen, before it plays too.
+  await expect(tile.getByRole("button", { name: "Captions off" })).toBeVisible();
+  await tile.getByRole("button", { name: /^Video,/ }).click();
+  const video = tile.locator("video");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0);
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.pause();
+    v.currentTime = 4;
+  });
+  await expect(tile.getByTestId("captions")).toHaveCount(0);
+  await tile.getByRole("button", { name: "Captions off" }).click();
+  await page.getByRole("menuitemradio", { name: "Narration" }).click();
+  await expect(tile.getByRole("button", { name: "Captions, Narration" })).toBeVisible();
+  await expect(tile.getByTestId("captions")).toHaveText("Two. Scroll the comments\non any post.");
+  // Playing, they follow the play head.
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.muted = true;
+    v.currentTime = 8.1;
+    return v.play();
+  });
+  await expect(tile.getByTestId("captions")).toHaveText("Three. Most people never even drove one.");
+  await video.evaluate((v: HTMLVideoElement) => v.pause());
+  // The same choice shows in the video's editor: one choice per video.
+  await chat.getByRole("group", { name: "Subtitles of count.mp4" }).getByRole("button", { name: "Suggest changes" }).click();
+  await expect(page.getByRole("dialog", { name: "count.mp4" }).getByRole("button", { name: "Captions, Narration" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Off again: nothing over the tile.
+  await tile.getByRole("button", { name: "Captions, Narration" }).click();
+  await page.getByRole("menuitemradio", { name: "Off" }).click();
+  await expect(tile.getByTestId("captions")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

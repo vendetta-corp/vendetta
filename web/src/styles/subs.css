@@ -256,3 +256,23 @@
 .cue-sheet__drop {
   margin-right: auto;
 }
+
+/* On a video tile: the tile's own round buttons, top left. */
+.caption-menu.video-tile__button {
+  width: 44px;
+  height: 44px;
+  border-radius: 0;
+  background: none;
+  color: var(--color-photo-ink);
+}
+.caption-menu.video-tile__button:hover {
+  background: none;
+  color: var(--color-photo-ink);
+}
+.video-tile__button--cc {
+  top: 2px;
+  left: 2px;
+}
+.video-tile .captions {
+  z-index: 1;
+}
