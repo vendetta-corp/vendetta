@@ -645,14 +645,28 @@ export function preview(message: Message): string {
     case "document":
       return message.blobs[0]?.fileName ?? "Document";
     case "text": {
-      if (message.thought) return "Thinking…";
-      const text = message.responses?.length ? said(message).at(-1) : message.text;
       // Thinking is never a preview: a turn that has only thought says so.
-      if (text === undefined) return "Thinking…";
+      if (onlyThought(message)) return "Thinking…";
+      const text = message.responses?.length ? (said(message).at(-1) ?? "") : message.text;
       const line = text.split(/\r?\n/).find((l) => l.trim()) ?? "";
       return line.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/, "").trim();
     }
   }
+}
+
+/** Whether a message, or a turn, has said nothing but its thinking. */
+export function onlyThought(message: Message): boolean {
+  return message.kind === "text" && (!!message.thought || (!!message.responses?.length && said(message).length === 0));
+}
+
+/**
+ * What a chat's row says under its title: its newest message, else its state.
+ * A turn that only thought reads "Thinking…" while the agent runs, and the
+ * agent's state once it stopped without a word, as after an interrupt.
+ */
+export function rowPreview(latest: Message | undefined, state: AgentState): string {
+  if (!latest || state === "starting" || (state !== "running" && onlyThought(latest))) return stateLabel[state];
+  return preview(latest);
 }
 
 /** A text message without text, media, marks, or buttons. */

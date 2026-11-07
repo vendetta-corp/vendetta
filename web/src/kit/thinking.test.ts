@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Message, displayed, foldingResponses, fromWire, isStatus, latestLine, preview, rowMessages, spoken } from "./models";
+import { type Message, displayed, foldingResponses, fromWire, isStatus, latestLine, preview, rowMessages, rowPreview, spoken } from "./models";
 import type * as Wire from "./wire";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
@@ -62,5 +62,16 @@ describe("thinking", () => {
     const onlyThinking = fromWire(wire({ id: "9", from: "agent", format: "progress", responses: ["Considering the order"], thinking: [0] }));
     expect(preview(onlyThinking)).toBe("Thinking…");
     expect(preview(displayed(turn)[0])).toBe("Thinking…");
+  });
+
+  it("says a turn that only thought is thinking only while the agent runs", () => {
+    const onlyThinking = fromWire(wire({ id: "9", from: "agent", format: "progress", responses: ["Considering the order"], thinking: [0] }));
+    expect(rowPreview(onlyThinking, "running")).toBe("Thinking…");
+    // Interrupted before a word: the row says the agent's state.
+    expect(rowPreview(onlyThinking, "idle")).toBe("Ready");
+    expect(rowPreview(onlyThinking, "exited")).toBe("Exited");
+    expect(rowPreview(displayed(onlyThinking)[0], "idle")).toBe("Ready");
+    expect(rowPreview(turn, "idle")).toBe("Found it");
+    expect(rowPreview(undefined, "idle")).toBe("Ready");
   });
 });

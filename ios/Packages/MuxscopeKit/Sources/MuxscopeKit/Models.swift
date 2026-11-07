@@ -750,6 +750,18 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// Whether a message, or a turn, has said nothing but its thinking.
+    public var onlyThought: Bool {
+        kind == .text && (isThinking == true || responses.map { !$0.isEmpty && spoken($0).isEmpty } == true)
+    }
+
+    /// What a chat's row says under its title while the agent is in `state`:
+    /// a turn that only thought reads "Thinking…" while the agent runs, and
+    /// the agent's state once it stopped without a word, as after an interrupt.
+    public func rowPreview(state: AgentState) -> String {
+        state != .running && onlyThought ? state.label : preview
+    }
+
     /// Markdown links as their labels, as a one-line preview shows them.
     static func linkLabels(_ text: String) -> String {
         guard text.contains("](") else { return text }

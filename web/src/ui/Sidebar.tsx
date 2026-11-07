@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
-import { type AgentState, type Topic, machineDown, needsAttention, preview, stateLabel } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
@@ -328,7 +328,7 @@ export const TopicRow = memo(function TopicRow({
   const checked = useApp((s) => !!s.selection?.includes(topic.id));
   const actions = useChatActions(topic, title, onConfirm);
   const swipe = useSwipeActions(selecting ? {} : actions.swipes);
-  const subtitle = needsAttention(topic.state) || draft ? undefined : latest && topic.state !== "starting" ? preview(latest) : stateLabel[topic.state];
+  const subtitle = needsAttention(topic.state) || draft ? undefined : rowPreview(latest, topic.state);
   const body = (
     <>
       {selecting && (

@@ -1376,7 +1376,7 @@ struct TopicRow: View {
 
     func subtitle(_ latest: Message?) -> String {
         if topic.state.needsAttention { return topic.state.label }
-        return latest?.preview ?? topic.state.label
+        return latest?.rowPreview(state: topic.state) ?? topic.state.label
     }
 }
 
