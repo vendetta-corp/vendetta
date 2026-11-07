@@ -136,14 +136,46 @@ export function framesPerSecond(rate: number | undefined): number {
   return rate !== undefined && Number.isFinite(rate) && rate > 0 && rate <= 240 ? rate : FALLBACK_FPS;
 }
 
-/** The time of the frame `frames` away from the one showing at `seconds`, within 0..duration. */
-export function frameStep(seconds: number, frames: number, fps: number, duration?: number): number {
-  const frame = Math.floor(seconds * fps + 1e-6) + frames;
-  // Half a frame in, so a seek lands on the frame rather than the edge before it.
-  const at = Math.max(0, (frame + (frame > 0 ? 0.5 : 0)) / fps);
-  if (duration === undefined || !Number.isFinite(duration) || duration <= 0) return at;
-  // Never past the last frame, which starts one frame before the end.
-  return Math.min(at, Math.max(0, duration - 0.5 / fps));
+/** The frame showing at `seconds`. */
+export function frameIndex(seconds: number, fps: number): number {
+  return Math.floor(Math.max(0, seconds) * Math.max(fps, 1) + 1e-6);
+}
+
+/**
+ * Where the last frame is read: half a frame before the end, of the shorter
+ * of the element's and the blob's lengths.
+ */
+export function lastFrame(duration: number | undefined, durationMs: number | undefined, fps: number): number {
+  const known = [duration && Number.isFinite(duration) && duration > 0 ? duration : undefined, durationMs !== undefined ? durationMs / 1000 : undefined].filter((v): v is number => v !== undefined);
+  if (!known.length) return Number.POSITIVE_INFINITY;
+  return Math.max(0, Math.min(...known) - 0.5 / Math.max(fps, 1));
+}
+
+/**
+ * The time of the frame `frames` away from the one showing at `seconds`:
+ * halfway through it, so a seek lands on that frame and no neighbour, within
+ * the first and last frames.
+ */
+export function frameStep(seconds: number, frames: number, fps: number, duration?: number, durationMs?: number): number {
+  const index = Math.max(0, frameIndex(seconds, fps) + frames);
+  return Math.min((index + 0.5) / Math.max(fps, 1), lastFrame(duration, durationMs, fps));
+}
+
+/** A place in a video as the viewer reads it: `m:ss.t`, tenths of a second. */
+export function timeLabel(ms: number): string {
+  const tenths = Math.floor(Math.max(0, ms) / 100);
+  const seconds = Math.floor(tenths / 10);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor(seconds / 60) % 60;
+  const s = String(seconds % 60).padStart(2, "0");
+  return `${h > 0 ? `${h}:${String(m).padStart(2, "0")}` : m}:${s}.${tenths % 10}`;
+}
+
+/** The viewer's speeds, slowest first. */
+export const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
+
+export function speedLabel(rate: number): string {
+  return `${rate}×`;
 }
 
 /** A video or audio file's length as its tiles show it: `m:ss`, or `h:mm:ss` past an hour. */

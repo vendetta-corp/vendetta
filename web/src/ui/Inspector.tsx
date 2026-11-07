@@ -3,12 +3,14 @@
 import { AudioLines, Eye, Info, ListOrdered, RotateCw, SquareTerminal, StopCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
-import { displayed, images, isStatus, machineDown, stateLabel } from "../kit/models";
+import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, StateDot, TeamTags, cx, useBlobUrl } from "./common";
-import { Gallery } from "./Media";
+import { isVideo } from "../kit/media";
+import { chatMedia, openMedia } from "../model/viewer";
+import { VideoThumb } from "./Video";
 import { PlanView } from "./MessageRow";
 
 /** A read-only copy of an agent's terminal screen. */
@@ -101,9 +103,8 @@ export function Inspector({ topic }: { topic?: string }) {
   const queue = useApp((s) => (topic ? s.state.queues[topic] : undefined));
   const stopping = useApp((s) => !!topic && s.stopping.has(topic));
   const [queueOpen, setQueueOpen] = useState(false);
-  const [viewing, setViewing] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirmation>();
-  const gallery = useMemo(() => (list ?? []).flatMap(images), [list]);
+  const gallery = useMemo(() => chatMedia(list ?? [], topic), [list, topic]);
   const status = useMemo(() => {
     if (info?.state !== "running") return undefined;
     const expanded = (list ?? []).slice(-20).flatMap((m) => displayed(m));
@@ -234,7 +235,7 @@ export function Inspector({ topic }: { topic?: string }) {
       )}
       <section className="inspector__section">
         <header>
-          <h3>Photos</h3>
+          <h3>Photos and Videos</h3>
           <span className="muted small num">{gallery.length || ""}</span>
         </header>
         {gallery.length ? (
@@ -242,16 +243,19 @@ export function Inspector({ topic }: { topic?: string }) {
             {gallery
               .slice(-12)
               .reverse()
-              .map((blob) => (
-                <Thumb key={blob.id} id={blob.id} onOpen={() => setViewing(blob.id)} />
-              ))}
+              .map((item) =>
+                isVideo(item.blob) ? (
+                  <VideoThumb key={item.id} blob={item.blob} onOpen={() => openMedia({ items: gallery, start: item.id })} />
+                ) : (
+                  <Thumb key={item.id} id={item.id} onOpen={() => openMedia({ items: gallery, start: item.id })} />
+                ),
+              )}
           </div>
         ) : (
-          <p className="muted small">Images sent in this chat appear here.</p>
+          <p className="muted small">Photos and videos sent in this chat appear here.</p>
         )}
       </section>
       {queueOpen && <QueueDialog topic={topic} onClose={() => setQueueOpen(false)} />}
-      {viewing && <Gallery images={gallery} start={viewing} onClose={() => setViewing(null)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </aside>
   );

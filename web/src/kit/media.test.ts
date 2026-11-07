@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duration, evictions, frameStep, framesPerSecond, grantFresh, parseMediaResult, refreshDelay, resolveMediaUrl, streamFailure, wholeCopy } from "./media";
+import { duration, evictions, frameIndex, speedLabel, timeLabel, frameStep, framesPerSecond, grantFresh, parseMediaResult, refreshDelay, resolveMediaUrl, streamFailure, wholeCopy } from "./media";
 
 describe("media grants", () => {
   it("resolves a path against the endpoint's origin, wss as https", () => {
@@ -69,15 +69,29 @@ describe("frames", () => {
     expect(framesPerSecond(Number.NaN)).toBe(30);
   });
 
-  it("steps one frame at a time, half a frame in, within the video", () => {
+  it("steps one frame at a time, halfway into each, within the first and last frames", () => {
     expect(frameStep(0, 1, 25)).toBeCloseTo(1.5 / 25);
     expect(frameStep(1.5 / 25, 1, 25)).toBeCloseTo(2.5 / 25);
     expect(frameStep(2.5 / 25, -1, 25)).toBeCloseTo(1.5 / 25);
-    expect(frameStep(1 / 25, -1, 25)).toBe(0);
-    expect(frameStep(0, -1, 25)).toBe(0);
+    expect(frameStep(1 / 25, -1, 25)).toBeCloseTo(0.5 / 25);
+    expect(frameStep(0, -1, 25)).toBeCloseTo(0.5 / 25);
     // Exactly on a frame's start counts as that frame.
     expect(frameStep(2 / 25, 1, 25)).toBeCloseTo(3.5 / 25);
+    // Never past the last frame, of the shorter length known.
     expect(frameStep(3.99, 5, 25, 4)).toBeCloseTo(4 - 0.5 / 25);
+    expect(frameStep(3.5, 50, 25, 4.2, 4000)).toBeCloseTo(4 - 0.5 / 25);
+    expect(frameIndex(0.999, 25)).toBe(24);
+  });
+});
+
+describe("labels", () => {
+  it("reads a place to the tenth, and speeds as multiples", () => {
+    expect(timeLabel(0)).toBe("0:00.0");
+    expect(timeLabel(1_250)).toBe("0:01.2");
+    expect(timeLabel(61_990)).toBe("1:01.9");
+    expect(timeLabel(3_725_400)).toBe("1:02:05.4");
+    expect(speedLabel(0.25)).toBe("0.25×");
+    expect(speedLabel(1)).toBe("1×");
   });
 });
 
