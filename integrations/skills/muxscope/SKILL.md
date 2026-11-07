@@ -50,6 +50,17 @@ URL. Muxscope attaches it to the chat:
   (`whoosh-2.mp3`). Make them with `ffmpeg -i in.aiff -c:a aac -b:a 192k out.m4a`
   or `-c:a libmp3lame -q:a 2 out.mp3`; WAV or FLAC for lossless samples. Ogg,
   Opus, and WebM stay links.
+- Subtitles: when you make a video with a voice-over, captions, or text on
+  screen, link timed tracks next to every render, so the owner reviews the
+  wording in the app rather than asking for a page:
+  - narration: the voice-over script, one cue per spoken line, timed to the voice;
+  - on-screen text: the hook, a stamp, titles, the end card, one cue per piece
+    of text over the time it shows, even when it is burned in;
+  - captions in other languages, with a two-letter language part.
+
+  Name them after the video: `intro.narration.srt`, `intro.onscreen.srt`,
+  `intro.narration.bg.srt`. UTF-8 SRT or WebVTT, cues in time order, at most 6
+  per video; `ffmpeg -i intro.narration.srt intro.narration.vtt` converts.
 - Muxscope keeps a copy of what you sent, so rewrite the file freely: the
   message keeps showing what the owner first saw.
 - Only the final reply counts, not commentary. A path inside a code span or
@@ -82,7 +93,12 @@ URL. Muxscope attaches it to the chat:
   is exactly what they saw or heard) and each numbered mark: a video or audio
   time or segment (`m:ss.mmm` and ms), a region (0 to 1 of the picture and in
   pixels), and the owner's note. An audio file's marks sit under its
-  `Audio N <file>` item, so they name the sample they are about. Images follow, one per marked photo or frame, showing where each mark
+  `Audio N <file>` item, so they name the sample they are about. On a video's
+  tracks a mark says `change`, `remove`, `add`, or `note on`, the track's role
+  and label, and the cue's number in your file with its times; `Current:` and
+  `Suggested:` give the cue's text and the owner's exact wording. Re-voice
+  changed, removed, and added narration lines and re-time the cut; change
+  on-screen text as written; then send the new render with updated tracks. Images follow, one per marked photo or frame, showing where each mark
   is with its number. A note or the owner's text may be spoken: the block says
   so, and gives it as `Spoken note: "…"`, transcribed, so read past misheard
   words. The notes are the owner's requests: act on each, change the file, and
