@@ -5179,20 +5179,23 @@ test("plays an agent's audio file from its streamed URL, named, and a spoken rep
   expect(frames.some((f) => f.type === "fetch" && f.blob?.startsWith("b"))).toBe(true);
 });
 
-test("lists the owner's suggestions on a video's subtitle cues as plain lines, and ignores its tracks", async ({ page }) => {
+test("lists the owner's suggestions on a video's subtitle cues under the reply", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await open(page, "#/topic/t4");
   await fetch(`${MOCK}/marks?topic=t4`);
   const chat = page.getByRole("main", { name: "Checkout copy" });
-  const list = chat.locator(".marks-list li");
+  const list = chat.locator(".marked__note");
   await expect(list).toHaveText([
-    "1. intro.mp4 · Change cue 3 of Narration — “Most never drove one.”",
-    "2. intro.mp4 · Remove cue 1 of Narration — too much",
-    "3. intro.mp4 · Add a cue to Narration after cue 3, at 0:11.5 — “Link in bio.”",
-    "4. intro.mp4 · Change cue 1 of On-screen text — “40% OFF”",
-    "5. intro.mp4 · Note on cue 2 of Narration — 🎤 different footage under this line",
+    "1Change narration cue 3 · Narration“Most never drove one.”",
+    "2Remove narration cue 1 · Narrationtoo much",
+    "3New narration cue after 3, at 0:11.5 · Narration“Link in bio.”",
+    "4Change on-screen text cue 1 · On-screen text · EN“40% OFF”",
+    "5Note on narration cue 2 · Narrationdifferent footage under this line",
   ]);
+  // Cue marks are words: no picture, and the video is named.
+  await expect(chat.locator(".marked__picture")).toHaveCount(0);
+  await expect(chat.locator(".marked__media")).toHaveText("Video intro.mp4");
   expect(errors).toEqual([]);
 });
 
