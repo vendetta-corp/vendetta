@@ -655,7 +655,8 @@ test("a voice note from the list stops and sends at the limit, with the time lef
   await expect(dialog.getByRole("timer")).toBeVisible();
   await expect(page.getByText("Voice note sent to Checkout copy")).toBeVisible({ timeout: 12_000 });
   await expect(dialog).toHaveCount(0);
-  expect(await voicesSent()).toHaveLength(1);
+  // The toast shows as the note is staged; the upload follows the checked send.
+  await expect.poll(async () => (await voicesSent()).length).toBe(1);
 });
 
 test("no time left shows until the last minute of the limit", async ({ page }) => {
@@ -2450,7 +2451,7 @@ test("suggests the agent's slash commands while one is typed, picked by arrow an
   await field.press("Enter");
   await expect(page.locator(".message--owner", { hasText: "/context" })).toBeVisible();
   await expect(field).toHaveValue("");
-  expect(frames.filter((f) => f.type === "send").map((f) => f.text)).toEqual(["/context"]);
+  await expect.poll(() => frames.filter((f) => f.type === "send").map((f) => f.text)).toEqual(["/context"]);
   expect(asked()).toEqual([{ topic: "t4" }]);
 });
 

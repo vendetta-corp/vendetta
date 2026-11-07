@@ -106,7 +106,7 @@ test("resends a dropped prompt from the message menu, only while the chat takes 
   await menu();
   await page.getByRole("menuitem", { name: "Resend" }).click();
   await expect(page.locator(".message--owner", { hasText: "Shorter please" })).toHaveCount(2);
-  expect(frames.filter((f) => f.text === "Shorter please")).toHaveLength(2);
+  await expect.poll(() => frames.filter((f) => f.text === "Shorter please").length).toBe(2);
 });
 
 /** The `create` arguments the mock took, in order. */
