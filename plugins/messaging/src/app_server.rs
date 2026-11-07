@@ -1070,9 +1070,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .issue(device, blob, crate::app_devices::now_ms())?;
-                let name = meta.name.clone().unwrap_or_else(|| {
-                    format!("media.{}", meta.mime.rsplit('/').next().unwrap_or("bin"))
-                });
+                let name = crate::app_media::url_name(&meta);
                 Ok(Some(json!({
                     "type":"media_result","request":request,"ok":true,
                     "url":crate::app_media::url(&token, &name),"expires_ms":expires_ms,
