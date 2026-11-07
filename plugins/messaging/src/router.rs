@@ -8320,21 +8320,21 @@ impl Router {
         }
         let mut videos = Vec::new();
         let mut notes = Vec::new();
-        let references = match muxscope_media::video::video_references(text) {
-            Ok(references) => references,
-            Err(_) => {
-                notes.push("This reply links more than ten videos; none were attached.".to_owned());
-                Vec::new()
-            }
-        };
-        for target in references {
-            let Some(path) = muxscope_media::video::video_reference_path(&target) else {
-                continue;
-            };
+        let mut references: Vec<_> = muxscope_media::video::media_references(text)
+            .into_iter()
+            .filter_map(|target| muxscope_media::video::media_reference_path(&target))
+            .filter(|(kind, _)| *kind == muxscope_media::video::Linked::Video)
+            .map(|(_, path)| path)
+            .collect();
+        if references.len() > muxscope_media::video::MAX_VIDEOS {
+            notes.push("This reply links more than ten videos; none were attached.".to_owned());
+            references.clear();
+        }
+        for path in references {
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| target.clone());
+                .unwrap_or_else(|| path.display().to_string());
             if agent.machine.is_some() {
                 notes.push(format!(
                     "Video {name} was not attached: videos stay in the project machine."

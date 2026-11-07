@@ -10,6 +10,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub mod audio;
 pub mod video;
 
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;

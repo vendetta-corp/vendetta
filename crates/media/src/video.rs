@@ -1,7 +1,8 @@
-//! Videos an agent links in a final reply: which links name one, and what a
-//! file holds, read from its MP4/QuickTime boxes without decoding anything.
-//! Only what iPhones and browsers play natively passes: H.264 or HEVC video,
-//! AAC audio or none.
+//! Videos and audio files an agent links in a final reply: which links name
+//! one, and what a video holds, read from its MP4/QuickTime boxes without
+//! decoding anything. Only what iPhones and browsers play natively passes:
+//! H.264 or HEVC video, AAC audio or none. An MP4 without a video track is an
+//! audio file ([`crate::audio`]).
 use anyhow::{Context, Result, bail, ensure};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Parser, Tag};
@@ -16,16 +17,39 @@ use std::{
 pub const MAX_VIDEO_BYTES: u64 = 256 * 1024 * 1024;
 /// The most videos one reply attaches.
 pub const MAX_VIDEOS: usize = 10;
+/// The most audio files one reply attaches.
+pub const MAX_AUDIO: usize = 20;
 const MAX_MOOV: u64 = 16 * 1024 * 1024;
 const MAX_TOP_BOXES: usize = 4096;
 const MAX_SIDE: u32 = 16_384;
-const EXTENSIONS: [&str; 3] = ["mp4", "m4v", "mov"];
+const VIDEO_EXTENSIONS: [&str; 3] = ["mp4", "m4v", "mov"];
+const AUDIO_EXTENSIONS: [&str; 4] = ["m4a", "mp3", "wav", "flac"];
+
+/// What a link's extension makes it a candidate for. A video's file may still
+/// turn out to be audio (an MP4 with no video track).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Linked {
+    Video,
+    Audio,
+}
+
+impl Linked {
+    /// The word a refusal line starts with.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Video => "Video",
+            Self::Audio => "Audio",
+        }
+    }
+}
 
 /// Why a linked video stays a link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     TooLarge,
     Unsupported,
+    /// Not AAC M4A, MP3, PCM WAV, or FLAC.
+    UnsupportedAudio,
     Unreadable,
     /// Muxscope could not keep its copy (a full or failing disk).
     Unkept,
@@ -39,6 +63,7 @@ impl Refusal {
         match self {
             Self::TooLarge => "too_large",
             Self::Unsupported => "unsupported",
+            Self::UnsupportedAudio => "unsupported_audio",
             Self::Unreadable => "unreadable",
             Self::Unkept => "unkept",
             Self::ReplyTooLarge => "reply_too_large",
@@ -49,6 +74,7 @@ impl Refusal {
         [
             Self::TooLarge,
             Self::Unsupported,
+            Self::UnsupportedAudio,
             Self::Unreadable,
             Self::Unkept,
             Self::ReplyTooLarge,
@@ -63,9 +89,10 @@ impl std::fmt::Display for Refusal {
         f.write_str(match self {
             Self::TooLarge => "larger than 256 MiB",
             Self::Unsupported => "not an H.264 or HEVC MP4/MOV",
+            Self::UnsupportedAudio => "not AAC M4A, MP3, PCM WAV, or FLAC",
             Self::Unreadable => "the file could not be read",
             Self::Unkept => "Muxscope could not keep a copy",
-            Self::ReplyTooLarge => "the reply's videos pass 1 GiB together",
+            Self::ReplyTooLarge => "the reply's videos and audio pass 1 GiB together",
         })
     }
 }
@@ -85,34 +112,31 @@ pub struct Info {
     pub duration_ms: u32,
 }
 
-/// The video links of a complete final reply, as written, in order and
-/// without repeats. Code spans and blocks are text; web URLs are never videos.
-pub fn video_references(text: &str) -> Result<Vec<String>> {
+/// The video and audio links of a complete final reply, as written, in order
+/// and without repeats. Code spans and blocks are text; web URLs are never
+/// media. The caller bounds how many of each it takes.
+pub fn media_references(text: &str) -> Vec<String> {
     let mut references = Vec::new();
     let mut seen = HashSet::new();
     for event in Parser::new(text) {
         let Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) = event else {
             continue;
         };
-        // A link that is not a usable local video is skipped on its own.
-        let Some(path) = video_reference_path(dest_url.as_ref()) else {
+        // A link that is not a usable local file is skipped on its own.
+        let Some((_, path)) = media_reference_path(dest_url.as_ref()) else {
             continue;
         };
         if seen.insert(path) {
-            ensure!(
-                references.len() < MAX_VIDEOS,
-                "An assistant reply may attach at most ten videos"
-            );
             references.push(dest_url.into_string());
         }
     }
-    Ok(references)
+    references
 }
 
-/// A link's local video path: absolute, `file://`, or relative (to the
-/// agent's working directory, which the caller resolves). `None` for anything
-/// else, an overlong or badly encoded link included.
-pub fn video_reference_path(target: &str) -> Option<PathBuf> {
+/// A link's local video or audio path, by its extension: absolute, `file://`,
+/// or relative (to the agent's working directory, which the caller resolves).
+/// `None` for anything else, an overlong or badly encoded link included.
+pub fn media_reference_path(target: &str) -> Option<(Linked, PathBuf)> {
     let path = if let Some(local) = target.strip_prefix("file://") {
         if !local.starts_with('/') {
             return None;
@@ -132,19 +156,23 @@ pub fn video_reference_path(target: &str) -> Option<PathBuf> {
         return None;
     }
     let path = Path::new(decoded.as_ref());
-    let video = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            EXTENSIONS
-                .iter()
-                .any(|allowed| extension.eq_ignore_ascii_case(allowed))
-        });
-    video.then(|| path.to_owned())
+    let extension = path.extension().and_then(|extension| extension.to_str())?;
+    let is = |list: &[&str]| {
+        list.iter()
+            .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+    };
+    let kind = if is(&VIDEO_EXTENSIONS) {
+        Linked::Video
+    } else if is(&AUDIO_EXTENSIONS) {
+        Linked::Audio
+    } else {
+        return None;
+    };
+    Some((kind, path.to_owned()))
 }
 
-/// Opens a linked video without following its final symlink or blocking on a
-/// FIFO: an owned regular file with one link, at most [`MAX_VIDEO_BYTES`].
+/// Opens a linked video or audio file without following its final symlink or
+/// blocking on a FIFO: an owned regular file with one link, at most [`MAX_VIDEO_BYTES`].
 pub fn open(path: &Path) -> Result<(File, Metadata), Refusal> {
     let file = OpenOptions::new()
         .read(true)
@@ -165,11 +193,58 @@ pub fn open(path: &Path) -> Result<(File, Metadata), Refusal> {
     Ok((file, metadata))
 }
 
+/// What a linked file turned out to be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Probed {
+    Video(Info),
+    Audio(crate::audio::Info),
+}
+
+/// Reads a linked file as its link's kind says: a video's MP4/QuickTime boxes
+/// (audio when it has no video track), or an audio file's own format.
+pub fn probe_linked<R: Read + Seek>(kind: Linked, reader: &mut R, len: u64) -> Result<Probed> {
+    match kind {
+        Linked::Audio => crate::audio::probe(reader, len).map(Probed::Audio),
+        Linked::Video => {
+            let (ftyp, moov) = read_boxes(reader, len)?;
+            let movie = parse_moov(&moov)?;
+            if movie.video.is_none() {
+                return crate::audio::from_movie(&ftyp, &movie).map(Probed::Audio);
+            }
+            video_info(&ftyp, &movie).map(Probed::Video)
+        }
+    }
+}
+
 /// Reads a video's boxes: `ftyp` first with an ISO or QuickTime brand, one
 /// `moov`, a video track of H.264 or HEVC, any audio AAC, a positive length.
 pub fn probe<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Info> {
+    let (ftyp, moov) = read_boxes(reader, len)?;
+    video_info(&ftyp, &parse_moov(&moov)?)
+}
+
+fn video_info(ftyp: &[u8], movie: &Movie) -> Result<Info> {
+    let (mime, extension) = file_brand(ftyp)?;
+    let (width, height, rotation) = movie.video.context("No video track")?;
+    ensure!(
+        movie.sound_codecs.iter().all(|codec| codec == b"mp4a"),
+        "Unsupported audio codec"
+    );
+    Ok(Info {
+        mime,
+        extension,
+        width,
+        height,
+        rotation,
+        duration_ms: movie.duration_ms,
+    })
+}
+
+/// The `ftyp` box's body and the one `moov` box's, walking the top level with
+/// bounded seeks.
+pub(crate) fn read_boxes<R: Read + Seek>(reader: &mut R, len: u64) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut position = 0u64;
-    let mut brand = None;
+    let mut ftyp = None;
     let mut moov = None;
     for index in 0.. {
         if position >= len {
@@ -203,7 +278,7 @@ pub fn probe<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Info> {
             ensure!((8..=4096).contains(&body), "Invalid ftyp box");
             let mut data = vec![0; body as usize];
             reader.read_exact(&mut data)?;
-            brand = Some(file_brand(&data)?);
+            ftyp = Some(data);
         } else if &kind == b"moov" {
             ensure!(moov.is_none(), "More than one moov box");
             ensure!(body <= MAX_MOOV, "The moov box is too large");
@@ -213,17 +288,9 @@ pub fn probe<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Info> {
         }
         position += size;
     }
-    let (mime, extension) = brand.context("Not an MP4 or QuickTime file")?;
+    let ftyp = ftyp.context("Not an MP4 or QuickTime file")?;
     let moov = moov.context("No moov box")?;
-    let movie = parse_moov(&moov)?;
-    Ok(Info {
-        mime,
-        extension,
-        width: movie.width,
-        height: movie.height,
-        rotation: movie.rotation,
-        duration_ms: movie.duration_ms,
-    })
+    Ok((ftyp, moov))
 }
 
 fn file_brand(ftyp: &[u8]) -> Result<(&'static str, &'static str)> {
@@ -244,15 +311,18 @@ fn file_brand(ftyp: &[u8]) -> Result<(&'static str, &'static str)> {
     bail!("Unsupported file brand")
 }
 
-struct Movie {
-    width: u32,
-    height: u32,
-    rotation: u32,
-    duration_ms: u32,
+pub(crate) struct Movie {
+    /// Displayed width, height, and rotation of the first video track.
+    pub(crate) video: Option<(u32, u32, u32)>,
+    pub(crate) duration_ms: u32,
+    /// Each sound track's sample entry type.
+    pub(crate) sound_codecs: Vec<[u8; 4]>,
+    /// Whether each sound track is AAC in `mp4a`, by its `esds`.
+    pub(crate) sound_aac: Vec<bool>,
 }
 
 /// Each child box of `data` as its type and body.
-fn children(data: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
+pub(crate) fn children(data: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
     let mut boxes = Vec::new();
     let mut at = 0usize;
     while at < data.len() {
@@ -279,14 +349,14 @@ fn children(data: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
     Ok(boxes)
 }
 
-fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Result<Option<&'a [u8]>> {
+pub(crate) fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Result<Option<&'a [u8]>> {
     Ok(children(data)?
         .into_iter()
         .find(|(found, _)| found == kind)
         .map(|(_, body)| body))
 }
 
-fn be32(data: &[u8], at: usize) -> Result<u32> {
+pub(crate) fn be32(data: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_be_bytes(
         data.get(at..at + 4)
             .context("Truncated box")?
@@ -304,7 +374,7 @@ fn be64(data: &[u8], at: usize) -> Result<u64> {
     ))
 }
 
-fn parse_moov(moov: &[u8]) -> Result<Movie> {
+pub(crate) fn parse_moov(moov: &[u8]) -> Result<Movie> {
     let mvhd = child(moov, b"mvhd")?.context("No mvhd box")?;
     let (timescale, duration) = match mvhd.first() {
         Some(0) => (be32(mvhd, 12)?, u64::from(be32(mvhd, 16)?)),
@@ -318,6 +388,8 @@ fn parse_moov(moov: &[u8]) -> Result<Movie> {
         "Unsupported video length"
     );
     let mut video = None;
+    let mut sound_codecs = Vec::new();
+    let mut sound_aac = Vec::new();
     for (kind, trak) in children(moov)? {
         if &kind != b"trak" {
             continue;
@@ -352,18 +424,18 @@ fn parse_moov(moov: &[u8]) -> Result<Movie> {
                 }
             }
             b"soun" => {
-                let (codec, _) = entry()?;
-                ensure!(&codec == b"mp4a", "Unsupported audio codec");
+                let (codec, body) = entry()?;
+                sound_aac.push(&codec == b"mp4a" && crate::audio::aac_entry(body));
+                sound_codecs.push(codec);
             }
             _ => {}
         }
     }
-    let (width, height, rotation) = video.context("No video track")?;
     Ok(Movie {
-        width,
-        height,
-        rotation,
+        video,
         duration_ms: duration_ms as u32,
+        sound_codecs,
+        sound_aac,
     })
 }
 
@@ -566,38 +638,82 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn extracts_explicit_local_video_links() {
-        let references = video_references(
+    fn a_video_link_without_a_video_track_is_audio() {
+        let read = |name: &str| {
+            std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../fixtures/media")
+                    .join(name),
+            )
+            .unwrap()
+        };
+        let linked = |kind: Linked, bytes: &[u8]| {
+            probe_linked(kind, &mut Cursor::new(bytes), bytes.len() as u64)
+        };
+        let m4a = read("tiny.m4a");
+        assert!(matches!(
+            linked(Linked::Video, &m4a).unwrap(),
+            Probed::Audio(crate::audio::Info {
+                mime: "audio/mp4",
+                ..
+            })
+        ));
+        assert!(matches!(
+            linked(Linked::Audio, &m4a).unwrap(),
+            Probed::Audio(_)
+        ));
+        assert!(matches!(
+            linked(Linked::Video, &read("tiny.mp4")).unwrap(),
+            Probed::Video(_)
+        ));
+        // A file with video is never audio, nor ALAC either.
+        assert!(linked(Linked::Audio, &read("tiny.mp4")).is_err());
+        assert!(linked(Linked::Video, &read("tiny-alac.m4a")).is_err());
+        // An audio-only QuickTime file stays refused.
+        let mut quicktime = m4a.clone();
+        quicktime[8..12].copy_from_slice(b"qt  ");
+        assert!(linked(Linked::Video, &quicktime).is_err());
+    }
+
+    #[test]
+    fn extracts_explicit_local_media_links_in_order() {
+        let references = media_references(
             "![intro](/tmp/out/intro.mp4) [again](/tmp/out/intro.mp4) \
-             [clip](file:///tmp/clip%20one.MOV) ![rel](out/demo.m4v) \
-             `/tmp/code.mp4` [web](https://example.com/a.mp4) ![pic](/tmp/a.png)",
-        )
-        .unwrap();
+             [soft](/tmp/sfx/whoosh-1.WAV) [clip](file:///tmp/clip%20one.MOV) \
+             ![rel](out/demo.m4v) [b](sfx/b.mp3) [c](/x/c.flac) [d](/x/d.m4a) \
+             `/tmp/code.mp4` [web](https://example.com/a.mp3) ![pic](/tmp/a.png) [o](/x/a.ogg)",
+        );
         assert_eq!(
             references,
             [
                 "/tmp/out/intro.mp4",
+                "/tmp/sfx/whoosh-1.WAV",
                 "file:///tmp/clip%20one.MOV",
-                "out/demo.m4v"
+                "out/demo.m4v",
+                "sfx/b.mp3",
+                "/x/c.flac",
+                "/x/d.m4a",
             ]
         );
         assert_eq!(
-            video_reference_path("file:///tmp/clip%20one.MOV"),
-            Some(PathBuf::from("/tmp/clip one.MOV"))
+            media_reference_path("file:///tmp/clip%20one.MOV"),
+            Some((Linked::Video, PathBuf::from("/tmp/clip one.MOV")))
         );
-        assert_eq!(video_reference_path("local://a.mp4"), None);
-        assert_eq!(video_reference_path("/tmp/a.mp4?x"), None);
-        // One bad link never costs the reply its other videos.
+        assert_eq!(
+            media_reference_path("/tmp/a.Mp3"),
+            Some((Linked::Audio, PathBuf::from("/tmp/a.Mp3")))
+        );
+        assert_eq!(media_reference_path("local://a.mp4"), None);
+        assert_eq!(media_reference_path("/tmp/a.mp4?x"), None);
+        assert_eq!(media_reference_path("/tmp/a.opus"), None);
+        // One bad link never costs the reply its other media.
         let long = format!("/{}.mp4", "a".repeat(4100));
         assert_eq!(
-            video_references(&format!(
+            media_references(&format!(
                 "[a](%FF) [b](/x/%FF.mp4) [c]({long}) [d](/x/a%00.mp4) ![v](/x/v.mp4)"
-            ))
-            .unwrap(),
+            )),
             ["/x/v.mp4"]
         );
-        let many: String = (0..11).map(|i| format!("[v](/tmp/{i}.mp4) ")).collect();
-        assert!(video_references(&many).is_err());
     }
 
     #[test]
