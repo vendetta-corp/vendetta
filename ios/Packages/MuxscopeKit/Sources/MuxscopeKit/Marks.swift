@@ -609,8 +609,16 @@ public enum VideoFrames {
     public static func last(duration: Double, durationMs: Int?, fps: Double) -> Double {
         let known = [duration > 0 ? duration : nil, durationMs.map { Double($0) / 1000 }].compactMap { $0 }
         guard let end = known.min() else { return 0 }
-        return max(0, end - 1 / max(fps, 1))
+        return max(0, end - 0.5 / max(fps, 1))
     }
+
+    /// Where frame `index` is read: halfway through it, clear of rounding at
+    /// its edges, so a decoder reads that frame and no neighbour; at 29.97 fps
+    /// frame starts aren't on round times.
+    public static func middle(of index: Int, fps: Double) -> Double { (Double(index) + 0.5) / max(fps, 1) }
+
+    /// The frame showing at `seconds`.
+    public static func index(at seconds: Double, fps: Double) -> Int { Int((max(0, seconds) * max(fps, 1) + 1e-6).rounded(.down)) }
 
     public static func clamp(_ time: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
         min(max(0, time), last(duration: duration, durationMs: durationMs, fps: fps))
@@ -620,9 +628,7 @@ public enum VideoFrames {
     /// showing at `seconds`, the latest one starting at or before it, within
     /// the frames that can be marked.
     public static func paused(at seconds: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
-        let rate = max(fps, 1)
-        let frame = (max(0, seconds) * rate + 1e-6).rounded(.down) / rate
-        return clamp(frame, duration: duration, durationMs: durationMs, fps: fps)
+        clamp(middle(of: index(at: seconds, fps: fps), fps: fps), duration: duration, durationMs: durationMs, fps: fps)
     }
 
     /// Where Play starts: where the owner stands, or from the start once on the last frame.

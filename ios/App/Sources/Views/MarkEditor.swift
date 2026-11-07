@@ -764,9 +764,10 @@ struct MarkEditor: View {
 
     private func step(_ frames: Int) {
         guard let playback else { return }
-        // Land on a frame's start, so frames stay apart, and never past the last readable one; a sound steps by tenths.
+        // Land halfway through the next frame, so frames stay apart and each reads as itself,
+        // and never past the last readable one; a sound steps by tenths.
         let rate = isAudio ? 10 : playback.fps
-        let next = ((time + Double(frames) / rate) * rate).rounded() / rate
+        let next = VideoFrames.middle(of: VideoFrames.index(at: time, fps: rate) + frames, fps: rate)
         times[current] = clamped(next)
         showFrame(exact: true)
     }

@@ -309,24 +309,26 @@ final class MarkSendTests: XCTestCase {
 
 final class VideoFramesTests: XCTestCase {
     func testTimesStopAFrameBeforeTheEnd() {
-        XCTAssertEqual(VideoFrames.last(duration: 6, durationMs: 6000, fps: 30), 6 - 1.0 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.last(duration: 6, durationMs: 6000, fps: 30), 6 - 0.5 / 30, accuracy: 1e-9)
         // The shorter of the player's length and Muxscope's.
-        XCTAssertEqual(VideoFrames.last(duration: 6.02, durationMs: 5980, fps: 25), 5.98 - 0.04, accuracy: 1e-9)
-        XCTAssertEqual(VideoFrames.last(duration: 0, durationMs: 4000, fps: 30), 4 - 1.0 / 30, accuracy: 1e-9)
-        XCTAssertEqual(VideoFrames.clamp(6, duration: 6, durationMs: 6000, fps: 30), 6 - 1.0 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.last(duration: 6.02, durationMs: 5980, fps: 25), 5.98 - 0.02, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.last(duration: 0, durationMs: 4000, fps: 30), 4 - 0.5 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.clamp(6, duration: 6, durationMs: 6000, fps: 30), 6 - 0.5 / 30, accuracy: 1e-9)
         XCTAssertEqual(VideoFrames.clamp(-1, duration: 6, durationMs: 6000, fps: 30), 0)
         XCTAssertEqual(VideoFrames.clamp(2.5, duration: 6, durationMs: 6000, fps: 30), 2.5)
     }
 
     func testAPauseStandsOnTheFrameShowing() {
-        // 30 fps: 1.05 s shows frame 31, which starts at 31/30 s.
-        XCTAssertEqual(VideoFrames.paused(at: 1.05, duration: 6, durationMs: 6000, fps: 30), 31.0 / 30, accuracy: 1e-9)
-        // A time on a frame's start stays on it, rounding aside.
-        XCTAssertEqual(VideoFrames.paused(at: 31.0 / 30, duration: 6, durationMs: 6000, fps: 30), 31.0 / 30, accuracy: 1e-9)
-        XCTAssertEqual(VideoFrames.paused(at: 0.4 - 1e-9, duration: 6, durationMs: 6000, fps: 25), 0.4, accuracy: 1e-9)
-        XCTAssertEqual(VideoFrames.paused(at: -0.2, duration: 6, durationMs: 6000, fps: 30), 0)
+        // 30 fps: 1.05 s shows frame 31, read halfway through it.
+        XCTAssertEqual(VideoFrames.paused(at: 1.05, duration: 6, durationMs: 6000, fps: 30), 31.5 / 30, accuracy: 1e-9)
+        // A time on a frame's start is that frame, rounding aside.
+        XCTAssertEqual(VideoFrames.paused(at: 31.0 / 30, duration: 6, durationMs: 6000, fps: 30), 31.5 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.paused(at: 0.4 - 1e-9, duration: 6, durationMs: 6000, fps: 25), 10.5 / 25, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.paused(at: -0.2, duration: 6, durationMs: 6000, fps: 30), 0.5 / 30, accuracy: 1e-9)
+        // 29.97 fps: frame 1 starts at 1001/30000 s; its middle is well inside it.
+        XCTAssertEqual(VideoFrames.paused(at: 1001.0 / 30000 + 0.004, duration: 2, durationMs: 2000, fps: 30000.0 / 1001), 1.5 * 1001 / 30000, accuracy: 1e-9)
         // Played to the end: the last frame that can be marked.
-        XCTAssertEqual(VideoFrames.paused(at: 6, duration: 6, durationMs: 6000, fps: 30), 6 - 1.0 / 30, accuracy: 1e-9)
+        XCTAssertEqual(VideoFrames.paused(at: 6, duration: 6, durationMs: 6000, fps: 30), 6 - 0.5 / 30, accuracy: 1e-9)
     }
 
     func testPlayFromTheEndStartsAgain() {

@@ -2401,7 +2401,7 @@ final class EditorPlayerTests: XCTestCase {
         XCTAssertFalse(playback.playing)
         guard let landed else { return XCTFail("no frame landed") }
         XCTAssertGreaterThan(landed, 0.3)
-        XCTAssertEqual(landed, (shown * 30 + 1e-6).rounded(.down) / 30, accuracy: 1e-6, "the start of the frame showing")
+        XCTAssertEqual(landed, ((shown * 30 + 1e-6).rounded(.down) + 0.5) / 30, accuracy: 1e-6, "halfway through the frame showing")
 
         // A frame mark made now is at the paused frame.
         var draft = MarkDraft(message: "g-media", topic: "t-media", blobs: [clip.id])
@@ -2420,7 +2420,7 @@ final class EditorPlayerTests: XCTestCase {
         XCTAssertTrue(editor.live, "the editor pauses it on its last frame")
         var landed: Double?
         await editor.pause(playback) { landed = $0 }
-        XCTAssertEqual(landed ?? -1, 30 - 1.0 / 30, accuracy: 1e-6, "on the last frame that can be marked")
+        XCTAssertEqual(landed ?? -1, 30 - 0.5 / 30, accuracy: 1e-6, "on the last frame that can be marked")
         XCTAssertGreaterThan(now(playback), 29.5, "still at the end, not looped")
 
         XCTAssertTrue(editor.play(playback, from: landed ?? 0))
@@ -3202,5 +3202,32 @@ final class CueMarkTextTests: XCTestCase {
 enum TestFiles {
     static func url(_ path: String) -> URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures").appendingPathComponent(path)
+    }
+}
+
+/// Review finding 9: at 29.97 fps the frame Marks reads for a paused time is
+/// the frame the player showed, not the one before it.
+@MainActor
+final class NTSCFrameTests: XCTestCase {
+    func pixels(_ image: UIImage?) -> Data? { image?.pngData() }
+
+    func testEveryPausedFrameIsTheFrameShown() async throws {
+        let clip = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Media/ntsc.mp4")
+        let asset = AVURLAsset(url: clip)
+        let frame = 1001.0 / 30000
+        // The rate as AVFoundation reports it, a Float.
+        let fps = Double(Float(30000.0 / 1001))
+        var wrong: [Int] = []
+        for k in 1..<40 {
+            let pts = Double(k) * frame
+            // Paused a few milliseconds into frame k, as the player showed it.
+            let paused = VideoFrames.paused(at: pts + 0.004, duration: 2, durationMs: 2000, fps: fps)
+            let read = await Posters.exactFrame(asset, at: paused, fps: fps, maxPixels: 256)
+            let shown = await Posters.frame(asset, at: pts + frame / 2, maxPixels: 256, exact: true)
+            XCTAssertNotNil(shown)
+            if pixels(read?.image) != pixels(shown) { wrong.append(k) }
+        }
+        print("NTSC wrong frames: \(wrong)")
+        XCTAssertEqual(wrong, [], "frames read one early")
     }
 }
