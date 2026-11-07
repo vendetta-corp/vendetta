@@ -28,7 +28,7 @@ pub(crate) fn load(
         .collect()
 }
 
-/// The local images, videos, and audio files a final reply links, resolved against the
+/// The local images, videos, audio files, and subtitle files a final reply links, resolved against the
 /// agent's working directory, images first, for history copies. Artifact
 /// (`local://`) images are left out: their session root is not known here.
 pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
@@ -48,12 +48,29 @@ pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
                 _ => None,
             },
         );
-    let videos = muxscope_media::video::media_references(text)
+    // Past a kind's bound live delivery attaches none of that kind, so the
+    // history copy takes none either.
+    use muxscope_media::video::Linked;
+    let linked: Vec<(Linked, PathBuf)> = muxscope_media::video::media_references(text)
         .into_iter()
-        .filter_map(|reference| {
-            muxscope_media::video::media_reference_path(&reference.target)
-                .and_then(|(_, path)| resolve(path))
-        });
+        .filter_map(|reference| muxscope_media::video::media_reference_path(&reference.target))
+        .collect();
+    let over = |kind: Linked, bound: usize| {
+        linked.iter().filter(|(found, _)| *found == kind).count() > bound
+    };
+    let refused: Vec<Linked> = [
+        (Linked::Video, muxscope_media::video::MAX_VIDEOS),
+        (Linked::Audio, muxscope_media::video::MAX_AUDIO),
+        (Linked::Subtitles, muxscope_media::subtitles::MAX_LINKS),
+    ]
+    .into_iter()
+    .filter(|(kind, bound)| over(*kind, *bound))
+    .map(|(kind, _)| kind)
+    .collect();
+    let videos = linked
+        .into_iter()
+        .filter(|(kind, _)| !refused.contains(kind))
+        .filter_map(|(_, path)| resolve(path));
     let mut seen = HashSet::new();
     images
         .chain(videos)
@@ -94,6 +111,37 @@ fn image_paths(references: &[String], cwd: &Path) -> Result<Vec<Reference>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_files_refuse_a_kind_past_its_bound_as_live_delivery_does() {
+        let links = |count: usize, extension: &str| -> String {
+            (0..count)
+                .map(|i| format!("[f](/w/{i}.{extension}) "))
+                .collect()
+        };
+        let files = |text: &str| reply_files(text, Path::new("/w"));
+        // Within every bound, all of them.
+        let within = format!(
+            "{}{}{}",
+            links(10, "mp4"),
+            links(20, "mp3"),
+            links(16, "srt")
+        );
+        assert_eq!(files(&within).len(), 46);
+        // One past a kind's bound drops that kind alone.
+        assert_eq!(
+            files(&format!("{}{}", links(21, "mp3"), links(2, "mp4"))),
+            [PathBuf::from("/w/0.mp4"), PathBuf::from("/w/1.mp4")]
+        );
+        assert_eq!(
+            files(&format!("{}{}", links(11, "mp4"), links(1, "wav"))),
+            [PathBuf::from("/w/0.wav")]
+        );
+        assert_eq!(
+            files(&format!("{}{}", links(17, "vtt"), links(1, "mov"))),
+            [PathBuf::from("/w/0.mov")]
+        );
+    }
 
     #[test]
     fn resolves_extracted_references_without_reparsing_markdown() {
