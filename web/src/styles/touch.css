@@ -1,0 +1,148 @@
+/* Touch gestures: swipe actions, swipe to reply, pull to refresh, drag to reorder. */
+
+/* Swipe actions: the row slides over buttons beneath it. */
+.swipe {
+  position: relative;
+  overflow: hidden;
+}
+.swipe__content {
+  position: relative;
+  /* A finger's sideways drag is the row's; up and down still scroll, and pinching zooms. */
+  touch-action: pan-y pinch-zoom;
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.swipe.is-dragging .swipe__content {
+  transition: none;
+}
+.swipe.is-open .swipe__content,
+.swipe.is-dragging .swipe__content {
+  background: var(--color-paper);
+}
+.swipe__actions {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  overflow: hidden;
+}
+.swipe__actions--leading {
+  left: 0;
+}
+/* The first trailing action sits at the edge. */
+.swipe__actions--trailing {
+  right: 0;
+  flex-direction: row-reverse;
+}
+.swipe__action {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 3px;
+  padding: 0 var(--space-2xs);
+  border: 0;
+  border-inline-start: var(--rule-hair) solid var(--color-rule);
+  font: inherit;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--color-ink);
+  background: var(--color-paper-3);
+  transition: flex-grow var(--dur-short) var(--ease-out);
+}
+.swipe__action span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.swipe__action--danger {
+  color: var(--color-paper);
+  background: var(--tone-alarm);
+}
+.swipe__action--live {
+  color: var(--color-paper);
+  background: var(--tone-live);
+}
+/* Swiped most of the way, the first action takes the whole row: letting go runs it. */
+.swipe__actions.is-full .swipe__action:not(.is-first) {
+  flex: 0 0 0 !important;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+.swipe__actions.is-full .swipe__action.is-first {
+  flex-grow: 1;
+}
+
+/* Swipe right to reply: the message follows, an arrow fills in beside it. */
+.message {
+  touch-action: pan-y pinch-zoom;
+}
+.message__stack {
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.message.is-swiping .message__stack {
+  transition: none;
+}
+.reply-hint {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-round);
+  color: var(--color-muted);
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  pointer-events: none;
+}
+.reply-hint.is-ready {
+  color: var(--color-paper);
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+}
+
+/* Pull to refresh: the list's first child grows as it is pulled. */
+.pull {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--color-muted);
+  transition: height var(--dur-short) var(--ease-out);
+}
+.pull.is-pulling {
+  transition: none;
+}
+.pull__arrow {
+  transition: rotate var(--dur-short) var(--ease-out);
+}
+.pull__arrow.is-armed {
+  rotate: 180deg;
+  color: var(--color-ink);
+}
+
+/* Drag to reorder: a grip each pinned item drags by, shown where fingers are. */
+.reorder-grip {
+  display: none;
+  touch-action: none;
+  color: var(--color-muted);
+  padding: var(--space-2xs);
+  cursor: grab;
+}
+@media (pointer: coarse) {
+  .reorder-grip {
+    display: inline-grid;
+    place-items: center;
+  }
+}
+.is-reordering > * {
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.is-reordering > .is-lifted {
+  transition: none;
+  background: var(--color-paper-2);
+  box-shadow: 0 2px 12px oklch(0% 0 0 / 0.25);
+}
