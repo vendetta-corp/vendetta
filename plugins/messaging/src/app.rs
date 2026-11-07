@@ -2310,7 +2310,7 @@ fn notify(state: &mut State, message: &wire::Message) {
     };
     let body = match message.kind {
         Kind::Image => "Image".to_owned(),
-        Kind::Audio => "Voice reply".to_owned(),
+        Kind::Speech => "Voice reply".to_owned(),
         _ if !message.responses.is_empty() => {
             // Thinking is for the chat, which may hide it, never a notification.
             let said: Vec<&str> = (0..message.responses.len() as u32)
@@ -3626,7 +3626,7 @@ impl crate::AudioSender for AppAudio {
             topic,
             Sender::Agent,
             crate::app_devices::now_ms(),
-            Kind::Audio,
+            Kind::Speech,
             String::new(),
         );
         message.blobs.push(wire::BlobRef {

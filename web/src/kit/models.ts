@@ -618,6 +618,7 @@ export function preview(message: Message): string {
     case "album":
       return message.text || `${message.blobs.length} attachments`;
     case "audio":
+    case "speech":
       return "Spoken reply";
     case "voice":
       return message.transcript ? `Voice: ${message.transcript}` : "Voice message";

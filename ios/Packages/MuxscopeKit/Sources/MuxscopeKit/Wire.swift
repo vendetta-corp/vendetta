@@ -38,9 +38,9 @@ public struct WireBlobRef: Codable, Equatable, Sendable {
 	public let width: UInt32?
 	public let height: UInt32?
 	public let file_name: String?
-	/// Seconds of audio.
+	/// Seconds of a voice note or spoken reply.
 	public let duration: UInt32?
-	/// Milliseconds of video.
+	/// Milliseconds of a video or audio file.
 	public let duration_ms: UInt32?
 
 	public init(id: String, mime: String, size: UInt32, width: UInt32?, height: UInt32?, file_name: String?, duration: UInt32?, duration_ms: UInt32?) {
@@ -80,9 +80,10 @@ public struct WireMarkStroke: Codable, Equatable, Sendable {
 	}
 }
 
-/// The owner's note on a place in a photo or video: a region of a photo, or a
-/// frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video, optionally
-/// with a region on it. Coordinates are 0..1 of the image as displayed, from
+/// The owner's note on a place in a photo, video, or audio file: a region of a
+/// photo, a frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video,
+/// optionally with a region on it, or a time or segment of an audio file, with
+/// no region. Coordinates are 0..1 of the image as displayed, from
 /// its top left.
 public struct WireMark: Codable, Equatable, Sendable {
 	/// Its shown order, 1 to N across the message.
@@ -247,7 +248,10 @@ public enum WireKind: String, Codable, Equatable, Sendable {
 	case image
 	/// An agent's video: its one blob streams through `media`.
 	case video
+	/// An agent's audio file: its one blob streams through `media`.
 	case audio
+	/// The agent's reply read aloud: an in-memory blob, through `fetch`.
+	case speech
 	case voice
 	case document
 	case album
