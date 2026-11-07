@@ -76,7 +76,8 @@ test("a URL that answers 404 is asked for again, and plays", async ({ page }) =>
   await expect(tile.locator(".video-tile__surface img")).toHaveAttribute("src", /^blob:/);
   const blob = (await tile.getAttribute("data-blob"))!;
   expect(await asks(blob)).toBe(1);
-  // The URL the poster used stops working before the player uses it.
+  // The URL the poster used stops working before the player uses it; routed, the browser's cache never answers for it.
+  await page.route("**/media/**", (route) => route.continue());
   await fetch(`${MOCK}/media-revoke`);
   await tile.getByRole("button", { name: /^Video/ }).click();
   await expect.poll(() => tile.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.3);
@@ -88,8 +89,8 @@ test("a copy Muxscope removed since reads No longer kept when played", async ({ 
   const tile = lone(chat).locator(".video-tile");
   const blob = (await tile.getAttribute("data-blob"))!;
   await expect(tile.locator(".video-tile__surface img")).toHaveAttribute("src", /^blob:/);
+  await page.route("**/media/**", (route) => route.continue());
   await fetch(`${MOCK}/media-gone?blob=${blob}`);
-  await fetch(`${MOCK}/media-revoke`);
   await tile.getByRole("button", { name: /^Video/ }).click();
   await expect(tile).toContainText("No longer kept");
 });

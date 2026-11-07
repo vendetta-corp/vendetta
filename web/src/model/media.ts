@@ -421,29 +421,28 @@ function firstFrame(url: string, maxPixels: number): Promise<string | undefined>
 
 // MARK: Save
 
+/** A media URL that answers as an attachment under the blob's name. */
+export function downloadUrl(url: string): string {
+  const parsed = new URL(url, location.href);
+  parsed.searchParams.set("download", "1");
+  return parsed.href;
+}
+
 /**
- * Downloads a blob to this device under its file name: read whole from its
- * kept copy or a granted URL, then handed to the browser as a file. False when
- * nothing could be read.
+ * Saves a blob to this device under its file name: its kept copy as it is,
+ * else its granted URL with `?download`, which the server serves as an
+ * attachment. False when there is nothing to save from.
  */
 export async function saveMedia(blob: Blob, sources: StreamSources): Promise<boolean> {
-  const url = (await sources.kept?.(blob)) ?? (await grantUrl(blob, sources));
+  const kept = await sources.kept?.(blob);
+  const url = kept ?? (await grantUrl(blob, sources));
   if (!url) return false;
-  let file: globalThis.Blob;
-  try {
-    const response = await fetch(url);
-    if (!response.ok) return false;
-    file = await response.blob();
-  } catch {
-    return false;
-  }
-  const href = URL.createObjectURL(file);
   const link = document.createElement("a");
-  link.href = href;
+  link.href = kept ? kept : downloadUrl(url);
   link.download = blob.fileName ?? `${blob.mime.startsWith("audio/") ? "audio" : "video"}-${blob.id}`;
+  link.rel = "noopener";
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(href), 60_000);
   return true;
 }
