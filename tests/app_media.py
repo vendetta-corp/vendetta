@@ -488,7 +488,8 @@ def main():
             pinned_tracks = {}
             for track in tracks:
                 granted = request('media', 'media_result', blob=track['id'])
-                assert granted['ok'] and granted['url'].endswith('/' + track['file_name']), granted
+                served = track['file_name'].rsplit('.', 1)[0] + '.vtt'
+                assert granted['ok'] and granted['url'].endswith('/' + served), granted
                 url = granted['url']
                 stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
                 status, headers, body = get()

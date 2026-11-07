@@ -107,6 +107,23 @@ fn base64url(bytes: &[u8]) -> String {
 
 /// The path of a media URL: the token, then a readable name so players see
 /// an extension.
+/// The cosmetic name at the end of a copy's URL: its file's name, a track's
+/// as `.vtt`, since what it serves is WebVTT.
+pub(crate) fn url_name(meta: &crate::media_store::Meta) -> String {
+    let name = meta
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("media.{}", meta.mime.rsplit('/').next().unwrap_or("bin")));
+    if meta.mime != "text/vtt" {
+        return name;
+    }
+    let stem = std::path::Path::new(&name)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "track".into());
+    format!("{stem}.vtt")
+}
+
 pub(crate) fn url(token: &str, name: &str) -> String {
     let name: String = name
         .bytes()
@@ -469,6 +486,29 @@ mod tests {
             "another device keeps its own"
         );
         assert_eq!(url("tok", "my clip.mp4"), "/media/tok/my%20clip.mp4");
+        let meta = |mime: &str, name: Option<&str>| crate::media_store::Meta {
+            mime: mime.into(),
+            size: 1,
+            width: 0,
+            height: 0,
+            duration_ms: None,
+            name: name.map(str::to_owned),
+            cues: None,
+            topics: Vec::new(),
+            owner: false,
+            pinned_ms: 0,
+        };
+        // A track serves WebVTT, whatever the agent's file was.
+        assert_eq!(
+            url_name(&meta("text/vtt", Some("intro.narration.srt"))),
+            "intro.narration.vtt"
+        );
+        assert_eq!(
+            url_name(&meta("text/vtt", Some("intro.onscreen.vtt"))),
+            "intro.onscreen.vtt"
+        );
+        assert_eq!(url_name(&meta("video/mp4", Some("intro.mp4"))), "intro.mp4");
+        assert_eq!(url_name(&meta("audio/mpeg", None)), "media.mpeg");
     }
 
     struct Server {
