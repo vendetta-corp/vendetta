@@ -356,6 +356,31 @@ public struct MarkDraft: Equatable, Sendable, Codable {
 
     public func mark(_ id: String) -> Mark? { marks.first { $0.id == id } }
 
+    /// The change, remove, or note mark on one cue, if any.
+    public func cueMark(video: String, track: String, cue: Int) -> Mark? {
+        marks.first { $0.blob == video && $0.cue?.track == track && $0.cue?.cue == cue && $0.cue?.edit != .add }
+    }
+
+    /// Sets what the owner did to a cue. Editing a mark (`editing`) replaces
+    /// it, keeping its spoken note; nil clears it. A change, remove, or note
+    /// replaces the cue's own mark, one per cue; an add is a mark of its own.
+    @discardableResult
+    public mutating func setCue(_ mark: Mark?, editing: String? = nil) -> Mark? {
+        let existing = editing.flatMap(self.mark)
+            ?? mark.flatMap { mark in
+                mark.cue?.edit == .add ? nil : mark.cue.flatMap { cueMark(video: mark.blob, track: $0.track, cue: $0.cue) }
+            }
+        guard var mark else {
+            if let existing { remove(existing.id) }
+            return nil
+        }
+        guard let existing else { return add(mark) }
+        mark.id = existing.id
+        if mark.voice == nil { mark.voice = existing.voice }
+        update(mark)
+        return self.mark(mark.id)
+    }
+
     public func marks(on blob: String) -> [Mark] { marks.filter { $0.blob == blob } }
 
     /// Numbered across the message: by media in the order shown, then time,

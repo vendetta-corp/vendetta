@@ -216,13 +216,13 @@ public enum CueMarks {
         }
     }
 
-    /// An added cue at `atMs`, after the last cue starting at or before it.
-    public static func added(video: String, track: String, cues: [Cue], atMs: Int, text: String, note: String = "") -> Mark? {
+    /// An added cue at `atMs`, after cue `after`, else the last cue starting at or before it.
+    public static func added(video: String, track: String, cues: [Cue], atMs: Int, text: String, note: String = "", after: Int? = nil) -> Mark? {
         let suggested = normalized(text)
         guard !suggested.isEmpty else { return nil }
         return Mark(
             blob: video, note: note, time: .at(atMs),
-            cue: CueMark(track: track, cue: WebVTT.before(cues, at: atMs), edit: .add, suggest: suggested))
+            cue: CueMark(track: track, cue: after ?? WebVTT.before(cues, at: atMs), edit: .add, suggest: suggested))
     }
 
     static let maxLines = 8

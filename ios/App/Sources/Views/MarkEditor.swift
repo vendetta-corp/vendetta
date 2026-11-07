@@ -34,6 +34,11 @@ struct MarkEditor: View {
     @State private var pendingIn: Double?
     @State private var scrubbing = false
     @State private var strips: [String: [UIImage]] = [:]
+    /// The track whose cues show, and the cue being edited.
+    @State private var track: String?
+    @State private var cueEditing: CueEditing?
+    /// The marks list in place of a tracked video's cues.
+    @State private var showingMarks = false
     /// Audio files' waveforms, from their kept copies.
     @State private var waves: [String: [Float]] = [:]
     /// Playing here: nothing is drawn on the moving picture; what places a mark pauses first.
@@ -77,7 +82,9 @@ struct MarkEditor: View {
 
     /// The marks on the picture shown: the photo's, or those of this frame.
     private var shown: [Mark] {
+        // Cue suggestions are words, with no place on the picture.
         draft.marks(on: current).filter { mark in
+            guard mark.cue == nil else { return false }
             guard isTimed else { return true }
             guard let time = mark.time else { return false }
             return abs(time.frameMs - timeMs) <= frameSlop
@@ -185,7 +192,8 @@ struct MarkEditor: View {
                     if isTimed { videoControls }
                     tools
                     noteField
-                    list
+                    // A video with tracks: its cues come first.
+                    if !tracks.isEmpty && !showingMarks { cuePanel } else { list }
                 }
             }
             .background(Color.black)
@@ -220,6 +228,21 @@ struct MarkEditor: View {
             }
             await load(current)
         }
+        .task(id: current) {
+            // The video's tracks, each loaded once.
+            for track in tracks { _ = await model.subtitles.load(track, model: model) }
+        }
+        .sheet(item: $cueEditing) { editing in
+            CueEditSheet(editing: editing, cues: model.subtitles.cues[editing.track.id] ?? []) { mark in
+                let kept = draft.setCue(mark, editing: editing.editing)
+                save()
+                selected = kept?.id
+                cueEditing = nil
+            } cancel: {
+                cueEditing = nil
+            }
+            .presentationDetents([.medium, .large])
+        }
         .onChange(of: current) { old, id in
             stopLive(old)
             selected = nil
@@ -237,6 +260,95 @@ struct MarkEditor: View {
     }
 
     // MARK: Parts
+
+    /// The shown video's subtitle tracks still kept.
+    private var tracks: [Subtitle] { isVideo ? item?.blob.tracks ?? [] : [] }
+    private var currentTrack: Subtitle? { tracks.first { $0.id == track } ?? tracks.first }
+
+    /// The track switch and its cues: tap one to go to it; each can be
+    /// changed, removed, followed by a new cue, or noted.
+    @ViewBuilder
+    private var cuePanel: some View {
+        if let item, let track = currentTrack {
+            VStack(spacing: 0) {
+                if tracks.count > 1 {
+                    Picker("Track", selection: Binding(get: { track.id }, set: { self.track = $0 })) {
+                        ForEach(tracks) { Text($0.title).tag($0.id) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                    .accessibilityIdentifier("cue-track")
+                } else {
+                    Text(track.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 4)
+                }
+                if let cues = model.subtitles.cues[track.id] {
+                    cueList(item.blob, track: track, cues: cues)
+                } else {
+                    ProgressView().frame(height: 120)
+                }
+            }
+        }
+    }
+
+    private func cueList(_ video: Blob, track: Subtitle, cues: [Cue]) -> some View {
+        let showing = player.playing ? Set(WebVTT.showing(cues, at: timeMs).map(\.number)) : []
+        let adds = draft.marks.filter { $0.blob == video.id && $0.cue?.track == track.id && $0.cue?.edit == .add }
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(adds.filter { $0.cue?.cue == 0 }) { added($0, track: track, cues: cues) }
+                    ForEach(cues, id: \.number) { cue in
+                        CueRow(
+                            cue: cue, mark: draft.cueMark(video: video.id, track: track.id, cue: cue.number), playing: showing.contains(cue.number),
+                            asset: playback?.asset, video: video.id, selected: selected,
+                            go: { onFrame { go(to: cue) } },
+                            edit: { kind in cueEditing = CueEditing(video: video.id, kind: kind, track: track, cue: cue, mark: kind == .add ? nil : draft.cueMark(video: video.id, track: track.id, cue: cue.number)) },
+                            addHere: {
+                                stopLive()
+                                cueEditing = CueEditing(video: video.id, kind: .add, track: track, cue: nil, atMs: timeMs)
+                            })
+                        .id(cue.number)
+                        ForEach(adds.filter { $0.cue?.cue == cue.number }) { added($0, track: track, cues: cues) }
+                        Divider().padding(.leading, 44)
+                    }
+                }
+            }
+            .frame(height: 230)
+            .background(Color(white: 0.08))
+            .onChange(of: showing) { _, now in
+                if let first = now.min() { withAnimation { proxy.scrollTo(first) } }
+            }
+        }
+    }
+
+    /// A suggested new cue, under the cue it follows.
+    private func added(_ mark: Mark, track: Subtitle, cues: [Cue]) -> some View {
+        Button {
+            cueEditing = CueEditing(video: mark.blob, kind: .add, track: track, cue: nil, atMs: mark.time?.frameMs, mark: mark)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                NumberBadge(number: mark.number, selected: mark.id == selected)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("New cue at \(MarkFormat.time(mark.time?.frameMs ?? 0))").font(.caption2).foregroundStyle(.secondary)
+                    Text(mark.cue?.suggest ?? "").font(.subheadline).foregroundStyle(Color(uiColor: MarkDrawing.ink))
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("cue-add-\(mark.number)")
+    }
+
+    private func go(to cue: Cue) {
+        stopLive()
+        times[current] = clamped(Double(cue.startMs) / 1000)
+        showFrame(exact: true)
+    }
 
     private var mediaStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -415,6 +527,12 @@ struct MarkEditor: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("marks-tool")
+            }
+            if !tracks.isEmpty {
+                Button(showingMarks ? "Cues" : "Marks") { showingMarks.toggle() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("marks-cues-toggle")
             }
             if let selected, draft.mark(selected) != nil {
                 Button(role: .destructive) {
@@ -766,7 +884,10 @@ struct MarkEditor: View {
     // MARK: Sending
 
     private func send() async {
-        if let problem = draft.problem(media: items.map(\.blob)) ?? draft.voiceProblem(maxSeconds: model.voiceLimit) {
+        let cues = Dictionary(uniqueKeysWithValues: items.flatMap(\.blob.tracks).compactMap { track in
+            model.subtitles.cues[track.id].map { (track.id, $0) }
+        })
+        if let problem = draft.problem(media: items.map(\.blob), cues: cues) ?? draft.voiceProblem(maxSeconds: model.voiceLimit) {
             self.problem = problem
             Haptics.error()
             return
@@ -1052,4 +1173,211 @@ private struct AudioStage: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("marks-audio")
     }
+}
+
+/// What the owner is doing to a cue in the edit sheet.
+struct CueEditing: Identifiable {
+    enum Kind { case change, remove, add, note }
+    let id = UUID()
+    var video: String
+    var kind: Kind
+    var track: Subtitle
+    /// The cue changed, removed, or noted; nil for an add.
+    var cue: Cue?
+    /// Where an added cue starts.
+    var atMs: Int? = nil
+    /// The mark being edited, if there is one.
+    var mark: Mark? = nil
+    var editing: String? { mark?.id }
+}
+
+/// One cue: its number, times, a frame at its start, and its words, with
+/// the suggestion on it, highlighted while it plays.
+private struct CueRow: View {
+    let cue: Cue
+    let mark: Mark?
+    let playing: Bool
+    let asset: AVURLAsset?
+    let video: String
+    let selected: String?
+    let go: () -> Void
+    let edit: (CueEditing.Kind) -> Void
+    let addHere: () -> Void
+    @State private var thumb: UIImage?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Button(action: go) {
+                HStack(alignment: .top, spacing: 8) {
+                    Text("\(cue.number)").font(.caption.monospacedDigit().bold()).frame(width: 22, alignment: .trailing)
+                        .foregroundStyle(playing ? .black : .secondary)
+                        .padding(.vertical, 2)
+                        .background(playing ? Color(uiColor: MarkDrawing.ink) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                    Color(white: 0.15).frame(width: 48, height: 32)
+                        .overlay { if let thumb { Image(uiImage: thumb).resizable().scaledToFill() } }
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(MarkFormat.time(cue.startMs))–\(MarkFormat.time(cue.endMs))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        words
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Menu {
+                Button { edit(.change) } label: { Label("Change", systemImage: "pencil") }
+                Button(role: .destructive) { edit(.remove) } label: { Label("Remove", systemImage: "minus.circle") }
+                Button { edit(.add) } label: { Label("Add After", systemImage: "plus") }
+                Button(action: addHere) { Label("Add at Play Head", systemImage: "plus.viewfinder") }
+                Button { edit(.note) } label: { Label("Note", systemImage: "text.bubble") }
+            } label: {
+                Image(systemName: mark == nil ? "ellipsis.circle" : "pencil.circle.fill")
+                    .foregroundStyle(mark == nil ? Color.secondary : Color(uiColor: MarkDrawing.ink))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Suggest a change to cue \(cue.number)")
+            .accessibilityIdentifier("cue-menu-\(cue.number)")
+        }
+        .padding(.leading, 8)
+        .padding(.vertical, 4)
+        .background(playing ? Color.white.opacity(0.08) : mark?.id == selected && mark != nil ? Color.white.opacity(0.05) : .clear)
+        .accessibilityIdentifier("cue-\(cue.number)")
+        .task(id: "\(video)@\(cue.startMs) \(asset != nil)") {
+            guard thumb == nil, let asset else { return }
+            thumb = await Posters.frame(asset, at: Double(cue.startMs) / 1000, maxPixels: 120, exact: false)
+        }
+    }
+
+    @ViewBuilder
+    private var words: some View {
+        switch mark?.cue?.edit {
+        case .change?:
+            Text(cue.text).font(.caption).strikethrough().foregroundStyle(.secondary)
+            Text(mark?.cue?.suggest ?? "").font(.subheadline).foregroundStyle(Color(uiColor: MarkDrawing.ink))
+        case .remove?:
+            Text(cue.text).font(.subheadline).strikethrough().foregroundStyle(.secondary)
+            Text("Remove").font(.caption2.bold()).foregroundStyle(Color(uiColor: MarkDrawing.ink))
+        default:
+            Text(cue.text).font(.subheadline)
+        }
+        if let mark, !mark.note.isEmpty {
+            Label(mark.note, systemImage: "text.bubble").font(.caption).foregroundStyle(.secondary)
+        } else if mark?.voice != nil {
+            Label("Spoken note", systemImage: "mic").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Change, remove, add, or note one cue: the suggested words, pre-filled
+/// for a change, with a rough new length, and a typed note. A spoken note
+/// goes on from the mark's row once saved.
+struct CueEditSheet: View {
+    let editing: CueEditing
+    let cues: [Cue]
+    let done: (Mark?) -> Void
+    let cancel: () -> Void
+    @State private var text: String
+    @State private var note: String
+
+    init(editing: CueEditing, cues: [Cue], done: @escaping (Mark?) -> Void, cancel: @escaping () -> Void) {
+        self.editing = editing
+        self.cues = cues
+        self.done = done
+        self.cancel = cancel
+        _text = State(initialValue: editing.mark?.cue?.suggest ?? (editing.kind == .change ? editing.cue?.text ?? "" : ""))
+        _note = State(initialValue: editing.mark?.note ?? "")
+    }
+
+    private var title: String {
+        switch editing.kind {
+        case .change: "Change cue \(editing.cue?.number ?? 0)"
+        case .remove: "Remove cue \(editing.cue?.number ?? 0)"
+        case .note: "Note on cue \(editing.cue?.number ?? 0)"
+        case .add:
+            if let cue = editing.cue { "New cue after \(cue.number)" } else { "New cue at \(MarkFormat.time(start))" }
+        }
+    }
+
+    /// Where an added cue starts: at the play head, or where the cue it follows ends.
+    private var start: Int { editing.atMs ?? editing.cue?.endMs ?? 0 }
+
+    private var hint: CueLength.Hint? {
+        switch editing.kind {
+        case .change: editing.cue.flatMap { CueLength.hint($0, text: text) }
+        case .add: CueLength.hint(added: text, track: cues)
+        default: nil
+        }
+    }
+
+    /// The mark this makes, nil for none.
+    func mark(video: String) -> Mark? { Self.mark(editing, text: text, note: note, cues: cues) }
+
+    /// What a cue edit makes: a change only when the words differ, a note
+    /// alone when they don't but there is a note, nothing otherwise.
+    static func mark(_ editing: CueEditing, text: String, note: String, cues: [Cue]) -> Mark? {
+        let note = Mark.fitted(note)
+        let spoken = editing.mark?.voice != nil
+        let (video, track) = (editing.video, editing.track.id)
+        switch editing.kind {
+        case .change: return editing.cue.flatMap { CueMarks.mark(video: video, track: track, cue: $0, edit: .change, text: text, note: note, spoken: spoken) }
+        case .remove: return editing.cue.flatMap { CueMarks.mark(video: video, track: track, cue: $0, edit: .remove, note: note) }
+        case .note: return editing.cue.flatMap { CueMarks.mark(video: video, track: track, cue: $0, edit: nil, note: note, spoken: spoken) }
+        case .add:
+            let start = editing.atMs ?? editing.cue?.endMs ?? 0
+            return CueMarks.added(
+                video: video, track: track, cues: cues, atMs: start, text: text, note: note,
+                after: editing.cue?.number ?? editing.mark?.cue?.cue)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let cue = editing.cue, editing.kind != .add {
+                    Section("\(editing.track.title) · \(MarkFormat.time(cue.startMs))–\(MarkFormat.time(cue.endMs))") {
+                        Text(cue.text).foregroundStyle(editing.kind == .remove ? .secondary : .primary)
+                            .strikethrough(editing.kind == .remove)
+                            .accessibilityIdentifier("cue-current")
+                    }
+                }
+                if editing.kind == .change || editing.kind == .add {
+                    Section {
+                        TextField("The words it should say", text: $text, axis: .vertical)
+                            .lineLimit(1...8)
+                            .accessibilityIdentifier("cue-text")
+                    } header: {
+                        Text("Suggested")
+                    } footer: {
+                        if let hint, !text.isEmpty {
+                            Text(CueLength.text(hint) + (hint.long ? " · longer than the cue" : ""))
+                                .foregroundStyle(hint.long ? Color.orange : Color.secondary)
+                                .monospacedDigit()
+                                .accessibilityIdentifier("cue-length")
+                        }
+                    }
+                }
+                Section("Note") {
+                    TextField(editing.kind == .note ? "What should change here?" : "Optional", text: $note, axis: .vertical)
+                        .lineLimit(1...4)
+                        .accessibilityIdentifier("cue-note")
+                }
+                if editing.mark != nil {
+                    Section {
+                        Button("Remove Suggestion", role: .destructive) { done(nil) }
+                    }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { done(mark(video: editing.video)) }
+                        .accessibilityIdentifier("cue-save")
+                }
+            }
+        }
+    }
+
 }
