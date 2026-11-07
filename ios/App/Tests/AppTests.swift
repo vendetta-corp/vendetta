@@ -2677,3 +2677,35 @@ final class MarkedFrameTests: XCTestCase {
         XCTAssertEqual(MarkedPictureView.placeholder(blob: blob, outcome: nil), .loading)
     }
 }
+
+/// A marks session holds the one reply it opened on.
+final class MarkSessionMediaTests: XCTestCase {
+    func message(_ id: String, _ from: Sender, _ text: String, _ blobs: [String] = [], history: Bool = false) -> Message {
+        var message = Message(id: id, topic: "t-media", from: from, ts: Int64(id) ?? 0, kind: blobs.isEmpty ? .text : .album, text: text, format: .markdown)
+        message.blobs = blobs.map { Blob(id: $0, mime: $0.contains("vid") ? "video/mp4" : "image/png", size: 1) }
+        if history { message.history = true }
+        return message
+    }
+
+    /// The items Marks opens with on `blob`, as the viewer hands them over.
+    func session(_ items: [MediaItem], on blob: String) -> [String] {
+        let start = items.first { $0.id == blob }!
+        return items.filter { $0.group == start.group }.map(\.id)
+    }
+
+    func testMarksOnAReplyHoldOnlyThatReplysMedia() {
+        let items = MediaItem.list([
+            message("10", .agent, "An older cut, from before the restart.", ["m-img-old", "m-vid-old"], history: true),
+            message("20", .owner, "Two cuts, please"),
+            message("21", .agent, "First cut"), message("22", .agent, "", ["m-img-a"]), message("23", .agent, "", ["m-vid-a"]),
+            message("24", .agent, "Second cut"), message("25", .agent, "", ["m-img-b"]), message("26", .agent, "", ["m-vid-b"]),
+        ])
+        XCTAssertEqual(session(items, on: "m-vid-b"), ["m-img-b", "m-vid-b"])
+        XCTAssertEqual(session(items, on: "m-img-b"), ["m-img-b", "m-vid-b"])
+        XCTAssertEqual(session(items, on: "m-img-a"), ["m-img-a", "m-vid-a"])
+        XCTAssertEqual(session(items, on: "m-vid-old"), ["m-img-old", "m-vid-old"])
+        // Each mark replies to a message of its own reply, which the server checks.
+        XCTAssertEqual(items.first { $0.id == "m-vid-b" }?.message, "26")
+        XCTAssertEqual(items.first { $0.id == "m-vid-b" }?.group, "24")
+    }
+}
