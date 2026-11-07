@@ -93,7 +93,7 @@ export function CaptionMenu({ video, className }: { video: Video; className?: st
       >
         {chosen ? <CaptionsIcon size={16} aria-hidden /> : <CaptionsOff size={16} aria-hidden />}
       </button>
-      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} within={button.current?.closest("dialog, .viewer")} />}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} within={button.current?.closest("dialog, .viewer, .mark-editor")} />}
     </>
   );
 }

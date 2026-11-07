@@ -200,70 +200,14 @@ export function renderedBytes(marks: Wire.Mark[], media: Wire.BlobRef[], cues: R
   return bytes;
 }
 
-// MARK: The draft's cue marks
+// MARK: The editor's marks
 
-/** A mark while the owner makes it: its handle, when it was made, and whether it has a spoken note. */
+/** A mark as the cue sheet takes it from the editor: its handle, when it was made, and whether it has a spoken note. */
 export interface DraftMark {
   id: string;
   seq: number;
   mark: Wire.Mark;
   spoken?: boolean;
-}
-
-/**
- * Numbered across the message: by media in the order shown, then time, then
- * creation; a video's cue marks after its other marks, in the order made.
- */
-export function renumbered<T extends DraftMark>(marks: T[], blobs: string[]): T[] {
-  const order = (blob: string) => {
-    const index = blobs.indexOf(blob);
-    return index < 0 ? Infinity : index;
-  };
-  const frame = (mark: Wire.Mark) => mark.at_ms ?? mark.start_ms ?? 0;
-  return [...marks]
-    .sort((a, b) => {
-      const [ia, ib] = [order(a.mark.blob), order(b.mark.blob)];
-      if (ia !== ib) return ia - ib;
-      const [ca, cb] = [isCueMark(a.mark), isCueMark(b.mark)];
-      if (ca !== cb) return ca ? 1 : -1;
-      if (!ca && frame(a.mark) !== frame(b.mark)) return frame(a.mark) - frame(b.mark);
-      return a.seq - b.seq;
-    })
-    .map((entry, index) => ({ ...entry, mark: { ...entry.mark, number: index + 1 } }));
-}
-
-/** The change, remove, or note mark on one cue, if any. */
-export function markOnCue<T extends DraftMark>(marks: T[], video: string, track: string, cue: number): T | undefined {
-  return marks.find((entry) => entry.mark.blob === video && entry.mark.track === track && entry.mark.cue === cue && entry.mark.cue_edit !== "add");
-}
-
-/**
- * Sets what the owner did to a cue. Editing a mark (`editing`) replaces it,
- * keeping its spoken note; undefined clears it. A change, remove, or note
- * replaces the cue's own mark, one per cue; an add is a mark of its own.
- * Returns the marks, numbered, and the one set.
- */
-export function withCue(
-  marks: DraftMark[],
-  blobs: string[],
-  mark: Wire.Mark | undefined,
-  options: { editing?: string; id?: () => string } = {},
-): { marks: DraftMark[]; set?: DraftMark } {
-  const existing =
-    (options.editing ? marks.find((entry) => entry.id === options.editing) : undefined) ??
-    (mark && mark.cue_edit !== "add" && mark.track !== undefined && mark.cue !== undefined ? markOnCue(marks, mark.blob, mark.track, mark.cue) : undefined);
-  if (!mark) return { marks: renumbered(existing ? marks.filter((entry) => entry !== existing) : marks, blobs) };
-  let set: DraftMark;
-  let next: DraftMark[];
-  if (existing) {
-    set = { ...existing, mark };
-    next = marks.map((entry) => (entry === existing ? set : entry));
-  } else {
-    set = { id: options.id?.() ?? crypto.randomUUID(), seq: Math.max(0, ...marks.map((entry) => entry.seq)) + 1, mark };
-    next = [...marks, set];
-  }
-  const numbered = renumbered(next, blobs);
-  return { marks: numbered, set: numbered.find((entry) => entry.id === set.id) };
 }
 
 // MARK: The length hint

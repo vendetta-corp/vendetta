@@ -23,6 +23,8 @@ import "./styles/marks.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+// Subtitles in the marks editor: captions, the cue list, and the cue checks.
+import "./ui/EditorCues";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
