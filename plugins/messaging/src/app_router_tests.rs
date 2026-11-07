@@ -283,7 +283,7 @@ fn app_questions_use_native_buttons_and_answer_exactly() {
 fn app_approvals_the_owner_cannot_answer_surface_without_buttons() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     router.tick().unwrap();
     harness.lock().agents[0]["state"] = json!("approval");
     router.tick().unwrap();
@@ -377,7 +377,7 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
 fn app_pushes_are_suppressed_while_the_topic_is_open() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     hub.lock().foreground.insert(1, Some(topic));
@@ -1362,7 +1362,7 @@ fn app_alerts(hub: &crate::app::Hub) -> Vec<Value> {
 fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     let inbox = Arc::new(crate::inbox::Inbox::default());
     router.set_inbox(inbox.clone());
     let fired = |id: u64, text: &str, sound: &str, conversation: Option<&str>| {
@@ -1427,7 +1427,7 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
 fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     let inbox = Arc::new(crate::inbox::Inbox::default());
     router.set_inbox(inbox.clone());
     let alert = |id, text, ahead_ms, state| {
@@ -2309,7 +2309,7 @@ fn app_reply_audio_comes_in_link_order_and_sounds_once() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let (sender, receiver) = std::sync::mpsc::sync_channel(32);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     let files = tempfile::tempdir().unwrap();
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
     let copy = |from: &str, to: &str| {

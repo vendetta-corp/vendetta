@@ -172,7 +172,8 @@ pub(crate) struct State {
     pub foreground: HashMap<u64, Option<String>>,
     /// The paired device behind each open connection.
     pub devices: HashMap<u64, String>,
-    pub push: Option<std::sync::mpsc::SyncSender<crate::apns::Notice>>,
+    /// APNs and Web Push, each sent every notice.
+    pub push: Vec<std::sync::mpsc::SyncSender<crate::apns::Notice>>,
     directory: PathBuf,
     queues: HashMap<String, VecDeque<Queued>>,
     flights: HashMap<String, Flight>,
@@ -288,7 +289,7 @@ impl Hub {
                 callbacks: HashMap::new(),
                 foreground: HashMap::new(),
                 devices: HashMap::new(),
-                push: None,
+                push: Vec::new(),
                 directory,
                 pages: pages_directory(),
                 page_cache: RefCell::default(),
@@ -2284,9 +2285,9 @@ fn content(payload: &Value) -> Result<Content> {
 
 /// Queue a push notification for an agent message when no device is looking.
 fn notify(state: &mut State, message: &wire::Message) {
-    let Some(push) = state.push.clone() else {
+    if state.push.is_empty() {
         return;
-    };
+    }
     let topic = message.topic.clone();
     // A muted chat notifies no one, but for its agent's alerts.
     let muted = topic.as_ref().is_some_and(|id| state.muted.contains(id));
@@ -2339,7 +2340,7 @@ fn notify(state: &mut State, message: &wire::Message) {
         _ => message.text.clone(),
     };
     let question = message.format == TextFormat::Question || message.has_buttons();
-    let _ = push.try_send(crate::apns::Notice {
+    let notice = crate::apns::Notice {
         title,
         body,
         topic,
@@ -2347,7 +2348,10 @@ fn notify(state: &mut State, message: &wire::Message) {
         badge: state.unread() + usize::from(!muted),
         sound: message.alert,
         except,
-    });
+    };
+    for push in &state.push {
+        let _ = push.try_send(notice.clone());
+    }
 }
 
 /// Split long Markdown at line boundaries, never inside a code fence.

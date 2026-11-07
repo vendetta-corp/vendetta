@@ -294,6 +294,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # topic = "dev.example.muxscope" # The app's bundle identifier.
 # key = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/note"] }
 # preview = true # Include up to 150 characters of each message.
+# Web Push for browsers that turn it on in their Settings; on by default.
+# [plugins.messaging.app.web_push]
+# enabled = true
+# preview = true # Include up to 150 characters of each message.
+# subject = "mailto:you@example.com" # VAPID contact; default the public_url's origin.
 # Confirmed voice submissions echo their transcription into the originating history.
 # Replies to same-chat/topic voice notes include their transcription as context.
 # Voice notes are transcribed by the worker's [transcription] service (below).

@@ -201,7 +201,7 @@ fn references_use_the_web_client_where_the_transport_has_no_message_links() {
 fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["muted"], false);
     harness.lock().agents[0]["muted"] = json!(true);
@@ -396,7 +396,7 @@ fn a_quiet_turns_reply_and_progress_go_quietly_and_its_question_does_not() {
 fn app_quiet_turns_push_nothing_for_their_reply_but_do_for_their_question() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
-    hub.lock().push = Some(sender);
+    hub.lock().push = vec![sender];
     router.tick().unwrap();
     harness.lock().agents[0]["quiet"] = json!(true);
     harness.lock().batches.insert(

@@ -82,6 +82,8 @@ struct Shared {
     /// Media streams, up to `app_media::CONNECTIONS`.
     media_active: AtomicUsize,
     media_urls: Mutex<crate::app_media::Grants>,
+    /// The VAPID public key browsers subscribe with, while Web Push is on.
+    web_push_key: Option<String>,
     stop: Arc<AtomicBool>,
 }
 
@@ -101,6 +103,7 @@ impl Shared {
                 .hub
                 .voice_max_seconds
                 .load(std::sync::atomic::Ordering::Relaxed),
+            web_push_key: self.web_push_key.clone(),
         }
     }
 }
@@ -124,8 +127,23 @@ pub(crate) fn start(
             crate::app_devices::store_for(&options.directory),
             stop.clone(),
         )?;
-        hub.lock().push = Some(sender);
+        hub.lock().push.push(sender);
     }
+    let web_push_key = if settings.web_push.enabled {
+        let vapid = Arc::new(crate::web_push::Vapid::load_or_create(&options.directory)?);
+        let key = vapid.public_key();
+        let sender = crate::web_push::start(
+            settings.web_push.clone(),
+            crate::web_push::subject(&settings.web_push, &settings.public_url),
+            vapid,
+            crate::app_devices::store_for(&options.directory),
+            stop.clone(),
+        )?;
+        hub.lock().push.push(sender);
+        Some(key)
+    } else {
+        None
+    };
     let narrator = options
         .narration
         .as_ref()
@@ -157,6 +175,7 @@ pub(crate) fn start(
         app_active: AtomicUsize::new(0),
         media_active: AtomicUsize::new(0),
         media_urls: Mutex::new(Default::default()),
+        web_push_key,
         stop,
     });
     if shared.personal_hub {
@@ -1114,6 +1133,51 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     Ok(())
                 })?;
                 Ok(Some(json!({"type":"push_registered"})))
+            }
+            "web_push_subscribe" => {
+                let key = shared
+                    .web_push_key
+                    .as_deref()
+                    .context("Web push is off on this server")?;
+                // A subscription made with an older key would only be refused.
+                ensure!(
+                    value["key"].as_str() == Some(key),
+                    "The subscription is for another server key"
+                );
+                let subscription = crate::web_push::Subscription::parse(&value["subscription"])?;
+                shared.store.update(|devices| {
+                    // A subscription belongs to exactly one paired device.
+                    for record in devices.devices.iter_mut() {
+                        if record
+                            .web_push
+                            .as_ref()
+                            .is_some_and(|known| known.endpoint == subscription.endpoint)
+                        {
+                            record.web_push = None;
+                        }
+                    }
+                    let record = devices
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.id == device)
+                        .context("This device was revoked")?;
+                    record.web_push = Some(subscription.clone());
+                    Ok(())
+                })?;
+                Ok(Some(json!({"type":"web_push_registered"})))
+            }
+            "web_push_unsubscribe" => {
+                shared.store.update(|devices| {
+                    if let Some(record) = devices
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.id == device)
+                    {
+                        record.web_push = None;
+                    }
+                    Ok(())
+                })?;
+                Ok(Some(json!({"type":"web_push_unregistered"})))
             }
             "tasks" => Ok(Some(tasks(shared))),
             "narrate" => {

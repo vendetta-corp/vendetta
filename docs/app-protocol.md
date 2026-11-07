@@ -44,7 +44,8 @@ about a fifth of its size. Shorter frames are text.
 (`personal_hub`, `narration`, `narration_rewrite`, `transcription`: the server can
 transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
 the most voice one send carries, a voice note or all of a marked send's clips
-together; clients stop recording there and send), `groups`, `topics`, recent
+together; clients stop recording there and send; `web_push_key`, while
+[Web Push](#web-push) is on), `groups`, `topics`, recent
 `messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -222,6 +223,8 @@ the client sends).
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `push_token {token, sandbox}` | `push_registered` |
+| `web_push_subscribe {key, subscription}` | `web_push_registered` (see [Web Push](#web-push)) |
+| `web_push_unsubscribe` | `web_push_unregistered` |
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
 | `task {request, action:"mutate", args}` | later `task_result` |
 | `schedule {request, action, args?}` | later `schedule_result` |
@@ -838,3 +841,23 @@ unread. Either way, devices not in the foreground get a time-sensitive push
 with the alert's sound when it is due. The owner cancels a running timer with
 `timer {action:"cancel", id}` and the agent with `muxscope alert --cancel ID`;
 an `edit` then sets `cancelled`, and nothing sounds.
+
+## Web Push
+
+Browsers get the pushes APNs gives the iPhone app: the same notices, at the same
+moments, worded the same (`[plugins.messaging.app.web_push] preview`, on by default,
+as APNs's `preview`). The plugin makes a VAPID key pair once and keeps it in its state
+(`web-push.json`, 0600); `features.web_push_key` is its public key, base64url, absent
+when `enabled = false`. A browser subscribes with that key as its
+`applicationServerKey` and sends `web_push_subscribe {key, subscription}`,
+`subscription` as `PushSubscription.toJSON()` gives it (`{endpoint, keys: {p256dh,
+auth}}`, an `https://` endpoint). One with another `key` is refused, so a client
+whose stored subscription names an old key subscribes again. A subscription belongs
+to one paired device; subscribing again replaces it, `web_push_unsubscribe` and
+revoking the device remove it, and so does the push service answering 404 or 410.
+Each push is one `aes128gcm` record (RFC 8291) signed by the key (RFC 8292, `sub`
+from `subject` or the `public_url`'s origin), `TTL` a day, `Urgency: high` for
+questions and alerts. It is never retried. Its plaintext is JSON:
+`{title, body, topic, question, alert, badge}`, `topic` the chat (`null` the root
+chat) and `alert` the alert's sound or `null`.
+
