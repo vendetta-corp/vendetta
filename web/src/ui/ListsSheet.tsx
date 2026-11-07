@@ -90,7 +90,7 @@ export function ListsSheet({ onClose }: { onClose: () => void }) {
         </div>
         <div className="lists-sheet__body" ref={pull.ref}>
           {pull.indicator}
-          <OverviewPanel full />
+          <OverviewPanel />
         </div>
       </div>
     </div>

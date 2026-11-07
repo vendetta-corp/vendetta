@@ -1,6 +1,5 @@
 // The overview beside the canvas: what needs you, what is scheduled next,
 // today's tasks, each project's agents, and what ended in the last day, as the server prepares them.
-// On a phone, where there is no canvas, it lists the working and ready agents too.
 import { PanelRightClose, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Topic, machineDown, stateLabel } from "../kit/models";
@@ -225,11 +224,11 @@ export function useOverview() {
 }
 
 /**
- * The overview's lists: beside the canvas, what needs the owner, what is
- * coming up, today's tasks, and recent ends; with `full`, on a phone, the
- * working and ready agents too.
+ * The overview's lists, beside the canvas or on a phone alone: what needs the
+ * owner, what works, what is ready, what is coming up, today's tasks, each
+ * project, and recent ends.
  */
-export function OverviewPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) {
+export function OverviewPanel({ onClose }: { onClose?: () => void }) {
   const overview = useApp((s) => s.overview);
   const error = useApp((s) => s.overviewError);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -277,16 +276,12 @@ export function OverviewPanel({ full, onClose }: { full?: boolean; onClose?: () 
       <Section title="Needs you" count={overview.attention.length}>
         <Agents agents={overview.attention} now={now} onResume={onResume} onConfirm={setConfirm} empty="Nothing needs you." />
       </Section>
-      {full && (
-        <>
-          <Section title="Working" count={overview.running.length}>
-            <Agents agents={overview.running} now={now} onResume={onResume} onConfirm={setConfirm} empty="No agent is working." />
-          </Section>
-          <Section title="Ready" count={overview.ready.length}>
-            <Agents agents={overview.ready} now={now} onResume={onResume} onConfirm={setConfirm} latest empty="No agent is waiting for a prompt." />
-          </Section>
-        </>
-      )}
+      <Section title="Working" count={overview.running.length}>
+        <Agents agents={overview.running} now={now} onResume={onResume} onConfirm={setConfirm} empty="No agent is working." />
+      </Section>
+      <Section title="Ready" count={overview.ready.length}>
+        <Agents agents={overview.ready} now={now} onResume={onResume} onConfirm={setConfirm} latest empty="No agent is waiting for a prompt." />
+      </Section>
       <Section title="Coming up">
         {!schedules.available ? (
           <Nothing>Schedules are unavailable.</Nothing>

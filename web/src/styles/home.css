@@ -132,3 +132,15 @@
     animation: none;
   }
 }
+
+/* The board's prompt box for an ended conversation: what happened, and Resume beside it. */
+.canvas-prompt__ended {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-right: 14px;
+}
+.canvas-prompt__ended .canvas-prompt__none {
+  padding-bottom: var(--space-2xs);
+}
