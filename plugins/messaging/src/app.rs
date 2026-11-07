@@ -1786,6 +1786,7 @@ impl App {
                 duration: None,
                 subtitles: Vec::new(),
                 duration_ms: None,
+                frame_rate: None,
             });
         }
         if !delivered.is_empty() {
@@ -3933,6 +3934,7 @@ fn gone(item: &crate::marks::Parsed) -> wire::BlobRef {
         duration: None,
         subtitles: Vec::new(),
         duration_ms: item.media.duration_ms,
+        frame_rate: None,
     }
 }
 
@@ -3975,6 +3977,7 @@ impl crate::AudioSender for AppAudio {
             duration: None,
             subtitles: Vec::new(),
             duration_ms: None,
+            frame_rate: None,
         });
         notify(&mut state, &message);
         state.push_message(message);
@@ -4489,6 +4492,7 @@ impl Hub {
                     duration: clip.duration,
                     subtitles: Vec::new(),
                     duration_ms: None,
+                    frame_rate: None,
                 }),
                 transcript: None,
             });
@@ -4550,6 +4554,7 @@ impl Hub {
                     duration: attachment.duration,
                     subtitles: Vec::new(),
                     duration_ms: None,
+                    frame_rate: None,
                 }),
             ));
             let mut update = incoming(destination.clone());

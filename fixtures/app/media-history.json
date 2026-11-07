@@ -77,6 +77,7 @@
             {
               "duration_ms": 12480,
               "file_name": "intro.mp4",
+              "frame_rate": 30.0,
               "height": 1080,
               "id": "m-22222222222222222222222222222222",
               "mime": "video/mp4",

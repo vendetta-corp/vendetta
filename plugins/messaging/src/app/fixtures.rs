@@ -324,6 +324,7 @@ fn media_subtitles() -> Value {
         duration: None,
         subtitles: tracks(),
         duration_ms: Some(12_480),
+        frame_rate: Some(29.97),
     };
     let [narration, onscreen] = &tracks()[..] else {
         unreachable!()
@@ -432,6 +433,7 @@ fn media_subtitles() -> Value {
             duration: Some(2),
             subtitles: Vec::new(),
             duration_ms: None,
+            frame_rate: None,
         }),
         transcript: None,
     }];
@@ -491,6 +493,7 @@ fn media_reply() -> Value {
         duration: None,
         subtitles: Vec::new(),
         duration_ms: None,
+        frame_rate: None,
     };
     let video = wire::BlobRef {
         id: "m-22222222222222222222222222222222".into(),
@@ -503,6 +506,7 @@ fn media_reply() -> Value {
         // Its narration and on-screen text, linked beside it.
         subtitles: tracks(),
         duration_ms: Some(12_480),
+        frame_rate: Some(30.0),
     };
     let sample = wire::BlobRef {
         id: "m-33333333333333333333333333333333".into(),
@@ -514,6 +518,7 @@ fn media_reply() -> Value {
         duration: None,
         subtitles: Vec::new(),
         duration_ms: Some(250),
+        frame_rate: None,
     };
     let attached = |id: &str, kind: Kind, blob: &wire::BlobRef| {
         // An audio file shows its link's text when that says more than its name.
@@ -551,6 +556,7 @@ fn media_reply() -> Value {
         duration: None,
         subtitles: Vec::new(),
         duration_ms: None,
+        frame_rate: None,
     }];
     speech.derive();
     let frames = vec![
@@ -653,6 +659,7 @@ fn media_voice() -> Value {
         duration: None,
         subtitles: Vec::new(),
         duration_ms: Some(1000),
+        frame_rate: Some(10.0),
     };
     let mark = wire::Mark {
         number: 1,
@@ -678,6 +685,7 @@ fn media_voice() -> Value {
         duration: None,
         subtitles: Vec::new(),
         duration_ms: Some(432),
+        frame_rate: None,
     };
     let tail = wire::Mark {
         number: 2,
@@ -703,6 +711,7 @@ fn media_voice() -> Value {
         duration: Some(2),
         subtitles: Vec::new(),
         duration_ms: None,
+        frame_rate: None,
     };
     let marks = vec![mark.clone(), tail];
     let block = crate::marks::render(

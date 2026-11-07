@@ -76,11 +76,14 @@ public struct WireBlobRef: Codable, Equatable, Sendable {
 	public let duration: UInt32?
 	/// Milliseconds of a video or audio file.
 	public let duration_ms: UInt32?
+	/// A video's frames a second: its first video track's samples over
+	/// their length, a variable rate's average, to three decimals.
+	public let frame_rate: Double?
 	/// A video's timed text tracks, in link order: each streams through
 	/// `media` as WebVTT.
 	public let subtitles: [WireSubtitle]?
 
-	public init(id: String, mime: String, size: UInt32, width: UInt32?, height: UInt32?, file_name: String?, duration: UInt32?, duration_ms: UInt32?, subtitles: [WireSubtitle]?) {
+	public init(id: String, mime: String, size: UInt32, width: UInt32?, height: UInt32?, file_name: String?, duration: UInt32?, duration_ms: UInt32?, frame_rate: Double?, subtitles: [WireSubtitle]?) {
 		self.id = id
 		self.mime = mime
 		self.size = size
@@ -89,6 +92,7 @@ public struct WireBlobRef: Codable, Equatable, Sendable {
 		self.file_name = file_name
 		self.duration = duration
 		self.duration_ms = duration_ms
+		self.frame_rate = frame_rate
 		self.subtitles = subtitles
 	}
 }
