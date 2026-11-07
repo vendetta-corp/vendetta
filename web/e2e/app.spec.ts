@@ -1123,7 +1123,10 @@ test("keeps usage current while it shows, and says when its figures were read", 
   await page.clock.fastForward(20_000);
   expect(reads.count).toBe(2);
   await show(true);
+  // Away over 5 s, the page replaces its link as it shows, and reads once it is back.
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
   await expect.poll(() => reads.count).toBe(3);
+  await expect(updated).toHaveText(/^Updated \d\d:\d\d:\d\d$/);
   await expect(updated).not.toHaveText(hidden);
   // Refresh shows it is reading, then when it read.
   const shown = (await updated.textContent())!;
@@ -1183,11 +1186,12 @@ test("replaces the connection when the page returns after a while hidden", async
   const before = await sockets();
   // A short look elsewhere keeps the connection.
   await show(false);
-  await page.clock.fastForward(2_000);
+  await page.clock.fastForward(4_500);
   await show(true);
   expect(await sockets()).toBe(before);
+  // Over 5 s away, as iOS counts it, the link is replaced.
   await show(false);
-  await page.clock.fastForward(31_000);
+  await page.clock.fastForward(5_500);
   await show(true);
   await expect.poll(sockets).toBe(before + 1);
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
