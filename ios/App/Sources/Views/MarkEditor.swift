@@ -884,9 +884,7 @@ struct MarkEditor: View {
     // MARK: Sending
 
     private func send() async {
-        let cues = Dictionary(uniqueKeysWithValues: items.flatMap(\.blob.tracks).compactMap { track in
-            model.subtitles.cues[track.id].map { (track.id, $0) }
-        })
+        let cues = CueMarks.table(items.map(\.blob), loaded: model.subtitles.cues)
         if let problem = draft.problem(media: items.map(\.blob), cues: cues) ?? draft.voiceProblem(maxSeconds: model.voiceLimit) {
             self.problem = problem
             Haptics.error()

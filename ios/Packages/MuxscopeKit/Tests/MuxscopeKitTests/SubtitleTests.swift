@@ -256,3 +256,23 @@ final class CueDraftTests: XCTestCase {
         XCTAssertEqual(draft.marks.map(\.cue?.suggest), ["After"])
     }
 }
+
+/// Review finding 1: a track shared by two videos, or listed twice on one.
+final class SharedTrackTests: XCTestCase {
+    let track = Subtitle(id: "m-t", fileName: "a.narration.srt", role: .narration, label: "Narration", cues: 1)
+    let cue = Cue(number: 1, startMs: 0, endMs: 1000, text: "Hi")
+
+    func testOneTrackOnTwoVideosIsOneEntryAndEachVideoListsItOnce() {
+        var twice = track
+        twice.fileName = "b.narration.srt"
+        let first = Blob(id: "m-v1", mime: "video/mp4", size: 1, durationMs: 2000, subtitles: [track, twice])
+        let second = Blob(id: "m-v2", mime: "video/mp4", size: 1, durationMs: 2000, subtitles: [track])
+        XCTAssertEqual(first.tracks.map(\.fileName), ["a.narration.srt"])
+        XCTAssertEqual(CueMarks.table([first, second], loaded: ["m-t": [cue]]), ["m-t": [cue]])
+        // A cue mark on each video sends, as the server takes it.
+        var draft = MarkDraft(message: "1", topic: "t", blobs: [first.id, second.id])
+        draft.add(Mark(blob: first.id, time: .segment(start: 0, end: 1000), cue: CueMark(track: "m-t", cue: 1, edit: .change, suggest: "Hello")))
+        draft.add(Mark(blob: second.id, time: .segment(start: 0, end: 1000), cue: CueMark(track: "m-t", cue: 1, edit: .change, suggest: "Hey")))
+        XCTAssertNil(draft.problem(media: [first, second], cues: CueMarks.table([first, second], loaded: ["m-t": [cue]])))
+    }
+}

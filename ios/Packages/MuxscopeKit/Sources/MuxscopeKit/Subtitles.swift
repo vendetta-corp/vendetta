@@ -225,6 +225,16 @@ public enum CueMarks {
             cue: CueMark(track: track, cue: after ?? WebVTT.before(cues, at: atMs), edit: .add, suggest: suggested))
     }
 
+    /// The loaded cues of every track `media` lists, by track: two videos may
+    /// share a track, which is one entry.
+    public static func table(_ media: [Blob], loaded: [String: [Cue]]) -> [String: [Cue]] {
+        var table: [String: [Cue]] = [:]
+        for track in media.flatMap(\.tracks) where table[track.id] == nil {
+            if let cues = loaded[track.id] { table[track.id] = cues }
+        }
+        return table
+    }
+
     static let maxLines = 8
 
     /// A suggestion as Muxscope takes it.
