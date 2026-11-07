@@ -289,6 +289,21 @@ gives `soft`), else empty. Only a reply's first audio message makes a push
 gallery. A `speech` message is something else: the agent's reply read aloud, an
 in-memory blob fetched with `fetch`, `duration` in seconds.
 
+`.srt` and `.vtt` links in the same reply are a video's tracks: each goes with
+the video whose name it starts with (`intro.narration.srt` with `intro.mp4`), or
+the reply's only video, and is listed on that video's blob as `subtitles`,
+`[{id,file_name,role,label,language?,cues}]`. `role` is `narration` (the
+voice-over's words), `onscreen` (text drawn on the frames), or `subtitles`,
+from words in the name (`narration`, `vo`, `onscreen`, `titles`, `captions`…);
+`language` a two-letter part (`bg`, `pt-BR`); `label` the link's text when it
+says more than the name, else the name's other words, else the role. At most 6
+tracks a video and 16 links a reply; UTF-8 SRT or WebVTT up to 1 MiB, 5,000
+cues in time order, each 1,000 characters and 8 lines, ending at most 5 s past
+the video. One that does not fit stays a link with a line saying why. Each is
+kept as a small WebVTT (`WEBVTT`, then per cue its number, times, and plain text,
+escaped) that `media` grants and the URL serves as `text/vtt; charset=utf-8`;
+`cues` is 0 once the copy is gone.
+
 The server keeps every photo the app shows, the agent's and the owner's, and
 every video and audio file, as a private copy named by its SHA-256 (2 GiB and 512 files in all,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
@@ -352,6 +367,14 @@ message, and the pictures that show where:
   segment's first.
 - On an audio file: `at_ms` or `start_ms` and `end_ms`, within `duration_ms`;
   never a `rect`, `stroke`, or picture.
+- On a cue of a video's track (`track`, its `m-` ID, and `cue`, its number from
+  1), never a region or picture: `cue_edit` `change` with `suggest`, the new text
+  (1 to 1,000 characters, 8 lines, not the cue's own); `remove`; `add` with
+  `suggest` and `at_ms`, where it starts (from the start of cue `cue`, the one it
+  follows, 0 for before the first; no end); or none, a note on the cue, which
+  then has a typed or spoken note. All but `add` carry the cue's own `start_ms`
+  and `end_ms`. One mark per cue, besides new cues. A send's typed block stays
+  under 48 KiB. `marked` lists the video with the tracks its marks name.
 - `attachments` are only the marked pictures: JPEG or PNG, up to 2048 pixels
   long, one per marked photo or video frame, showing its highlights and their
   numbers, never the notes; `marks` lists the numbers it shows. Every mark with
@@ -401,6 +424,25 @@ Audio 3 whoosh-2.mp3
 ```
 
 The block's images sentence appears only when pictures follow.
+
+A video with cue marks lists each marked track, then says per mark what to do
+to which cue, with the cue's text and the owner's on lines of their own; the
+block's first line says what a change means for each role it touches:
+
+```
+- Track "Narration" (narration) intro.narration.srt
+  Sent from: /home/owner/ads/out/intro.narration.srt
+  Pinned copy: /home/owner/.local/state/muxscope/notifications/media/5d1c….vtt (normalized WebVTT, what the owner saw)
+- Mark 1: change narration cue 3 of "Narration" (intro.narration.srt), from 0:08.200 to 0:10.900 (8200-10900 ms).
+  Current:   "Most people who hate Teslas have never even driven one."
+  Suggested: "Most of them never drove one."
+- Mark 2: remove narration cue 1 of "Narration" (intro.narration.srt), from 0:00.000 to 0:02.500 (0-2500 ms). Note: "too much"
+  Current:   "Hey."
+- Mark 3: add a narration cue to "Narration" (intro.narration.srt) after cue 3, at 0:11.500 (11500 ms).
+  Suggested: "Link in bio."
+- Mark 4: note on narration cue 2 of "Narration" (intro.narration.srt), from 0:03.000 to 0:05.400 (3000-5400 ms). Note: "different footage under this line"
+  Current:   "Scroll the comments on any Tesla post."
+```
 
 A history copy of the prompt is read back from that block: its `text` is what
 precedes it, and it carries the same `marks` and `marked` (a copy no longer kept
