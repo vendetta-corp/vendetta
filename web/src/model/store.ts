@@ -193,6 +193,22 @@ const UNCONFIRMED_WAIT = 10;
 
 type Listener = () => void;
 
+/** An agent's alert shown over a screen that hides its chat: the message, its chat's name, and its sound. */
+export interface AlertNotice {
+  id: number;
+  message: Message;
+  chat: string;
+  sound: AlertSound;
+}
+
+/** Pages shown full screen over a chat, which hide it as another screen does. */
+function pagesOpen(): Element[] {
+  return typeof document.querySelectorAll === "function" ? [...document.querySelectorAll("dialog.dialog--page[open]")] : [];
+}
+
+/** How long the alert banner shows, as iOS shows it. */
+export const ALERT_NOTICE_MS = 8000;
+
 let toastSeq = 0;
 let inspectionSeq = 0;
 let focusSeq = 0;
@@ -215,6 +231,8 @@ export class AppStore {
   loaded = false;
   route: Route = parseRoute(location.hash);
   toast?: Toast;
+  /** An agent's alert over a screen that hides its chat, for 8 s or until tapped or swiped away. */
+  alertNotice?: AlertNotice;
   tasks?: TaskList;
   tasksLoading = false;
   schedules?: SchedulerStatus;
@@ -1374,7 +1392,29 @@ export class AppStore {
         this.show({ kind: "topic", topic: message.topic });
         n.close();
       };
-    } else if (!this.isViewing(message.topic)) this.showToast(`${title}: ${message.text}`);
+    } else if (!this.isViewing(message.topic) || pagesOpen().length) this.noticeAlert({ id: ++toastSeq, message, chat: title, sound });
+  }
+
+  private noticeAlert(notice: AlertNotice) {
+    this.alertNotice = notice;
+    this.changed();
+    setTimeout(() => this.dismissAlertNotice(notice.id), ALERT_NOTICE_MS);
+  }
+
+  /** Takes the alert banner away: that one, or whichever shows. */
+  dismissAlertNotice(id?: number) {
+    if (!this.alertNotice || (id !== undefined && this.alertNotice.id !== id)) return;
+    this.alertNotice = undefined;
+    this.changed();
+  }
+
+  /** Opens the alert's chat, closing a page that shows over it first. */
+  openAlertNotice() {
+    const notice = this.alertNotice;
+    if (!notice) return;
+    for (const page of pagesOpen()) page.dispatchEvent(new Event("cancel", { cancelable: true }));
+    this.alertNotice = undefined;
+    this.show({ kind: "topic", topic: notice.message.topic });
   }
 
   /** Turns Web Push on: the browser's permission, a subscription with the server's key, and the server told. */

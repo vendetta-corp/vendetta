@@ -47,3 +47,88 @@
   flex: 1;
   min-width: 0;
 }
+
+/*
+ * An agent's alert over a screen that hides its chat: a card at the top,
+ * tinted by its sound, calm to urgent (the alarm is red).
+ */
+.alert-banner {
+  --alert-tint: var(--tone-ready);
+  position: fixed;
+  inset: 12px 0 auto;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: min(560px, calc(100vw - 24px));
+  margin: 0 auto;
+  padding: 10px 12px;
+  border: var(--rule-hair) solid color-mix(in oklab, var(--alert-tint) 55%, var(--color-rule));
+  border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--alert-tint) 8%, var(--color-paper-2));
+  color: var(--color-ink);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.22);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  animation: alert-banner-in var(--dur-short, 160ms) var(--ease-out, ease-out);
+}
+.alert-banner:hover {
+  background: color-mix(in oklab, var(--alert-tint) 13%, var(--color-paper-2));
+}
+.alert-banner--ping {
+  --alert-tint: var(--tone-ready);
+}
+.alert-banner--chime {
+  --alert-tint: color-mix(in oklab, var(--tone-ready) 50%, var(--tone-live));
+}
+.alert-banner--bell {
+  --alert-tint: var(--tone-ask);
+}
+.alert-banner--alarm {
+  --alert-tint: var(--tone-alarm);
+}
+.alert-banner__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--alert-tint) 22%, transparent);
+  color: var(--alert-tint);
+}
+.alert-banner__text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.alert-banner__chat {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+  color: var(--color-muted);
+}
+.alert-banner__body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@keyframes alert-banner-in {
+  from {
+    opacity: 0;
+    translate: 0 -12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .alert-banner {
+    animation: none;
+  }
+}

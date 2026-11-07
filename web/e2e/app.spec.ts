@@ -1951,7 +1951,7 @@ test("an alert sounds in another chat and, while the tab is hidden, notifies; Se
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t4");
   await fireAlert("t7", "Back to work", { sound: "chime" });
-  await expect(page.locator(".toast")).toHaveText("Training coach: Back to work");
+  await expect(page.locator(".alert-banner")).toHaveAccessibleName("Alert from Training coach: Back to work");
   await expect.poll(async () => (await alerts.seen()).tones.length).toBeGreaterThan(0);
   await alerts.hide(true);
   await fireAlert("t7", "Next set now", { sound: "ping" });
@@ -1962,7 +1962,7 @@ test("an alert sounds in another chat and, while the tab is hidden, notifies; Se
   await page.getByRole("switch", { name: "Alert sounds" }).click();
   await expect(page.getByRole("switch", { name: "Alert sounds" })).toHaveAttribute("aria-checked", "false");
   await fireAlert("t7", "Quiet alert");
-  await expect(page.locator(".toast")).toHaveText("Training coach: Quiet alert");
+  await expect(page.locator(".alert-banner")).toHaveAccessibleName("Alert from Training coach: Quiet alert");
   await page.waitForTimeout(500);
   expect((await alerts.seen()).tones).toEqual([]);
   // Trying a sound still plays it.
