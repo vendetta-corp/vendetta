@@ -2705,9 +2705,9 @@ final class MarkedFrameTests: XCTestCase {
         XCTAssertEqual(failed, .failed)
         XCTAssertEqual(MarkedPictureView.placeholder(blob: blob, outcome: failed), .retry)
 
-        // Retried once it can be read: it loads, nothing was remembered as lost.
+        // Retried once it can be read (review finding 5: the failed grant is
+        // let go, so Retry asks again): it loads, nothing was remembered as lost.
         MockSocket.mediaURL = source.absoluteString
-        model.mediaGrants = [:]
         let again = await MarkedFrames.image(blob, timeMs: 300, among: times, model: model)
         XCTAssertTrue(loaded(again))
 

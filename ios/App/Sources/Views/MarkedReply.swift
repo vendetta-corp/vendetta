@@ -254,6 +254,12 @@ enum MarkedFrames {
         opened[blob.id, default: 0] += 1
         let frames = await Posters.exactFrames(AVURLAsset(url: url), at: times.map { Double($0) / 1000 }, maxPixels: 720)
         let read = zip(times, frames).compactMap { time, frame in frame.flatMap { usable($0.image) ? (key(blob, time), $0.image) : nil } }
+        // Nothing read: the grant may be one Muxscope forgot (a restart, or
+        // past its 64), or the kept copy may be bad; the next try asks anew.
+        if read.isEmpty {
+            if url == model.videoCache.file(blob) { model.videoCache.drop(blob.id) }
+            model.dropGrant(blob.id)
+        }
         store(read)
     }
 
