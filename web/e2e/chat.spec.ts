@@ -370,3 +370,25 @@ test("Tidy asks first, and Cancel leaves the board as it was", async ({ page }) 
   await dialog.getByRole("button", { name: "Tidy" }).click();
   await expect.poll(() => tidies.length).toBe(1);
 });
+
+test("a message's menu stays open and with its message while the agent replies", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.getByLabel("Message", { exact: true }).fill("Shorter please");
+  await page.keyboard.press("Enter");
+  const mine = page.locator(".message--owner", { hasText: "Shorter please" });
+  await expect(mine.locator(".receipt")).toHaveText("Waiting");
+  await mine.click({ button: "right" });
+  const menu = page.locator(".menu-layer");
+  await expect(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
+  const gap = async () => (await menu.boundingBox())!.y - (await mine.boundingBox())!.y;
+  const before = await gap();
+  const rowWas = (await mine.boundingBox())!.y;
+  // The reply moves the chat up under the open menu.
+  await expect(page.locator(".message--agent", { hasText: "second point" })).toBeVisible();
+  await expect.poll(async () => (await mine.boundingBox())!.y).toBeLessThan(rowWas - 50);
+  await expect(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
+  await expect.poll(gap).toBeCloseTo(before, 0);
+  // And still acts on its message.
+  await page.getByRole("menuitem", { name: "Reply" }).click();
+  await expect(page.locator(".composer__reply")).toContainText("Shorter please");
+});

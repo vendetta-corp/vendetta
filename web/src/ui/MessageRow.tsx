@@ -435,6 +435,8 @@ export const MessageRow = memo(function MessageRow({
   const menu = useMenu();
   // A finger swiped right across a message replies to it.
   const swipe = useSwipeToReply(!preview && onReply ? () => onReply(message) : undefined);
+  /** The row its menu stays with while replies move it. */
+  const rowRef = useRef<HTMLDivElement>(null);
   // A dropped prompt is sent again, as a new message, only while the chat takes one.
   const resendable = useApp((s) => message.receipt === "dropped" && !!resendText(message) && takesPrompt(s, message.topic));
   // A prompt someone else sent is not the owner's: no band, delivery, receipt, or Resend.
@@ -512,6 +514,7 @@ export const MessageRow = memo(function MessageRow({
 
   return (
     <div
+      ref={rowRef}
       className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced", swipe.offset > 0 && "is-swiping")}
       data-message={message.id}
       onPointerDown={swipe.onPointerDown}
@@ -572,7 +575,7 @@ export const MessageRow = memo(function MessageRow({
           </button>
         </div>
       )}
-      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} />}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} anchor={rowRef} />}
     </div>
   );
 });

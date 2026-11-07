@@ -1,6 +1,6 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
 import { BellOff, Bookmark, Container, Crown, Loader2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
 import { stateLabel } from "../kit/models";
@@ -413,10 +413,28 @@ export interface MenuItem {
 export const separator: MenuItem = { label: "", separator: true };
 
 /** A menu at a point: opened by a button, a right-click, or the keyboard. */
-export function Menu({ items, at, onClose, side }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode }) {
+export function Menu({ items, at, onClose, side, anchor }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode; anchor?: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(at);
   const [open, setOpen] = useState<string | null>(null);
+  // Opened on an element, it moves with it, as a reply arriving moves a message, and stays on screen.
+  useEffect(() => {
+    const element = anchor?.current;
+    if (!element) return;
+    const start = element.getBoundingClientRect().top;
+    let frame = requestAnimationFrame(function follow() {
+      const menu = ref.current;
+      if (menu) {
+        const top = parseFloat(menu.style.top) || 0;
+        const height = menu.getBoundingClientRect().height;
+        const wanted = top + element.getBoundingClientRect().top - start;
+        const shift = Math.max(8, Math.min(wanted, window.innerHeight - height - 8)) - top;
+        menu.style.translate = shift ? `0 ${shift}px` : "";
+      }
+      frame = requestAnimationFrame(follow);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [anchor]);
   useLayoutEffect(() => {
     const menu = ref.current;
     if (!menu) return;
