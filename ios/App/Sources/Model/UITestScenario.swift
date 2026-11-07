@@ -1301,6 +1301,22 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         messages.append(message(
             44, "t-media", "agent", 4.6, "",
             ["kind": "speech", "blobs": [["id": "b-spoken-1", "mime": "audio/mp4", "size": 18000, "duration": 3]]]))
+        // The owner's suggestions on the intro's narration and on-screen text.
+        let intro = String(UInt64(base + 1.6 * 60_000) * 1000 + 32)
+        let cueMarks: [JSON] = [
+            ["number": 1, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 1, "cue_edit": "change", "start_ms": 0, "end_ms": 2000,
+             "suggest": "Most of them never drove one.", "note": ""],
+            ["number": 2, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 3, "cue_edit": "remove", "start_ms": 4200, "end_ms": 6000,
+             "note": "too much"],
+            ["number": 3, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 3, "cue_edit": "add", "at_ms": 5200, "suggest": "Link in bio.", "note": ""],
+            ["number": 4, "blob": "m-vid-intro", "track": "m-sub-onscreen", "cue": 1, "cue_edit": "change", "start_ms": 0, "end_ms": 1500,
+             "suggest": "40% OFF", "note": ""],
+            ["number": 5, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 2, "start_ms": 2000, "end_ms": 4200,
+             "note": "different footage under this line"],
+        ]
+        messages.append(message(
+            45, "t-media", "owner", 4.8, "Tighten the script",
+            ["reply_to": .string(intro), "marks": .array(cueMarks), "marked": [refs["m-vid-intro"]!], "outcome": "accepted"]))
         // Prompts as the worker tracked them: read, dropped (Escape in its
         // terminal), and one still waiting behind the running turn.
         messages.append(message(
