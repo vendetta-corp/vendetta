@@ -8346,19 +8346,34 @@ impl Router {
             );
             references.retain(|(kind, ..)| *kind != Linked::Audio);
         }
+        if count(Linked::Subtitles, &references) > muxscope_media::subtitles::MAX_LINKS {
+            notes.push(
+                "This reply links more than sixteen subtitle files; none were attached.".to_owned(),
+            );
+            references.retain(|(kind, ..)| *kind != Linked::Subtitles);
+        }
         let mut sounded = false;
+        // Each linked video, resolved, with its place among `attached` once kept.
+        let mut videos: Vec<(PathBuf, Option<usize>)> = Vec::new();
+        let mut subtitles: Vec<(PathBuf, String)> = Vec::new();
         for (kind, path, label) in references {
             let noun = kind.noun();
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
+            let verb = if kind == Linked::Subtitles {
+                "were"
+            } else {
+                "was"
+            };
             if agent.machine.is_some() {
                 notes.push(format!(
-                    "{noun} {name} was not attached: {} stay in the project machine.",
+                    "{noun} {name} {verb} not attached: {} stay in the project machine.",
                     match kind {
                         Linked::Video => "videos",
                         Linked::Audio => "audio files",
+                        Linked::Subtitles => "subtitles",
                     }
                 ));
                 continue;
@@ -8369,12 +8384,25 @@ impl Router {
                 agent.cwd.join(path)
             } else {
                 notes.push(format!(
-                    "{noun} {name} was not attached: {}.",
+                    "{noun} {name} {verb} not attached: {}.",
                     Refusal::Unreadable
                 ));
                 continue;
             };
-            match self.transport.pin_media(destination, anchor, kind, &path) {
+            if kind == Linked::Subtitles {
+                subtitles.push((path, label));
+                continue;
+            }
+            let pinned = self.transport.pin_media(destination, anchor, kind, &path);
+            if kind == Linked::Video {
+                let place = pinned
+                    .as_ref()
+                    .ok()
+                    .filter(|blob| blob.mime.starts_with("video/"))
+                    .map(|_| attached.len());
+                videos.push((path.clone(), place));
+            }
+            match pinned {
                 Ok(blob) => {
                     let audio = blob.mime.starts_with("audio/");
                     let notify = !(audio && sounded);
@@ -8387,6 +8415,16 @@ impl Router {
                 }
                 Err(refusal) => notes.push(format!("{noun} {name} was not attached: {refusal}.")),
             }
+        }
+        // Tracks go with the videos kept, and are listed on their blobs.
+        if !subtitles.is_empty() || videos.iter().any(|(_, place)| place.is_some()) {
+            notes.extend(self.transport.attach_tracks(
+                destination,
+                anchor,
+                &videos,
+                &mut attached,
+                &subtitles,
+            ));
         }
         if !notes.is_empty() {
             parts.extend(self.transport.render(&notes.join("\n"), Format::Plain)?);

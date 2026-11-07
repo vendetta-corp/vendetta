@@ -345,7 +345,15 @@ fn answer(
     };
     let age = ((expires_ms - crate::app_devices::now_ms()) / 1000).max(0);
     let mut fields = vec![
-        ("Content-Type", meta.mime.clone()),
+        (
+            "Content-Type",
+            // A track is text, always UTF-8.
+            if meta.mime.starts_with("text/") {
+                format!("{}; charset=utf-8", meta.mime)
+            } else {
+                meta.mime.clone()
+            },
+        ),
         ("Accept-Ranges", "bytes".to_owned()),
         ("ETag", quoted),
         ("Cache-Control", format!("private, max-age={age}")),
@@ -491,6 +499,7 @@ mod tests {
                                         height: 1,
                                         duration_ms: Some(1),
                                         name: None,
+                                        cues: None,
                                         topics: Vec::new(),
                                         owner: false,
                                         pinned_ms: 0,

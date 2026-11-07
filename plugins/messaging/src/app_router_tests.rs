@@ -2390,3 +2390,97 @@ fn app_reply_audio_comes_in_link_order_and_sounds_once() {
         "This reply links more than twenty audio files; none were attached."
     );
 }
+
+#[test]
+fn app_reply_tracks_go_with_their_video_on_its_blob() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+    let copy = |from: &str, to: &str| {
+        let path = files.path().join(to);
+        std::fs::copy(fixtures.join(from), &path).unwrap();
+        path.display().to_string()
+    };
+    let intro = copy("tiny.mp4", "intro.mp4");
+    let narration = copy("tiny.narration.srt", "intro.narration.srt");
+    let onscreen = copy("tiny.onscreen.vtt", "intro.onscreen.vtt");
+    let outro_srt = copy("tiny.narration.srt", "outro.srt");
+    let broken = files.path().join("intro.bg.srt");
+    std::fs::write(&broken, "1\n00:00:02,000 --> 00:00:01,000\nBackwards\n").unwrap();
+    let missing = files.path().join("outro.mp4").display().to_string();
+    let text = format!(
+        "Cut: [intro]({intro}) [outro]({missing}) [narration]({narration}) \
+         [On screen]({onscreen}) [o]({outro_srt}) [bg]({})",
+        broken.display()
+    );
+    harness
+        .lock()
+        .batches
+        .insert(Some("baseline".into()), batch("next", &[("m1", &text)], false));
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let messages: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "agent")
+        .collect();
+    let video = messages
+        .iter()
+        .find(|message| message["kind"] == "video")
+        .expect("the video");
+    let tracks = &video["blobs"][0]["subtitles"];
+    let summary: Vec<(String, String, String, Option<String>, u64)> = tracks
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|track| {
+            assert!(crate::media_store::is_pinned(track["id"].as_str().unwrap()));
+            (
+                track["file_name"].as_str().unwrap().into(),
+                track["role"].as_str().unwrap().into(),
+                track["label"].as_str().unwrap().into(),
+                track["language"].as_str().map(str::to_owned),
+                track["cues"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("intro.narration.srt".into(), "narration".into(), "Narration".into(), None, 3),
+            ("intro.onscreen.vtt".into(), "onscreen".into(), "On screen".into(), None, 3),
+        ]
+    );
+    let notes = messages
+        .iter()
+        .find(|message| message["text"].as_str().unwrap().contains("were not attached"))
+        .expect("the lines")["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(notes.contains("Video outro.mp4 was not attached: the file could not be read."), "{notes}");
+    assert!(notes.contains("Subtitles outro.srt were not attached: its video was not attached."), "{notes}");
+    assert!(
+        notes.contains("Subtitles intro.bg.srt were not attached: cue 1 is not valid (its times, order, or text)."),
+        "{notes}"
+    );
+
+    // A video takes six tracks; the seventh stays a link.
+    let seven: String = ["aa", "ab", "ac", "ad", "ae", "af", "ag"]
+        .iter()
+        .map(|part| format!("[t]({}) ", copy("tiny.narration.srt", &format!("intro.{part}.srt"))))
+        .collect();
+    harness.lock().batches.insert(
+        Some("next".into()),
+        batch("after", &[("m2", &format!("Again: [intro]({intro}) {seven}"))], false),
+    );
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let all = app_messages(&hub);
+    let video = all.iter().rev().find(|message| message["kind"] == "video").unwrap();
+    assert_eq!(video["blobs"][0]["subtitles"].as_array().unwrap().len(), 6);
+    assert!(all.iter().any(|message| message["text"]
+        == "Subtitles intro.ag.srt were not attached: intro.mp4 already has 6 subtitle tracks."));
+}
