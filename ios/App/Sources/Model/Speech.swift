@@ -84,6 +84,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         generation += 1
         let attempt = generation
         current = (id, topic, text)
+        // One sound at a time: reading aloud pauses a video or a voice note, and the reverse.
+        SoundFocus.claim(self) { [weak self] in self?.stop() }
         activate()
         guard let narrate else {
             speakOnDevice(text)
@@ -184,6 +186,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     func togglePause() {
+        if paused, current != nil { SoundFocus.claim(self) { [weak self] in self?.stop() } }
         if !players.isEmpty {
             if index < players.count {
                 if paused { players[index].play() } else { players[index].pause() }
@@ -265,6 +268,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         complete = false
         estimate = nil
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        SoundFocus.release(self)
         if wasSpeaking { finished(notify: notify) }
     }
 

@@ -2938,6 +2938,49 @@ final class AudioFileTests: XCTestCase {
         row.stop()
     }
 
+    /// Review finding 14: a sound whose URL comes late doesn't start over one started meanwhile.
+    func testASlowFirstPlayDoesNotStartOverTheNextSound() async {
+        let model = await online()
+        let blob = audio("tiny.wav", mime: "audio/wav")
+        let first = VideoPlayback(blob: blob)
+        let started = Task { await first.start(model: model, play: true) }
+        await Task.yield()
+        let second = VideoPlayback(blob: Blob(id: "m-vid-portrait", mime: "video/mp4", size: 1, durationMs: 1000))
+        second.play()
+        await started.value
+        XCTAssertTrue(second.playing, "the later sound keeps playing")
+        XCTAssertFalse(first.playing, "the earlier one stays paused")
+        first.stop()
+        second.stop()
+    }
+
+    func testAGoneSoundPausesNothing() async {
+        let model = await online()
+        MockSocket.mediaURL = nil
+        let gone = VideoPlayback(blob: Blob(id: "m-vid-gone", mime: "video/mp4", size: 900_000, durationMs: 9000))
+        await gone.start(model: model)
+        guard case .gone = gone.phase else { return XCTFail("not gone: \(gone.phase)") }
+        let other = VideoPlayback(blob: Blob(id: "m-vid-portrait", mime: "video/mp4", size: 1, durationMs: 1000))
+        other.play()
+        gone.play()
+        XCTAssertFalse(gone.playing)
+        XCTAssertTrue(other.playing)
+        other.stop()
+    }
+
+    func testReadingAloudIsOneSoundAtATime() async {
+        let model = await online()
+        let blob = audio("tiny.wav", mime: "audio/wav")
+        let row = VideoPlayback(blob: blob)
+        await row.start(model: model, play: true)
+        let speaker = Speaker()
+        speaker.speak(id: "1", topic: nil, text: "Hello there")
+        XCTAssertFalse(row.playing, "reading aloud pauses the sound")
+        row.play()
+        XCTAssertFalse(speaker.speaking, "and a sound stops the reading")
+        row.stop()
+    }
+
     func testTheFileExtensionFollowsTheFormat() {
         XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mp4", size: 1)), "m4a")
         XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mpeg", size: 1)), "mp3")
