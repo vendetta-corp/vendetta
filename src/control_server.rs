@@ -1070,15 +1070,23 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     let mut control = None;
     let mut observed = Observed::default();
     let mut wake = crate::file_wake::Wake::new();
+    // The last pass that looked at everything; one a transcript write wakes
+    // between ticks looks at transcripts alone.
+    let mut swept: Option<Instant> = None;
     let heartbeat =
         muxscope_protocol::Heartbeat::new("Control socket scan", Duration::from_secs(120));
     while !stop.load(Ordering::Acquire) {
         heartbeat.beat();
         let started = Instant::now();
-        fire_alerts(hub);
-        let prompts = hub.lock().unwrap().prompts.clone();
-        if crate::prompts::refresh(&prompts) {
-            hub.lock().unwrap().publish(&Event::Prompts);
+        let full = swept
+            .is_none_or(|at| started.duration_since(at) + Duration::from_millis(5) >= FILE_TICK);
+        if full {
+            swept = Some(started);
+            fire_alerts(hub);
+            let prompts = hub.lock().unwrap().prompts.clone();
+            if crate::prompts::refresh(&prompts) {
+                hub.lock().unwrap().publish(&Event::Prompts);
+            }
         }
         if hub.lock().unwrap().active() {
             if control.is_none() {
@@ -1089,7 +1097,12 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             }
             if let Some((control, host)) = control.as_mut() {
                 let vault = hub.lock().unwrap().vault.clone();
-                for event in scan(control, host.as_ref(), vault.as_deref(), &mut observed) {
+                let events = if full {
+                    scan(control, host.as_ref(), vault.as_deref(), &mut observed)
+                } else {
+                    transcript_events(&mut observed)
+                };
+                for event in events {
                     hub.lock().unwrap().publish(&event);
                 }
                 if let Some(listing) = observed.listing.take() {
@@ -1101,7 +1114,8 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             observed = Observed::default();
         }
         wake.watch(&observed.watched());
-        wake.sleep(started + WAKE_GAP, started + FILE_TICK);
+        let tick = swept.unwrap_or(started) + FILE_TICK;
+        wake.sleep(started + WAKE_GAP, tick);
     }
 }
 
@@ -1168,6 +1182,30 @@ fn status_stamp(path: &Path) -> u64 {
     fingerprint(&entries)
 }
 
+/// A `transcript` event for each live agent whose transcript changed.
+fn transcript_events(observed: &mut Observed) -> Vec<Event> {
+    let mut events = Vec::new();
+    for (key, transcript) in &mut observed.transcripts {
+        let Some(stamp) = transcript.path.as_ref().and_then(|path| {
+            let metadata = fs::metadata(path).ok()?;
+            Some((
+                metadata.ino(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+            ))
+        }) else {
+            continue;
+        };
+        if transcript.stamp.replace(stamp) != Some(stamp) {
+            events.push(Event::Transcript {
+                process_key: key.clone(),
+            });
+        }
+    }
+    events
+}
+
 fn scan(
     control: &mut Control,
     host: &Hosts,
@@ -1205,24 +1243,7 @@ fn scan(
         observed.scanned = Some(Instant::now());
         scan_agents(control, host, observed, &mut events);
     }
-    for (key, transcript) in &mut observed.transcripts {
-        let Some(stamp) = transcript.path.as_ref().and_then(|path| {
-            let metadata = fs::metadata(path).ok()?;
-            Some((
-                metadata.ino(),
-                metadata.len(),
-                metadata.mtime(),
-                metadata.mtime_nsec(),
-            ))
-        }) else {
-            continue;
-        };
-        if transcript.stamp.replace(stamp) != Some(stamp) {
-            events.push(Event::Transcript {
-                process_key: key.clone(),
-            });
-        }
-    }
+    events.extend(transcript_events(observed));
     if changed(
         &mut observed.history,
         directory_stamp(&crate::history::directory()),
