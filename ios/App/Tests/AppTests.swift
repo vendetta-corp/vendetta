@@ -2781,6 +2781,18 @@ final class MarkSessionMediaTests: XCTestCase {
         return items.filter { $0.group == start.group }.map(\.id)
     }
 
+    /// Review finding 16: a restored draft knows its sounds again, so its audio marks never become pictures.
+    func testARestoredDraftKnowsItsSounds() {
+        let sample = MediaItem(blob: Blob(id: "m-aud-1", mime: "audio/wav", size: 1, durationMs: 1000), message: "2", topic: "t")
+        let video = MediaItem(blob: Blob(id: "m-vid-1", mime: "video/mp4", size: 1, durationMs: 1000), message: "3", topic: "t")
+        var saved = MarkDraft(message: "1", topic: "t", blobs: [])
+        saved.add(Mark(blob: "m-aud-1", time: .at(400)))
+        let draft = MarkEditor.restored(saved, items: [sample, video])
+        XCTAssertEqual(draft.blobs, ["m-aud-1", "m-vid-1"])
+        XCTAssertEqual(draft.audio, ["m-aud-1"])
+        XCTAssertEqual(draft.pictures, [])
+    }
+
     func testMarksOnAReplyHoldOnlyThatReplysMedia() {
         let items = MediaItem.list([
             message("10", .agent, "An older cut, from before the restart.", ["m-img-old", "m-vid-old"], history: true),
