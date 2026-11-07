@@ -2,7 +2,7 @@
 import { AlertCircle, AppWindow, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, Volume2 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, type Origin, isFinal, markLine, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
 import { isVisual } from "../kit/media";
 import type { ViewerItem } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
@@ -13,6 +13,7 @@ import { UNCONFIRMED, store, useApp } from "../model/store";
 import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
+import { MarkedReply } from "./MarkedReply";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
@@ -306,14 +307,8 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.text && (message.kind === "text" ? text() : <p className="plain">{linkified(message.text, onLink)}</p>)}
       {/* A history copy of a reply carries its photos and videos under its text. */}
       {message.kind === "text" && message.blobs.some(isVisual) && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
-      {/* The owner's marks, as plain lines: the app draws them over the media. */}
-      {message.marks?.length ? (
-        <ol className="marks-list">
-          {message.marks.map((mark) => (
-            <li key={mark.number}>{markLine(mark, message.marked ?? [], message.spoken)}</li>
-          ))}
-        </ol>
-      ) : null}
+      {/* The owner's marks, drawn over the media they mark, then their notes. */}
+      {message.marks?.length ? <MarkedReply message={message} /> : null}
       {/* A history copy of a reply carries its audio files. */}
       {message.kind === "text" && message.blobs.filter((b) => b.mime.startsWith("audio/")).map((b) => <AudioFile key={b.id} blob={b} />)}
       {pages.map((b) => (

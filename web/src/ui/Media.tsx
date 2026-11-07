@@ -203,8 +203,10 @@ function Waveform({ seed, progress, count = 36 }: { seed: string; progress: numb
   );
 }
 
-export function AudioBubble({ blob, owner }: { blob: Blob; owner: boolean }) {
-  const { url, done } = useBlobUrl(blob.id);
+/** `url`, when given, is where it plays from (null while that is found), in place of a fetch. */
+export function AudioBubble({ blob, owner, url: given }: { blob: Blob; owner: boolean; url?: string | null }) {
+  const fetched = useBlobUrl(given === undefined ? blob.id : undefined);
+  const { url, done } = given === undefined ? fetched : { url: given ?? undefined, done: given !== null };
   const player = usePlayback();
   const [duration, setDuration] = useState<number | undefined>(blob.duration);
   useEffect(() => {

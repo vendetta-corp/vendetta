@@ -14,6 +14,7 @@ import { deflateRawSync } from "node:zlib";
 import { WEB_PUSH_KEY, handlePush, pushFrames, pushRoute } from "./push";
 import { goneBlob, keep as keepMedia, mediaFixtures, mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
+import { createMarks } from "./marks";
 
 type J = Record<string, any>;
 
@@ -712,6 +713,7 @@ function scheduleFrom(args: J, previous?: J): J | string {
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
 const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, machines });
 function reset() {
+  marks.reset();
   launches.length = 0;
   resetMedia();
   teamChoiceSets.length = 0;
@@ -1529,6 +1531,8 @@ function emit(frame: J) {
 const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY, transcription: true };
 /** What the server offers; `/features` changes it for the next snapshot or welcome. */
 const features: J = { ...INITIAL_FEATURES };
+/** Marked sends and replies to mark (mock/marks.ts). */
+const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg });
 
 /** The full state, without transcript history the client already holds by content key. */
 function snapshot(known: Set<string> = new Set()): J {
@@ -1852,6 +1856,7 @@ function handle(ws: any, frame: J) {
       // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
       const refused = machineRefusal(topic ?? undefined);
       if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
+      if (marks.send(ws, frame)) return;
       const atts = frame.attachments ?? [];
       const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
       const owner = add({
@@ -2597,6 +2602,8 @@ Bun.serve({
       masterInHistory = true;
       return new Response("listed");
     }
+    const marked = marks.route(url);
+    if (marked) return marked;
     if (url.pathname === "/topics") {
       // More agents in one project, as if started elsewhere.
       const group = url.searchParams.get("group") ?? "g-shop";
