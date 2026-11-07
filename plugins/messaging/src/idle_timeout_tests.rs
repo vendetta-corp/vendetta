@@ -635,6 +635,7 @@ fn spoken_marked(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64, 
             name: "a.mp4".into(),
             sent_from: "/owned/a.mp4".into(),
             pinned: format!("kept by Muxscope, not readable in your machine ({VIDEO})"),
+            tracks: Vec::new(),
         }],
         pictures: Vec::new(),
         clips: vec![crate::marks::Clip {

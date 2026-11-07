@@ -527,6 +527,7 @@ fn media_voice() -> Value {
                 name: "intro.mp4".into(),
                 sent_from: "/w/intro.mp4".into(),
                 pinned: format!("/state/media/{}.mp4 (what the owner saw)", "2".repeat(64)),
+                tracks: Vec::new(),
             },
             crate::marks::Item {
                 id: sample.id.clone(),
@@ -539,6 +540,7 @@ fn media_voice() -> Value {
                 name: "whoosh-2.mp3".into(),
                 sent_from: "/w/whoosh-2.mp3".into(),
                 pinned: format!("/state/media/{}.mp3 (what the owner heard)", "3".repeat(64)),
+                tracks: Vec::new(),
             },
         ],
         &[],

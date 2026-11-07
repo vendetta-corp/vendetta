@@ -3231,7 +3231,28 @@ impl Transport for App {
                 message.marked = read
                     .items
                     .iter()
-                    .map(|item| media.blob_ref(&item.id).unwrap_or_else(|| gone(item)))
+                    .map(|item| {
+                        let mut reference = media.blob_ref(&item.id).unwrap_or_else(|| gone(item));
+                        // The tracks its marks named: from the store while kept.
+                        reference.subtitles = item
+                            .tracks
+                            .iter()
+                            .map(|track| {
+                                media
+                                    .track_of(topic.as_deref(), &item.id, &track.id)
+                                    .and_then(|kept| media.subtitles(&[kept]).pop())
+                                    .unwrap_or_else(|| wire::Subtitle {
+                                        id: track.id.clone(),
+                                        file_name: track.file_name.clone(),
+                                        role: track.role,
+                                        label: track.label.clone(),
+                                        language: None,
+                                        cues: 0,
+                                    })
+                            })
+                            .collect();
+                        reference
+                    })
                     .collect();
                 message.marks = read.marks;
                 message.same.push(crate::marks::key(read.block));
@@ -4137,11 +4158,69 @@ impl Hub {
             .iter()
             .map(|attachment| attachment.marks.clone())
             .collect();
-        marks::validate(&input.marks, &pictures, &known)?;
         let machine = input
             .topic
             .as_ref()
             .is_some_and(|topic| state.machines.contains_key(topic));
+        // Each track a cue mark names, read from its kept copy.
+        let mut tracks: HashMap<String, marks::Track> = HashMap::new();
+        let mut kept_tracks: Vec<crate::media_store::Track> = Vec::new();
+        for mark in input.marks.iter().filter(|mark| marks::is_cue_mark(mark)) {
+            let Some(id) = mark.track.clone() else {
+                continue;
+            };
+            if tracks.contains_key(&id) {
+                continue;
+            }
+            let track = media
+                .track_of(input.topic.as_deref(), &mark.blob, &id)
+                .context("A cue mark names a track that video did not show")?;
+            let cues = media
+                .read_track(&id)
+                .and_then(|text| muxscope_media::subtitles::read_normalized(&text).ok())
+                .context("That subtitle track is no longer kept; it cannot be marked")?;
+            let pinned = match media.path(&id) {
+                Some(path) if !machine => format!("{} {}", path.display(), marks::TRACK_COPY),
+                _ => format!("kept by Muxscope, not readable in your machine ({id})"),
+            };
+            tracks.insert(
+                id.clone(),
+                marks::Track {
+                    id,
+                    video: mark.blob.clone(),
+                    file_name: track.file_name.clone(),
+                    role: track.role,
+                    label: track.label.clone(),
+                    cues,
+                    sent_from: track.source.display().to_string(),
+                    pinned,
+                },
+            );
+            kept_tracks.push(track);
+        }
+        // A marked video lists the tracks its marks name.
+        for reference in &mut marked {
+            let named: Vec<crate::media_store::Track> = kept_tracks
+                .iter()
+                .filter(|track| {
+                    tracks
+                        .get(&crate::media_store::blob_id(&track.sha))
+                        .is_some_and(|known| known.video == reference.id)
+                })
+                .cloned()
+                .collect();
+            reference.subtitles = media.subtitles(&named);
+        }
+        let spoken: Vec<u32> = input
+            .attachments
+            .iter()
+            .filter(|attachment| attachment.kind == AttachmentKind::Voice)
+            .filter_map(|attachment| match attachment.marks.as_slice() {
+                [number] => Some(*number),
+                _ => None,
+            })
+            .collect();
+        marks::validate(&input.marks, &pictures, &known, &tracks, &spoken)?;
         let items: Vec<marks::Item> = ids
             .iter()
             .zip(&marked)
@@ -4170,9 +4249,25 @@ impl Hub {
                     }),
                     sent_from,
                     pinned,
+                    tracks: input
+                        .marks
+                        .iter()
+                        .filter(|mark| mark.blob == *id)
+                        .filter_map(|mark| tracks.get(mark.track.as_deref()?))
+                        .fold(Vec::new(), |mut found: Vec<marks::Track>, track| {
+                            if !found.iter().any(|known| known.id == track.id) {
+                                found.push(track.clone());
+                            }
+                            found
+                        }),
                 }
             })
             .collect();
+        ensure!(
+            marks::render(&input.marks, &items, &pictures, &marks::Voice::default()).len()
+                <= marks::MAX_TYPED_BLOCK,
+            "Too much for one message; send fewer marks."
+        );
         Ok(Marked {
             pending: marks::Pending {
                 marks: input.marks.clone(),

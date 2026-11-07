@@ -2351,6 +2351,7 @@ fn spoken_text_comes_back_from_history_exactly() {
         name: "a.mp4".into(),
         sent_from: "/owned/a.mp4".into(),
         pinned: format!("kept by Muxscope, not readable in your machine ({VIDEO})"),
+        tracks: Vec::new(),
     };
     let block = crate::marks::render(
         std::slice::from_ref(&mark),
