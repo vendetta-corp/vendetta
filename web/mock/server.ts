@@ -1532,7 +1532,7 @@ const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrit
 /** What the server offers; `/features` changes it for the next snapshot or welcome. */
 const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
-const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keptMedia, tone });
+const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 
 /** The full state, without transcript history the client already holds by content key. */
 function snapshot(known: Set<string> = new Set()): J {

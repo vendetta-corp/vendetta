@@ -36,6 +36,7 @@ import {
   voiceProblem,
   voiceSecondsLeft,
 } from "../kit/marks";
+import { framesPerSecond } from "../kit/media";
 import type { Blob } from "../kit/models";
 import type * as Wire from "../kit/wire";
 import type { EditorStart } from "../model/marks";
@@ -44,9 +45,9 @@ import { store, useApp } from "../model/store";
 import { Spinner, cx } from "./common";
 import { MarkCanvas, type MarkTool, TOOLS } from "./MarkCanvas";
 import { loadImage, markedJpeg } from "./markDrawing";
-import { grabFrames, seekExact, still, videoSource } from "./markFrames";
+import { grabFrames, seekExact, spoiledSource, still, videoSource } from "./markFrames";
 import { AudioStage, Scrubber, markers, peaksOf } from "./MarkTimeline";
-import { AudioBubble } from "./Media";
+import { AudioBubble, claimSound } from "./Media";
 
 export const NO_VOICE = "Voice notes need transcription in Muxscope. Type the note instead.";
 
@@ -118,8 +119,7 @@ function restored(saved: MarkDraft | undefined, items: MediaItem[]): MarkDraft {
 }
 
 function frameRate(blob: Blob): number {
-  // Without one Muxscope read, 30 a second.
-  return blob.frameRate && blob.frameRate > 0 ? blob.frameRate : 30;
+  return framesPerSecond(blob.frameRate);
 }
 
 /** As the server lists a blob. */
@@ -291,6 +291,22 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
     }
   };
 
+  /** The player's source failed: a fresh URL once, then it says so. */
+  const retried = useRef<string | undefined>(undefined);
+  const onError = () => {
+    const url = player.url;
+    if (!url || player.blob !== current) return;
+    if (retried.current === current) return setPlayer((p) => ({ ...p, failed: audio ? "This audio file can't be played." : "This video can't be played." }));
+    retried.current = current;
+    spoiledSource(item.blob, url);
+    const blob = current;
+    void videoSource(item.blob, true).then((source) => {
+      if (blob !== current) return;
+      if (typeof source === "string") setPlayer((p) => ({ ...p, url: source }));
+      else setPlayer((p) => ({ ...p, failed: source ? "No longer available" : "Couldn't load. Check the connection." }));
+    });
+  };
+
   // While it plays, the play head follows it.
   useEffect(() => {
     if (!player.live) return;
@@ -314,7 +330,7 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
     el.muted = player.soundOff;
     setLiveTime(from);
     // One sound at a time across the app.
-    store.speaker.stop();
+    claimSound(el);
     void el.play().catch(() => setPlayer((p) => ({ ...p, live: false, playing: false })));
     setPlayer((p) => ({ ...p, live: true, playing: true }));
   };
@@ -611,6 +627,7 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
                   preload="auto"
                   crossOrigin="anonymous"
                   onLoadedMetadata={onLoaded}
+                  onError={onError}
                   onEnded={() => void settle()}
                   onPointerDown={(event) => {
                     // A touch on the playing picture pauses it on the frame shown, to mark it.
@@ -637,7 +654,7 @@ export function MarkEditor({ items, start, time: startTime = 0, onClose }: { ite
             </MarkCanvas>
           )}
           {/* A sound plays through the same kind of player, unseen. */}
-          {audio && <video ref={media} className="mark-editor__sound" src={player.blob === current ? player.url : undefined} preload="auto" playsInline onLoadedMetadata={onLoaded} onEnded={() => void settle()} />}
+          {audio && <video ref={media} className="mark-editor__sound" src={player.blob === current ? player.url : undefined} preload="auto" playsInline onLoadedMetadata={onLoaded} onError={onError} onEnded={() => void settle()} />}
         </div>
         {composing ? (
           <SendPanel

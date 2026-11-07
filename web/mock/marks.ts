@@ -3,7 +3,6 @@
 // `marks`, `marked`, and `spoken`, accepted, or rejected, and their
 // transcripts sent by `edit`.
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 type J = any;
 
 /** Thirty seconds at 30 fps, each frame showing its number: exact frames can be told apart. */
@@ -19,8 +18,8 @@ export interface MarkDeps {
   features: J;
   failures: Record<string, { message: string }>;
   svg(hue: number, label: string, w?: number, h?: number): string;
-  /** Kept copies `media` grants and `/media/` streams. */
-  keptMedia: Record<string, { mime: string; bytes: Buffer; file_name: string }>;
+  /** Keeps bytes as a copy `media` grants and `/media/` streams, named by their hash. */
+  keep(bytes: Buffer, mime: string, file_name: string, extra?: J): J;
   tone(seconds: number, freq?: number): string;
 }
 
@@ -205,12 +204,7 @@ export function createMarks(deps: MarkDeps) {
     return live;
   }
 
-  /** Keeps a copy as the server does, named by its content. */
-  function kept(mime: string, bytes: Buffer, file_name: string, extra: J): J {
-    const id = "m-" + createHash("sha256").update(bytes).digest("hex").slice(0, 32);
-    deps.keptMedia[id] = { mime, bytes, file_name };
-    return { id, mime, size: bytes.length, file_name, ...extra };
-  }
+  const kept = (mime: string, bytes: Buffer, file_name: string, extra: J) => deps.keep(bytes, mime, file_name, extra);
 
   /** A reply with a video and an audio file, live. */
   function videoReply(topic: string) {

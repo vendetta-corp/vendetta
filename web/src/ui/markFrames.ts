@@ -5,6 +5,7 @@ import type { Blob } from "../kit/models";
 import { isVideo } from "../kit/marks";
 import { store } from "../model/store";
 import { loadImage } from "./markDrawing";
+import { mediaSources } from "./Video";
 
 export type FrameOutcome = { image: CanvasImageSource } | { gone: true } | { failed: true };
 
@@ -37,17 +38,23 @@ function keep(read: [string, CanvasImageSource][]) {
 }
 
 /**
- * Where a video streams from: `media` grants it. Swapped for the kept-copy
- * cache once it is there.
+ * Where a video or sound is read from, as every player reads it: the copy
+ * kept on this device, else the URL `media` grants, held per blob.
  */
-export let videoSource: (blob: Blob) => Promise<string | { gone: true } | undefined> = async (blob) => {
-  const grant = await store.mediaUrl(blob.id);
-  if (!grant) return undefined;
-  return "gone" in grant ? grant : grant.url;
-};
+export async function videoSource(blob: Blob, fresh = false): Promise<string | { gone: true } | undefined> {
+  if (!fresh) {
+    const kept = await mediaSources.kept?.(blob);
+    if (kept) return kept;
+  }
+  const grant = await mediaSources.grants.grant(blob.id, fresh);
+  if (grant.kind === "gone") return { gone: true };
+  return grant.kind === "url" ? grant.url : undefined;
+}
 
-export function setVideoSource(source: typeof videoSource) {
-  videoSource = source;
+/** A source that read nothing: a URL Muxscope forgot, or a bad kept copy; the next ask is fresh. */
+export function spoiledSource(blob: Blob, url: string) {
+  if (url.startsWith("blob:")) mediaSources.spoiled?.(blob);
+  else mediaSources.grants.drop(blob.id);
 }
 
 /** One photo, or one frame of a video, with `times` the message's other frames of it, read in the same pass. */
@@ -96,6 +103,7 @@ async function readFrames(blob: Blob, times: number[]) {
   }
   opened.set(blob.id, (opened.get(blob.id) ?? 0) + 1);
   const frames = await grabFrames(source, times);
+  if (!frames.some(Boolean)) spoiledSource(blob, source);
   keep(frames.flatMap((frame, i) => (frame ? [[key(blob, times[i]), frame] as [string, CanvasImageSource]] : [])));
 }
 
