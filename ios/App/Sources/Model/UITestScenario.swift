@@ -1071,6 +1071,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     static let videoFiles = [
         "m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov",
         "m-aud-soft": "tiny.wav", "m-aud-two": "tiny.mp3", "m-aud-long": "tiny.m4a",
+        "m-sub-narration": "intro.narration.vtt", "m-sub-onscreen": "intro.onscreen.vtt",
     ]
     nonisolated(unsafe) static var mediaRequests = 0
     /// `media` requests by blob, for tests.
@@ -1089,7 +1090,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         return ["b-spoken-1": data]
     }()
     static let mediaRefs: [String: JSON] = [
-        "m-vid-intro": ["id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4"],
+        // The intro comes with its narration and on-screen text tracks.
+        "m-vid-intro": [
+            "id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4",
+            "subtitles": [
+                ["id": "m-sub-narration", "file_name": "intro.narration.srt", "role": "narration", "label": "Narration", "cues": 3],
+                ["id": "m-sub-onscreen", "file_name": "intro.onscreen.vtt", "role": "onscreen", "label": "On-screen text", "language": "en", "cues": 3],
+            ],
+        ],
         "m-vid-portrait": ["id": "m-vid-portrait", "mime": "video/quicktime", "size": 1_642_491, "width": 720, "height": 1280, "duration_ms": 4000, "file_name": "portrait.mov"],
         "m-vid-gone": ["id": "m-vid-gone", "mime": "video/mp4", "size": 900_000, "width": 1280, "height": 720, "duration_ms": 9000, "file_name": "draft.mp4"],
         // An agent's audio files: samples for the cut, one no longer kept.

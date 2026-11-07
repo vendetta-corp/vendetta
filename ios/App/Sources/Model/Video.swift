@@ -555,6 +555,78 @@ final class EditorPlayer {
     }
 }
 
+// MARK: Subtitles
+
+/// A video's timed text tracks: each loaded once through `media` (kept on
+/// disk by its ID, which names its content) and parsed, and which track the
+/// owner turned on for each video, kept on this device. Off unless chosen:
+/// these videos burn their captions in.
+@MainActor
+@Observable
+final class SubtitleStore {
+    private(set) var cues: [String: [Cue]] = [:]
+    private(set) var choices: [String: String]
+    @ObservationIgnored private var loading: [String: Task<[Cue]?, Never>] = [:]
+    @ObservationIgnored let directory: URL
+    @ObservationIgnored private let defaults: UserDefaults
+    static let choicesKey = "captionChoices"
+
+    init(
+        directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("subtitles", isDirectory: true),
+        defaults: UserDefaults = .standard
+    ) {
+        self.directory = directory
+        self.defaults = defaults
+        choices = defaults.dictionary(forKey: Self.choicesKey) as? [String: String] ?? [:]
+    }
+
+    /// The track shown over `video`, if the owner turned one on and it is still kept.
+    func chosen(_ video: Blob) -> Subtitle? {
+        guard let id = choices[video.id] else { return nil }
+        return video.tracks.first { $0.id == id }
+    }
+
+    /// Turns a track on for a video, or off with nil; kept on this device.
+    func choose(_ track: Subtitle?, for video: Blob) {
+        choices[video.id] = track?.id
+        defaults.set(choices, forKey: Self.choicesKey)
+    }
+
+    /// The track's cues, loaded once.
+    func load(_ track: Subtitle, model: AppModel) async -> [Cue]? {
+        if let hit = cues[track.id] { return hit }
+        if let task = loading[track.id] { return await task.value }
+        let file = directory.appendingPathComponent("\(track.id).vtt")
+        let task = Task { () -> [Cue]? in
+            if let text = try? String(contentsOf: file, encoding: .utf8), let parsed = WebVTT.parse(text) { return parsed }
+            for fresh in [false, true] {
+                guard let url = await model.media(track.id, fresh: fresh).url else { return nil }
+                let data: Data? =
+                    url.isFileURL ? try? Data(contentsOf: url) : try? await URLSession.shared.data(from: url).0
+                guard let data, let text = String(data: data, encoding: .utf8), let parsed = WebVTT.parse(text) else {
+                    model.dropGrant(track.id)
+                    continue
+                }
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try? data.write(to: file, options: .atomic)
+                return parsed
+            }
+            return nil
+        }
+        loading[track.id] = task
+        let result = await task.value
+        loading[track.id] = nil
+        if let result { cues[track.id] = result }
+        return result
+    }
+
+    func clear() {
+        cues = [:]
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
 // MARK: Kept videos
 
 /// Whole copies of the videos the owner played, one per blob under Caches,
