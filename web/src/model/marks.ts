@@ -46,7 +46,17 @@ export interface PreparedPicture {
   numbers: number[];
 }
 
+/** Where the marks editor opens: a chat's media, at one item, at a time for a video or sound. */
+export interface EditorStart {
+  topic?: string;
+  blob: string;
+  /** Seconds. */
+  time?: number;
+}
+
 export class MarkStore {
+  /** The editor, while it is open. */
+  editing?: EditorStart;
   /** Drafts by reply (its first message's ID). */
   drafts: Record<string, MarkDraft> = {};
   /** Sends not yet accepted, by client ID. */
@@ -81,6 +91,17 @@ export class MarkStore {
     } catch {
       // Kept for this page only.
     }
+  }
+
+  /** Opens the marks editor on a chat's media. */
+  open(start: EditorStart) {
+    this.editing = start;
+    this.host.changed();
+  }
+
+  close() {
+    this.editing = undefined;
+    this.host.changed();
   }
 
   // MARK: Drafts

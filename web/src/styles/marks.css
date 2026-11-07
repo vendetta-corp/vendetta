@@ -139,3 +139,546 @@
   display: grid;
   gap: 2px;
 }
+
+/* MARK: The editor */
+
+.mark-editor {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal) + 1);
+  display: flex;
+  flex-direction: column;
+  /* Opaque: nothing of the chat shows through. */
+  background: oklch(7% 0.004 264);
+  color: var(--color-gallery-ink);
+  animation: fade var(--dur-short) var(--ease-out);
+}
+.mark-editor .btn--ghost {
+  color: var(--color-gallery-ink);
+}
+.mark-editor__bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.mark-editor__bar > :last-child {
+  justify-self: end;
+}
+.mark-editor__bar > :first-child {
+  justify-self: start;
+}
+.mark-editor__title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.mark-editor__strip {
+  display: flex;
+  gap: 6px;
+  padding: var(--space-xs) var(--space-md);
+  overflow-x: auto;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.strip-thumb {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-paper-3);
+  color: var(--color-muted);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 2px transparent;
+}
+.strip-thumb canvas {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-control);
+}
+.strip-thumb.is-current {
+  box-shadow: 0 0 0 2px var(--color-gallery-ink);
+}
+.strip-thumb__count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-round);
+  background: var(--mark-ink);
+  color: var(--mark-ink-text);
+  font: 700 var(--text-2xs) / 16px var(--font-mono);
+}
+.strip-thumb__audio {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 2px;
+  color: var(--color-gallery-ink);
+}
+.strip-thumb__audio span {
+  max-width: 44px;
+  overflow: hidden;
+  font-size: 8px;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mark-editor__main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.mark-editor__sound {
+  display: none;
+}
+
+/* The stage: the picture, zoomed and panned, with its marks. */
+.mark-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  background: #000;
+}
+.mark-stage.is-box,
+.mark-stage.is-highlight {
+  cursor: crosshair;
+}
+.mark-stage.is-select.is-zoomed,
+.mark-stage.is-disabled.is-zoomed {
+  cursor: grab;
+}
+.mark-stage.is-disabled {
+  cursor: default;
+}
+.mark-stage__content {
+  position: absolute;
+  transform-origin: 0 0;
+}
+.mark-stage__picture,
+.mark-stage__marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mark-stage__picture {
+  background: var(--color-paper-2);
+}
+.mark-stage__live {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  pointer-events: none;
+  background: #000;
+}
+.mark-stage__live.is-shown {
+  opacity: 1;
+}
+.mark-stage.is-disabled .mark-stage__live.is-shown {
+  pointer-events: auto;
+}
+.mark-stage__loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.mark-stage__problem {
+  position: absolute;
+  left: 50%;
+  bottom: var(--space-xs);
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: var(--radius-round);
+  background: var(--color-photo-scrim);
+  color: var(--color-photo-ink);
+  font-size: var(--text-xs);
+}
+.mark-stage__fit,
+.mark-stage__mute {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: var(--color-photo-scrim);
+  color: var(--color-photo-ink);
+  font: 500 var(--text-xs) / 1.4 var(--font-mono);
+  cursor: pointer;
+}
+.mark-stage__mute {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.mark-stage__mute + .mark-stage__fit,
+.mark-stage__fit:has(~ .mark-stage__mute) {
+  right: calc(var(--space-xs) + 40px);
+}
+
+/* The sound's stage: its name and waveform. */
+.audio-stage {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+}
+.audio-stage__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.audio-stage__wave {
+  width: min(100%, 900px);
+  height: 120px;
+}
+
+/* Under the stage: controls, tools, the note, and the list. */
+.mark-editor__panel {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-md) var(--space-sm);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  max-height: 52vh;
+  overflow: auto;
+}
+.mark-editor__controls {
+  display: grid;
+  gap: var(--space-2xs);
+}
+.mark-editor__timeline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.mark-play {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  cursor: pointer;
+}
+.mark-play:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.mark-editor__row,
+.mark-editor__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.mark-editor__spacer {
+  flex: 1;
+}
+.mark-editor__time {
+  min-width: 64px;
+  text-align: center;
+  font-size: var(--text-sm);
+}
+.mark-editor__segment {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.mark-editor__hint {
+  margin: 0;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.scrubber {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  border-radius: var(--radius-control);
+  background: var(--color-paper-3);
+  overflow: hidden;
+  touch-action: none;
+  cursor: pointer;
+}
+.scrubber__frames {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.scrubber__frames canvas {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.85;
+}
+.scrubber__wave {
+  position: absolute;
+  inset: 4px 0;
+  width: 100%;
+  height: calc(100% - 8px);
+}
+.scrubber__head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.scrubber__pending {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in oklab, var(--mark-ink) 25%, transparent);
+  pointer-events: none;
+}
+.scrubber__marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1.5px;
+  padding: 0;
+  border: 0;
+  background: var(--mark-ink);
+  opacity: 0.8;
+  cursor: pointer;
+}
+.scrubber__marker span {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  padding: 0 4px;
+  border-radius: var(--radius-round);
+  background: var(--mark-ink);
+  color: var(--mark-ink-text);
+  font: 700 9px / 14px var(--font-mono);
+}
+.scrubber__marker--range {
+  width: auto;
+  margin-left: 0;
+  background: color-mix(in oklab, var(--mark-ink) 35%, transparent);
+  box-shadow: inset 0 -3px 0 var(--mark-ink);
+}
+.scrubber__marker--range span {
+  left: 2px;
+}
+.scrubber__marker.is-selected {
+  opacity: 1;
+  background: var(--color-ink);
+}
+.scrubber__marker.is-selected span {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+.scrubber__marker--range.is-selected {
+  background: color-mix(in oklab, var(--color-ink) 30%, transparent);
+  box-shadow: inset 0 -3px 0 var(--color-ink);
+}
+
+.note-field {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-xs);
+}
+.note-field > .mark-badge {
+  margin-bottom: 8px;
+}
+.note-field__body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-2xs);
+}
+.note-field__voice,
+.send-panel__voice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.note-field__text,
+.send-panel__text {
+  width: 100%;
+  min-height: 36px;
+  max-height: 120px;
+  resize: none;
+  field-sizing: content;
+}
+.mic {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.mic-button {
+  width: 36px;
+  height: 36px;
+}
+.mic-button.is-recording {
+  background: var(--color-error);
+  color: #fff;
+}
+.mic-button.is-off {
+  opacity: 0.45;
+}
+.mic__bar {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font-size: var(--text-sm);
+}
+.mic__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-error);
+  animation: blink 1s steps(2) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.mark-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+}
+.mark-list__empty {
+  padding: var(--space-md);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+.mark-row {
+  display: flex;
+  align-items: flex-start;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.mark-row:last-child {
+  border-bottom: 0;
+}
+.mark-row.is-selected {
+  background: var(--color-selected);
+}
+.mark-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: 9px var(--space-sm);
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mark-row__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mark-row__details {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.mark-row__note {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mark-row__note.is-empty {
+  color: var(--color-muted);
+}
+.mark-row__delete {
+  margin: 6px 6px 0 0;
+}
+
+.send-panel {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+.send-panel__summary {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+.send-panel__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-xs);
+}
+.send-panel__row > .send-panel__text,
+.send-panel__voice {
+  flex: 1;
+}
+.send-panel__send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  cursor: pointer;
+}
+.send-panel__problem {
+  margin: 0;
+  color: var(--color-error);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 600px) {
+  .mark-editor__bar,
+  .mark-editor__strip,
+  .mark-editor__panel,
+  .send-panel {
+    padding-inline: var(--space-sm);
+  }
+  .mark-editor__panel {
+    max-height: 48vh;
+  }
+}

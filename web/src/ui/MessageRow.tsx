@@ -1,5 +1,5 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, AppWindow, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, Volume2 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
@@ -14,6 +14,7 @@ import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./c
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { MarkedReply } from "./MarkedReply";
+import { markableItems, openMarks } from "./MarkEditor";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
@@ -440,6 +441,7 @@ export const MessageRow = memo(function MessageRow({
   const card = message.format === "question" ? questionCard(message) : undefined;
   const imagesOnly = (message.kind === "image" || message.kind === "video" || message.kind === "album") && !message.text && message.blobs.every(isVisual);
   const canListen = !owner && !!spoken(message);
+  const markable = message.blobs.find((b) => markableItems(message.topic, b.id))?.id;
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
   const onLink: LinkHandler = (href) => {
     // A reference opens the chat or reply it names, here, as does this client's own link to one.
@@ -481,6 +483,8 @@ export const MessageRow = memo(function MessageRow({
     ...copyLinks(message.links ?? []),
     ...(message.text && canShare() ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => shareText(message.text) }] : []),
     ...(owner && resendable && message.delivery !== "failed" && message.delivery !== "rejected" ? [{ label: "Resend", icon: <RotateCw size={15} />, onSelect: () => store.send(resendText(message), message.topic) }] : []),
+    // An agent's photos, videos, and sounds: the reply they came in opens in Marks.
+    ...(!owner && !preview && markable ? [{ label: "Mark", icon: <Highlighter size={15} />, onSelect: () => openMarks(message.topic, markable) }] : []),
     ...(message.delivery === "failed" && message.refusal
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "failed"
