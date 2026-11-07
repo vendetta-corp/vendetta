@@ -15,7 +15,10 @@ same media and marks, and that marks still go, by the kept copies, to a reply
 the plugin no longer holds; checks a reply's audio files (a WAV, an MP3, and a
 refused ALAC file) as `audio` messages with their names and link text, streams
 the MP3's ranges, sends a typed and a spoken mark on it and checks the exact
-prompt, and their history copies after the restart; sends spoken mark notes and a spoken message through
+prompt, and their history copies after the restart; checks a reply's video with
+a narration SRT and an on-screen WebVTT as tracks on its blob, streams a track
+as text/vtt, sends a change, a removal, a new cue, and a spoken note on cues and
+checks the exact prompt, and its history copies; sends spoken mark notes and a spoken message through
 a stand-in `[transcription] command`, failing whole on a failing clip and
 serving another chat while a slow clip is heard, and checks the exact prompt
 and the transcripts on the owner's message; and that revoking the device ends
@@ -43,6 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'fixtures/media/tiny.mp4'
 MEDIA_PROMPT = 'OWNED_MEDIA_PLEASE'
 AUDIO_PROMPT = 'OWNED_AUDIO_PLEASE'
+TRACKS_PROMPT = 'OWNED_TRACKS_PLEASE'
 # What the stand-in transcriber hears in a clip, by its length in tenths of a
 # second: a failure, or a wait for the gate file.
 HEARD = {2: 'slow this down', 4: 'make the intro calmer', 8: 'late but fine'}
@@ -120,6 +124,13 @@ def main():
             shutil.copyfile(ROOT / 'fixtures/media' / source, target)
         audio_reply = (f'Three whooshes: [soft]({wav_path}), [whoosh-2.mp3]({mp3_path}), '
                        f'[long]({alac_path})')
+        cut_path, srt_path, vtt_path = out / 'cut.mp4', out / 'cut.narration.srt', out / 'cut.onscreen.vtt'
+        # Its own bytes (an empty `free` box after the fixture), so its own copy and name.
+        cut_bytes = FIXTURE.read_bytes() + b'\0\0\0\x08free'
+        cut_path.write_bytes(cut_bytes)
+        shutil.copyfile(ROOT / 'fixtures/media/tiny.narration.srt', srt_path)
+        shutil.copyfile(ROOT / 'fixtures/media/tiny.onscreen.vtt', vtt_path)
+        tracks_reply = f'New cut: [cut]({cut_path}) with [narration]({srt_path}) and [On screen]({vtt_path})'
 
         class Model(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -136,6 +147,8 @@ def main():
                     reply = media_reply
                 elif AUDIO_PROMPT in text:
                     reply = audio_reply
+                elif TRACKS_PROMPT in text:
+                    reply = tracks_reply
                 else:
                     reply = 'Owned short reply.'
                 self.send_response(200)
@@ -463,6 +476,102 @@ def main():
             print('PASS typed and spoken audio marks reach the agent, naming the file:')
             print(expected)
 
+            # A video's narration and on-screen text, as tracks on its blob.
+            client.send({'type': 'send', 'client_id': 'owned-tracks', 'topic': chat, 'text': TRACKS_PROMPT})
+            cut = message(lambda m: m.get('topic') == chat and m['kind'] == 'video'
+                          and m['blobs'][0]['file_name'] == 'cut.mp4', 'no video with tracks')
+            tracks = cut['blobs'][0]['subtitles']
+            assert [(t['file_name'], t['role'], t['label'], t['cues']) for t in tracks] == [
+                ('cut.narration.srt', 'narration', 'Narration', 3),
+                ('cut.onscreen.vtt', 'onscreen', 'On screen', 3)], tracks
+            narration, onscreen = tracks
+            pinned_tracks = {}
+            for track in tracks:
+                granted = request('media', 'media_result', blob=track['id'])
+                assert granted['ok'] and granted['url'].endswith('/' + track['file_name']), granted
+                url = granted['url']
+                stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+                status, headers, body = get()
+                stream.close()
+                assert status == 200 and headers['Content-Type'] == 'text/vtt; charset=utf-8', headers
+                assert body.startswith(b'WEBVTT\n\n1\n'), body
+                assert track['id'] == 'm-' + hashlib.sha256(body).hexdigest()[:32], track
+                pinned_tracks[track['id']] = media_dir / (hashlib.sha256(body).hexdigest() + '.vtt')
+            assert b'Tom &amp; Jerry &lt;3' in pinned_tracks[narration['id']].read_bytes()
+            print('PASS a reply\'s tracks go on its video\'s blob and stream as text/vtt')
+
+            # Suggestions on the cues: a change, a removal, a new cue, and a spoken note.
+            received.clear()
+            cue_marks = [
+                {'number': 1, 'blob': cut['blobs'][0]['id'], 'note': '', 'track': narration['id'], 'cue': 3,
+                 'cue_edit': 'change', 'start_ms': 650, 'end_ms': 1000, 'suggest': 'Tom and Jerry'},
+                {'number': 2, 'blob': cut['blobs'][0]['id'], 'note': 'too busy', 'track': onscreen['id'], 'cue': 2,
+                 'cue_edit': 'remove', 'start_ms': 200, 'end_ms': 700},
+                {'number': 3, 'blob': cut['blobs'][0]['id'], 'note': '', 'track': narration['id'], 'cue': 1,
+                 'cue_edit': 'add', 'at_ms': 400, 'suggest': 'A new line.'},
+                {'number': 4, 'blob': cut['blobs'][0]['id'], 'note': '', 'track': narration['id'], 'cue': 2,
+                 'start_ms': 300, 'end_ms': 650},
+            ]
+
+            def send_cue_marks(client_id, marks):
+                client.send({'type': 'send', 'client_id': client_id, 'topic': chat, 'text': 'Tighten the script',
+                             'reply_to': cut['id'], 'marks': marks, 'attachments': [
+                                 {'kind': 'voice', 'mime': 'audio/wav', 'data': base64.b64encode(wav(2)).decode(),
+                                  'duration': 1, 'marks': [4]}]})
+                return client.until(lambda f: seen.append(f) or (f['type'] in ('sent', 'send_failed')
+                                                                 and f['client_id'] == client_id), 'send reply')
+
+            same = [dict(cue_marks[0], suggest='Tom & Jerry <3')] + cue_marks[1:]
+            failed = send_cue_marks('owned-cue-same', same)
+            assert failed['type'] == 'send_failed' and 'already says' in failed['message'], failed
+            moved = [dict(cue_marks[0], start_ms=600)] + cue_marks[1:]
+            failed = send_cue_marks('owned-cue-moved', moved)
+            assert failed['type'] == 'send_failed' and "cue's own times" in failed['message'], failed
+            cue_sent = send_cue_marks('owned-cue-marks', cue_marks)
+            assert cue_sent['type'] == 'sent', cue_sent
+            wait_for(lambda: received, 'the cue marks did not reach the agent', timeout=60)
+
+            def quoted(text):
+                return json.dumps(text, ensure_ascii=False)
+
+            expected = (
+                'Tighten the script\n\n'
+                'Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. '
+                "Narration cues are the voice-over's words: re-voice the lines that change and re-time the cut. "
+                'On-screen text cues are text drawn on the frames: change the text shown. '
+                "Suggested: lines are the owner's exact wording. "
+                'Spoken notes and messages are transcriptions; read past misheard words.\n\n'
+                'Video 1 cut.mp4\n'
+                f'- Sent from: {cut_path}\n'
+                f'- Pinned copy: {media_dir / (hashlib.sha256(cut_bytes).hexdigest() + ".mp4")} (what the owner saw)\n'
+                f'- 160x90, {clock(duration)} ({duration} ms)\n'
+                '- Track "Narration" (narration) cut.narration.srt\n'
+                f'  Sent from: {srt_path}\n'
+                f'  Pinned copy: {pinned_tracks[narration["id"]]} (normalized WebVTT, what the owner saw)\n'
+                '- Track "On screen" (on-screen text) cut.onscreen.vtt\n'
+                f'  Sent from: {vtt_path}\n'
+                f'  Pinned copy: {pinned_tracks[onscreen["id"]]} (normalized WebVTT, what the owner saw)\n'
+                '- Mark 1: change narration cue 3 of "Narration" (cut.narration.srt), '
+                'from 0:00.650 to 0:01.000 (650-1000 ms).\n'
+                f'  Current:   {quoted("Tom & Jerry <3")}\n'
+                '  Suggested: "Tom and Jerry"\n'
+                '- Mark 2: remove on-screen text cue 2 of "On screen" (cut.onscreen.vtt), '
+                'from 0:00.200 to 0:00.700 (200-700 ms). Note: "too busy"\n'
+                '  Current:   "Only today"\n'
+                '- Mark 3: add a narration cue to "Narration" (cut.narration.srt) after cue 1, at 0:00.400 (400 ms).\n'
+                '  Suggested: "A new line."\n'
+                '- Mark 4: note on narration cue 2 of "Narration" (cut.narration.srt), '
+                'from 0:00.300 to 0:00.650 (300-650 ms). Spoken note: "slow this down"\n'
+                f'  Current:   {quoted("Scroll the comments" + chr(10) + "on any post.")}'
+            )
+            assert text_of(received[0]) == expected, f'{text_of(received[0])!r}\n!=\n{expected!r}'
+            assert not images_of(received[0])
+            cue_owner = message(lambda m: m['id'] == cue_sent['id'], 'the cue-marked message')
+            assert [t['id'] for t in cue_owner['marked'][0]['subtitles']] == [narration['id'], onscreen['id']]
+            received.clear()
+            print('PASS suggestions on narration and on-screen cues reach the agent:')
+            print(expected)
+
             # A restarted plugin holds none of these messages; its history copies
             # carry the same media and marks, and marks still go by the kept copies.
             client.close()
@@ -496,11 +605,18 @@ def main():
                 audio_copy = next((m for m in held if m['text'] == audio_reply), None)
                 audio_marked = next((m for m in held if m.get('marks') and m['text'] == 'Use the second, but'),
                                     None)
-                found = (copy, marked, audio_copy, audio_marked)
+                tracks_copy = next((m for m in held if m['text'] == tracks_reply), None)
+                cue_marked = next((m for m in held if m.get('marks') and m['text'] == 'Tighten the script'), None)
+                found = (copy, marked, audio_copy, audio_marked, tracks_copy, cue_marked)
                 return all(found) and found
 
-            copy, marked, audio_copy, audio_marked = wait_for(history, 'the restarted plugin showed no history',
-                                                              timeout=90)
+            copy, marked, audio_copy, audio_marked, tracks_copy, cue_marked = wait_for(
+                history, 'the restarted plugin showed no history', timeout=90)
+            assert tracks_copy['blobs'] == cut['blobs'], (tracks_copy['blobs'], cut['blobs'])
+            assert cue_marked['marks'] == cue_owner['marks'], (cue_marked['marks'], cue_owner['marks'])
+            assert cue_marked['marked'] == cue_owner['marked'], cue_marked['marked']
+            assert [s['transcript'] for s in cue_marked['spoken']] == ['slow this down'], cue_marked
+            print('PASS the tracks and the cue suggestions come back as history copies')
             assert audio_copy['blobs'] == [wav_blob, mp3_blob], audio_copy['blobs']
             assert set(hard['same']) <= set(audio_copy['same']), audio_copy
             assert audio_marked['marks'] == audio_owner['marks'], audio_marked
