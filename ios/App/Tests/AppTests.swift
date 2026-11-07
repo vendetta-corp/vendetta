@@ -2899,6 +2899,24 @@ final class AudioFileTests: XCTestCase {
         XCTAssertEqual(SoundPeaks.reads, reads + 1, "read from the file once")
     }
 
+    /// Review finding 11: recording a spoken note pauses what plays, so it doesn't record it.
+    func testRecordingPausesWhatPlays() async {
+        let model = await online()
+        let blob = audio("tiny.wav", mime: "audio/wav")
+        let row = VideoPlayback(blob: blob)
+        await row.start(model: model, play: true)
+        XCTAssertTrue(row.playing)
+        let recorder = VoiceRecorder()
+        // The microphone's permission may never be answered here: the pause comes before it.
+        Task { await recorder.start() }
+        await Task.yield()
+        XCTAssertFalse(row.playing, "paused as the microphone opens")
+        _ = recorder.finish(cancel: true)
+        row.play()
+        XCTAssertTrue(row.playing)
+        row.stop()
+    }
+
     func testTheFileExtensionFollowsTheFormat() {
         XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mp4", size: 1)), "m4a")
         XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mpeg", size: 1)), "mp3")

@@ -162,6 +162,8 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
 
     /// Returns false when the microphone is unavailable or permission is denied.
     func start() async -> Bool {
+        // The microphone hears the room: whatever plays here pauses first.
+        SoundFocus.claim(self) {}
         if phase == .idle { prepare() }
         guard phase == .starting else { return true }
         let attempt = attempt
@@ -257,6 +259,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         level = 0
         ticks = 0
         AudioUse.hold(self, false)
+        SoundFocus.release(self)
         if !keepsSession { deactivate() }
     }
 
