@@ -315,8 +315,12 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
             durationMs: wire.duration_ms.map(Int.init), subtitles: wire.subtitles.map { $0.map(Subtitle.init(wire:)) })
     }
 
-    /// Its tracks still kept, with cues to show.
-    public var tracks: [Subtitle] { (subtitles ?? []).filter { $0.cues > 0 } }
+    /// Its tracks still kept, with cues to show, each once: a track is named
+    /// by its content, so one file listed twice is one track.
+    public var tracks: [Subtitle] {
+        var seen: Set<String> = []
+        return (subtitles ?? []).filter { $0.cues > 0 && seen.insert($0.id).inserted }
+    }
 
     public var aspectRatio: Double? {
         guard let width, let height, width > 0, height > 0 else { return nil }
