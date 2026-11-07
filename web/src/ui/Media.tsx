@@ -2,15 +2,22 @@
 import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, ImageOff, Music, Pause, Play, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isVideo, isVisual } from "../kit/media";
 import { type Blob, aspectRatio } from "../kit/models";
 import { fnv } from "../kit/support";
 import { clock } from "../kit/time";
 import { store } from "../model/store";
 import { Button, Dialog, Spinner, cx, useBlobUrl } from "./common";
+import { VideoTile } from "./Video";
 
 // MARK: Images
 
-function Tile({ blob, onOpen, overlay }: { blob: Blob; onOpen: (id: string) => void; overlay?: string }) {
+function Tile({ blob, onOpen, overlay, inline = false }: { blob: Blob; onOpen: (id: string) => void; overlay?: string; inline?: boolean }) {
+  if (isVideo(blob)) return <VideoTile blob={blob} inline={inline} />;
+  return <PhotoTile blob={blob} onOpen={onOpen} overlay={overlay} />;
+}
+
+function PhotoTile({ blob, onOpen, overlay }: { blob: Blob; onOpen: (id: string) => void; overlay?: string }) {
   const { url, done } = useBlobUrl(blob.id);
   return (
     <button type="button" className="tile" onClick={() => url && onOpen(blob.id)} disabled={!url} aria-label={overlay ? `${overlay} more photos` : "Open photo"}>
@@ -35,19 +42,19 @@ export function collageRows(count: number, shown = 9): number[][] {
   return result;
 }
 
-/** One image keeps its shape; more share one box, so a long run never takes more room than a few. */
+/** One photo or video keeps its shape; more share one box, so a long run never takes more room than a few. */
 export function ImageGrid({ blobs, gallery }: { blobs: Blob[]; gallery: Blob[] }) {
-  const images = blobs.filter((b) => b.mime.startsWith("image/"));
+  const images = blobs.filter(isVisual);
   const [viewing, setViewing] = useState<string | null>(null);
   const open = useCallback((id: string) => setViewing(id), []);
-  const list = gallery.some((b) => b.id === viewing) ? gallery : images;
+  const list = gallery.some((b) => b.id === viewing) ? gallery : images.filter((b) => !isVideo(b));
   if (!images.length) return null;
   let content;
   if (images.length === 1) {
     const ratio = aspectRatio(images[0]) ?? 4 / 3;
     content = (
       <div className="images images--single" style={{ aspectRatio: String(ratio) }}>
-        <Tile blob={images[0]} onOpen={open} />
+        <Tile blob={images[0]} onOpen={open} inline />
       </div>
     );
   } else if (images.length === 3) {
@@ -203,8 +210,16 @@ export function ChatPhotos({ images, onClose }: { images: Blob[]; onClose: () =>
 
 // MARK: Audio
 
-/** The audio file playing, if any: one sound plays at a time across the app. */
-let fileAudio: HTMLAudioElement | undefined;
+/** The audio file or video playing with sound, if any: one sound plays at a time across the app. */
+let fileAudio: HTMLMediaElement | undefined;
+
+/** A video or audio file starts with sound: every other sound stops. */
+export function claimSound(element: HTMLMediaElement) {
+  if (fileAudio && fileAudio !== element) fileAudio.pause();
+  fileAudio = element;
+  playback.stop();
+  store.speaker.stop();
+}
 
 /** One note plays at a time across the app. */
 class Playback {
@@ -346,12 +361,7 @@ export function AudioFile({ blob }: { blob: Blob }) {
     [],
   );
   const started = () => {
-    const audio = element.current;
-    if (!audio) return;
-    if (fileAudio && fileAudio !== audio) fileAudio.pause();
-    fileAudio = audio;
-    playback.stop();
-    store.speaker.stop();
+    if (element.current) claimSound(element.current);
   };
   const failed = () => {
     if (retried.current) {
