@@ -623,7 +623,7 @@ fn spoken_marked(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64, 
         items: vec![crate::marks::Item {
             id: VIDEO.into(),
             media: crate::marks::Media {
-                video: true,
+                kind: crate::marks::MediaKind::Video,
                 width: 2,
                 height: 2,
                 duration_ms: Some(10),

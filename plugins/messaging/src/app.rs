@@ -3593,19 +3593,26 @@ impl App {
 /// A marked item a history copy names that is no longer kept: listed with
 /// what its prompt said, `size: 0`.
 fn gone(item: &crate::marks::Parsed) -> wire::BlobRef {
-    let mime = match (item.extension.as_deref(), item.media.video) {
-        (Some("mov"), _) => "video/quicktime",
-        (_, true) => "video/mp4",
+    use crate::marks::MediaKind;
+    let kind = item.media.kind;
+    let mime = match (item.extension.as_deref(), kind) {
+        (Some("mov"), MediaKind::Video) => "video/quicktime",
+        (_, MediaKind::Video) => "video/mp4",
+        (Some("mp3"), MediaKind::Audio) => "audio/mpeg",
+        (Some("wav"), MediaKind::Audio) => "audio/wav",
+        (Some("flac"), MediaKind::Audio) => "audio/flac",
+        (_, MediaKind::Audio) => "audio/mp4",
         (Some("png"), _) => "image/png",
         (Some("webp"), _) => "image/webp",
         _ => "image/jpeg",
     };
+    let visual = kind != MediaKind::Audio;
     wire::BlobRef {
         id: item.id.clone(),
         mime: mime.into(),
         size: 0,
-        width: Some(item.media.width),
-        height: Some(item.media.height),
+        width: visual.then_some(item.media.width),
+        height: visual.then_some(item.media.height),
         file_name: Some(item.name.clone()),
         duration: None,
         duration_ms: item.media.duration_ms,
@@ -3756,14 +3763,15 @@ impl Hub {
         let mut known = HashMap::new();
         let mut marked = Vec::new();
         for id in &ids {
-            let meta = media
-                .meta(id)
-                .context("That photo or video is no longer kept; it cannot be marked")?;
-            let video = meta.mime.starts_with("video/");
-            ensure!(
-                video || meta.mime.starts_with("image/"),
-                "Only photos and videos take marks"
-            );
+            let meta = media.meta(id).context(
+                "That photo, video, or audio file is no longer kept; it cannot be marked",
+            )?;
+            let kind = match meta.mime.split('/').next() {
+                Some("image") => marks::MediaKind::Photo,
+                Some("video") => marks::MediaKind::Video,
+                Some("audio") => marks::MediaKind::Audio,
+                _ => bail!("Only photos, videos, and audio files take marks"),
+            };
             ensure!(
                 media.shown_in(id, input.topic.as_deref()),
                 "A mark names media this chat did not show"
@@ -3771,7 +3779,7 @@ impl Hub {
             known.insert(
                 id.clone(),
                 marks::Media {
-                    video,
+                    kind,
                     width: meta.width,
                     height: meta.height,
                     duration_ms: meta.duration_ms,
@@ -3884,7 +3892,9 @@ impl Hub {
                     None => "not recorded (a tool result or your project machine)".into(),
                 };
                 let pinned = match media.path(id) {
-                    Some(path) if !machine => format!("{} (what the owner saw)", path.display()),
+                    Some(path) if !machine => {
+                        format!("{} {}", path.display(), marks::witnessed(known[id].kind))
+                    }
                     _ => format!("kept by Muxscope, not readable in your machine ({id})"),
                 };
                 marks::Item {
@@ -3893,7 +3903,7 @@ impl Hub {
                     name: reference.file_name.clone().unwrap_or_else(|| {
                         format!(
                             "{}.{}",
-                            if known[id].video { "video" } else { "photo" },
+                            known[id].kind.word().to_lowercase(),
                             meta.mime.rsplit('/').next().unwrap_or("bin")
                         )
                     }),
