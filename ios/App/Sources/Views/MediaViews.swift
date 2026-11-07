@@ -646,3 +646,28 @@ struct DocumentBubble: View {
         .quickLookPreview($preview)
     }
 }
+
+/// An agent's audio file: its name, the link's text, and its length.
+struct AudioFileRow: View {
+    let blob: Blob
+    /// The link's text, when it says more than the name.
+    let label: String
+    var message: Message? = nil
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: blob.isGone ? "waveform.slash" : "waveform")
+                .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(blob.fileName ?? "Audio").font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !label.isEmpty { Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                Text(blob.isGone ? "No longer kept" : MarkFormat.duration(blob.durationMs ?? 0))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: 300, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("audio-\(blob.id)")
+    }
+}

@@ -710,3 +710,30 @@ final class FixtureTests: XCTestCase {
         }
     }
 }
+
+/// The spoken reply is `speech`; `audio` is an agent's audio file.
+final class SpeechAndAudioKindTests: XCTestCase {
+    func messages(_ fixture: String) throws -> [Message] {
+        let file = FixtureTests.directory.appendingPathComponent(fixture)
+        let json = try JSON.parse(String(contentsOf: file, encoding: .utf8))
+        var state = ChatState()
+        for frame in json["frames"].array ?? [] { _ = state.apply(frame) }
+        return state.messages.values.flatMap { $0 }
+    }
+
+    func testTheFixturesSpeechIsTheSpokenReplyAndItsAudioAFile() throws {
+        let all = try messages("media.json")
+        let speech = try XCTUnwrap(all.first { $0.kind == .speech })
+        XCTAssertEqual(speech.preview, "Spoken reply")
+        XCTAssertFalse(speech.blobs.first?.isAudioFile ?? true, "fetched with blob, as before")
+        let audio = try XCTUnwrap(all.first { $0.kind == .audio })
+        XCTAssertEqual(audio.text, "soft")
+        let blob = try XCTUnwrap(audio.blobs.first)
+        XCTAssertEqual(blob.fileName, "whoosh-1.wav")
+        XCTAssertTrue(blob.isAudioFile)
+        XCTAssertTrue(blob.isMarkable)
+        XCTAssertFalse(blob.isMedia, "never in the gallery")
+        XCTAssertEqual(audio.preview, "whoosh-1.wav")
+        XCTAssertNotNil(blob.durationMs)
+    }
+}

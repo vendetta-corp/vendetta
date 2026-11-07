@@ -267,7 +267,9 @@ public enum AlertSound: String, Codable, Sendable, CaseIterable {
 }
 
 public enum MessageKind: String, Codable, Sendable {
-    case text, image, video, audio, voice, document, album
+    /// `audio` is an agent's audio file, streamed through `media`; `speech`
+    /// is the spoken reply, fetched as before.
+    case text, image, video, audio, speech, voice, document, album
 }
 
 public enum MessageFormat: String, Codable, Sendable {
@@ -319,6 +321,10 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     public var isVideo: Bool { mime.hasPrefix("video/") }
     /// A photo or video: what the viewer and gallery show.
     public var isMedia: Bool { isImage || isVideo }
+    /// An agent's audio file Muxscope keeps, not a voice note or spoken reply.
+    public var isAudioFile: Bool { mime.hasPrefix("audio/") && id.hasPrefix("m-") }
+    /// What marks can go on: a photo, a video, or an audio file.
+    public var isMarkable: Bool { isMedia || isAudioFile }
     /// Listed but no longer kept by Muxscope.
     public var isGone: Bool { size == 0 }
 
@@ -712,7 +718,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         case .image: return text.isEmpty ? "Photo" : "Photo · \(text)"
         case .video: return text.isEmpty ? "Video" : "Video · \(text)"
         case .album: return text.isEmpty ? "\(blobs.count) attachments" : text
-        case .audio: return "Spoken reply"
+        case .speech: return "Spoken reply"
+        case .audio: return blobs.first?.fileName ?? "Audio"
         case .voice: return transcript.map { "🎤 \($0)" } ?? "Voice message"
         case .document: return blobs.first?.fileName ?? "Document"
         case .text:

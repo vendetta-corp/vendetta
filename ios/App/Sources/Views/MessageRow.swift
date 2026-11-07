@@ -497,7 +497,10 @@ struct MessageContent: View {
             case .image, .video, .album:
                 ImageGrid(blobs: message.blobs, message: message)
                 if !message.text.isEmpty { RichText(Linkify.plain(message.text)) }
-            case .audio, .voice:
+            case .audio:
+                // An agent's audio file: its name titles it, the link's text under it.
+                if let blob = message.blobs.first { AudioFileRow(blob: blob, label: message.text, message: message) }
+            case .speech, .voice:
                 if let blob = message.blobs.first { AudioBubble(blob: blob, owner: message.from == .owner) }
                 if let transcript = message.transcript, !transcript.isEmpty {
                     VoiceTranscript(text: transcript, collapsed: collapsed, toggle: toggle)
@@ -510,6 +513,9 @@ struct MessageContent: View {
                 text
                 // A history copy of a reply carries its photos and videos.
                 if !message.media.isEmpty { ImageGrid(blobs: message.media, message: message) }
+                ForEach(message.blobs.filter(\.isAudioFile)) { blob in
+                    AudioFileRow(blob: blob, label: "", message: message)
+                }
                 if let marks = message.marks, !marks.isEmpty { MarkedReply(message: message, marks: marks) }
                 // Interactive pages the agent linked travel with its reply.
                 ForEach(message.blobs.filter { $0.mime == "text/html" }) { page in
