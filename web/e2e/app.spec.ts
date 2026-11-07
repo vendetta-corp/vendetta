@@ -1390,10 +1390,10 @@ test("deletes an agent only after the router's confirmation", async ({ page }) =
   await expect(row(page, "Product photos")).toHaveCount(0);
 });
 
-test("opens photos in a gallery and steps through them", async ({ page }) => {
+test("opens photos in the viewer and steps through them", async ({ page }) => {
   await open(page, "#/topic/t5");
   await page.locator(".tile").first().click();
-  const gallery = page.getByRole("dialog", { name: "Photos" });
+  const gallery = page.getByRole("dialog", { name: "Photos and videos" });
   await expect(gallery).toContainText("1 of 5");
   await page.keyboard.press("ArrowRight");
   await expect(gallery).toContainText("2 of 5");

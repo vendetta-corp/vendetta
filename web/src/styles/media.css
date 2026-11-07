@@ -124,3 +124,342 @@ span.video-tile__glyph:has(> .spin) {
   min-height: 120px;
   width: min(360px, 100%);
 }
+
+/* The media viewer: a chat's photos and videos, full screen. */
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  flex-direction: column;
+  color: var(--color-gallery-ink);
+  animation: fade var(--dur-short) var(--ease-out);
+}
+.viewer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--color-gallery);
+  opacity: var(--viewer-shade, 1);
+}
+.viewer .btn--ghost {
+  color: var(--color-gallery-ink);
+}
+.viewer .btn--ghost:hover:not(:disabled) {
+  background: var(--color-gallery-hover);
+}
+.viewer__bar {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  transition: opacity var(--dur-short) var(--ease-out);
+}
+.viewer__bar.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+.viewer__count {
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.viewer__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3xs);
+}
+.viewer__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.viewer__track {
+  position: absolute;
+  inset: 0;
+}
+.viewer__track.is-settling {
+  transition: transform var(--dur-long) var(--ease-out);
+}
+.viewer__page {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.viewer__fit {
+  position: absolute;
+  inset: 0 var(--space-md) var(--space-md);
+}
+.viewer__picture {
+  position: absolute;
+  transform-origin: center;
+}
+.viewer__picture.is-animated {
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.viewer__picture > img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.video-surface--fit,
+.video-surface--fit video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+}
+/* Extensions draw here, in the picture's own box. */
+.viewer__overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.viewer__overlay > * {
+  pointer-events: auto;
+}
+.viewer__note {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: min(420px, 90%);
+  padding: var(--space-md);
+  border-radius: var(--radius-card);
+  background: var(--color-photo-scrim);
+  color: var(--color-gallery-ink);
+  text-align: center;
+}
+.viewer__spinner {
+  position: relative;
+  z-index: 1;
+}
+.viewer__nav {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  transform: translateY(-50%);
+}
+.viewer__nav--prev {
+  left: var(--space-sm);
+}
+.viewer__nav--next {
+  right: var(--space-sm);
+}
+.viewer__bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.viewer__caption {
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--space-md) var(--space-md);
+}
+.viewer__caption > * {
+  pointer-events: auto;
+}
+.viewer__controls {
+  width: 100%;
+  max-width: 720px;
+  padding: var(--space-lg) var(--space-md) var(--space-sm);
+  background: linear-gradient(to bottom, transparent, oklch(0% 0 0 / 0.75) 30%);
+  pointer-events: auto;
+}
+@media (min-width: 760px) {
+  .viewer__controls {
+    margin-bottom: var(--space-md);
+    border-radius: var(--radius-card);
+    background: var(--color-photo-scrim);
+    padding-top: var(--space-sm);
+  }
+}
+.viewer__times {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  opacity: 0.85;
+}
+.viewer__buttons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--space-2xs);
+}
+.viewer__icon,
+.viewer__play {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  touch-action: none;
+}
+.viewer__play {
+  width: 56px;
+  height: 56px;
+}
+.viewer__play svg {
+  fill: currentColor;
+}
+.viewer__icon:hover,
+.viewer__play:hover {
+  background: var(--color-gallery-hover);
+}
+.viewer__icon:focus-visible,
+.viewer__play:focus-visible,
+.scrubber:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+.viewer__speed select {
+  height: 44px;
+  min-width: 56px;
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.viewer__speed select option {
+  color: var(--color-ink);
+  background: var(--color-paper-2);
+}
+
+/* The scrubber: a filmstrip with marks' ticks and ranges, and the play head. */
+.scrubber {
+  position: relative;
+  padding-top: 18px;
+  touch-action: none;
+  cursor: pointer;
+  border-radius: var(--radius-control);
+}
+.scrubber__strip {
+  position: relative;
+  display: flex;
+  height: 40px;
+  border-radius: var(--radius-control);
+  background: oklch(25% 0 0);
+}
+.scrubber__strip img {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.scrubber__strip img:first-child {
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
+}
+.scrubber__strip img:last-of-type {
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+}
+.scrubber__head {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: oklch(100% 0 0);
+  box-shadow: 0 0 3px oklch(0% 0 0 / 0.7);
+  pointer-events: none;
+}
+.scrubber__tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 1.5px;
+  background: var(--color-mark, var(--color-accent));
+  pointer-events: none;
+}
+.scrubber__range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 2px solid var(--color-mark, var(--color-accent));
+  border-radius: 3px;
+  background: color-mix(in oklch, var(--color-mark, var(--color-accent)) 35%, transparent);
+  pointer-events: none;
+}
+.scrubber__badges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 14px;
+  pointer-events: none;
+}
+.scrubber__badge {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: var(--radius-round);
+  background: var(--color-mark, var(--color-accent));
+  color: oklch(0% 0 0);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+.scrubber__badge.is-selected {
+  background: oklch(100% 0 0);
+}
+
+/* A video's poster as a thumbnail. */
+.video-thumb {
+  position: relative;
+}
+.video-thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.video-thumb__glyph {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-round);
+  background: var(--color-photo-scrim);
+  color: var(--color-photo-ink);
+}
+.video-thumb__glyph svg {
+  fill: currentColor;
+}

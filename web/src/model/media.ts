@@ -1,6 +1,6 @@
 // Streamed videos and audio files: the URLs `media` grants, one per blob and
 // reused until near expiry, the players that stream from them, and posters.
-import { type MediaGrant, NO_LONGER_KEPT, grantFresh, parseMediaResult, refreshDelay, streamFailure } from "../kit/media";
+import { type MediaGrant, NO_LONGER_KEPT, frameStep, grantFresh, parseMediaResult, refreshDelay, streamFailure } from "../kit/media";
 import type { Blob } from "../kit/models";
 
 /** What a request to Muxscope came to, as the store's `request` says. */
@@ -135,6 +135,7 @@ export class Stream {
   private resume?: { at: number; play: boolean };
   private fromCopy = false;
   private loading?: Promise<void>;
+  private holders = 0;
 
   constructor(
     readonly blob: Blob,
@@ -163,6 +164,20 @@ export class Stream {
 
   get gone() {
     return this.state.phase === "gone";
+  }
+
+  /**
+   * Held by whatever shows it: the chat's tile, then the viewer it is handed
+   * to. It stops once the last lets go, so a tile scrolled away while its
+   * player is full screen leaves it playing there.
+   */
+  hold() {
+    this.holders += 1;
+  }
+
+  release() {
+    this.holders = Math.max(0, this.holders - 1);
+    if (this.holders === 0) this.stop();
   }
 
   /** Loads the media and, with `play`, starts it at `at` seconds; a load under way is joined. */
@@ -316,6 +331,103 @@ export class Stream {
       this.set({ phase: "idle" });
     }
   }
+}
+
+// MARK: Frames
+
+/** Calls back once the frame for the current time is on screen, or after a moment where the browser can't say. */
+function presented(video: HTMLVideoElement): Promise<number> {
+  return new Promise((resolve) => {
+    const fallback = setTimeout(() => resolve(video.currentTime), 250);
+    if (typeof video.requestVideoFrameCallback !== "function") return;
+    video.requestVideoFrameCallback((_, meta) => {
+      clearTimeout(fallback);
+      resolve(meta.mediaTime);
+    });
+  });
+}
+
+/**
+ * Seeks to exactly `seconds` and resolves with the time of the frame shown
+ * there, once it is drawn. A seek before the metadata waits for it.
+ */
+export function seekExact(video: HTMLVideoElement, seconds: number): Promise<number> {
+  return new Promise((resolve) => {
+    const go = () => {
+      const done = () => {
+        video.removeEventListener("seeked", done);
+        void presented(video).then(resolve);
+      };
+      video.addEventListener("seeked", done);
+      video.currentTime = Math.max(0, seconds);
+    };
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) go();
+    else video.addEventListener("loadedmetadata", go, { once: true });
+  });
+}
+
+/** One frame forward or back, paused, at `fps`: the blob's frame rate, else 30. */
+export function stepFrames(stream: Stream, frames: number, fps: number): Promise<number> {
+  const video = stream.element as HTMLVideoElement;
+  video.pause();
+  return seekExact(video, frameStep(video.currentTime, frames, fps, video.duration, stream.blob.durationMs));
+}
+
+const strips = new Map<string, Promise<string[]>>();
+
+/**
+ * Pictures along a video for its scrubber, `count` of them, 160 pixels on
+ * their long side, read from its own element so the player is untouched.
+ */
+export function filmstrip(blob: Blob, sources: StreamSources, count = 12): Promise<string[]> {
+  const held = strips.get(blob.id);
+  if (held) return held;
+  const task = (async () => {
+    const url = (await sources.kept?.(blob)) ?? (await grantUrl(blob, sources));
+    if (!url) return [];
+    const video = document.createElement("video");
+    video.muted = true;
+    video.preload = "auto";
+    video.src = url;
+    const ready = await new Promise<boolean>((resolve) => {
+      video.onloadedmetadata = () => resolve(true);
+      video.onerror = () => resolve(false);
+      setTimeout(() => resolve(false), 15_000);
+    });
+    const length = Number.isFinite(video.duration) ? video.duration : (blob.durationMs ?? 0) / 1000;
+    const pictures: string[] = [];
+    if (ready && length > 0 && video.videoWidth) {
+      const scale = 160 / Math.max(video.videoWidth, video.videoHeight);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const context = canvas.getContext("2d")!;
+      for (let i = 0; i < count; i++) {
+        const moved = await new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), 5_000);
+          video.onseeked = () => {
+            clearTimeout(timer);
+            resolve(true);
+          };
+          video.currentTime = ((i + 0.5) * length) / count;
+        });
+        if (!moved) break;
+        try {
+          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+          pictures.push(canvas.toDataURL("image/jpeg", 0.7));
+        } catch {
+          break;
+        }
+      }
+    }
+    video.removeAttribute("src");
+    video.load();
+    // Nothing read: asked again next time.
+    if (!pictures.length) strips.delete(blob.id);
+    return pictures;
+  })();
+  strips.set(blob.id, task);
+  return task;
 }
 
 // MARK: Posters
