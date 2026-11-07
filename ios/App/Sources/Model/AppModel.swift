@@ -569,6 +569,8 @@ final class AppModel {
         let before = state
         var next = state
         let effects = next.apply(frame)
+        // A restarted Muxscope forgot every media URL it granted.
+        if !before.epoch.isEmpty, next.epoch != before.epoch { mediaGrants = [:] }
         if next != before { state = next }
         applySuppression(events)
         if !launches.isEmpty && (state.topics != before.topics || state.groups != before.groups) { arriveLaunches() }
