@@ -266,6 +266,10 @@ function keptAudio(name: string, seconds: number, freq: number): J {
   return { id, mime: "audio/wav", size: bytes.length, duration_ms: Math.round(seconds * 1000), file_name: name };
 }
 const chimes = [keptAudio("chime-1.wav", 20, 660), keptAudio("chime-2.wav", 0.8, 880)];
+// Bytes no browser decodes, under an audio file's name.
+const brokenBytes = Buffer.from("not audio at all, ".repeat(64));
+const broken = { id: "m-" + createHash("sha256").update(brokenBytes).digest("hex").slice(0, 32), mime: "audio/wav", size: brokenBytes.length, duration_ms: 1000, file_name: "broken.wav" };
+keptMedia[broken.id] = { mime: "audio/wav", bytes: brokenBytes, file_name: "broken.wav" };
 const spokenReply = blob("audio/wav", tone(1.5, 330), { file_name: "reply.wav" });
 /** A reply linking two audio files, then the files and the reply read aloud, as live events (GET /audio). */
 function audioReply(topic: string) {
@@ -273,6 +277,7 @@ function audioReply(topic: string) {
     add({ topic, from: "agent", ts: Date.now(), text: "Two chimes for the checkout: [soft](/w/sfx/chime-1.wav) and [chime-2.wav](/w/sfx/chime-2.wav)", format: "markdown" }),
     add({ topic, from: "agent", ts: Date.now(), kind: "audio", text: "soft", format: "plain", blob: chimes[0] }),
     add({ topic, from: "agent", ts: Date.now(), kind: "audio", text: "", format: "plain", blob: chimes[1] }),
+    add({ topic, from: "agent", ts: Date.now(), kind: "audio", text: "", format: "plain", blob: broken }),
     // The reply read aloud: an in-memory blob, fetched.
     add({ topic, from: "agent", ts: Date.now(), kind: "speech", text: "", format: "plain", blob: spokenReply }),
   ];

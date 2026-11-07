@@ -312,7 +312,9 @@ export function AudioBubble({ blob, owner }: { blob: Blob; owner: boolean }) {
  * nears its end. Never fetched whole.
  */
 export function AudioFile({ blob }: { blob: Blob }) {
-  const [grant, setGrant] = useState<{ url?: string; expires?: number; loading?: boolean; failed?: boolean; gone?: boolean }>({});
+  const [grant, setGrant] = useState<{ url?: string; expires?: number; loading?: boolean; failed?: boolean; gone?: boolean; unplayable?: boolean }>({});
+  // A failing player asks for a new URL once; only playing again earns another.
+  const retried = useRef(false);
   const element = useRef<HTMLAudioElement>(null);
   // Where to carry on from, and whether to play, once a new URL loads.
   const resume = useRef<{ at: number; play: boolean } | undefined>(undefined);
@@ -333,7 +335,8 @@ export function AudioFile({ blob }: { blob: Blob }) {
   // Asked again five minutes before it expires, keeping the place.
   useEffect(() => {
     if (!grant.expires) return;
-    const timer = setTimeout(() => void load(false), Math.max(0, grant.expires - 5 * 60_000 - Date.now()));
+    // Never sooner than a minute: a clock ahead of the server's would ask again at once, forever.
+    const timer = setTimeout(() => void load(false), Math.max(60_000, grant.expires - 5 * 60_000 - Date.now()));
     return () => clearTimeout(timer);
   }, [grant.expires, load]);
   useEffect(
@@ -349,6 +352,14 @@ export function AudioFile({ blob }: { blob: Blob }) {
     fileAudio = audio;
     playback.stop();
     store.speaker.stop();
+  };
+  const failed = () => {
+    if (retried.current) {
+      setGrant({ unplayable: true });
+      return;
+    }
+    retried.current = true;
+    void load(false);
   };
   const loaded = () => {
     const audio = element.current;
@@ -368,8 +379,20 @@ export function AudioFile({ blob }: { blob: Blob }) {
       </div>
       {gone ? (
         <span className="audio-file__note">No longer kept</span>
+      ) : grant.unplayable ? (
+        <span className="audio-file__note">This audio cannot be played</span>
       ) : grant.url ? (
-        <audio ref={element} className="audio-file__player" controls preload="metadata" src={grant.url} onPlay={started} onLoadedMetadata={loaded} onError={() => void load(false)} />
+        <audio
+          ref={element}
+          className="audio-file__player"
+          controls
+          preload="metadata"
+          src={grant.url}
+          onPlay={started}
+          onPlaying={() => (retried.current = false)}
+          onLoadedMetadata={loaded}
+          onError={failed}
+        />
       ) : (
         <button type="button" className="btn btn--ghost btn--sm audio-file__play" onClick={() => void load(true)} disabled={grant.loading}>
           {grant.loading ? <Spinner size={14} /> : <Play size={14} aria-hidden />}
