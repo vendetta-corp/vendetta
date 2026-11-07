@@ -5036,11 +5036,12 @@ test("counts each project's agents by state beside its name in the tree, and sta
   await expect(countsOf(projectGroup(page, "acme-art.shop").locator(".project"))).toHaveAttribute("aria-label", "2 ready, 1 exited");
   await muxscope.getByRole("button", { name: "Start an agent in muxscope" }).click();
   const dialog = page.getByRole("dialog", { name: "New agent" });
-  await expect(dialog.getByRole("combobox", { name: "Find a project" })).toHaveValue("muxscope");
+  // That project alone, with Start: one press starts it.
+  await expect(dialog.getByRole("option")).toHaveCount(1);
   await expect(dialog.getByRole("option", { selected: true })).toContainText("muxscope");
   // An agent or a manager, as from the main button.
   await expect(dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" })).toBeVisible();
-  await dialog.getByRole("combobox", { name: "Find a project" }).press("Enter");
+  await dialog.getByRole("button", { name: "Start the agent in muxscope" }).click();
   await expect(page.locator(".toast")).toContainText("Starting an agent in muxscope");
   expect((await launched()).map((l) => l.project)).toEqual(["muxscope"]);
 });
@@ -5098,7 +5099,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   // A + on a project starts an agent there.
   await projectRow(page, "docs-site").getByRole("button", { name: "Start an agent in docs-site" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("combobox", { name: "Find a project" })).toHaveValue("docs-site");
+  await expect(dialog.getByRole("option")).toHaveText([/^docs-site/]);
   // A manager starts there too, the project already chosen.
   await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
   await expect(dialog.getByRole("option", { name: /^docs-site/ })).toHaveAttribute("aria-selected", "true");

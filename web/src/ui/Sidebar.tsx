@@ -989,6 +989,9 @@ function snippet(text: string, query: string): string {
 
 type AgentKind = "agent" | "manager";
 
+/** The projects a manager's list shows before "Show all". */
+const MANAGER_PROJECTS = 5;
+
 /** Live agents in each project, wherever the list shows them. */
 function liveIn(state: chat.ChatState): Map<string, number> {
   const map = new Map<string, number>();
@@ -1005,7 +1008,8 @@ function liveIn(state: chat.ChatState): Map<string, number> {
  * manager: with a team of chosen chats, and the owner's request for it. An agent
  * starts when its project is picked; a manager once the owner says so, so its
  * request can be written first. Either may run on a model and effort of its
- * provider's, or the provider's own defaults.
+ * provider's, or the provider's own defaults. Opened from a project, it offers
+ * that one alone with Start, until the owner asks for another.
  */
 export function NewAgentDialog({ project, members: chosen, manager = false, onClose }: { project?: string; members?: string[]; manager?: boolean; onClose: () => void }) {
   const projects = useApp((s) => s.projects);
@@ -1017,7 +1021,11 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const [members, setMembers] = useState<string[]>(() => chosen ?? []);
   const [kind, setKind] = useState<AgentKind>(manager || members.length ? "manager" : "agent");
   // A team's manager starts where its first agent runs, unless a project was named.
-  const [query, setQuery] = useState(project ?? "");
+  const [query, setQuery] = useState("");
+  /** Opened from a project, the dialog offers it alone until asked for others. */
+  const [others, setOthers] = useState(project === undefined);
+  /** A manager's projects show past the first few once asked. */
+  const [all, setAll] = useState(false);
   const [place, setPlace] = useState<string | undefined>(() => {
     const first = chosen?.map((id) => live.topics[id]).find(Boolean);
     return project ?? ((first?.group && live.groups[first.group]?.name) || undefined);
@@ -1041,13 +1049,38 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     if (online && !store.launchOptions) void store.refreshLaunchOptions();
   }, [online]);
   const counts = useMemo(() => liveIn(live), [live]);
-  const shown = useMemo(() => rankProjects(projects ?? [], query), [projects, query]);
+  const searching = query.trim() !== "";
+  // Best matches first while searching, else with the named project on top: alone, unless the owner looks further.
+  const found = useMemo(() => {
+    const ranked = rankProjects(projects ?? [], query);
+    const named = project === undefined || searching ? -1 : ranked.findIndex((p) => p.name === project);
+    if (named < 0) return ranked;
+    return others ? [ranked[named], ...ranked.filter((_, i) => i !== named)] : [ranked[named]];
+  }, [projects, query, project, searching, others]);
+  // A manager's request and team follow, so its list starts short.
+  const short = kind === "manager" && !searching && !all && found.length > MANAGER_PROJECTS + 1;
+  const shown = useMemo(() => {
+    if (!short) return found;
+    const first = found.slice(0, MANAGER_PROJECTS);
+    const picked = found.find((p) => p.name === place);
+    return picked && !first.includes(picked) ? [...first, picked] : first;
+  }, [short, found, place]);
   const highlighted = Math.min(active, shown.length - 1);
   useEffect(() => {
     document.getElementById(`${listId}-${highlighted}`)?.scrollIntoView({ block: "nearest" });
   }, [listId, highlighted]);
   const managing = kind === "manager";
+  // A project is chosen for a manager, and for an agent whose project was named.
+  const picking = managing || project !== undefined;
   const chosenProject = projects?.find((p) => p.name === place);
+  const lone = !others && !searching && found.length === 1 && found[0].name === project;
+  const projectLabel = managing
+    ? `Project · ${chosenProject?.name ?? "choose one"}`
+    : lone || searching
+      ? "Project"
+      : picking && chosenProject
+        ? `Project · ${chosenProject.name}, or pick another`
+        : "Project · pick one to start";
   const choices = providerChoices(options, provider);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
@@ -1089,12 +1122,19 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
       className="dialog--create"
       onClose={onClose}
       footer={
-        managing && (
+        // A manager always waits for Start; an agent does when its project was named.
+        picking && (
           <>
-            {starting !== null && <span className="muted small dialog__note">It reads its brief before Muxscope answers.</span>}
+            {managing && starting !== null && <span className="muted small dialog__note">It reads its brief before Muxscope answers.</span>}
             <Button onClick={onClose}>{starting !== null ? "Close" : "Cancel"}</Button>
-            <Button variant="primary" busy={starting !== null} disabled={!chosenProject || !!problem} onClick={() => chosenProject && start(chosenProject)}>
-              Start manager
+            <Button
+              variant="primary"
+              busy={starting !== null}
+              disabled={!chosenProject || !!problem || starting !== null}
+              label={!managing && chosenProject ? `Start the agent in ${chosenProject.name}` : undefined}
+              onClick={() => chosenProject && start(chosenProject)}
+            >
+              {managing ? "Start manager" : "Start"}
             </Button>
           </>
         )
@@ -1190,7 +1230,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         )}
       </div>
       <label className="field">
-        <span className="field__label">Project</span>
+        <span className="field__label">{projectLabel}</span>
         <span className="search">
           <Search size={15} aria-hidden />
           <input
@@ -1201,7 +1241,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             }}
             ref={projectField}
             onKeyDown={findKeys}
-            placeholder="Find a project by name or folder"
+            placeholder={lone ? "Find another project" : "Find a project by name or folder"}
             aria-label="Find a project"
             role="combobox"
             aria-expanded
@@ -1211,7 +1251,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           />
         </span>
       </label>
-      <div className="project-picker" id={listId} role="listbox" aria-label="Projects">
+      <div className={cx("project-picker", lone && "is-lone")} id={listId} role="listbox" aria-label="Projects">
         {!projects &&
           (projectsError && !projectsLoading ? (
             <Empty title="Projects unavailable" action={<Button onClick={() => store.refreshProjects()}>Try again</Button>}>
@@ -1222,7 +1262,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               <Spinner label="Loading projects" />
             </div>
           ))}
-        {projects && !shown.length && <p className="muted project-picker__none">No project matches.</p>}
+        {projects && !shown.length && <p className="muted project-picker__none">{searching ? `No project matches “${query.trim()}”.` : "No project matches."}</p>}
         {shown.map((p, i) => {
           const isPlace = managing && place === p.name;
           const running = counts.get(p.name);
@@ -1245,11 +1285,27 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                 <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
-              {!managing && starting === p.name ? <Spinner label={`Starting an agent in ${p.name}`} /> : isPlace ? <Check size={16} className="project-option__check" aria-hidden /> : null}
+              {!managing && starting === p.name ? (
+                <Spinner label={`Starting an agent in ${p.name}`} />
+              ) : !managing && p.name === project ? (
+                <span className="project-option__start">Start</span>
+              ) : picking && place === p.name ? (
+                <Check size={16} className="project-option__check" aria-hidden />
+              ) : null}
             </button>
           );
         })}
       </div>
+      {projects && lone && (
+        <button type="button" className="project-picker__more" disabled={starting !== null} onClick={() => setOthers(true)}>
+          <Folder size={15} aria-hidden /> Another Project…
+        </button>
+      )}
+      {short && (
+        <button type="button" className="project-picker__more" onClick={() => setAll(true)}>
+          <ChevronDown size={15} aria-hidden /> Show all {found.length} projects
+        </button>
+      )}
       <p className="muted small">{managing ? "Managers open in the project’s Agents window and run their team from there." : "New agents open in the project’s Agents window."} Approvals still need you at the terminal.</p>
     </Dialog>
   );
