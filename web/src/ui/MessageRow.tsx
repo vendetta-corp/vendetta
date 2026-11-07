@@ -7,8 +7,8 @@ import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
-import { store, useApp } from "../model/store";
-import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
+import { UNCONFIRMED, store, useApp } from "../model/store";
+import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { PageCard } from "./Pages";
@@ -97,16 +97,65 @@ export function DeliveryMark({ message }: { message: Message }) {
           </span>
         );
       }
-      return (
-        <button type="button" className="failed-mark" onClick={() => store.resend(message)} title="Send again">
-          <AlertCircle size={13} aria-hidden />
-          {message.error ?? "Not sent"}
-          <span className="failed-mark__retry">Retry</span>
-        </button>
-      );
+      return <FailedMark message={message} />;
     default:
       return null;
   }
+}
+
+/** A send that failed: one Muxscope may already have asks before it goes again. */
+function FailedMark({ message }: { message: Message }) {
+  const unconfirmed = message.error === UNCONFIRMED;
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="failed-mark"
+        onClick={() => (unconfirmed ? setConfirming(true) : store.resend(message))}
+        title={unconfirmed ? "Asks to send it again or discard it" : "Send again"}
+        aria-haspopup={unconfirmed ? "dialog" : undefined}
+      >
+        <AlertCircle size={13} aria-hidden />
+        {message.error ?? "Not sent"}
+        <span className="failed-mark__retry">Retry</span>
+      </button>
+      {confirming && (
+        // Its clicks stay its own, not the row's or the card's it shows over.
+        <span hidden onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
+          <Dialog
+            title="Send this again?"
+            onClose={() => setConfirming(false)}
+            className="dialog--confirm"
+            footer={
+              <>
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    setConfirming(false);
+                    store.discard(message);
+                  }}
+                >
+                  Discard
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setConfirming(false);
+                    void store.resend(message);
+                  }}
+                >
+                  Send Again
+                </Button>
+              </>
+            }
+          >
+            <p className="muted">The connection dropped before Muxscope confirmed it, so it may have it already. If it does, it shows here once the app reconnects.</p>
+          </Dialog>
+        </span>
+      )}
+    </>
+  );
 }
 
 export function ReplyQuote({ message, onClick }: { message: Message; onClick?: () => void }) {
