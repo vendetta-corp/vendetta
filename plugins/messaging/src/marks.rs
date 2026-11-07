@@ -95,6 +95,14 @@ pub(crate) fn validate(
             !mark.note.chars().any(|ch| ch.is_control() && ch != '\n'),
             "A mark's note has a control character"
         );
+        // Cue marks come with subtitle support; until then they send nothing.
+        ensure!(
+            mark.track.is_none()
+                && mark.cue.is_none()
+                && mark.cue_edit.is_none()
+                && mark.suggest.is_none(),
+            "Marks on subtitle cues are not supported yet"
+        );
         let Some(item) = media.get(&mark.blob) else {
             bail!("A mark names media that message does not have");
         };
@@ -668,6 +676,10 @@ fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<(Mark, Op
         start_ms: None,
         end_ms: None,
         rect: None,
+        track: None,
+        cue: None,
+        cue_edit: None,
+        suggest: None,
         stroke: None,
     };
     if rest.starts_with(" at ") || rest.starts_with(" from ") {
@@ -779,6 +791,10 @@ mod tests {
                     w: 0.32,
                     h: 0.35,
                 }),
+                track: None,
+                cue: None,
+                cue_edit: None,
+                suggest: None,
                 stroke: None,
             },
             Mark {
@@ -789,6 +805,10 @@ mod tests {
                 start_ms: Some(5000),
                 end_ms: Some(7500),
                 rect: None,
+                track: None,
+                cue: None,
+                cue_edit: None,
+                suggest: None,
                 stroke: None,
             },
             Mark {
@@ -799,6 +819,10 @@ mod tests {
                 start_ms: None,
                 end_ms: None,
                 rect: None,
+                track: None,
+                cue: None,
+                cue_edit: None,
+                suggest: None,
                 stroke: Some(MarkStroke {
                     width: 0.02,
                     points: vec![[0.30, 0.10], [0.32, 0.12], [0.41, 0.18], [0.48, 0.22]],
@@ -1044,6 +1068,10 @@ Photo 2 plot.png
                     start_ms: None,
                     end_ms: None,
                     rect: None,
+                    track: None,
+                    cue: None,
+                    cue_edit: None,
+                    suggest: None,
                     stroke: None,
                 };
                 if item.kind.timed() {
@@ -1291,6 +1319,10 @@ Photo 2 plot.png
             start_ms: None,
             end_ms: None,
             rect: None,
+            track: None,
+            cue: None,
+            cue_edit: None,
+            suggest: None,
             stroke: None,
         };
         let segment = Mark {

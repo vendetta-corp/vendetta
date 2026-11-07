@@ -1780,6 +1780,7 @@ impl App {
                 height: None,
                 file_name: Some(page.name),
                 duration: None,
+                subtitles: Vec::new(),
                 duration_ms: None,
             });
         }
@@ -3615,6 +3616,7 @@ fn gone(item: &crate::marks::Parsed) -> wire::BlobRef {
         height: visual.then_some(item.media.height),
         file_name: Some(item.name.clone()),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: item.media.duration_ms,
     }
 }
@@ -3656,6 +3658,7 @@ impl crate::AudioSender for AppAudio {
             height: None,
             file_name: Some("reply.wav".into()),
             duration: None,
+            subtitles: Vec::new(),
             duration_ms: None,
         });
         notify(&mut state, &message);
@@ -4098,6 +4101,7 @@ impl Hub {
                     height: None,
                     file_name: clip.file_name.clone(),
                     duration: clip.duration,
+                    subtitles: Vec::new(),
                     duration_ms: None,
                 }),
                 transcript: None,
@@ -4158,6 +4162,7 @@ impl Hub {
                     height: None,
                     file_name: attachment.file_name.clone(),
                     duration: attachment.duration,
+                    subtitles: Vec::new(),
                     duration_ms: None,
                 }),
             ));

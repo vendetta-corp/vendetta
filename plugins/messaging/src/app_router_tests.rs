@@ -1549,6 +1549,10 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
         start_ms: None,
         end_ms: None,
         rect: None,
+        track: None,
+        cue: None,
+        cue_edit: None,
+        suggest: None,
         stroke: None,
     };
     let marks = vec![
@@ -1568,6 +1572,10 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
             ..mark(2, &video)
         },
         crate::app_wire::Mark {
+            track: None,
+            cue: None,
+            cue_edit: None,
+            suggest: None,
             stroke: Some(crate::app_wire::MarkStroke {
                 width: 0.1,
                 points: vec![[0.2, 0.2], [0.6, 0.4]],
@@ -1941,6 +1949,10 @@ fn spoken_marks(video: &str) -> Vec<crate::app_wire::Mark> {
             start_ms: None,
             end_ms: None,
             rect: None,
+            track: None,
+            cue: None,
+            cue_edit: None,
+            suggest: None,
             stroke: None,
         },
         crate::app_wire::Mark {
@@ -1951,6 +1963,10 @@ fn spoken_marks(video: &str) -> Vec<crate::app_wire::Mark> {
             start_ms: Some(100),
             end_ms: Some(900),
             rect: None,
+            track: None,
+            cue: None,
+            cue_edit: None,
+            suggest: None,
             stroke: None,
         },
     ]

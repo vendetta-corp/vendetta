@@ -528,6 +528,7 @@ impl Store {
                 height: visual(&export.mime).then_some(export.height),
                 file_name: export.name.clone(),
                 duration: None,
+                subtitles: Vec::new(),
                 duration_ms: export.duration_ms,
             }),
         })
@@ -737,6 +738,7 @@ fn reference(sha: &str, meta: &Meta) -> wire::BlobRef {
         height: visual(&meta.mime).then_some(meta.height),
         file_name: meta.name.clone(),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: meta.duration_ms,
     }
 }
