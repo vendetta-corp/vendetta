@@ -508,6 +508,25 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(thought.displayed.first?.preview, "Thinking…")
     }
 
+    func testTurnThatOnlyThoughtReadsThinkingOnlyWhileRunning() {
+        let thought = Message(json: wire([
+            "id": "200", "topic": "t1", "from": "agent", "ts": 2, "format": "progress",
+            "responses": ["Only thinking"], "thinking": [0],
+        ]))!
+        XCTAssertTrue(thought.onlyThought)
+        XCTAssertEqual(thought.rowPreview(state: .running), "Thinking…")
+        // Interrupted before a word: the row says the agent's state.
+        XCTAssertEqual(thought.rowPreview(state: .idle), "Ready")
+        XCTAssertEqual(thought.rowPreview(state: .exited), "Exited")
+        XCTAssertEqual(thought.displayed.first?.rowPreview(state: .idle), "Ready")
+        let said = Message(json: wire([
+            "id": "100", "topic": "t1", "from": "agent", "ts": 1, "format": "progress",
+            "responses": ["Weighing the options", "Second reply"], "thinking": [0],
+        ]))!
+        XCTAssertFalse(said.onlyThought)
+        XCTAssertEqual(said.rowPreview(state: .idle), "Second reply")
+    }
+
     func testEchoBeforeSentReplacesThePlaceholder() {
         var state = loaded()
         state.addOutgoing(clientId: "c2", topic: "t1", text: "fast")
