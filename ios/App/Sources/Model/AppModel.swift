@@ -503,6 +503,8 @@ final class AppModel {
         Posters.clear()
         videoCache.clear()
         subtitles.clear()
+        MarkedFrames.clear()
+        SoundPeaks.kept = [:]
         UserDefaults.standard.removeObject(forKey: Self.markDraftsKey)
         UserDefaults.standard.removeObject(forKey: Self.draftsKey)
         UserDefaults.standard.removeObject(forKey: Self.collapsedKey)

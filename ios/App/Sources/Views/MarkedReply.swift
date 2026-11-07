@@ -186,7 +186,7 @@ struct MarkedPictureView: View {
             .contentShape(Rectangle())
             // Again on a tap, when the row comes back into view, and when the app comes back online.
             .task(id: "\(blob.id)@\(timeMs ?? -1) \(model.isOnline) \(attempt)") {
-                guard image == nil, !blob.isGone, !staticMessages, model.isOnline else { return }
+                guard image == nil, !blob.isGone, !staticMessages, model.canRead(blob) else { return }
                 if outcome == .failed { outcome = nil }
                 // The picture as sent: its marks drawn in, at the size shown.
                 let marks = marks

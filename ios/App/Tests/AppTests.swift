@@ -2481,10 +2481,13 @@ final class VideoCacheTests: XCTestCase {
         private var count = 0
         var cut = false
         var fails = false
+        /// Seconds each download takes.
+        var slow: Double = 0
         var downloads: Int { lock.withLock { count } }
 
         func fetch(_ url: URL) async throws -> URL {
             lock.withLock { count += 1 }
+            if slow > 0 { try? await Task.sleep(nanoseconds: UInt64(slow * 1e9)) }
             if fails { throw URLError(.networkConnectionLost) }
             let temp = FileManager.default.temporaryDirectory.appendingPathComponent("fetch-\(UUID().uuidString)")
             var data = try Data(contentsOf: url)
@@ -2637,6 +2640,50 @@ final class VideoCacheTests: XCTestCase {
         third.id = "m-vid-third"
         _ = await model.videoCache.keep(third, from: source).value
         XCTAssertNil(model.videoCache.file(older))
+    }
+
+    /// Review finding 17: a clear while a download runs leaves nothing behind.
+    func testAClearDuringADownloadKeepsNothing() async {
+        let fetcher = Fetcher()
+        fetcher.slow = 0.5
+        let model = await online(fetcher)
+        let download = model.videoCache.keep(blob, from: source)
+        model.videoCache.clear()
+        let kept = await download.value
+        XCTAssertNil(kept)
+        XCTAssertEqual(files(), [])
+    }
+
+    /// Review finding 17: offline, a copy on the device can still be read.
+    func testOfflineAKeptCopyCanBeRead() async throws {
+        let model = AppModel(
+            factory: MockServer(),
+            keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
+            persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
+            blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
+        model.videoCache = VideoCache(directory: directory.appendingPathComponent("videos"))
+        XCTAssertFalse(model.isOnline)
+        XCTAssertFalse(model.canRead(blob))
+        let target = model.videoCache.target(blob)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source, to: target)
+        XCTAssertTrue(model.canRead(blob))
+    }
+
+    /// Review finding 17: unpairing forgets caption choices and marked frames.
+    func testUnpairingForgetsCaptionsAndFrames() async throws {
+        let model = await online(Fetcher())
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "unpair-\(UUID().uuidString)"))
+        model.subtitles = SubtitleStore(directory: directory.appendingPathComponent("subtitles"), defaults: defaults)
+        let track = Subtitle(id: "m-t", fileName: "intro.narration.srt", role: .narration, label: "Narration", cues: 1)
+        var video = blob
+        video.subtitles = [track]
+        model.subtitles.choose(track, for: video)
+        MarkedFrames.store([(key: "m-v@0", image: UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in })])
+        model.unpair()
+        XCTAssertNil(defaults.dictionary(forKey: SubtitleStore.choicesKey))
+        XCTAssertNil(SubtitleStore(directory: directory.appendingPathComponent("subtitles"), defaults: defaults).chosen(video))
+        XCTAssertEqual(MarkedFrames.cached, 0)
     }
 
     func testTheLeastRecentlyUsedCopyGoesOverTheCap() async {
