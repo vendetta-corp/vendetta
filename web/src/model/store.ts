@@ -1369,8 +1369,8 @@ export class AppStore {
    * A kept video or audio file's streaming URL for this device, an hour long:
    * `gone` when the copy was removed since, `undefined` when it failed.
    */
-  async mediaUrl(id: string): Promise<{ url: string; expires: number } | { gone: true } | undefined> {
-    const grant = await this.media.grant(id);
+  async mediaUrl(id: string, fresh = false): Promise<{ url: string; expires: number } | { gone: true } | undefined> {
+    const grant = await this.media.grant(id, fresh);
     if (grant.kind === "gone") return { gone: true };
     return grant.kind === "url" ? { url: grant.url, expires: grant.expires } : undefined;
   }
