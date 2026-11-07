@@ -44,7 +44,7 @@ export function useVideoClock(video: HTMLMediaElement | null | undefined): numbe
  * The cues of the track the owner turned on, at `ms`, laid over the video:
  * put it inside the video's positioned box. Nothing while off.
  */
-export function Captions({ video, ms, compact, lift }: { video: Video; ms: number; compact?: boolean; lift?: number }) {
+export function Captions({ video, ms, compact, lift, flow }: { video: Video; ms: number; compact?: boolean; lift?: number; flow?: boolean }) {
   const subtitles = useSubtitles(store.subtitles);
   const track = subtitles.chosen(video);
   useEffect(() => {
@@ -53,7 +53,7 @@ export function Captions({ video, ms, compact, lift }: { video: Video; ms: numbe
   const text = track ? captionText(subtitles.cues[track.id], ms) : undefined;
   if (!text) return null;
   return (
-    <div className={cx("captions", compact && "captions--compact")} style={lift ? { bottom: lift } : undefined} aria-live="off">
+    <div className={cx("captions", compact && "captions--compact", flow && "captions--flow")} style={lift ? { bottom: lift } : undefined} aria-live="off">
       <span className="captions__text" data-testid="captions">
         {text}
       </span>
@@ -93,7 +93,7 @@ export function CaptionMenu({ video, className }: { video: Video; className?: st
       >
         {chosen ? <CaptionsIcon size={16} aria-hidden /> : <CaptionsOff size={16} aria-hidden />}
       </button>
-      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} within={button.current?.closest("dialog")} />}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} within={button.current?.closest("dialog, .viewer")} />}
     </>
   );
 }

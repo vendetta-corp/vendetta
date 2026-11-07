@@ -10,6 +10,7 @@ import { useLent } from "../model/viewer";
 import { claimSound } from "./Media";
 import { Spinner, cx } from "./common";
 import { CaptionMenu, VideoCaptions } from "./Captions";
+import "./ViewerCaptions";
 
 /** Where every player, poster, and frame reads from: a kept copy first, else a stream, kept once played. */
 export const mediaSources: StreamSources = {

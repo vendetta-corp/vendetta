@@ -276,3 +276,17 @@
 .video-tile .captions {
   z-index: 1;
 }
+
+/* In the viewer's caption slot, which places it. */
+.captions--flow {
+  position: static;
+}
+.viewer__icon.caption-menu {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-round);
+  color: var(--color-gallery-ink);
+}
+.viewer__icon.caption-menu:hover {
+  background: var(--color-gallery-hover);
+}

@@ -242,3 +242,39 @@ test("the inline player has the CC menu and draws the chosen track's captions as
   await expect(tile.getByTestId("captions")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("full screen has the CC menu among its actions and the captions above its controls", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await open(page);
+  const id = await (await fetch(`${MOCK}/subs?topic=t4`)).text();
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const tile = chat.locator(`.video-tile[data-blob="${id}"]`);
+  await tile.getByRole("button", { name: /^Video,/ }).click();
+  await expect.poll(() => tile.locator("video").evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0);
+  await tile.getByRole("button", { name: "Full screen" }).click();
+  const viewer = page.getByRole("dialog", { name: "Photos and videos" });
+  await expect(viewer).toBeVisible();
+  const video = viewer.locator(".viewer__page[aria-hidden='false'] video, .viewer video").first();
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.pause();
+    v.currentTime = 10;
+  });
+  await expect(viewer.getByTestId("captions")).toHaveCount(0);
+  await viewer.getByRole("button", { name: "Captions off" }).click();
+  await page.getByRole("menuitemradio", { name: "On-screen text · EN" }).click();
+  await expect(viewer.getByRole("button", { name: "Captions, On-screen text · EN" })).toBeVisible();
+  const caption = viewer.locator(".viewer__caption").getByTestId("captions");
+  await expect(caption).toHaveText("Link in bio");
+  // Above the controls, never under them.
+  const [text, controls] = await Promise.all([caption.boundingBox(), viewer.locator(".viewer__controls").boundingBox()]);
+  expect(text!.y + text!.height).toBeLessThanOrEqual(controls!.y + 1);
+  // And follow the play head.
+  await video.evaluate((v: HTMLVideoElement) => (v.currentTime = 0.3));
+  await expect(caption).toHaveText("50% OFF");
+  await viewer.getByRole("button", { name: "Close" }).click();
+  await expect(viewer).toHaveCount(0);
+  // The choice is the video's, in the chat too.
+  await expect(tile.getByRole("button", { name: "Captions, On-screen text · EN" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
