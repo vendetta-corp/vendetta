@@ -33,7 +33,8 @@ export default defineConfig({
   base: "./",
   server: {
     port: 5180,
-    proxy: { "/v1": { target: backend, ws: true } },
+    // Media streams on the same port as the socket, as the plugin serves it.
+    proxy: { "/v1": { target: backend, ws: true }, "/media": { target: backend.replace(/^ws/, "http") } },
   },
   // Fonts and icons inline, so the plugin serves only the page, one script, and one stylesheet.
   build: { outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 900, assetsInlineLimit: 100_000 },

@@ -5128,3 +5128,34 @@ test("a project needing the owner says so on its row, and an emptied project goe
   await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("nowhere") });
   await expect(page.locator(".sidebar .project-row").first()).toBeVisible();
 });
+
+test("plays an agent's audio file from its streamed URL, named, and a spoken reply as before", async ({ page }) => {
+  const frames: { type?: string; blob?: string }[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => frames.push(JSON.parse(String(f.payload)))));
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/audio?topic=t4`);
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const soft = chat.getByRole("group", { name: "Audio chime-1.wav" });
+  await expect(soft).toContainText("chime-1.wav");
+  await expect(soft).toContainText("0:20");
+  // The link's text shows under it; a link named for the file adds nothing.
+  await expect(chat.locator(".content", { has: page.getByRole("group", { name: "Audio chime-1.wav" }) })).toContainText("soft");
+  await expect(chat.locator(".content", { has: page.getByRole("group", { name: "Audio chime-2.wav" }) }).locator("p.plain")).toHaveCount(0);
+  await expect(chat.getByRole("group", { name: "Audio chime-2.wav" })).toBeVisible();
+  // Nothing is asked before Play; then a grant, and the player streams ranges of it.
+  expect(frames.filter((f) => f.type === "media")).toHaveLength(0);
+  await soft.getByRole("button", { name: "Play" }).click();
+  const player = soft.locator("audio");
+  await expect(player).toHaveAttribute("src", /\/media\/[^/]+\/chime-1\.wav$/);
+  await expect.poll(() => page.evaluate(() => (document.querySelector(".audio-file audio") as HTMLAudioElement | null)?.currentTime ?? 0)).toBeGreaterThan(0);
+  expect(frames.filter((f) => f.type === "media")).toHaveLength(1);
+  // A kept copy is never fetched whole over the socket.
+  expect(frames.filter((f) => f.type === "fetch" && f.blob?.startsWith("m-"))).toHaveLength(0);
+  const ranges: string[] = await (await fetch(`${MOCK}/media-ranges`)).json();
+  expect(ranges.length).toBeGreaterThan(0);
+  // The spoken reply plays from its fetched blob, as before.
+  await expect(chat.locator(".audio").filter({ hasText: /0:0\d|Spoken reply/ }).first()).toBeVisible();
+  await chat.locator(".audio .audio__play").last().click();
+  await expect.poll(() => page.evaluate(() => (document.querySelector(".audio-file audio") as HTMLAudioElement | null)?.paused)).toBe(true);
+  expect(frames.some((f) => f.type === "fetch" && f.blob?.startsWith("b"))).toBe(true);
+});
