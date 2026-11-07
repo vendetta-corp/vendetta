@@ -396,3 +396,45 @@ final class VideoKeepingTests: XCTestCase {
         XCTAssertFalse(VideoKeeping.whole(bytes: 0, size: 0))
     }
 }
+
+final class MarkGroupTests: XCTestCase {
+    func message(_ id: String, _ from: Sender = .agent, _ text: String = "", blobs: [String] = [], history: Bool = false) -> Message {
+        var message = Message(id: id, topic: "t", from: from, ts: Int64(id) ?? 0, kind: blobs.isEmpty ? .text : .album, text: text, format: .markdown)
+        message.blobs = blobs.map { Blob(id: $0, mime: $0.hasPrefix("v") ? "video/mp4" : "image/png", size: 1) }
+        if history { message.history = true }
+        return message
+    }
+
+    func testEachReplyIsItsOwnGroup() {
+        let groups = MarkGroups.groups([
+            message("1", .owner, "Make two cuts"),
+            message("2", .agent, "First cut"), message("3", blobs: ["p1"]), message("4", blobs: ["v1"]),
+            message("5", .agent, "Second cut"), message("6", blobs: ["p2"]), message("7", blobs: ["v2"]),
+        ])
+        XCTAssertEqual(["2", "3", "4"].map { groups[$0] }, ["2", "2", "2"])
+        XCTAssertEqual(["5", "6", "7"].map { groups[$0] }, ["5", "5", "5"])
+    }
+
+    func testProgressOrAnotherSenderEndsAGroup() {
+        let groups = MarkGroups.groups([
+            message("1", .agent, "Here it is"), message("2", blobs: ["p1"]),
+            message("3", .agent, "Still rendering the second"), message("4", blobs: ["v1"]),
+            message("5", .owner, "", blobs: ["p9"]), message("6", .agent, "", blobs: ["v2"]),
+        ])
+        XCTAssertEqual(groups["2"], "1")
+        XCTAssertEqual(groups["4"], "3")
+        XCTAssertEqual(groups["5"], "5")
+        XCTAssertEqual(groups["6"], "6")
+    }
+
+    func testAHistoryCopyHoldsItsOwnMedia() {
+        let groups = MarkGroups.groups([
+            message("1", .agent, "Old cut", blobs: ["p1", "v1"], history: true),
+            message("2", .agent, "", blobs: ["p2"], history: true),
+            message("3", .agent, "Newer", blobs: ["v3"], history: true),
+        ])
+        XCTAssertEqual(groups["1"], "1")
+        XCTAssertEqual(groups["2"], "2")
+        XCTAssertEqual(groups["3"], "3")
+    }
+}
