@@ -38,6 +38,9 @@ pub(crate) struct Meta {
     pub height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u32>,
+    /// A video's frames a second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// A subtitle track's cues.
@@ -65,6 +68,8 @@ struct Export {
     height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duration_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame_rate: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default)]
@@ -383,6 +388,7 @@ impl Store {
             width: image.width() as u32,
             height: image.height() as u32,
             duration_ms: None,
+            frame_rate: None,
             name,
             cues: None,
             topics: Vec::new(),
@@ -424,6 +430,7 @@ impl Store {
                 width: 0,
                 height: 0,
                 duration_ms: None,
+                frame_rate: None,
                 name: Some(name.to_owned()),
                 cues: Some(cues),
                 topics: Vec::new(),
@@ -566,6 +573,7 @@ impl Store {
                 width: 0,
                 height: 0,
                 duration_ms: None,
+                frame_rate: None,
                 name: source
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -628,6 +636,7 @@ impl Store {
                 staged.meta.width = info.width;
                 staged.meta.height = info.height;
                 staged.meta.duration_ms = Some(info.duration_ms);
+                staged.meta.frame_rate = info.frame_rate;
             }
             video::Probed::Audio(info) => {
                 staged.meta.mime = info.mime.into();
@@ -696,6 +705,7 @@ impl Store {
                 duration: None,
                 subtitles: Vec::new(),
                 duration_ms: export.duration_ms,
+                frame_rate: export.frame_rate,
             }),
         })
     }
@@ -842,6 +852,7 @@ impl Store {
             width: meta.width,
             height: meta.height,
             duration_ms: meta.duration_ms,
+            frame_rate: meta.frame_rate,
             name: meta.name.clone(),
             size: meta.size,
             tracks: Vec::new(),
@@ -886,6 +897,7 @@ fn empty_meta() -> Meta {
         width: 0,
         height: 0,
         duration_ms: None,
+        frame_rate: None,
         name: None,
         cues: None,
         topics: Vec::new(),
@@ -914,6 +926,7 @@ fn reference(sha: &str, meta: &Meta) -> wire::BlobRef {
         duration: None,
         subtitles: Vec::new(),
         duration_ms: meta.duration_ms,
+        frame_rate: meta.frame_rate,
     }
 }
 
@@ -1000,6 +1013,7 @@ mod tests {
             ("video/mp4", Some(160), Some(90))
         );
         assert_eq!(reference.file_name.as_deref(), Some("intro.mp4"));
+        assert_eq!(reference.frame_rate, Some(10.0));
         assert!(store.read_image(&video).is_none());
         store
             .record_export(Some("7"), "a1", &source, &video)
@@ -1022,6 +1036,7 @@ mod tests {
         file.read_to_end(&mut copy).unwrap();
         assert_eq!(copy, fs::read(fixture()).unwrap());
         assert_eq!(meta.duration_ms, reference.duration_ms);
+        assert_eq!(meta.frame_rate, Some(10.0));
         assert_eq!(store.source(&video, Some("9")), Some(source.clone()));
         assert_eq!(store.source(&id, Some("7")), None);
     }

@@ -106,7 +106,7 @@ impl std::error::Error for Refusal {}
 
 /// What a video file holds, as displayed: width and height with its rotation
 /// applied.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Info {
     pub mime: &'static str,
     pub extension: &'static str,
@@ -115,6 +115,9 @@ pub struct Info {
     /// Clockwise degrees: 0, 90, 180, or 270.
     pub rotation: u32,
     pub duration_ms: u32,
+    /// The first video track's frames a second: its samples over
+    /// their length (a variable rate's average), rounded to three decimals.
+    pub frame_rate: Option<f64>,
 }
 
 /// A video or audio link as written: its target and its text (an image's alt
@@ -244,7 +247,7 @@ pub fn open(path: &Path) -> Result<(File, Metadata), Refusal> {
 }
 
 /// What a linked file turned out to be.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Probed {
     Video(Info),
     Audio(crate::audio::Info),
@@ -288,6 +291,7 @@ fn video_info(ftyp: &[u8], movie: &Movie) -> Result<Info> {
         height,
         rotation,
         duration_ms: movie.duration_ms,
+        frame_rate: movie.frame_rate,
     })
 }
 
@@ -365,6 +369,8 @@ fn file_brand(ftyp: &[u8]) -> Result<(&'static str, &'static str)> {
 pub(crate) struct Movie {
     /// Displayed width, height, and rotation of the first video track.
     pub(crate) video: Option<(u32, u32, u32)>,
+    /// The first video track's frames a second.
+    pub(crate) frame_rate: Option<f64>,
     pub(crate) duration_ms: u32,
     /// Each sound track's sample entry type.
     pub(crate) sound_codecs: Vec<[u8; 4]>,
@@ -439,6 +445,7 @@ pub(crate) fn parse_moov(moov: &[u8]) -> Result<Movie> {
         "Unsupported video length"
     );
     let mut video = None;
+    let mut frame_rate = None;
     let mut sound_codecs = Vec::new();
     let mut sound_aac = Vec::new();
     for (kind, trak) in children(moov)? {
@@ -472,6 +479,7 @@ pub(crate) fn parse_moov(moov: &[u8]) -> Result<Movie> {
                 if video.is_none() {
                     let tkhd = child(trak, b"tkhd")?.context("No tkhd box")?;
                     video = Some(track_size(tkhd, body)?);
+                    frame_rate = track_frame_rate(mdia);
                 }
             }
             b"soun" => {
@@ -484,10 +492,46 @@ pub(crate) fn parse_moov(moov: &[u8]) -> Result<Movie> {
     }
     Ok(Movie {
         video,
+        frame_rate,
         duration_ms: duration_ms as u32,
         sound_codecs,
         sound_aac,
     })
+}
+
+/// A video track's frames a second: its samples over their length in the
+/// media's timescale, from `stts` and `mdhd`, rounded to three decimals.
+/// A constant rate is exact (`30000/1001` gives 29.97); a variable one is
+/// its average, as AVFoundation's `nominalFrameRate` reads it. None for a
+/// track whose table is empty (a fragmented file), broken, or gives a rate
+/// outside 1 to 1000.
+fn frame_rate(frames: u64, ticks: u64, timescale: u32) -> Option<f64> {
+    if frames == 0 || ticks == 0 || timescale == 0 {
+        return None;
+    }
+    let rate = frames as f64 * f64::from(timescale) / ticks as f64;
+    let rate = (rate * 1000.0).round() / 1000.0;
+    (1.0..=1000.0).contains(&rate).then_some(rate)
+}
+
+fn track_frame_rate(mdia: &[u8]) -> Option<f64> {
+    let mdhd = child(mdia, b"mdhd").ok()??;
+    let timescale = match mdhd.first() {
+        Some(0) => be32(mdhd, 12).ok()?,
+        Some(1) => be32(mdhd, 20).ok()?,
+        _ => return None,
+    };
+    let stbl = child(child(mdia, b"minf").ok()??, b"stbl").ok()??;
+    let stts = child(stbl, b"stts").ok()??;
+    let entries = be32(stts, 4).ok()? as usize;
+    let (mut frames, mut ticks) = (0u64, 0u64);
+    for entry in 0..entries {
+        let count = u64::from(be32(stts, 8 + entry * 8).ok()?);
+        let delta = u64::from(be32(stts, 12 + entry * 8).ok()?);
+        frames = frames.checked_add(count)?;
+        ticks = ticks.checked_add(count * delta)?;
+    }
+    frame_rate(frames, ticks, timescale)
 }
 
 /// Displayed width, height, and rotation from a video track's header, or its
@@ -612,6 +656,7 @@ pub(crate) mod tests {
                 height: 1080,
                 rotation: 0,
                 duration_ms: 12_480,
+                frame_rate: None,
             }
         );
         let rotated = movie(b"qt  ", &[track(b"vide", b"hvc1", (1920, 1080), 90)], 2_000);
@@ -686,6 +731,34 @@ pub(crate) mod tests {
             (rotated.width, rotated.height, rotated.rotation),
             (90, 160, 270)
         );
+    }
+
+    #[test]
+    fn reads_frame_rates_from_ffmpeg_files() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+        let rate = |name: &str| {
+            let (mut file, metadata) = open(&fixtures.join(name)).unwrap();
+            probe(&mut file, metadata.len()).unwrap().frame_rate
+        };
+        assert_eq!(rate("fps-24.mp4"), Some(24.0));
+        assert_eq!(rate("fps-30.mp4"), Some(30.0));
+        assert_eq!(rate("fps-60.mp4"), Some(60.0));
+        assert_eq!(rate("tiny.mp4"), Some(10.0));
+        // Ten frames at 30 a second, then ten at 15: 20 frames in 29/30 s.
+        assert_eq!(rate("fps-variable.mp4"), Some(20.69));
+    }
+
+    #[test]
+    fn frame_rates_round_and_stay_bounded() {
+        assert_eq!(frame_rate(30, 30 * 1001, 30_000), Some(29.97));
+        assert_eq!(frame_rate(24, 24 * 1001, 24_000), Some(23.976));
+        assert_eq!(frame_rate(0, 0, 90_000), None);
+        assert_eq!(frame_rate(10, 0, 90_000), None);
+        assert_eq!(frame_rate(10, 10, 0), None);
+        assert_eq!(frame_rate(1, 10, 1), None);
+        assert_eq!(frame_rate(2000, 1, 1), None);
+        // A file whose track has no sample table reads no rate.
+        assert_eq!(probed(&sample(640, 360, 1000)).unwrap().frame_rate, None);
     }
 
     #[test]

@@ -134,7 +134,7 @@ pub struct Styled {
 
 /// An attachment; `fetch` returns its bytes.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlobRef {
     pub id: String,
     pub mime: String,
@@ -151,6 +151,10 @@ pub struct BlobRef {
     /// Milliseconds of a video or audio file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u32>,
+    /// A video's frames a second: its first video track's samples over
+    /// their length, a variable rate's average, to three decimals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<f64>,
     /// A video's timed text tracks, in link order: each streams through
     /// `media` as WebVTT.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -464,7 +468,7 @@ pub struct Message {
 
 /// A spoken note on a marked send, or its spoken text.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spoken {
     /// The mark it is the note of; absent for the message's own text.
     #[serde(default, skip_serializing_if = "Option::is_none")]

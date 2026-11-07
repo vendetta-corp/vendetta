@@ -45,6 +45,11 @@ export interface BlobRef {
 	/** Milliseconds of a video or audio file. */
 	duration_ms?: number;
 	/**
+	 * A video's frames a second: its first video track's samples over
+	 * their length, a variable rate's average, to three decimals.
+	 */
+	frame_rate?: number;
+	/**
 	 * A video's timed text tracks, in link order: each streams through
 	 * `media` as WebVTT.
 	 */

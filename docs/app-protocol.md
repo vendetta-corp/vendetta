@@ -117,8 +117,8 @@ A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`)
 `text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
-`[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?}]` (`duration` a voice note's or
-spoken reply's seconds, `duration_ms` a video's or audio file's), `client_id`, `outcome`, `receipt`, `edited`,
+`[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?,frame_rate?}]` (`duration` a voice note's or
+spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
@@ -267,10 +267,14 @@ terminal or changes. Other dialogs appear only as topic state and a notice.
 An agent's final reply that links local images (as before) or videos, `.mp4`,
 `.m4v`, or `.mov` (absolute, `file://`, or relative to its working directory; at
 most 10 of each), brings each as an `image` or `video` message after the reply's
-text. A video's one blob is `{id,mime,size,width,height,duration_ms,file_name}`:
+text. A video's one blob is `{id,mime,size,width,height,duration_ms,frame_rate?,file_name}`:
 `video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio, up to 256 MiB
 (1 GiB for a reply's videos together), `width` and `height` as displayed
-(rotation applied). What becomes of each is decided once: a later attempt to
+(rotation applied). `frame_rate` is its first video track's frames a second, its
+samples over their length (`stts` in the track's timescale) to three decimals: exact
+for a constant rate (29.97 for 30000/1001), a variable rate's average, as
+AVFoundation's `nominalFrameRate`; absent when the track lists no samples (a
+fragmented file) or the rate falls outside 1–1000, where a frame step assumes 30. What becomes of each is decided once: a later attempt to
 deliver the reply shows the same, a copy removed since listed with `size: 0`. Other videos, and a
 [machine](machines.md) agent's, stay links, with a line beside the reply saying
 why. An `album` may mix images and videos; clients tell them apart by `mime`.
