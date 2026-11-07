@@ -2,9 +2,9 @@
 // and plain button rows. Every click sends exactly the router's own button;
 // nothing is answered automatically.
 import { ChevronDown, CircleHelp } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Answered, Choice, Message } from "../kit/models";
-import { type QuestionCard as Card, askedPages, questionCount, questionTitle } from "../kit/question";
+import { type AskedPage as AskedPageData, type QuestionCard as Card, askedPages, questionCount, questionTitle } from "../kit/question";
 import { store } from "../model/store";
 import { Button, cx } from "./common";
 
@@ -146,36 +146,13 @@ export function ResolvedQuestion({ message, highlighted }: { message: Message; h
       {open && (
         <div className="asked__pages">
           {askedPages(run).map(({ page, replies }, index) => (
-            <div className="asked__page" key={index}>
-              {(page.review || (page.steps ?? 1) > 1) && <span className="asked__step">{page.review ? "Review" : `${page.step} of ${page.steps}`}</span>}
-              <p className={cx("asked__prompt", page.review && "is-review")}>{page.prompt}</p>
-              {page.options.length > 0 && (
-                <ol className="asked__options">
-                  {page.options.map((option) => (
-                    <li key={option.number}>
-                      <span className="asked__number">{option.number}</span>
-                      <span className="asked__option">
-                        <span>
-                          {option.label}
-                          {option.recommended && <span className="asked__recommended"> · recommended</span>}
-                        </span>
-                        {option.detail && <span className="asked__detail">{option.detail}</span>}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              {page.extras.map((extra) => (
-                <p key={extra} className="asked__extra">
-                  {extra}
-                </p>
-              ))}
+            <AskedPage key={index} page={page}>
               {replies.map((reply) => (
                 <p key={reply.id} className="asked__reply">
                   {reply.text}
                 </p>
               ))}
-            </div>
+            </AskedPage>
           ))}
         </div>
       )}
@@ -183,42 +160,95 @@ export function ResolvedQuestion({ message, highlighted }: { message: Message; h
   );
 }
 
-/** The answer the agent took: each question, and beneath it what was picked or typed. */
-export function AnsweredCard({ answered, highlighted }: { answered: Answered; highlighted?: boolean }) {
+/**
+ * The answer the agent took: each question, and beneath it what was picked or
+ * typed; or, cancelled, what it asked on one line. Standing for the menus it
+ * answered, it opens to each question as it was asked, with its options.
+ */
+export function AnsweredCard({ answered, run, highlighted }: { answered: Answered; run?: Message[]; highlighted?: boolean }) {
+  const [open, setOpen] = useState(false);
   const { cancelled, items } = answered;
+  const asked = run ? askedPages(run).map(({ page }) => page) : [];
   return (
-    <section className={cx("answered", cancelled && "is-cancelled", highlighted && "is-found")} aria-label={cancelled ? "Cancelled" : "Answered"}>
-      <span className="answered__label">{cancelled ? "Cancelled" : "Answered"}</span>
-      {items.length > 0 && (
+    <section className={cx("answered", cancelled && "is-cancelled", highlighted && "is-found")} aria-label={cancelled ? "Question cancelled" : "Answered"}>
+      <span className="answered__label">{cancelled ? "Question cancelled" : "Answered"}</span>
+      {cancelled ? (
+        items.length > 0 && <p className="answered__asked">{items.map((item) => item.header ?? item.question).join(" · ")}</p>
+      ) : (
         <ol className="answered__items">
           {items.map((item, index) => (
             <li className="answered__item" key={index}>
               {item.header && <span className="answered__header">{item.header}</span>}
               <p className="answered__question">{item.question}</p>
-              {!cancelled && (
-                <div className="answered__answer">
-                  {item.choices?.map((choice) => (
-                    <p key={choice} className="answered__choice">
-                      {choice}
-                    </p>
-                  ))}
-                  {item.custom && (
-                    <blockquote className="answered__custom" aria-label="Custom answer">
-                      <q>{item.custom}</q>
-                    </blockquote>
-                  )}
-                  {!item.choices?.length && !item.custom && <p className="answered__none">Nothing chosen</p>}
-                  {item.note && (
-                    <p className="answered__note">
-                      <span className="answered__note-label">Note</span> {item.note}
-                    </p>
-                  )}
-                </div>
-              )}
+              <div className="answered__answer">
+                {item.choices?.map((choice) => (
+                  <p key={choice} className="answered__choice">
+                    {choice}
+                  </p>
+                ))}
+                {item.custom && (
+                  <blockquote className="answered__custom" aria-label="Custom answer">
+                    <q>{item.custom}</q>
+                  </blockquote>
+                )}
+                {!item.choices?.length && !item.custom && <p className="answered__none">Nothing picked</p>}
+                {item.note && (
+                  <p className="answered__note">
+                    <span className="answered__note-label">Note</span> {item.note}
+                  </p>
+                )}
+              </div>
             </li>
           ))}
         </ol>
       )}
+      {asked.length > 0 && (
+        <>
+          <button type="button" className="answered__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Hide what was asked" : "Show what was asked"}
+            <ChevronDown size={14} className={cx("asked__chevron", open && "is-open")} aria-hidden />
+          </button>
+          {open && (
+            <div className="answered__asked-pages">
+              {asked.map((page, index) => (
+                <AskedPage key={index} page={page} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </section>
+  );
+}
+
+/** One question as it was last asked, read-only: its step, prompt, options, and notes. */
+function AskedPage({ page, children }: { page: AskedPageData["page"]; children?: ReactNode }) {
+  return (
+    <div className="asked__page">
+      {(page.review || (page.steps ?? 1) > 1) && <span className="asked__step">{page.review ? "Review" : `${page.step} of ${page.steps}`}</span>}
+      <p className={cx("asked__prompt", page.review && "is-review")}>{page.prompt}</p>
+      {page.options.length > 0 && (
+        <ol className="asked__options">
+          {page.options.map((option) => (
+            <li key={option.number}>
+              <span className="asked__number">{option.number}</span>
+              <span className="asked__option">
+                <span>
+                  {option.label}
+                  {option.recommended && <span className="asked__recommended"> · recommended</span>}
+                </span>
+                {option.detail && <span className="asked__detail">{option.detail}</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {page.extras.map((extra) => (
+        <p key={extra} className="asked__extra">
+          {extra}
+        </p>
+      ))}
+      {children}
+    </div>
   );
 }
