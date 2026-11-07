@@ -1017,7 +1017,10 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     let meta = media
                         .meta(id)
                         .context("The attachment is no longer available")?;
-                    ensure!(meta.mime.starts_with("image/"), "Use media for videos");
+                    ensure!(
+                        meta.mime.starts_with("image/"),
+                        "Use media for videos and audio"
+                    );
                     let (bytes, meta) = media
                         .read_image(id)
                         .context("The attachment is no longer available")?;

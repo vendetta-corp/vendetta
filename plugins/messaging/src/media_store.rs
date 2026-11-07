@@ -1,4 +1,4 @@
-//! Pinned media: private copies of the photos and videos the app shows, each
+//! Pinned media: private copies of the photos, videos, and audio files the app shows, each
 //! named by the SHA-256 of its bytes, so a message always shows what it first
 //! showed, across restarts, whatever the agent does to its file later. A copy
 //! removed to stay within bounds is gone: nothing ever takes its place.
@@ -147,6 +147,10 @@ fn extension(mime: &str) -> &'static str {
     match mime {
         "video/mp4" => "mp4",
         "video/quicktime" => "mov",
+        "audio/mp4" => "m4a",
+        "audio/mpeg" => "mp3",
+        "audio/wav" => "wav",
+        "audio/flac" => "flac",
         "image/jpeg" => "jpg",
         "image/png" => "png",
         "image/webp" => "webp",
@@ -379,7 +383,13 @@ impl Store {
 
     /// Copies a linked video into a private file here, hashing it, and checks
     /// the copy. Runs without the store, which only `commit` needs.
-    pub(crate) fn stage_video(directory: &Path, source: &Path) -> Result<Staged, Refusal> {
+    /// Copies and hashes a linked video or audio file, then reads the copy
+    /// as its link's kind says, so what is checked is what is kept.
+    pub(crate) fn stage_media(
+        directory: &Path,
+        source: &Path,
+        kind: video::Linked,
+    ) -> Result<Staged, Refusal> {
         let (mut file, before) = video::open(source)?;
         let suffix = crate::app_devices::random_bytes::<8>().map_err(|_| Refusal::Unreadable)?;
         let staged = Staged {
@@ -439,14 +449,25 @@ impl Store {
         output
             .seek(SeekFrom::Start(0))
             .map_err(|_| Refusal::Unreadable)?;
-        let info = video::probe(&mut output, total).map_err(|_| Refusal::Unsupported)?;
+        let probed = video::probe_linked(kind, &mut output, total).map_err(|_| match kind {
+            video::Linked::Video => Refusal::Unsupported,
+            video::Linked::Audio => Refusal::UnsupportedAudio,
+        })?;
         let mut staged = staged;
         staged.sha = hex(&digest.finalize());
-        staged.meta.mime = info.mime.into();
         staged.meta.size = total;
-        staged.meta.width = info.width;
-        staged.meta.height = info.height;
-        staged.meta.duration_ms = Some(info.duration_ms);
+        match probed {
+            video::Probed::Video(info) => {
+                staged.meta.mime = info.mime.into();
+                staged.meta.width = info.width;
+                staged.meta.height = info.height;
+                staged.meta.duration_ms = Some(info.duration_ms);
+            }
+            video::Probed::Audio(info) => {
+                staged.meta.mime = info.mime.into();
+                staged.meta.duration_ms = Some(info.duration_ms);
+            }
+        }
         Ok(staged)
     }
 
@@ -503,8 +524,8 @@ impl Store {
                 id: blob_id(&export.sha),
                 mime: export.mime.clone(),
                 size: 0,
-                width: Some(export.width),
-                height: Some(export.height),
+                width: visual(&export.mime).then_some(export.width),
+                height: visual(&export.mime).then_some(export.height),
                 file_name: export.name.clone(),
                 duration: None,
                 duration_ms: export.duration_ms,
@@ -564,7 +585,7 @@ impl Store {
         })
     }
 
-    /// The bytes of the videos a reply kept so far.
+    /// The bytes of the videos and audio files a reply kept so far.
     pub(crate) fn reply_bytes(&self, topic: Option<&str>, anchor: &str) -> u64 {
         let topic = topic_key(topic);
         self.index
@@ -573,7 +594,7 @@ impl Store {
             .filter(|export| {
                 export.topic == topic
                     && export.anchor == anchor
-                    && export.mime.starts_with("video/")
+                    && (export.mime.starts_with("video/") || export.mime.starts_with("audio/"))
             })
             .map(|export| export.size)
             .sum()
@@ -702,13 +723,18 @@ fn file_name(sha: &str, meta: &Meta) -> String {
     format!("{sha}.{}", extension(&meta.mime))
 }
 
+/// Whether a copy has a picture: audio has no width or height.
+fn visual(mime: &str) -> bool {
+    !mime.starts_with("audio/")
+}
+
 fn reference(sha: &str, meta: &Meta) -> wire::BlobRef {
     wire::BlobRef {
         id: blob_id(sha),
         mime: meta.mime.clone(),
         size: meta.size.min(u64::from(u32::MAX)) as u32,
-        width: Some(meta.width),
-        height: Some(meta.height),
+        width: visual(&meta.mime).then_some(meta.width),
+        height: visual(&meta.mime).then_some(meta.height),
         file_name: meta.name.clone(),
         duration: None,
         duration_ms: meta.duration_ms,
@@ -789,7 +815,8 @@ mod tests {
         // An agent video: staged outside the lock, kept under its hash.
         let source = dir.path().join("intro.mp4");
         fs::copy(fixture(), &source).unwrap();
-        let staged = Store::stage_video(&root, &source).unwrap();
+        let staged =
+            Store::stage_media(&root, &source, muxscope_media::video::Linked::Video).unwrap();
         let video = store.commit(staged, Some("7")).unwrap();
         let reference = store.blob_ref(&video).unwrap();
         assert_eq!(
@@ -831,11 +858,16 @@ mod tests {
         let text = dir.path().join("notes.mp4");
         fs::write(&text, b"not a video at all").unwrap();
         assert_eq!(
-            Store::stage_video(&root, &text).err(),
+            Store::stage_media(&root, &text, muxscope_media::video::Linked::Video).err(),
             Some(Refusal::Unsupported)
         );
         assert_eq!(
-            Store::stage_video(&root, &dir.path().join("missing.mp4")).err(),
+            Store::stage_media(
+                &root,
+                &dir.path().join("missing.mp4"),
+                muxscope_media::video::Linked::Video
+            )
+            .err(),
             Some(Refusal::Unreadable)
         );
         // Nothing staged is left behind.

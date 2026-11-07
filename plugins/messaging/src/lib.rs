@@ -480,6 +480,15 @@ pub(crate) enum Format {
     Question,
 }
 
+/// A final reply's video or audio file as kept: its blob, its link's text
+/// when that says more than the file's name, and whether it sounds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Attached {
+    pub blob: app_wire::BlobRef,
+    pub label: String,
+    pub notify: bool,
+}
+
 pub(crate) struct Rendered {
     /// Adapter-owned payload; routing does not interpret platform formatting fields.
     pub payload: Value,
@@ -756,28 +765,32 @@ pub(crate) trait Transport: Send {
     ) -> Result<()>;
     /// A router tick begins: budgets that bound one tick's work start over.
     fn new_tick(&mut self) {}
-    /// Whether a final reply's local videos attach here; elsewhere they stay links.
-    fn takes_videos(&self) -> bool {
+    /// Whether a final reply's local videos and audio files attach here;
+    /// elsewhere they stay links.
+    fn takes_media(&self) -> bool {
         false
     }
-    /// Keeps a final reply's linked video, the same copy each time for that
-    /// reply (`anchor`) and file; a refusal is told beside the reply.
-    fn pin_video(
+    /// Keeps a final reply's linked video or audio file (`kind` by its link),
+    /// the same copy each time for that reply (`anchor`) and file; a refusal
+    /// is told beside the reply.
+    fn pin_media(
         &mut self,
         _destination: &Destination,
         _anchor: &str,
+        _kind: muxscope_media::video::Linked,
         _path: &std::path::Path,
     ) -> std::result::Result<app_wire::BlobRef, muxscope_media::video::Refusal> {
         Err(muxscope_media::video::Refusal::Unsupported)
     }
-    /// Shows a video `pin_video` kept, after its reply's text.
-    fn send_video(
+    /// Shows a video or audio file `pin_media` kept, after its reply's text,
+    /// with its link's text; `notify` false arrives without a sound.
+    fn send_media(
         &mut self,
         _destination: &Destination,
         _anchor: &str,
-        _video: &app_wire::BlobRef,
+        _media: &Attached,
     ) -> Result<()> {
-        anyhow::bail!("Videos are not supported by this transport")
+        anyhow::bail!("Videos and audio are not supported by this transport")
     }
     fn answer_callback(&mut self, id: &str, text: &str) -> Result<()>;
     /// Read-only native dashboard drill-downs; never authorize agent mutations.

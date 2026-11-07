@@ -28,7 +28,7 @@ pub(crate) fn load(
         .collect()
 }
 
-/// The local images and videos a final reply links, resolved against the
+/// The local images, videos, and audio files a final reply links, resolved against the
 /// agent's working directory, images first, for history copies. Artifact
 /// (`local://`) images are left out: their session root is not known here.
 pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
@@ -50,9 +50,8 @@ pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
         );
     let videos = muxscope_media::video::media_references(text)
         .into_iter()
-        .filter_map(|target| {
-            muxscope_media::video::media_reference_path(&target)
-                .filter(|(kind, _)| *kind == muxscope_media::video::Linked::Video)
+        .filter_map(|reference| {
+            muxscope_media::video::media_reference_path(&reference.target)
                 .and_then(|(_, path)| resolve(path))
         });
     let mut seen = HashSet::new();

@@ -7267,7 +7267,7 @@ impl Router {
             .and_then(|mut entries| {
                 self.label_prompts(&agent.conversation_key, &mut entries);
                 // A machine's files are inside it; its replies show as text.
-                if self.transport.takes_videos() && agent.machine.is_none() {
+                if self.transport.takes_media() && agent.machine.is_none() {
                     for entry in entries
                         .iter_mut()
                         .filter(|entry| !entry.owner && !entry.response)
@@ -7616,7 +7616,7 @@ impl Router {
                     }
                 };
                 let videos =
-                    self.reply_videos(&destination, agent, &message.text, &anchor, &mut parts)?;
+                    self.reply_media(&destination, agent, &message.text, &anchor, &mut parts)?;
                 let total_chunks = parts.len() + images.len() + videos.len();
                 ensure!(
                     total_chunks <= 65536 && (!parts.is_empty() || message.text.trim().is_empty()),
@@ -7626,7 +7626,8 @@ impl Router {
                 let fingerprint = if videos.is_empty() {
                     fingerprint
                 } else {
-                    let ids: Vec<&str> = videos.iter().map(|video| video.id.as_str()).collect();
+                    let ids: Vec<&str> =
+                        videos.iter().map(|video| video.blob.id.as_str()).collect();
                     format!("{fingerprint}+{}", ids.join(","))
                 };
                 let progress_index = if let Some(progress_index) = self.state.topics[index]
@@ -7692,7 +7693,7 @@ impl Router {
                     } else if let Some(image) = images.get(chunk - parts.len()) {
                         self.transport.send_image(&destination, image, None)
                     } else {
-                        self.transport.send_video(
+                        self.transport.send_media(
                             &destination,
                             &anchor,
                             &videos[chunk - parts.len() - images.len()],
@@ -8305,39 +8306,60 @@ fn quote_excerpt(text: &str) -> String {
 }
 
 impl Router {
-    /// The videos a final reply links, kept by the transport; each one that
-    /// stays a link adds a line saying why to the reply's parts.
-    fn reply_videos(
+    /// The videos and audio files a final reply links, kept by the
+    /// transport, in link order; each one that stays a link adds a line
+    /// saying why to the reply's parts. Only the reply's first audio sounds.
+    fn reply_media(
         &mut self,
         destination: &Destination,
         agent: &Agent,
         text: &str,
         anchor: &str,
         parts: &mut Vec<super::Rendered>,
-    ) -> Result<Vec<super::app_wire::BlobRef>> {
-        if !self.transport.takes_videos() {
+    ) -> Result<Vec<super::Attached>> {
+        use muxscope_media::video::{Linked, MAX_AUDIO, MAX_VIDEOS, Refusal};
+        if !self.transport.takes_media() {
             return Ok(Vec::new());
         }
-        let mut videos = Vec::new();
+        let mut attached = Vec::new();
         let mut notes = Vec::new();
         let mut references: Vec<_> = muxscope_media::video::media_references(text)
             .into_iter()
-            .filter_map(|target| muxscope_media::video::media_reference_path(&target))
-            .filter(|(kind, _)| *kind == muxscope_media::video::Linked::Video)
-            .map(|(_, path)| path)
+            .filter_map(|reference| {
+                let (kind, path) = muxscope_media::video::media_reference_path(&reference.target)?;
+                Some((kind, path, reference.label))
+            })
             .collect();
-        if references.len() > muxscope_media::video::MAX_VIDEOS {
+        let count = |kind: Linked, references: &[(Linked, PathBuf, String)]| {
+            references
+                .iter()
+                .filter(|(found, ..)| *found == kind)
+                .count()
+        };
+        if count(Linked::Video, &references) > MAX_VIDEOS {
             notes.push("This reply links more than ten videos; none were attached.".to_owned());
-            references.clear();
+            references.retain(|(kind, ..)| *kind != Linked::Video);
         }
-        for path in references {
+        if count(Linked::Audio, &references) > MAX_AUDIO {
+            notes.push(
+                "This reply links more than twenty audio files; none were attached.".to_owned(),
+            );
+            references.retain(|(kind, ..)| *kind != Linked::Audio);
+        }
+        let mut sounded = false;
+        for (kind, path, label) in references {
+            let noun = kind.noun();
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
             if agent.machine.is_some() {
                 notes.push(format!(
-                    "Video {name} was not attached: videos stay in the project machine."
+                    "{noun} {name} was not attached: {} stay in the project machine.",
+                    match kind {
+                        Linked::Video => "videos",
+                        Linked::Audio => "audio files",
+                    }
                 ));
                 continue;
             }
@@ -8347,20 +8369,29 @@ impl Router {
                 agent.cwd.join(path)
             } else {
                 notes.push(format!(
-                    "Video {name} was not attached: {}.",
-                    muxscope_media::video::Refusal::Unreadable
+                    "{noun} {name} was not attached: {}.",
+                    Refusal::Unreadable
                 ));
                 continue;
             };
-            match self.transport.pin_video(destination, anchor, &path) {
-                Ok(video) => videos.push(video),
-                Err(refusal) => notes.push(format!("Video {name} was not attached: {refusal}.")),
+            match self.transport.pin_media(destination, anchor, kind, &path) {
+                Ok(blob) => {
+                    let audio = blob.mime.starts_with("audio/");
+                    let notify = !(audio && sounded);
+                    sounded |= audio;
+                    attached.push(super::Attached {
+                        blob,
+                        label,
+                        notify,
+                    });
+                }
+                Err(refusal) => notes.push(format!("{noun} {name} was not attached: {refusal}.")),
             }
         }
         if !notes.is_empty() {
             parts.extend(self.transport.render(&notes.join("\n"), Format::Plain)?);
         }
-        Ok(videos)
+        Ok(attached)
     }
 }
 

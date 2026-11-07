@@ -5,7 +5,7 @@
 //! audio file ([`crate::audio`]).
 use anyhow::{Context, Result, bail, ensure};
 use percent_encoding::percent_decode_str;
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{
     collections::HashSet,
     fs::{File, Metadata, OpenOptions},
@@ -112,22 +112,57 @@ pub struct Info {
     pub duration_ms: u32,
 }
 
+/// A video or audio link as written: its target and its text (an image's alt
+/// text), trimmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    pub target: String,
+    pub label: String,
+}
+
 /// The video and audio links of a complete final reply, as written, in order
 /// and without repeats. Code spans and blocks are text; web URLs are never
 /// media. The caller bounds how many of each it takes.
-pub fn media_references(text: &str) -> Vec<String> {
+pub fn media_references(text: &str) -> Vec<Reference> {
     let mut references = Vec::new();
     let mut seen = HashSet::new();
+    // The link being read, while its text comes, and how deep in it.
+    let mut open: Option<(Reference, usize)> = None;
     for event in Parser::new(text) {
-        let Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) = event else {
-            continue;
-        };
-        // A link that is not a usable local file is skipped on its own.
-        let Some((_, path)) = media_reference_path(dest_url.as_ref()) else {
-            continue;
-        };
-        if seen.insert(path) {
-            references.push(dest_url.into_string());
+        match event {
+            Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) => {
+                if let Some((_, depth)) = &mut open {
+                    *depth += 1;
+                    continue;
+                }
+                // A link that is not a usable local file is skipped on its own.
+                let Some((_, path)) = media_reference_path(dest_url.as_ref()) else {
+                    continue;
+                };
+                if seen.insert(path) {
+                    let reference = Reference {
+                        target: dest_url.into_string(),
+                        label: String::new(),
+                    };
+                    open = Some((reference, 0));
+                }
+            }
+            Event::Text(text) | Event::Code(text) => {
+                if let Some((reference, _)) = &mut open
+                    && reference.label.len() < 1024
+                {
+                    reference.label.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::Image | TagEnd::Link) => match open.take() {
+                Some((reference, 0)) => references.push(Reference {
+                    label: reference.label.trim().to_owned(),
+                    ..reference
+                }),
+                Some((reference, depth)) => open = Some((reference, depth - 1)),
+                None => {}
+            },
+            _ => {}
         }
     }
     references
@@ -156,19 +191,23 @@ pub fn media_reference_path(target: &str) -> Option<(Linked, PathBuf)> {
         return None;
     }
     let path = Path::new(decoded.as_ref());
+    Some((linked(path)?, path.to_owned()))
+}
+
+/// What a file's extension makes it a candidate for, if anything.
+pub fn linked(path: &Path) -> Option<Linked> {
     let extension = path.extension().and_then(|extension| extension.to_str())?;
     let is = |list: &[&str]| {
         list.iter()
             .any(|allowed| extension.eq_ignore_ascii_case(allowed))
     };
-    let kind = if is(&VIDEO_EXTENSIONS) {
-        Linked::Video
+    if is(&VIDEO_EXTENSIONS) {
+        Some(Linked::Video)
     } else if is(&AUDIO_EXTENSIONS) {
-        Linked::Audio
+        Some(Linked::Audio)
     } else {
-        return None;
-    };
-    Some((kind, path.to_owned()))
+        None
+    }
 }
 
 /// Opens a linked video or audio file without following its final symlink or
@@ -677,12 +716,15 @@ pub(crate) mod tests {
 
     #[test]
     fn extracts_explicit_local_media_links_in_order() {
-        let references = media_references(
+        let found = media_references(
             "![intro](/tmp/out/intro.mp4) [again](/tmp/out/intro.mp4) \
-             [soft](/tmp/sfx/whoosh-1.WAV) [clip](file:///tmp/clip%20one.MOV) \
+             [ soft *one* ](/tmp/sfx/whoosh-1.WAV) [clip](file:///tmp/clip%20one.MOV) \
              ![rel](out/demo.m4v) [b](sfx/b.mp3) [c](/x/c.flac) [d](/x/d.m4a) \
              `/tmp/code.mp4` [web](https://example.com/a.mp3) ![pic](/tmp/a.png) [o](/x/a.ogg)",
         );
+        let labels: Vec<&str> = found.iter().map(|found| found.label.as_str()).collect();
+        assert_eq!(labels, ["intro", "soft one", "clip", "rel", "b", "c", "d"]);
+        let references: Vec<&str> = found.iter().map(|found| found.target.as_str()).collect();
         assert_eq!(
             references,
             [
@@ -712,7 +754,10 @@ pub(crate) mod tests {
             media_references(&format!(
                 "[a](%FF) [b](/x/%FF.mp4) [c]({long}) [d](/x/a%00.mp4) ![v](/x/v.mp4)"
             )),
-            ["/x/v.mp4"]
+            [Reference {
+                target: "/x/v.mp4".into(),
+                label: "v".into()
+            }]
         );
     }
 

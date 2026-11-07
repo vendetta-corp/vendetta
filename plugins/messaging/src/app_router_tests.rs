@@ -1530,7 +1530,7 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
     let (video, photo) = {
         let mut media = hub.media();
         let staged =
-            crate::media_store::Store::stage_video(media.directory(), &video_path).unwrap();
+            crate::media_store::Store::stage_media(media.directory(), &video_path, muxscope_media::video::Linked::Video).unwrap();
         let video = media.commit(staged, Some(&topic)).unwrap();
         media
             .record_export(Some(&topic), "a1", &video_path, &video)
@@ -1896,7 +1896,7 @@ fn spoken_fixture(says: &[(u16, Option<&'static str>)], waits: &[u16]) -> Spoken
     let video = {
         let mut media = hub.media();
         let staged =
-            crate::media_store::Store::stage_video(media.directory(), &video_path).unwrap();
+            crate::media_store::Store::stage_media(media.directory(), &video_path, muxscope_media::video::Linked::Video).unwrap();
         let video = media.commit(staged, Some(&topic)).unwrap();
         media
             .record_export(Some(&topic), "a1", &video_path, &video)
@@ -2286,4 +2286,91 @@ fn app_spoken_marks_are_checked_whole_before_anything_goes() {
     // One clip per mark, the message spoken, and no pictures: fine.
     send_spoken(&spoken, None, vec![clip(1, vec![1]), clip(1, vec![2]), clip(1, Vec::new())])
         .unwrap();
+}
+
+#[test]
+fn app_reply_audio_comes_in_link_order_and_sounds_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(32);
+    hub.lock().push = Some(sender);
+    let files = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+    let copy = |from: &str, to: &str| {
+        let path = files.path().join(to);
+        std::fs::copy(fixtures.join(from), &path).unwrap();
+        path.display().to_string()
+    };
+    let (soft, hard, intro, alac) = (
+        // Under the tests' 10 kB bound for a reply's media together.
+        copy("tiny.m4a", "whoosh-1.m4a"),
+        copy("tiny.mp3", "whoosh-2.mp3"),
+        copy("tiny.mp4", "intro.mp4"),
+        copy("tiny.opus", "whoosh-3.m4a"),
+    );
+    let text = format!(
+        "Samples: [soft]({soft}) [intro]({intro}) [whoosh-2.mp3]({hard}) [x]({alac}) [ogg](/x/a.ogg)"
+    );
+    harness
+        .lock()
+        .batches
+        .insert(Some("baseline".into()), batch("next", &[("m1", &text)], false));
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let shown: Vec<(String, String, String)> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "agent")
+        .map(|message| {
+            (
+                message["kind"].as_str().unwrap().to_owned(),
+                message["text"].as_str().unwrap().to_owned(),
+                message["blobs"][0]["file_name"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    let own = |kind: &str, text: &str, name: &str| (kind.to_owned(), text.to_owned(), name.to_owned());
+    assert_eq!(shown.len(), 5, "{shown:?}");
+    assert_eq!(
+        shown[1],
+        own(
+            "text",
+            "Audio whoosh-3.m4a was not attached: not AAC M4A, MP3, PCM WAV, or FLAC.",
+            ""
+        )
+    );
+    assert_eq!(
+        shown[2..],
+        [
+            own("audio", "soft", "whoosh-1.m4a"),
+            own("video", "", "intro.mp4"),
+            own("audio", "", "whoosh-2.mp3"),
+        ]
+    );
+    let bodies: Vec<String> = receiver.try_iter().map(|notice| notice.body).collect();
+    assert_eq!(
+        bodies
+            .iter()
+            .filter(|body| body.starts_with("Audio ") && !body.contains("not attached"))
+            .collect::<Vec<_>>(),
+        ["Audio whoosh-1.m4a"]
+    );
+
+    // Twenty-one audio links attach none, and say so; videos still go.
+    let many: String = (0..21).map(|i| format!("[s](/x/{i}.wav) ")).collect();
+    harness.lock().batches.insert(
+        Some("next".into()),
+        batch("after", &[("m2", &format!("{many} [intro]({intro})"))], false),
+    );
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let all = app_messages(&hub);
+    let last = &all[all.len() - 3..];
+    let kinds: Vec<&str> = last.iter().map(|message| message["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["text", "text", "video"], "{last:?}");
+    assert_eq!(
+        last[1]["text"],
+        "This reply links more than twenty audio files; none were attached."
+    );
 }

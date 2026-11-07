@@ -1299,6 +1299,11 @@ pub(crate) fn links(text: &str) -> Vec<String> {
 /// transcript and each response of a running turn. The agent's transcript
 /// records each of these on its own.
 fn shown(message: &Message) -> Vec<&str> {
+    // A reply's video or audio message shows its link's text at most, which
+    // no transcript records on its own: only its media key ties it.
+    if matches!(message.kind, Kind::Video | Kind::Audio) {
+        return Vec::new();
+    }
     if message.format == TextFormat::Progress {
         return message.responses.iter().map(String::as_str).collect();
     }
