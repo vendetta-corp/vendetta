@@ -45,6 +45,8 @@ export function createMarks(deps: MarkDeps) {
   const taken: Taken[] = [];
   /** What each spoken clip says, in order, as the next sends' transcripts. */
   let heard: string[] = [];
+  /** The last marked send's message, which `/drop-marked` says the agent dropped. */
+  let lastOwner: J | undefined;
 
   /** The media this chat showed, live or in a history copy: `m-` blobs only. */
   function shown(topic: string | null): Map<string, J> {
@@ -147,6 +149,7 @@ export function createMarks(deps: MarkDeps) {
       deps.out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: refused }));
       return true;
     }
+    lastOwner = undefined;
     taken.push({ client_id: frame.client_id, text: frame.text, reply_to: frame.reply_to, marks: frame.marks, attachments: frame.attachments ?? [] });
     const marked: J[] = [];
     for (const mark of frame.marks) if (!marked.some((b) => b.id === mark.blob)) marked.push(media.get(mark.blob));
@@ -170,6 +173,7 @@ export function createMarks(deps: MarkDeps) {
       marked,
       ...(spoken.length ? { spoken } : {}),
     });
+    lastOwner = owner;
     deps.out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
     deps.emit({ type: "message", message: owner });
     deps.later(() => deps.emit({ type: "delivered", id: owner.id }), 200);
@@ -233,6 +237,14 @@ export function createMarks(deps: MarkDeps) {
       if (!picture) return new Response("none", { status: 404 });
       return new Response(Buffer.from(picture.data, "base64"), { headers: { "Content-Type": picture.mime } });
     }
+    if (url.pathname === "/drop-marked") {
+      // The agent dropped the last marked prompt Muxscope accepted, as Claude does after Escape.
+      if (!lastOwner) return new Response("none", { status: 404 });
+      lastOwner.outcome = "accepted";
+      lastOwner.receipt = "dropped";
+      deps.emit({ type: "edit", message: lastOwner });
+      return new Response(lastOwner.id);
+    }
     if (url.pathname === "/heard") {
       // What the next spoken clips say, in order.
       heard = url.searchParams.getAll("text");
@@ -243,6 +255,7 @@ export function createMarks(deps: MarkDeps) {
 
   function reset() {
     taken.length = 0;
+    lastOwner = undefined;
     heard = [];
   }
 
