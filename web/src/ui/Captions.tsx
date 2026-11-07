@@ -12,7 +12,7 @@ import "../styles/subs.css";
 type Video = { id: string; subtitles?: Wire.Subtitle[] };
 
 /** A video element's play head in milliseconds: every frame while it plays, and on each seek. */
-export function useVideoClock(video: HTMLVideoElement | null | undefined): number {
+export function useVideoClock(video: HTMLMediaElement | null | undefined): number {
   const [ms, setMs] = useState(0);
   useEffect(() => {
     if (!video) return;
@@ -62,7 +62,7 @@ export function Captions({ video, ms, compact, lift }: { video: Video; ms: numbe
 }
 
 /** Captions over a video element, following its play head. */
-export function VideoCaptions({ video, element, compact, lift }: { video: Video; element: HTMLVideoElement | null | undefined; compact?: boolean; lift?: number }) {
+export function VideoCaptions({ video, element, compact, lift }: { video: Video; element: HTMLMediaElement | null | undefined; compact?: boolean; lift?: number }) {
   const ms = useVideoClock(element);
   return <Captions video={video} ms={ms} compact={compact} lift={lift} />;
 }

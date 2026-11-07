@@ -9,6 +9,7 @@ import { keptMedia } from "../model/kept";
 import { useLent } from "../model/viewer";
 import { claimSound } from "./Media";
 import { Spinner, cx } from "./common";
+import { CaptionMenu, VideoCaptions } from "./Captions";
 
 /** Where every player, poster, and frame reads from: a kept copy first, else a stream, kept once played. */
 export const mediaSources: StreamSources = {
@@ -154,6 +155,9 @@ export function VideoTile({ blob, inline, onOpen }: { blob: Blob; inline: boolea
               <span className="video-tile__progress" aria-hidden style={{ transform: `scaleX(${length ? Math.min(1, at / length) : 0})` }} />
             </>
           )}
+          {/* Captions from the track the owner turned on, and the CC menu: off until chosen. */}
+          {element && <VideoCaptions video={blob} element={element} compact lift={44} />}
+          {inline && <CaptionMenu video={blob} className="video-tile__button video-tile__button--cc" />}
           {inline && onOpen && (
             <button type="button" className="video-tile__button video-tile__button--expand" aria-label="Full screen" title="Full screen" onClick={expand}>
               <Maximize2 size={16} />
