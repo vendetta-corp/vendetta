@@ -1320,7 +1320,13 @@ struct CueEditSheet: View {
         switch editing.kind {
         case .change: return editing.cue.flatMap { CueMarks.mark(video: video, track: track, cue: $0, edit: .change, text: text, note: note, spoken: spoken) }
         case .remove: return editing.cue.flatMap { CueMarks.mark(video: video, track: track, cue: $0, edit: .remove, note: note) }
-        case .note: return editing.cue.flatMap { CueMarks.mark(video: video, track: track, cue: $0, edit: nil, note: note, spoken: spoken) }
+        case .note:
+            // A note on a changed or removed cue sits beside that suggestion, never in its place.
+            if var existing = editing.mark, existing.cue?.edit != nil {
+                existing.note = note
+                return existing
+            }
+            return editing.cue.flatMap { CueMarks.mark(video: video, track: track, cue: $0, edit: nil, note: note, spoken: spoken) }
         case .add:
             let start = editing.atMs ?? editing.cue?.endMs ?? 0
             return CueMarks.added(

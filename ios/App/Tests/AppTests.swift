@@ -3060,6 +3060,32 @@ final class CueSendTests: XCTestCase {
         return try XCTUnwrap(json["frames"].array?.first { $0["type"].string == "message" }?["message"])
     }
 
+    /// Review finding 3: a note on a changed or removed cue keeps the suggestion.
+    func testANoteOnAChangedCueKeepsTheChange() throws {
+        var draft = MarkDraft(message: "550", topic: "t1", blobs: [video.id])
+        let cue = narrationCues[2]
+        draft.setCue(CueEditSheet.mark(CueEditing(video: video.id, kind: .change, track: narration, cue: cue), text: "Most never drove one.", note: "", cues: narrationCues))
+        let change = try XCTUnwrap(draft.cueMark(video: video.id, track: narration.id, cue: 3))
+        // Note, typed.
+        let noting = CueEditing(video: video.id, kind: .note, track: narration, cue: cue, mark: change)
+        draft.setCue(CueEditSheet.mark(noting, text: "", note: "slower", cues: narrationCues), editing: noting.editing)
+        let noted = try XCTUnwrap(draft.cueMark(video: video.id, track: narration.id, cue: 3))
+        XCTAssertEqual(noted.cue?.edit, .change)
+        XCTAssertEqual(noted.cue?.suggest, "Most never drove one.")
+        XCTAssertEqual(noted.note, "slower")
+        // Done with the note emptied: the change stays.
+        let clearing = CueEditing(video: video.id, kind: .note, track: narration, cue: cue, mark: noted)
+        draft.setCue(CueEditSheet.mark(clearing, text: "", note: "", cues: narrationCues), editing: clearing.editing)
+        XCTAssertEqual(draft.cueMark(video: video.id, track: narration.id, cue: 3)?.cue?.suggest, "Most never drove one.")
+        // On a removed cue too.
+        draft.setCue(CueEditSheet.mark(CueEditing(video: video.id, kind: .remove, track: narration, cue: narrationCues[0]), text: "", note: "", cues: narrationCues))
+        let removal = try XCTUnwrap(draft.cueMark(video: video.id, track: narration.id, cue: 1))
+        let onRemoval = CueEditing(video: video.id, kind: .note, track: narration, cue: narrationCues[0], mark: removal)
+        draft.setCue(CueEditSheet.mark(onRemoval, text: "", note: "it repeats", cues: narrationCues), editing: onRemoval.editing)
+        XCTAssertEqual(draft.cueMark(video: video.id, track: narration.id, cue: 1)?.cue?.edit, .remove)
+        XCTAssertEqual(draft.cueMark(video: video.id, track: narration.id, cue: 1)?.note, "it repeats")
+    }
+
     func testChangeRemoveAddAndNoteSendExactly() async throws {
         let model = await online()
         let message = try fixture()
