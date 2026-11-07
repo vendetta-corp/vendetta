@@ -1,0 +1,112 @@
+// Web Push: the Settings toggle, the subscription the server is told of on
+// each connection, and the service worker showing pushes and opening chats.
+// The browser's push service is a stand-in: no push leaves the machine.
+import { type BrowserContext, type Page, expect, test } from "@playwright/test";
+
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+
+/** PushManager over a stand-in subscription, as a browser with a push service gives it. */
+function standInPushService() {
+  const w = window as unknown as { __subscribes: number };
+  const stored = () => {
+    const raw = sessionStorage.getItem("standInSubscription");
+    if (!raw) return null;
+    const { key } = JSON.parse(raw) as { key: number[] };
+    return {
+      endpoint: "https://push.example/send/e2e",
+      options: { applicationServerKey: new Uint8Array(key).buffer, userVisibleOnly: true },
+      toJSON: () => ({ endpoint: "https://push.example/send/e2e", expirationTime: null, keys: { p256dh: "BStandIn", auth: "standin" } }),
+      unsubscribe: async () => {
+        sessionStorage.removeItem("standInSubscription");
+        return true;
+      },
+    };
+  };
+  w.__subscribes = 0;
+  PushManager.prototype.getSubscription = async () => stored() as unknown as PushSubscription;
+  PushManager.prototype.subscribe = async (options?: PushSubscriptionOptionsInit) => {
+    w.__subscribes += 1;
+    const key = Array.from(new Uint8Array(options!.applicationServerKey as ArrayBuffer));
+    sessionStorage.setItem("standInSubscription", JSON.stringify({ key }));
+    return stored() as unknown as PushSubscription;
+  };
+}
+
+async function open(page: Page, context: BrowserContext, route: string) {
+  await fetch(`${MOCK}/reset`);
+  await context.grantPermissions(["notifications"]);
+  await context.addInitScript(standInPushService);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+}
+
+const frames = async () => (await (await fetch(`${MOCK}/web-push`)).json()) as Record<string, any>[];
+const features = async () => (await (await fetch(`${MOCK}/features`)).json()) as Record<string, any>;
+
+test("push notifications subscribe with the server's key and again on each connection", async ({ page, context }) => {
+  await open(page, context, "#/settings");
+  const toggle = page.getByRole("switch", { name: "Push notifications" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText("reach this browser with no tab open")).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  const key = (await features()).web_push_key;
+  await expect.poll(frames).toEqual([
+    {
+      type: "web_push_subscribe",
+      key,
+      subscription: { endpoint: "https://push.example/send/e2e", expirationTime: null, keys: { p256dh: "BStandIn", auth: "standin" } },
+    },
+  ]);
+  // A reconnection names the same subscription again, without making another.
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect.poll(async () => (await frames()).length).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __subscribes: number }).__subscribes)).toBe(0);
+  await expect(page.getByRole("switch", { name: "Push notifications" })).toHaveAttribute("aria-checked", "true");
+
+  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await expect.poll(async () => (await frames()).at(-1)?.type).toBe("web_push_unsubscribe");
+  expect(await page.evaluate(() => sessionStorage.getItem("standInSubscription"))).toBeNull();
+});
+
+test("the service worker shows a push and its click opens the chat", async ({ page, context }) => {
+  await open(page, context, "#/settings");
+  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await expect.poll(async () => (await frames()).length).toBe(1);
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  const shown = await worker.evaluate(async () => {
+    const sw = self as unknown as ServiceWorkerGlobalScope;
+    const data = JSON.stringify({ title: "Build", body: "Done.", topic: "t1", question: false, alert: null, badge: 2 });
+    sw.dispatchEvent(new PushEvent("push", { data }));
+    for (let i = 0; i < 50; i++) {
+      const notifications = await sw.registration.getNotifications();
+      if (notifications.length) return notifications.map((n) => ({ title: n.title, body: n.body, tag: n.tag, data: n.data }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return [];
+  });
+  expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "muxscope-t1", data: { topic: "t1" } }]);
+
+  await worker.evaluate(async () => {
+    const sw = self as unknown as ServiceWorkerGlobalScope;
+    const [notification] = await sw.registration.getNotifications();
+    sw.dispatchEvent(new NotificationEvent("notificationclick", { notification }));
+  });
+  await expect(page).toHaveURL(/#\/topic\/t1$/);
+  await expect(page.getByRole("main", { name: "Settings" })).toBeHidden();
+});
+
+test("push notifications say why they cannot turn on", async ({ page, context }) => {
+  await open(page, context, "#/settings");
+  await fetch(`${MOCK}/features?web_push=off`);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await expect(page.getByText("The server has Web Push turned off.")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Push notifications" })).toHaveAttribute("aria-checked", "false");
+  expect(await frames()).toEqual([]);
+});

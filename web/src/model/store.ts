@@ -36,6 +36,7 @@ import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
 import { type AgentInfo, parseAgentInfo } from "../kit/usage";
 import { COMMANDS_TTL, type CommandList, parseCommands } from "../kit/commands";
 import { type AlertSound, soundFor } from "../kit/alerts";
+import * as webPush from "./push";
 import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from "../kit/pages";
 import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
@@ -276,6 +277,10 @@ export class AppStore {
   projectLimit: number = readLocal("projectLimit", 5);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
   notificationsEnabled: boolean = readLocal("notifications", false);
+  /** Web Push is on for this browser: pushes reach it with no tab open. */
+  pushEnabled: boolean = readLocal("webPush", false);
+  /** Why turning Web Push on did not work, as Settings says it. */
+  pushProblem?: string;
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
   alertSounds: boolean = readLocal("alertSounds", true);
   readonly alerts = new AlertPlayer();
@@ -328,6 +333,10 @@ export class AppStore {
   private commandsGeneration = 0;
 
   constructor() {
+    webPush.onOpen((topic) => {
+      window.focus();
+      this.show({ kind: "topic", topic });
+    });
     this.speaker.onChange = () => this.changed();
     this.alerts.listen();
     this.speaker.narrate = (text, part) => this.narrate(text, part);
@@ -594,6 +603,9 @@ export class AppStore {
   }
 
   async unpair() {
+    if (this.pushEnabled) void webPush.unsubscribe().catch(() => {});
+    this.pushEnabled = false;
+    writeLocal("webPush", false);
     this.session?.stop();
     this.session = undefined;
     credentials.clear();
@@ -675,6 +687,8 @@ export class AppStore {
     const [next, effects] = chat.apply(this.state, frame);
     this.state = next;
     this.applySuppression();
+    // Each connection names this browser's subscription again, as the iPhone app sends its token.
+    if (frame.type === "welcome" || frame.type === "snapshot") void this.syncPush();
     for (const event of events) {
       if (event.type === "sent" || event.type === "send_failed") this.inFlight.delete(String(event.client_id));
       if (event.type !== "message") continue;
@@ -1267,6 +1281,8 @@ export class AppStore {
 
   private notify(message: Message) {
     if (!this.notificationsEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
+    // In the background the server's push shows it.
+    if (this.pushEnabled && !this.foreground) return;
     // A muted chat notifies no one; its alerts still sound, as `alert` does.
     if (message.topic && (!this.state.topics[message.topic] || this.state.topics[message.topic].muted)) return;
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
@@ -1283,6 +1299,8 @@ export class AppStore {
     if (this.alertSounds) this.alerts.play(sound);
     if (message.topic && !this.state.topics[message.topic]) return;
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
+    // In the background the server's push shows it.
+    if (this.pushEnabled && !this.foreground) return;
     if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
       const n = new Notification(title, { body: message.text || "Alert", tag: `muxscope-alert-${message.id}`, requireInteraction: sound === "alarm" });
       n.onclick = () => {
@@ -1291,6 +1309,52 @@ export class AppStore {
         n.close();
       };
     } else if (!this.isViewing(message.topic)) this.showToast(`${title}: ${message.text}`);
+  }
+
+  /** Turns Web Push on: the browser's permission, a subscription with the server's key, and the server told. */
+  async enablePush(): Promise<void> {
+    this.pushProblem = webPush.unsupported();
+    if (this.pushProblem) return this.changed();
+    const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+    if (permission !== "granted") {
+      this.pushProblem = permission === "denied" ? "Blocked in the browser’s site settings." : "Notifications were not allowed.";
+      return this.changed();
+    }
+    this.pushEnabled = true;
+    writeLocal("webPush", true);
+    await this.syncPush();
+  }
+
+  async disablePush(): Promise<void> {
+    this.pushEnabled = false;
+    this.pushProblem = undefined;
+    writeLocal("webPush", false);
+    this.sendFrame({ type: "web_push_unsubscribe" });
+    this.changed();
+    await webPush.unsubscribe().catch(() => {});
+  }
+
+  private async syncPush(): Promise<void> {
+    if (!this.pushEnabled) return;
+    const key = this.state.webPushKey;
+    if (!key) {
+      // Said only once the server has: an older snapshot may lack it.
+      if (this.link.kind === "online") this.pushProblem = "The server has Web Push turned off.";
+      return this.changed();
+    }
+    if (webPush.unsupported() || Notification.permission !== "granted") {
+      this.pushProblem = Notification.permission === "denied" ? "Blocked in the browser’s site settings." : webPush.unsupported();
+      return this.changed();
+    }
+    try {
+      const subscription = await webPush.subscribe(key);
+      if (!this.pushEnabled || key !== this.state.webPushKey) return;
+      this.sendFrame({ type: "web_push_subscribe", key, subscription });
+      this.pushProblem = undefined;
+    } catch {
+      this.pushProblem = "The browser’s push service could not be reached. It is tried again on the next connection.";
+    }
+    this.changed();
   }
 
   setAlertSounds(value: boolean) {
