@@ -2675,6 +2675,17 @@ final class MarkedFrameTests: XCTestCase {
         XCTAssertEqual(MarkedFrames.opened[blob.id], 1, "one asset for all its marks")
     }
 
+    /// Review finding 6: a read that crosses the memory limit keeps its own frames.
+    func testAReadPastTheLimitKeepsItsOwnFrames() async {
+        let model = await online()
+        let filler = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
+        MarkedFrames.store((0..<(MarkedFrames.limit - 2)).map { (key: "m-other@\($0)", image: filler) })
+        let outcomes = await loadAll(blob, model)
+        XCTAssertEqual(outcomes.filter(loaded).count, times.count)
+        XCTAssertTrue(times.allSatisfy { MarkedFrames.cached(blob, $0) }, "every frame just read is still there")
+        XCTAssertLessThanOrEqual(MarkedFrames.cached, MarkedFrames.limit)
+    }
+
     func testAVideoPlayedBeforeGivesItsFramesWithNoNetwork() async {
         let model = await online()
         // Its kept copy, as a play leaves it.
