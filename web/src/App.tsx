@@ -16,6 +16,7 @@ import { Pairing, Settings } from "./ui/Settings";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
+import { MediaViewerHost } from "./ui/MediaViewer";
 
 function useWidth(): number {
   const [width, setWidth] = useState(window.innerWidth);
@@ -132,6 +133,7 @@ export function App() {
         />
       )}
       <Toast />
+      <MediaViewerHost />
     </div>
   );
 }

@@ -2,7 +2,7 @@
 import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, images, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
@@ -11,6 +11,7 @@ import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
 import { ChatPhotos } from "./Media";
+import { chatMedia } from "../model/viewer";
 import { MessageRow } from "./MessageRow";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
@@ -143,7 +144,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const separate = useMemo(() => groupingImages(expanded.filter((m) => !isStatus(m))), [expanded]);
   // Each resolved question reads as one line, its pages and typed replies inside.
   const messages = useMemo(() => groupingQuestions(separate), [separate]);
-  const gallery = useMemo(() => list.flatMap(images), [list]);
+  const gallery = useMemo(() => chatMedia(list, topic), [list, topic]);
   const byId = useMemo(() => new Map(separate.map((m) => [m.id, m])), [separate]);
   const found = useMemo(() => {
     const q = finding?.trim().toLowerCase();
@@ -298,7 +299,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     ...(topic ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
     ...(voiceOn ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
-    { label: "Photos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
+    { label: "Photos and Videos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
     { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => void store.refreshAll().then((ok) => store.showToast(ok ? "Up to date" : "Couldn’t reach Muxscope", !ok)) },
     { label: "Collapse in-between responses", icon: <FoldVertical size={15} />, checked: foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
     ...(topic
@@ -580,7 +581,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       </div>
       {dropping && <div className="drop-hint">Drop files to attach</div>}
       {reading && <Reader message={reading} onClose={() => setReading(undefined)} />}
-      {photos && <ChatPhotos images={gallery} onClose={() => setPhotos(false)} />}
+      {photos && <ChatPhotos items={gallery} onClose={() => setPhotos(false)} />}
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
       {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
