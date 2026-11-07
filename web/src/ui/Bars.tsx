@@ -1,6 +1,6 @@
 // Lines around the chat: connection, approval, find, working state and plan,
 // the queue, and the listening player.
-import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
 import { type Message, type ToolCall, currentTool, toolText } from "../kit/models";
@@ -12,6 +12,7 @@ import { Button, Dialog, Spinner, cx } from "./common";
 import { StyledText, ToolLine } from "./Markdown";
 import { PlanView } from "./MessageRow";
 
+/** The link when it is not online, as iOS words it: above the chat list and in a chat. */
 export function ConnectionBanner() {
   const link = useApp((s) => s.link);
   const refreshing = useApp((s) => s.isRefreshing);
@@ -35,18 +36,18 @@ export function ConnectionBanner() {
   if (link.kind === "connecting")
     return slow ? (
       <div className="banner" role="status">
-        <Spinner size={14} /> Connecting
+        <Spinner size={14} /> Connecting…
       </div>
     ) : null;
   if (link.kind === "waiting")
     return (
       <button type="button" className="banner banner--button" onClick={() => store.reconnectNow()}>
-        <WifiOff size={14} aria-hidden /> {link.seconds < 2 ? "Reconnecting" : "Offline. Retry now"}
+        <WifiOff size={14} aria-hidden /> {link.seconds < 2 ? "Reconnecting…" : "Offline · tap to retry"}
       </button>
     );
   return (
     <div className="banner banner--error" role="alert">
-      {link.message}
+      <Lock size={14} aria-hidden /> {link.message}
     </div>
   );
 }

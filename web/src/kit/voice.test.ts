@@ -51,12 +51,13 @@ describe("what the server says about voice", () => {
   const snapshot = (features: Partial<Wire.Features>) =>
     chat.apply(chat.emptyState(), { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, ...features }, groups: [], topics: [], messages: [], root_read: "0", queues: [] })[0];
 
-  it("reads the limit, and offers voice unless transcription is off", () => {
-    expect(snapshot({})).toMatchObject({ voiceMaxSeconds: 900, transcription: true });
+  it("reads the limit, and offers voice only when transcription is on", () => {
+    expect(snapshot({})).toMatchObject({ voiceMaxSeconds: 900, transcription: false });
+    expect(chat.emptyState().transcription).toBe(false);
     expect(snapshot({ voice_max_seconds: 600, transcription: true })).toMatchObject({ voiceMaxSeconds: 600, transcription: true });
     expect(snapshot({ transcription: false }).transcription).toBe(false);
     // A welcome says it again.
-    const [welcomed] = chat.apply(snapshot({}), { type: "welcome", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 120, transcription: false } });
+    const [welcomed] = chat.apply(snapshot({ transcription: true }), { type: "welcome", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 120, transcription: false } });
     expect(welcomed).toMatchObject({ voiceMaxSeconds: 120, transcription: false });
   });
 });

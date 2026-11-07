@@ -71,7 +71,7 @@ export function emptyState(): ChatState {
     personalHub: false,
     narration: false,
     narrationRewrite: false,
-    transcription: true,
+    transcription: false,
     queues: {},
     droppedQueues: {},
   };
@@ -261,8 +261,8 @@ function features(features: Wire.Features) {
     personalHub: features.personal_hub,
     narration: features.narration,
     narrationRewrite: features.narration_rewrite,
-    // Unsaid, as from a server before it could say, voice is offered.
-    transcription: features.transcription !== false,
+    // Unsaid, voice is off, as on iOS.
+    transcription: features.transcription === true,
     voiceMaxSeconds: features.voice_max_seconds,
     webPushKey: features.web_push_key,
   };
