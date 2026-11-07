@@ -6,6 +6,7 @@ import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type 
 import { formatMoment, localZone, stamp } from "../kit/time";
 import { routePath, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
+import { usePullToRefresh } from "./touch";
 
 function when(date: Date): string {
   return formatMoment(date);
@@ -577,6 +578,7 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
   const [creating, setCreating] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [starting, setStarting] = useState(false);
+  const pull = usePullToRefresh(() => store.refreshSchedules());
   useEffect(() => {
     // Reconnects already reread the list.
     if (online && !store.schedulesLoading) store.refreshSchedules();
@@ -601,7 +603,8 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
         </Button>
       </header>
       <div className="screen__body screen__body--split">
-        <div className="schedules">
+        <div className="schedules" ref={pull.ref}>
+          {pull.indicator}
           {status ? (
             <>
               <div className={cx("worker", status.running ? "is-running" : "is-stopped")}>
