@@ -2709,3 +2709,104 @@ final class MarkSessionMediaTests: XCTestCase {
         XCTAssertEqual(items.first { $0.id == "m-vid-b" }?.group, "24")
     }
 }
+
+/// Agents' audio files: played through `media`, kept whole after the first
+/// play, and one sound at a time with videos, voice notes and spoken replies.
+@MainActor
+final class AudioFileTests: XCTestCase {
+    var directory: URL!
+    var models: [AppModel] = []
+    let media = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../fixtures/media").standardized
+
+    override func setUp() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        MockSocket.mediaAsks = [:]
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: directory)
+        MockSocket.mediaURL = nil
+    }
+
+    func size(_ name: String) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: media.appendingPathComponent(name).path))?[.size] as? NSNumber)
+            .map { Int($0.int64Value) } ?? 0
+    }
+
+    func online() async -> AppModel {
+        let model = AppModel(
+            factory: MockServer(),
+            keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
+            persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
+            blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
+        model.videoCache = VideoCache(directory: directory.appendingPathComponent("videos"))
+        model.start()
+        let deadline = Date().addingTimeInterval(5)
+        while !model.isOnline && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
+        models.append(model)
+        return model
+    }
+
+    /// The mock grants the intro's blob; an audio file plays under that id.
+    func audio(_ name: String, mime: String) -> Blob {
+        MockSocket.mediaURL = media.appendingPathComponent(name).absoluteString
+        return Blob(id: "m-vid-intro", mime: mime, size: size(name), fileName: name, durationMs: 250)
+    }
+
+    func testAnAudioFilePlaysThroughMediaAndIsKeptForNextTime() async {
+        let model = await online()
+        let blob = audio("tiny.mp3", mime: "audio/mpeg")
+        XCTAssertTrue(blob.isAudioFile)
+        let first = VideoPlayback(blob: blob)
+        await first.start(model: model, play: true)
+        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1)
+        XCTAssertTrue(first.playing)
+        let kept = await model.videoCache.downloading(blob.id)?.value
+        XCTAssertEqual(kept?.pathExtension, "mp3", "named so it decodes")
+        first.stop()
+        model.mediaGrants = [:]
+        let second = VideoPlayback(blob: blob)
+        await second.start(model: model, play: true)
+        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1, "the second play asks for nothing")
+        XCTAssertEqual(second.asset?.url, kept)
+        second.stop()
+    }
+
+    func testOneSoundAtATime() async {
+        let model = await online()
+        let blob = audio("tiny.wav", mime: "audio/wav")
+        let row = VideoPlayback(blob: blob)
+        await row.start(model: model, play: true)
+        XCTAssertTrue(row.playing)
+        // A video starting pauses the audio file.
+        let video = VideoPlayback(blob: Blob(id: "m-vid-portrait", mime: "video/mp4", size: 1, durationMs: 1000))
+        video.play()
+        XCTAssertFalse(row.playing)
+        XCTAssertTrue(video.playing)
+        // A voice note or spoken reply starting pauses the video.
+        let voice = AudioPlayback()
+        voice.toggle(id: "b-note", url: media.appendingPathComponent("tiny.wav"))
+        XCTAssertEqual(voice.playing, "b-note")
+        XCTAssertFalse(video.playing)
+        // And the audio file starting again stops the voice note.
+        row.play()
+        XCTAssertTrue(row.playing)
+        XCTAssertNil(voice.playing)
+        // Going quiet lets go: the next one stops nothing it shouldn't.
+        row.pause()
+        video.play()
+        XCTAssertTrue(video.playing)
+        XCTAssertFalse(row.playing)
+        video.stop()
+        row.stop()
+    }
+
+    func testTheFileExtensionFollowsTheFormat() {
+        XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mp4", size: 1)), "m4a")
+        XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/mpeg", size: 1)), "mp3")
+        XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/wav", size: 1)), "wav")
+        XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-a", mime: "audio/flac", size: 1)), "flac")
+        XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-v", mime: "video/quicktime", size: 1)), "mov")
+        XCTAssertEqual(VideoCache.fileExtension(Blob(id: "m-v", mime: "video/mp4", size: 1)), "mp4")
+    }
+}

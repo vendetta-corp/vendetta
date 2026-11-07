@@ -1068,7 +1068,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
 
     /// The media chat's videos, by blob, as files under MUX_MEDIA.
-    static let videoFiles = ["m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov"]
+    static let videoFiles = [
+        "m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov",
+        "m-aud-soft": "tiny.wav", "m-aud-two": "tiny.mp3", "m-aud-long": "tiny.m4a",
+    ]
     nonisolated(unsafe) static var mediaRequests = 0
     /// `media` requests by blob, for tests.
     nonisolated(unsafe) static var mediaAsks: [String: Int] = [:]
@@ -1089,6 +1092,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         "m-vid-intro": ["id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4"],
         "m-vid-portrait": ["id": "m-vid-portrait", "mime": "video/quicktime", "size": 1_642_491, "width": 720, "height": 1280, "duration_ms": 4000, "file_name": "portrait.mov"],
         "m-vid-gone": ["id": "m-vid-gone", "mime": "video/mp4", "size": 900_000, "width": 1280, "height": 720, "duration_ms": 9000, "file_name": "draft.mp4"],
+        // An agent's audio files: samples for the cut, one no longer kept.
+        "m-aud-soft": ["id": "m-aud-soft", "mime": "audio/wav", "size": 4044, "duration_ms": 250, "file_name": "whoosh-1.wav"],
+        "m-aud-two": ["id": "m-aud-two", "mime": "audio/mpeg", "size": 864, "duration_ms": 250, "file_name": "whoosh-2.mp3"],
+        "m-aud-long": ["id": "m-aud-long", "mime": "audio/mp4", "size": 1732, "duration_ms": 250, "file_name": "whoosh-3-with-a-long-tail.m4a"],
+        "m-aud-gone": ["id": "m-aud-gone", "mime": "audio/flac", "size": 0, "duration_ms": 900, "file_name": "whoosh-old.flac"],
         "m-img-hero": ["id": "m-img-hero", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "hero.png"],
         "m-img-frame": ["id": "m-img-frame", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "frame.png"],
         "m-img-plot": ["id": "m-img-plot", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "plot.png"],
@@ -1277,6 +1285,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
              "outcome": "accepted", "client_id": "c-live-marks",
              "spoken": [["mark": 1, "blob": ["id": "b-spoken-1", "mime": "audio/mp4", "size": 18000, "duration": 3],
                          "transcript": "Hold it until the logo has settled."]]]))
+        // A reply with audio samples, one each message after its text, then the reply read aloud.
+        messages.append(message(39, "t-media", "agent", 4.5, "Four whooshes for the cut at 0:04:", ["format": "markdown"]))
+        for (index, (blob, label)) in [("m-aud-soft", "soft"), ("m-aud-two", ""), ("m-aud-long", "the long one"), ("m-aud-gone", "")].enumerated() {
+            messages.append(message(40 + index, "t-media", "agent", 4.51 + Double(index) / 100, label, ["kind": "audio", "blobs": [refs[blob]!]]))
+        }
+        messages.append(message(
+            44, "t-media", "agent", 4.6, "",
+            ["kind": "speech", "blobs": [["id": "b-spoken-1", "mime": "audio/mp4", "size": 18000, "duration": 3]]]))
         // Prompts as the worker tracked them: read, dropped (Escape in its
         // terminal), and one still waiting behind the running turn.
         messages.append(message(

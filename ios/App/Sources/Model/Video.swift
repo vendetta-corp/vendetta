@@ -206,6 +206,7 @@ final class VideoPlayback {
         refresh = nil
         player.pause()
         playing = false
+        SoundFocus.release(self)
         if let ended { NotificationCenter.default.removeObserver(ended) }
         ended = nil
         if let observer { player.removeTimeObserver(observer) }
@@ -334,7 +335,9 @@ final class VideoPlayback {
         ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) {
             [weak self] _ in
             MainActor.assumeIsolated {
-                self?.playing = false
+                guard let self else { return }
+                self.playing = false
+                SoundFocus.release(self)
             }
         }
     }
@@ -422,6 +425,7 @@ final class VideoPlayback {
         // Loaded for its frames only: the item comes now.
         if player.currentItem == nil, let asset { attach(asset, at: time) }
         playing = true
+        SoundFocus.claim(self) { [weak self] in self?.pause() }
         keepCopy()
         // Until the item is ready, the next tick starts it.
         guard player.currentItem?.status == .readyToPlay else { return }
@@ -432,6 +436,7 @@ final class VideoPlayback {
     func pause() {
         player.pause()
         playing = false
+        SoundFocus.release(self)
     }
 
     func toggle() { playing ? pause() : play() }
@@ -599,9 +604,21 @@ final class VideoCache {
 
     /// Its copy's place, named as the video was, for Share and Save to Photos.
     func target(_ blob: Blob) -> URL {
-        let ext = blob.mime == "video/quicktime" ? "mov" : "mp4"
+        let ext = Self.fileExtension(blob)
         let base = (blob.fileName.map { ($0 as NSString).deletingPathExtension } ?? blob.id).replacingOccurrences(of: "/", with: "-")
         return folder(blob.id).appendingPathComponent("\(base.isEmpty ? blob.id : base).\(ext)")
+    }
+
+    /// Named so AVFoundation knows the format.
+    static func fileExtension(_ blob: Blob) -> String {
+        switch blob.mime {
+        case "video/quicktime": "mov"
+        case "audio/mp4", "audio/m4a", "audio/x-m4a": "m4a"
+        case "audio/mpeg", "audio/mp3": "mp3"
+        case "audio/wav", "audio/x-wav", "audio/wave": "wav"
+        case "audio/flac", "audio/x-flac": "flac"
+        default: blob.mime.hasPrefix("audio/") ? ((blob.fileName as NSString?)?.pathExtension.lowercased() ?? "m4a") : "mp4"
+        }
     }
 
     /// The whole copy, if this device has it; marked as just used.

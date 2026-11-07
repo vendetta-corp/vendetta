@@ -647,27 +647,142 @@ struct DocumentBubble: View {
     }
 }
 
-/// An agent's audio file: its name, the link's text, and its length.
+/// An agent's audio file: its name, the link's text, its length, play and
+/// pause, and a scrubber. It streams through a `media` grant on the first
+/// play, which also keeps the whole file on the device for every play after.
+/// Compact, since a reply may hold twenty.
 struct AudioFileRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.staticMessages) private var staticMessages
     let blob: Blob
     /// The link's text, when it says more than the name.
     let label: String
     var message: Message? = nil
+    /// Opens Marks on it; nil where marking isn't offered.
+    var mark: (() -> Void)? = nil
+    @State private var playback: VideoPlayback?
+    @State private var dragging: Double?
+
+    private var duration: Double { max(playback?.duration ?? 0, Double(blob.durationMs ?? 0) / 1000) }
+    private var position: Double { dragging ?? playback?.time ?? 0 }
+    private var playing: Bool { playback?.playing == true }
+
+    private var problem: String? {
+        if blob.isGone { return "No longer kept" }
+        switch playback?.phase {
+        case .gone(let message)?: return message
+        case .failed(let message)?: return message
+        default: return nil
+        }
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: blob.isGone ? "waveform.slash" : "waveform")
-                .frame(width: 44, height: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(blob.fileName ?? "Audio").font(.subheadline.weight(.semibold)).lineLimit(1)
-                if !label.isEmpty { Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                Text(blob.isGone ? "No longer kept" : MarkFormat.duration(blob.durationMs ?? 0))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Button(action: toggle) {
+                Image(systemName: blob.isGone ? "waveform.slash" : playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(blob.isGone ? Color.secondary : Color.app, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
+            .disabled(blob.isGone || staticMessages)
+            .accessibilityLabel(playing ? "Pause" : "Play")
+            .accessibilityIdentifier("audio-play-\(blob.id)")
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(blob.fileName ?? "Audio").font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(problem ?? time)
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if !label.isEmpty { Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if !blob.isGone {
+                    ThinScrubber(fraction: duration > 0 ? position / duration : 0, enabled: playback?.asset != nil) { fraction, done in
+                        dragging = fraction * duration
+                        playback?.scrubbing = !done
+                        if done {
+                            playback?.seek(to: fraction * duration, exact: false)
+                            dragging = nil
+                        }
+                    }
+                    .accessibilityIdentifier("audio-scrubber-\(blob.id)")
+                }
+            }
+            if let mark, !blob.isGone {
+                Button(action: mark) {
+                    Image(systemName: "highlighter").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Mark")
+                .accessibilityIdentifier("audio-mark-\(blob.id)")
+            }
         }
-        .frame(maxWidth: 300, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: 320, alignment: .leading)
         .accessibilityIdentifier("audio-\(blob.id)")
+        .onDisappear {
+            playback?.stop()
+            playback = nil
+        }
+    }
+
+    /// Tenths of a second: samples are often shorter than one.
+    private var time: String {
+        playing || position > 0
+            ? "\(MarkFormat.time(Int(position * 1000))) / \(MarkFormat.time(Int(duration * 1000)))"
+            : MarkFormat.time(Int(duration * 1000))
+    }
+
+    private func toggle() {
+        if let playback {
+            if case .failed = playback.phase {
+                Task { await playback.retry(model: model) }
+            } else {
+                playback.toggle()
+            }
+            return
+        }
+        // Asks for its URL only now, on the first play: a reply of samples asks for nothing until one plays.
+        let playback = VideoPlayback(blob: blob)
+        self.playback = playback
+        Task { await playback.start(model: model, play: true) }
+    }
+}
+
+/// A slim position bar for compact rows: drag or tap anywhere along it.
+struct ThinScrubber: View {
+    var fraction: Double
+    var enabled: Bool
+    /// The fraction dragged to, and whether the drag ended.
+    var moved: (Double, Bool) -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(geometry.size.width, 1)
+            let x = min(max(fraction, 0), 1) * width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.25)).frame(height: 3)
+                Capsule().fill(Color.app).frame(width: x, height: 3)
+                Circle().fill(Color.app).frame(width: 10, height: 10).offset(x: x - 5)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { moved(min(max($0.location.x / width, 0), 1), false) }
+                    .onEnded { moved(min(max($0.location.x / width, 0), 1), true) }
+            )
+        }
+        .frame(height: 22)
+        .opacity(enabled ? 1 : 0.5)
+        .allowsHitTesting(enabled)
+        .accessibilityElement()
+        .accessibilityLabel("Position")
+        .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+        .accessibilityAdjustableAction { direction in
+            moved(min(max(fraction + (direction == .increment ? 0.1 : -0.1), 0), 1), true)
+        }
     }
 }
