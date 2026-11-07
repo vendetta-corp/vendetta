@@ -2521,3 +2521,102 @@ fn history_tracks_are_decided_within_the_budget_per_tick() {
     app.show_history(&destination, &entries).unwrap();
     assert_eq!(app.tracks.len(), 6);
 }
+
+#[test]
+fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
+    use muxscope_media::video::Linked;
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic_id = hub.lock().snapshot_json()["topics"][0]["id"]
+        .as_str()
+        .map(str::to_owned);
+    let files = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+    let video = fs::read(fixtures.join("tiny.mp4")).unwrap();
+    // Two different videos, each with the same narration: one kept track.
+    let mut shown = Vec::new();
+    for (name, extra) in [("intro", &b""[..]), ("cut", &b"\0\0\0\x08free"[..])] {
+        let path = files.path().join(format!("{name}.mp4"));
+        fs::write(&path, [video.as_slice(), extra].concat()).unwrap();
+        let track = files.path().join(format!("{name}.narration.srt"));
+        fs::copy(fixtures.join("tiny.narration.srt"), &track).unwrap();
+        let anchor = muxscope_protocol::reference::reply_anchor(name);
+        let blob = app
+            .pin_media(&destination, &anchor, Linked::Video, &path)
+            .unwrap();
+        let mut attached = vec![crate::Attached {
+            blob,
+            label: String::new(),
+            notify: true,
+        }];
+        let notes = app.attach_tracks(
+            &destination,
+            &anchor,
+            &[(path.clone(), Some(0))],
+            &mut attached,
+            &[(track, String::new())],
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        app.send_media(&destination, &anchor, &attached[0]).unwrap();
+        shown.push(attached.remove(0).blob);
+    }
+    let track = shown[0].subtitles[0].id.clone();
+    assert_eq!(shown[1].subtitles[0].id, track, "one copy for both");
+    assert_ne!(shown[0].id, shown[1].id);
+    let mark = |number: u32, blob: &str| wire::Mark {
+        number,
+        blob: blob.into(),
+        note: "slower".into(),
+        at_ms: None,
+        start_ms: Some(300),
+        end_ms: Some(650),
+        rect: None,
+        stroke: None,
+        track: Some(track.clone()),
+        cue: Some(2),
+        cue_edit: None,
+        suggest: None,
+    };
+    let reply_to = hub
+        .lock()
+        .messages
+        .values()
+        .flatten()
+        .next()
+        .unwrap()
+        .id
+        .clone();
+    let id = hub
+        .submit(OwnerInput {
+            client_id: "c".into(),
+            topic: topic_id.clone(),
+            text: Some("Both".into()),
+            reply_to: Some(reply_to),
+            page: None,
+            attachments: Vec::new(),
+            marks: vec![mark(1, &shown[0].id), mark(2, &shown[1].id)],
+        })
+        .unwrap();
+    let state = hub.lock();
+    let message = state.message(&topic_id, &id).unwrap();
+    let marked: Vec<(&str, Vec<&str>)> = message
+        .marked
+        .iter()
+        .map(|blob| {
+            (
+                blob.id.as_str(),
+                blob.subtitles
+                    .iter()
+                    .map(|track| track.id.as_str())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            (shown[0].id.as_str(), vec![track.as_str()]),
+            (shown[1].id.as_str(), vec![track.as_str()])
+        ]
+    );
+}
