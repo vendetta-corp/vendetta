@@ -14,6 +14,24 @@ export interface Styled {
 	bold?: [number, number][];
 }
 
+/** What a track's text is, which says what a change to it means. */
+export type SubtitleRole = "narration" | "onscreen" | "subtitles";
+
+/** A video's timed text track, kept as normalized WebVTT. */
+export interface Subtitle {
+	/** The kept copy, `m-` and 32 hex digits. */
+	id: string;
+	/** The file as the agent named it. */
+	file_name: string;
+	role: SubtitleRole;
+	/** What clients call it: the link's text, the name's words, or the role. */
+	label: string;
+	/** A language tag from the file's name, such as `en` or `pt-BR`. */
+	language?: string;
+	/** Its cues; 0 once the copy is gone. */
+	cues: number;
+}
+
 /** An attachment; `fetch` returns its bytes. */
 export interface BlobRef {
 	id: string;
@@ -26,6 +44,11 @@ export interface BlobRef {
 	duration?: number;
 	/** Milliseconds of a video or audio file. */
 	duration_ms?: number;
+	/**
+	 * A video's timed text tracks, in link order: each streams through
+	 * `media` as WebVTT.
+	 */
+	subtitles?: Subtitle[];
 }
 
 export interface MarkRect {
@@ -41,11 +64,15 @@ export interface MarkStroke {
 	points: [number, number][];
 }
 
+/** What a cue mark suggests doing to its cue. */
+export type CueEdit = "change" | "remove" | "add";
+
 /**
  * The owner's note on a place in a photo, video, or audio file: a region of a
  * photo, a frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video,
  * optionally with a region on it, or a time or segment of an audio file, with
- * no region. Coordinates are 0..1 of the image as displayed, from
+ * no region; or a cue of a video's track (`track`, `cue`), with a suggested
+ * change to it (`cue_edit`, `suggest`) or a note alone. Coordinates are 0..1 of the image as displayed, from
  * its top left.
  */
 export interface Mark {
@@ -59,6 +86,16 @@ export interface Mark {
 	end_ms?: number;
 	rect?: MarkRect;
 	stroke?: MarkStroke;
+	/** The subtitle track of `blob` a cue mark is on. */
+	track?: string;
+	/**
+	 * Its cue's number in the track, from 1; for an added cue, the cue it
+	 * follows (0 before the first).
+	 */
+	cue?: number;
+	cue_edit?: CueEdit;
+	/** The owner's wording for a changed or added cue. */
+	suggest?: string;
 }
 
 export interface QuestionOption {

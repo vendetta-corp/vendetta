@@ -2092,6 +2092,10 @@ fn marks_name_media_of_the_message_they_reply_to() {
             w: 1.0,
             h: 1.0,
         }),
+        track: None,
+        cue: None,
+        cue_edit: None,
+        suggest: None,
         stroke: None,
     };
     let send = |reply_to: &str, blob: &str| {
@@ -2330,6 +2334,10 @@ fn spoken_text_comes_back_from_history_exactly() {
         start_ms: None,
         end_ms: None,
         rect: None,
+        track: None,
+        cue: None,
+        cue_edit: None,
+        suggest: None,
         stroke: None,
     };
     let item = crate::marks::Item {

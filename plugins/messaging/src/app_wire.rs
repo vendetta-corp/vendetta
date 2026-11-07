@@ -151,12 +151,61 @@ pub struct BlobRef {
     /// Milliseconds of a video or audio file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u32>,
+    /// A video's timed text tracks, in link order: each streams through
+    /// `media` as WebVTT.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtitles: Vec<Subtitle>,
+}
+
+/// A video's timed text track, kept as normalized WebVTT.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subtitle {
+    /// The kept copy, `m-` and 32 hex digits.
+    pub id: String,
+    /// The file as the agent named it.
+    pub file_name: String,
+    pub role: SubtitleRole,
+    /// What clients call it: the link's text, the name's words, or the role.
+    pub label: String,
+    /// A language tag from the file's name, such as `en` or `pt-BR`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// Its cues; 0 once the copy is gone.
+    pub cues: u32,
+}
+
+/// What a track's text is, which says what a change to it means.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleRole {
+    /// The voice-over's words: a changed line is voiced again.
+    Narration,
+    /// Text drawn on the frames.
+    Onscreen,
+    /// Captions.
+    Subtitles,
+}
+
+/// What a cue mark suggests doing to its cue.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CueEdit {
+    /// Its text becomes `suggest`.
+    Change,
+    /// It goes.
+    Remove,
+    /// A new cue with `suggest` follows cue `cue`, from `at_ms`.
+    Add,
 }
 
 /// The owner's note on a place in a photo, video, or audio file: a region of a
 /// photo, a frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video,
 /// optionally with a region on it, or a time or segment of an audio file, with
-/// no region. Coordinates are 0..1 of the image as displayed, from
+/// no region; or a cue of a video's track (`track`, `cue`), with a suggested
+/// change to it (`cue_edit`, `suggest`) or a note alone. Coordinates are 0..1 of the image as displayed, from
 /// its top left.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -177,6 +226,18 @@ pub struct Mark {
     pub rect: Option<MarkRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<MarkStroke>,
+    /// The subtitle track of `blob` a cue mark is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    /// Its cue's number in the track, from 1; for an added cue, the cue it
+    /// follows (0 before the first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_edit: Option<CueEdit>,
+    /// The owner's wording for a changed or added cue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<String>,
 }
 
 #[typeshare]

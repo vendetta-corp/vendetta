@@ -298,6 +298,7 @@ fn media_reply() -> Value {
         height: Some(480),
         file_name: Some("plot.png".into()),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: None,
     };
     let video = wire::BlobRef {
@@ -308,6 +309,7 @@ fn media_reply() -> Value {
         height: Some(1080),
         file_name: Some("intro.mp4".into()),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: Some(12_480),
     };
     let sample = wire::BlobRef {
@@ -318,6 +320,7 @@ fn media_reply() -> Value {
         height: None,
         file_name: Some("whoosh-1.wav".into()),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: Some(250),
     };
     let attached = |id: &str, kind: Kind, blob: &wire::BlobRef| {
@@ -354,6 +357,7 @@ fn media_reply() -> Value {
         height: None,
         file_name: Some("reply.wav".into()),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: None,
     }];
     speech.derive();
@@ -455,6 +459,7 @@ fn media_voice() -> Value {
         height: Some(90),
         file_name: Some("intro.mp4".into()),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: Some(1000),
     };
     let mark = wire::Mark {
@@ -465,6 +470,10 @@ fn media_voice() -> Value {
         start_ms: None,
         end_ms: None,
         rect: None,
+        track: None,
+        cue: None,
+        cue_edit: None,
+        suggest: None,
         stroke: None,
     };
     let sample = wire::BlobRef {
@@ -475,6 +484,7 @@ fn media_voice() -> Value {
         height: None,
         file_name: Some("whoosh-2.mp3".into()),
         duration: None,
+        subtitles: Vec::new(),
         duration_ms: Some(432),
     };
     let tail = wire::Mark {
@@ -485,6 +495,10 @@ fn media_voice() -> Value {
         start_ms: Some(200),
         end_ms: Some(432),
         rect: None,
+        track: None,
+        cue: None,
+        cue_edit: None,
+        suggest: None,
         stroke: None,
     };
     let clip = |id: &str| wire::BlobRef {
@@ -495,6 +509,7 @@ fn media_voice() -> Value {
         height: None,
         file_name: None,
         duration: Some(2),
+        subtitles: Vec::new(),
         duration_ms: None,
     };
     let marks = vec![mark.clone(), tail];

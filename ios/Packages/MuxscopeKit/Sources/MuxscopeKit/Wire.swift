@@ -30,6 +30,40 @@ public struct WireStyled: Codable, Equatable, Sendable {
 	}
 }
 
+/// What a track's text is, which says what a change to it means.
+public enum WireSubtitleRole: String, Codable, Equatable, Sendable {
+	/// The voice-over's words: a changed line is voiced again.
+	case narration
+	/// Text drawn on the frames.
+	case onscreen
+	/// Captions.
+	case subtitles
+}
+
+/// A video's timed text track, kept as normalized WebVTT.
+public struct WireSubtitle: Codable, Equatable, Sendable {
+	/// The kept copy, `m-` and 32 hex digits.
+	public let id: String
+	/// The file as the agent named it.
+	public let file_name: String
+	public let role: WireSubtitleRole
+	/// What clients call it: the link's text, the name's words, or the role.
+	public let label: String
+	/// A language tag from the file's name, such as `en` or `pt-BR`.
+	public let language: String?
+	/// Its cues; 0 once the copy is gone.
+	public let cues: UInt32
+
+	public init(id: String, file_name: String, role: WireSubtitleRole, label: String, language: String?, cues: UInt32) {
+		self.id = id
+		self.file_name = file_name
+		self.role = role
+		self.label = label
+		self.language = language
+		self.cues = cues
+	}
+}
+
 /// An attachment; `fetch` returns its bytes.
 public struct WireBlobRef: Codable, Equatable, Sendable {
 	public let id: String
@@ -42,8 +76,11 @@ public struct WireBlobRef: Codable, Equatable, Sendable {
 	public let duration: UInt32?
 	/// Milliseconds of a video or audio file.
 	public let duration_ms: UInt32?
+	/// A video's timed text tracks, in link order: each streams through
+	/// `media` as WebVTT.
+	public let subtitles: [WireSubtitle]?
 
-	public init(id: String, mime: String, size: UInt32, width: UInt32?, height: UInt32?, file_name: String?, duration: UInt32?, duration_ms: UInt32?) {
+	public init(id: String, mime: String, size: UInt32, width: UInt32?, height: UInt32?, file_name: String?, duration: UInt32?, duration_ms: UInt32?, subtitles: [WireSubtitle]?) {
 		self.id = id
 		self.mime = mime
 		self.size = size
@@ -52,6 +89,7 @@ public struct WireBlobRef: Codable, Equatable, Sendable {
 		self.file_name = file_name
 		self.duration = duration
 		self.duration_ms = duration_ms
+		self.subtitles = subtitles
 	}
 }
 
@@ -80,10 +118,21 @@ public struct WireMarkStroke: Codable, Equatable, Sendable {
 	}
 }
 
+/// What a cue mark suggests doing to its cue.
+public enum WireCueEdit: String, Codable, Equatable, Sendable {
+	/// Its text becomes `suggest`.
+	case change
+	/// It goes.
+	case remove
+	/// A new cue with `suggest` follows cue `cue`, from `at_ms`.
+	case add
+}
+
 /// The owner's note on a place in a photo, video, or audio file: a region of a
 /// photo, a frame (`at_ms`) or segment (`start_ms`..`end_ms`) of a video,
 /// optionally with a region on it, or a time or segment of an audio file, with
-/// no region. Coordinates are 0..1 of the image as displayed, from
+/// no region; or a cue of a video's track (`track`, `cue`), with a suggested
+/// change to it (`cue_edit`, `suggest`) or a note alone. Coordinates are 0..1 of the image as displayed, from
 /// its top left.
 public struct WireMark: Codable, Equatable, Sendable {
 	/// Its shown order, 1 to N across the message.
@@ -96,8 +145,16 @@ public struct WireMark: Codable, Equatable, Sendable {
 	public let end_ms: UInt32?
 	public let rect: WireMarkRect?
 	public let stroke: WireMarkStroke?
+	/// The subtitle track of `blob` a cue mark is on.
+	public let track: String?
+	/// Its cue's number in the track, from 1; for an added cue, the cue it
+	/// follows (0 before the first).
+	public let cue: UInt32?
+	public let cue_edit: WireCueEdit?
+	/// The owner's wording for a changed or added cue.
+	public let suggest: String?
 
-	public init(number: UInt32, blob: String, note: String?, at_ms: UInt32?, start_ms: UInt32?, end_ms: UInt32?, rect: WireMarkRect?, stroke: WireMarkStroke?) {
+	public init(number: UInt32, blob: String, note: String?, at_ms: UInt32?, start_ms: UInt32?, end_ms: UInt32?, rect: WireMarkRect?, stroke: WireMarkStroke?, track: String?, cue: UInt32?, cue_edit: WireCueEdit?, suggest: String?) {
 		self.number = number
 		self.blob = blob
 		self.note = note
@@ -106,6 +163,10 @@ public struct WireMark: Codable, Equatable, Sendable {
 		self.end_ms = end_ms
 		self.rect = rect
 		self.stroke = stroke
+		self.track = track
+		self.cue = cue
+		self.cue_edit = cue_edit
+		self.suggest = suggest
 	}
 }
 
