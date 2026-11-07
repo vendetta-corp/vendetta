@@ -74,11 +74,14 @@ struct MarkedReply: View {
                             .frame(width: 18, height: 18)
                             .background(Color(uiColor: MarkDrawing.ink), in: Circle())
                         VStack(alignment: .leading, spacing: 1) {
-                            if !mark.summary.isEmpty, mark.time != nil {
+                            if let cue = mark.cue {
+                                CueMarkText(mark: mark, cue: cue, video: media.first { $0.id == mark.blob })
+                            } else if !mark.summary.isEmpty, mark.time != nil {
                                 Text(mark.summary).font(.caption2).opacity(0.75)
                             }
                             let said = spoken(mark.number)
-                            if !mark.note.isEmpty || said == nil {
+                            // A cue suggestion says it all; a note is extra.
+                            if !mark.note.isEmpty || (said == nil && mark.cue == nil) {
                                 Text(mark.note.isEmpty ? "No note" : mark.note)
                                     .font(.subheadline)
                                     .opacity(mark.note.isEmpty ? 0.7 : 1)
@@ -273,5 +276,54 @@ enum MarkedFrames {
     static func clear() {
         cache = [:]
         opened = [:]
+    }
+}
+
+/// A cue mark as the owner sent it: what it does, on which track and cue,
+/// and the words, current → suggested.
+struct CueMarkText: View {
+    @Environment(AppModel.self) private var model
+    let mark: Mark
+    let cue: CueMark
+    let video: Blob?
+
+    private var track: Subtitle? { video?.subtitles?.first { $0.id == cue.track } }
+
+    /// "Change narration cue 3", "New narration cue after 3, at 0:11.5", "Note on narration cue 2".
+    static func heading(_ cue: CueMark, role: Subtitle.Role?, atMs: Int?) -> String {
+        let role = role?.words ?? "subtitle"
+        switch cue.edit {
+        case .change?: return "Change \(role) cue \(cue.cue)"
+        case .remove?: return "Remove \(role) cue \(cue.cue)"
+        case .add?:
+            let at = atMs.map { ", at \(MarkFormat.time($0))" } ?? ""
+            return cue.cue == 0 ? "New \(role) cue first\(at)" : "New \(role) cue after \(cue.cue)\(at)"
+        case nil: return "Note on \(role) cue \(cue.cue)"
+        }
+    }
+
+    /// The cue's words now and the suggestion: "“now” → “then”".
+    static func words(_ cue: CueMark, current: String?) -> String? {
+        let quoted = { (text: String) in "\u{201C}\(text)\u{201D}" }
+        switch cue.edit {
+        case .change?: return [current.map(quoted), cue.suggest.map(quoted)].compactMap { $0 }.joined(separator: " \u{2192} ")
+        case .add?: return cue.suggest.map(quoted)
+        default: return current.map(quoted)
+        }
+    }
+
+    var body: some View {
+        let current = track.flatMap { model.subtitles.cues[$0.id] }?.first { $0.number == cue.cue }?.text
+        VStack(alignment: .leading, spacing: 1) {
+            Text(Self.heading(cue, role: track?.role, atMs: cue.edit == .add ? mark.time?.frameMs : nil) + (track.map { " · \($0.title)" } ?? ""))
+                .font(.caption2).opacity(0.75)
+            if let words = Self.words(cue, current: cue.edit == .add ? nil : current) {
+                Text(words).font(.subheadline).strikethrough(cue.edit == .remove)
+            }
+        }
+        .task(id: track?.id) {
+            if let track, cue.edit != .add { _ = await model.subtitles.load(track, model: model) }
+        }
+        .accessibilityIdentifier("cue-mark-\(mark.number)")
     }
 }
