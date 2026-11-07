@@ -10,6 +10,7 @@ import { foldTeams } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
 import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
+import { usePullToRefresh } from "./touch";
 
 export function Project({ project }: { project: string }) {
   const state = useApp((s) => s.view);
@@ -29,6 +30,8 @@ export function Project({ project }: { project: string }) {
   /** Filters the project's agents and resumable conversations by name. */
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [project]);
+  // Pulled down, the project rereads its history, as on iOS.
+  const pull = usePullToRefresh(() => store.refreshHistory());
   useEffect(() => {
     if (online) store.refreshHistory();
   }, [online]);
@@ -74,7 +77,8 @@ export function Project({ project }: { project: string }) {
           {pinned ? "Unpin project" : "Pin project"}
         </Button>
       </header>
-      <div className="screen__body">
+      <div className="screen__body" ref={pull.ref}>
+        {pull.indicator}
         <div className="project-page">
           <span className="search project-search">
             <Search size={15} aria-hidden />
