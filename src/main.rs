@@ -11,6 +11,7 @@ mod config;
 mod control_server;
 mod deletion;
 mod dialog;
+mod file_wake;
 mod graphics;
 mod harnesses;
 mod history;

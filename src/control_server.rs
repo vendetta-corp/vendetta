@@ -38,9 +38,14 @@ const NOTIFICATIONS: usize = 100;
 /// Numbers each connection, so the one that reported a dictation owns it.
 static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
-/// Files are stat'ed every tick. Agent discovery queries tmux and walks /proc,
-/// so it runs on a slower cadence, or at once when a status record changes.
+/// Files are stat'ed every tick, and as soon as a live agent's transcript is
+/// written (see [`crate::file_wake`]), at most once per [`WAKE_GAP`]. Status
+/// records wait for the tick: Claude's helpers rewrite theirs many times a
+/// second as heartbeats, which would keep the loop awake for nothing. Agent discovery queries tmux and walks /proc, so it runs on
+/// a slower cadence, or at once when a status record changes.
 const FILE_TICK: Duration = Duration::from_millis(250);
+/// The shortest pass a write wakes: writes within it are seen together.
+const WAKE_GAP: Duration = Duration::from_millis(50);
 const AGENT_SCAN: Duration = Duration::from_secs(1);
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
@@ -1049,9 +1054,22 @@ struct Observed {
     scanned: Option<Instant>,
 }
 
+impl Observed {
+    /// What wakes the loop when written: the folders of the live agents'
+    /// transcripts. Nothing while nobody listens.
+    fn watched(&self) -> HashSet<PathBuf> {
+        self.transcripts
+            .values()
+            .filter_map(|transcript| transcript.path.as_deref()?.parent())
+            .map(Path::to_path_buf)
+            .collect()
+    }
+}
+
 fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     let mut control = None;
     let mut observed = Observed::default();
+    let mut wake = crate::file_wake::Wake::new();
     let heartbeat =
         muxscope_protocol::Heartbeat::new("Control socket scan", Duration::from_secs(120));
     while !stop.load(Ordering::Acquire) {
@@ -1082,7 +1100,8 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             // Nobody listens: a later subscriber starts from a full read.
             observed = Observed::default();
         }
-        thread::sleep(FILE_TICK.saturating_sub(started.elapsed()));
+        wake.watch(&observed.watched());
+        wake.sleep(started + WAKE_GAP, started + FILE_TICK);
     }
 }
 
