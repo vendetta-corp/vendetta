@@ -234,3 +234,65 @@ test("a project's page searches its agents and earlier conversations by name", a
   await expect(search).toHaveValue("");
   await expect(titles).toHaveCount(before);
 });
+
+async function fireAlert(topic: string, text: string, sound = "ping") {
+  expect((await fetch(`${MOCK}/alert?${new URLSearchParams({ topic, text, sound, age: "0" })}`)).ok).toBe(true);
+}
+
+test("an alert outside its chat shows a banner tinted by its sound that opens the chat", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const banner = page.locator(".alert-banner");
+  await fireAlert("t7", "Start set 4", "alarm");
+  await expect(banner).toHaveAccessibleName("Alert from Training coach: Start set 4");
+  await expect(banner).toHaveClass(/alert-banner--alarm/);
+  await expect(banner.locator(".alert-banner__chat")).toHaveText("Training coach");
+  await expect(banner.locator(".alert-banner__body")).toHaveText("Start set 4");
+  // Never the plain toast.
+  await expect(page.locator(".toast")).toHaveCount(0);
+  // Each sound its own tint.
+  const tints: string[] = [];
+  for (const sound of ["ping", "chime", "bell", "alarm"]) {
+    await fireAlert("t7", `A ${sound}`, sound);
+    await expect(banner).toHaveClass(new RegExp(`alert-banner--${sound}`));
+    tints.push(await banner.evaluate((el) => getComputedStyle(el).borderTopColor));
+  }
+  expect(new Set(tints).size).toBe(4);
+  // A tap opens the chat, and the banner goes.
+  await banner.click();
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+  await expect(banner).toHaveCount(0);
+  // In its own chat, the alert is in the list, not a banner.
+  await fireAlert("t7", "Water break");
+  await expect(page.getByRole("group", { name: "Alert" }).filter({ hasText: "Water break" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(banner).toHaveCount(0);
+});
+
+test("the alert banner goes after 8 seconds, or at once when swiped up", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const banner = page.locator(".alert-banner");
+  await fireAlert("t7", "Back to work", "chime");
+  await expect(banner).toBeVisible();
+  await page.waitForTimeout(6500);
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveCount(0, { timeout: 3000 });
+  // A swipe up dismisses it without opening the chat.
+  await fireAlert("t7", "Next set now", "bell");
+  await expect(banner).toBeVisible();
+  const box = (await banner.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 20, { steps: 4 });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 40, { steps: 4 });
+  await page.mouse.up();
+  await expect(banner).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+  // A small move is still a tap.
+  await fireAlert("t7", "One more", "ping");
+  const again = (await banner.boundingBox())!;
+  await page.mouse.move(again.x + again.width / 2, again.y + again.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(again.x + again.width / 2 + 3, again.y + again.height / 2 - 4);
+  await page.mouse.up();
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+});

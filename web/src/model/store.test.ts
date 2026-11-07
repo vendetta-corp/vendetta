@@ -318,8 +318,9 @@ describe("alerts", () => {
     expect(played).toEqual([]);
     receive({ type: "message", seq: 2, message: alert("100", 2_000) });
     expect(played).toEqual(["alarm"]);
-    // Elsewhere in the app, it also says so.
-    expect(store.toast?.text).toBe("coach: Start the next set");
+    // Elsewhere in the app, a banner says so, tinted by its sound, for 8 s.
+    expect(store.alertNotice).toMatchObject({ chat: "coach", sound: "alarm", message: { text: "Start the next set" } });
+    expect(store.toast).toBeUndefined();
     receive({ type: "message", seq: 3, message: alert("101", 61_000, "chime") });
     receive({ type: "messages", seq: 4, messages: [{ ...alert("102", 0, "ping"), history: true }] });
     // A catch-up after a reconnect sounds only what is still fresh.
@@ -333,11 +334,11 @@ describe("alerts", () => {
     const timer = (state: string, extra: Record<string, unknown> = {}) => ({ ...alert("110", 0), alert: undefined, ts: Date.now(), text: "Rest", timer: { id: "a1", ends_ms: ends, state }, ...extra });
     receive({ type: "message", seq: 2, message: timer("running") });
     expect(played).toEqual([]);
-    expect(store.toast).toBeUndefined();
+    expect(store.alertNotice).toBeUndefined();
     receive({ type: "edit", seq: 3, message: timer("done", { alert: "bell", timer: { id: "a1", ends_ms: Date.now() - 500, state: "done" } }) });
     receive({ type: "edit", seq: 4, message: timer("done", { alert: "bell", edited: 1, timer: { id: "a1", ends_ms: Date.now() - 500, state: "done" } }) });
     expect(played).toEqual(["bell"]);
-    expect(store.toast?.text).toBe("coach: Rest");
+    expect(store.alertNotice).toMatchObject({ chat: "coach", sound: "bell", message: { text: "Rest" } });
   });
 
   it("cancels a timer by its ID", async () => {
@@ -357,7 +358,7 @@ describe("alerts", () => {
     store.setAlertSounds(false);
     receive({ type: "message", seq: 2, message: alert("100", 0) });
     expect(played).toEqual([]);
-    expect(store.toast?.text).toBe("coach: Start the next set");
+    expect(store.alertNotice?.message.text).toBe("Start the next set");
   });
 });
 

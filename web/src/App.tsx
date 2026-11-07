@@ -5,6 +5,7 @@ import * as chat from "./kit/chatState";
 import { arrange } from "./kit/support";
 import { foldTeams } from "./kit/teams";
 import { store, useApp } from "./model/store";
+import { AlertBanner } from "./ui/AlertBanner";
 import { Home } from "./ui/Canvas";
 import { Chat } from "./ui/Chat";
 import { cx } from "./ui/common";
@@ -134,6 +135,7 @@ export function App() {
       )}
       <Toast />
       <MediaViewerHost />
+      <AlertBanner />
     </div>
   );
 }
