@@ -288,13 +288,16 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     public var height: Int?
     public var fileName: String?
     public var duration: Int?
-    /// A video's length.
+    /// A video's or audio file's length.
     public var durationMs: Int?
+    /// A video's timed text tracks, in link order.
+    public var subtitles: [Subtitle]?
 
     public init(
         id: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil,
-        fileName: String? = nil, duration: Int? = nil, durationMs: Int? = nil
+        fileName: String? = nil, duration: Int? = nil, durationMs: Int? = nil, subtitles: [Subtitle]? = nil
     ) {
+        self.subtitles = subtitles
         self.id = id
         self.mime = mime
         self.size = size
@@ -309,8 +312,11 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
         self.init(
             id: wire.id, mime: wire.mime, size: Int(wire.size), width: wire.width.map(Int.init),
             height: wire.height.map(Int.init), fileName: wire.file_name, duration: wire.duration.map(Int.init),
-            durationMs: wire.duration_ms.map(Int.init))
+            durationMs: wire.duration_ms.map(Int.init), subtitles: wire.subtitles.map { $0.map(Subtitle.init(wire:)) })
     }
+
+    /// Its tracks still kept, with cues to show.
+    public var tracks: [Subtitle] { (subtitles ?? []).filter { $0.cues > 0 } }
 
     public var aspectRatio: Double? {
         guard let width, let height, width > 0, height > 0 else { return nil }

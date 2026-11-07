@@ -142,6 +142,8 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
     public var seq: Int
     /// The note spoken, as recorded on this device until sent; never in `json`.
     public var voice: Blob?
+    /// On a subtitle cue: which, and what the owner suggests.
+    public var cue: CueMark?
 
     public static let maxNote = 1_000
 
@@ -164,9 +166,10 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
 
     public init(
         id: String = UUID().uuidString, number: Int = 0, blob: String, note: String = "", time: MarkTime? = nil,
-        region: MarkRegion? = nil, seq: Int = 0, voice: Blob? = nil
+        region: MarkRegion? = nil, seq: Int = 0, voice: Blob? = nil, cue: CueMark? = nil
     ) {
         self.voice = voice
+        self.cue = cue
         self.id = id
         self.number = number
         self.blob = blob
@@ -186,9 +189,13 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
             else if let stroke = wire.stroke {
                 .stroke(MarkStroke(width: stroke.width, points: stroke.points.compactMap { $0.count == 2 ? MarkPoint($0[0], $0[1]) : nil }))
             } else { nil }
+        let cue: CueMark? =
+            if let track = wire.track, let number = wire.cue {
+                CueMark(track: track, cue: Int(number), edit: wire.cue_edit.flatMap { CueEdit(rawValue: $0.rawValue) }, suggest: wire.suggest)
+            } else { nil }
         self.init(
             id: "mark-\(wire.number)", number: Int(wire.number), blob: wire.blob, note: wire.note ?? "", time: time,
-            region: region, seq: Int(wire.number))
+            region: region, seq: Int(wire.number), cue: cue)
     }
 
     /// As `send` takes it.
@@ -210,6 +217,12 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
                 "points": .array(stroke.points.map { [.number($0.x), .number($0.y)] }),
             ]
         case nil: break
+        }
+        if let cue {
+            object["track"] = .string(cue.track)
+            object["cue"] = .number(Double(cue.cue))
+            if let edit = cue.edit { object["cue_edit"] = .string(edit.rawValue) }
+            if let suggest = cue.suggest { object["suggest"] = .string(suggest) }
         }
         return .object(object)
     }
@@ -263,6 +276,8 @@ public struct MarkDraft: Equatable, Sendable, Codable {
     public var topic: String?
     /// The message's photos and videos, in the order they are shown.
     public var blobs: [String]
+    /// The audio files among `blobs`: their marks are times, never on a picture.
+    public var audio: [String]?
     public private(set) var marks: [Mark] = []
     public var text: String = ""
     /// The reply spoken instead of written, as recorded on this device.
@@ -343,12 +358,16 @@ public struct MarkDraft: Equatable, Sendable, Codable {
 
     public func marks(on blob: String) -> [Mark] { marks.filter { $0.blob == blob } }
 
-    /// Numbered across the message: by media in the order shown, then time, then creation.
+    /// Numbered across the message: by media in the order shown, then time,
+    /// then creation; a video's cue marks after its other marks, as made.
     mutating func renumber() {
         let order = Dictionary(blobs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         marks.sort { a, b in
             let (ia, ib) = (order[a.blob] ?? .max, order[b.blob] ?? .max)
             if ia != ib { return ia < ib }
+            // A video's cue suggestions follow its frame marks, in the order made.
+            if (a.cue == nil) != (b.cue == nil) { return a.cue == nil }
+            if a.cue != nil { return a.seq < b.seq }
             let (ta, tb) = (a.time?.frameMs ?? 0, b.time?.frameMs ?? 0)
             if ta != tb { return ta < tb }
             return a.seq < b.seq
@@ -362,6 +381,9 @@ public struct MarkDraft: Equatable, Sendable, Codable {
     public var pictures: [MarkPicture] {
         var pictures: [MarkPicture] = []
         func key(_ mark: Mark) -> Int? { mark.time?.frameMs }
+        // Cue marks go as words and audio marks as times, never on a picture.
+        let audio = Set(audio ?? [])
+        let marks = marks.filter { $0.cue == nil && !audio.contains($0.blob) }
         for mark in marks {
             let wantsOwn: Bool
             switch (mark.time, mark.region) {
@@ -398,7 +420,7 @@ public struct MarkDraft: Equatable, Sendable, Codable {
 
     /// Why the marks can't be sent as they are, else nil. `media` are the
     /// message's blobs.
-    public func problem(media: [Blob]) -> String? {
+    public func problem(media: [Blob], cues: [String: [Cue]] = [:]) -> String? {
         if marks.isEmpty { return "Add a mark first." }
         if marks.count > Self.maxMarks { return "At most \(Self.maxMarks) marks." }
         for mark in marks {
@@ -406,7 +428,12 @@ public struct MarkDraft: Equatable, Sendable, Codable {
             if Mark.noteLength(mark.note) > Mark.maxNote { return "Mark \(mark.number)'s note is longer than \(Mark.maxNote) characters." }
             if Mark.hasControl(mark.note) { return "Mark \(mark.number)'s note has a control character." }
             if let region = mark.region, !region.isValid { return "Mark \(mark.number) is outside the picture." }
-            if blob.isVideo {
+            if let cue = mark.cue {
+                if let problem = CueMarks.problem(mark, cue, on: blob, cues: cues[cue.track]) { return problem }
+                continue
+            }
+            if blob.isVideo || blob.isAudioFile {
+                if blob.isAudioFile, mark.region != nil { return "Mark \(mark.number): an audio mark is a time or a segment." }
                 guard let time = mark.time else { return "Mark \(mark.number) needs a time." }
                 let duration = blob.durationMs ?? .max
                 switch time {
@@ -423,6 +450,7 @@ public struct MarkDraft: Equatable, Sendable, Codable {
         if pictures.count > Self.maxPictures {
             return "At most \(Self.maxPictures) marked pictures: mark fewer frames."
         }
+        if let problem = CueMarks.problem(marks, media: media, cues: cues) { return problem }
         return nil
     }
 }
