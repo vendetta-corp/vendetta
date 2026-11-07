@@ -284,8 +284,9 @@ fn history_matching() -> Value {
     })
 }
 
-/// A final reply's photo and video: live as their own messages after its
-/// text, in history as blobs on the reply, keyed alike.
+/// A final reply's photo, video, and audio file: live as their own messages
+/// after its text, in history as blobs on the reply, keyed alike; and a spoken
+/// reply, which is no file.
 fn media_reply() -> Value {
     let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
     let anchor = "0123456789abcdef";
@@ -309,8 +310,20 @@ fn media_reply() -> Value {
         duration: None,
         duration_ms: Some(12_480),
     };
+    let sample = wire::BlobRef {
+        id: "m-33333333333333333333333333333333".into(),
+        mime: "audio/wav".into(),
+        size: 4044,
+        width: None,
+        height: None,
+        file_name: Some("whoosh-1.wav".into()),
+        duration: None,
+        duration_ms: Some(250),
+    };
     let attached = |id: &str, kind: Kind, blob: &wire::BlobRef| {
-        let mut message = message(id, Some("t1"), Sender::Agent, "");
+        // An audio file shows its link's text when that says more than its name.
+        let label = if kind == Kind::Audio { "soft" } else { "" };
+        let mut message = message(id, Some("t1"), Sender::Agent, label);
         message.kind = kind;
         message.format = TextFormat::Plain;
         message.same = vec![wire::media_key(anchor, &blob.id)];
@@ -328,7 +341,22 @@ fn media_reply() -> Value {
         message.derive();
         message
     };
-    let text = "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)";
+    let text = "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)";
+    // The reply read aloud: an in-memory blob, fetched.
+    let mut speech = message("405", Some("t1"), Sender::Agent, "");
+    speech.kind = Kind::Speech;
+    speech.format = TextFormat::Plain;
+    speech.blobs = vec![wire::BlobRef {
+        id: "b405".into(),
+        mime: "audio/wav".into(),
+        size: 32_044,
+        width: None,
+        height: None,
+        file_name: Some("reply.wav".into()),
+        duration: None,
+        duration_ms: None,
+    }];
+    speech.derive();
     let frames = vec![
         snapshot(
             "a",
@@ -338,6 +366,8 @@ fn media_reply() -> Value {
                 reply("401", text, &[]),
                 attached("402", Kind::Image, &photo),
                 attached("403", Kind::Video, &video),
+                attached("404", Kind::Audio, &sample),
+                speech.clone(),
             ],
         ),
         // After a restart the transcript's copy of the reply carries both as
@@ -347,7 +377,7 @@ fn media_reply() -> Value {
             "b",
             4,
             vec![chat],
-            vec![history(reply("350", text, &[&photo, &video]))],
+            vec![history(reply("350", text, &[&photo, &video, &sample]))],
         ),
     ];
     // A chat that holds only the history copy keeps it, with both.
@@ -360,11 +390,11 @@ fn media_reply() -> Value {
         ),
         event(
             2,
-            json!({"type": "messages", "messages": [history(reply("350", text, &[&photo, &video]))]}),
+            json!({"type": "messages", "messages": [history(reply("350", text, &[&photo, &video, &sample]))]}),
         ),
     ];
     json!({
-        "description": "A final reply's photos and videos come live as `image` and `video` messages after its text, and in its history copy as `blobs` on the reply; every one carries a media key (`r…`) of the reply's anchor and its blob, so a history copy of a reply the chat holds live is dropped, and one it does not hold stays whole. `lone` is a second sequence: only the history copy.",
+        "description": "A final reply's photos, videos, and audio files come live as `image`, `video`, and `audio` messages after its text (an audio message's text is its link's text), and in its history copy as `blobs` on the reply; every one carries a media key (`r…`) of the reply's anchor and its blob, so a history copy of a reply the chat holds live is dropped, and one it does not hold stays whole. A `speech` message is the reply read aloud, fetched with `blob`. `lone` is a second sequence: only the history copy.",
         "frames": frames,
         "expect": {
             "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
@@ -373,10 +403,12 @@ fn media_reply() -> Value {
                     {"id": "401", "from": "agent", "text": text, "history": false},
                     {"id": "402", "from": "agent", "text": "", "history": false},
                     {"id": "403", "from": "agent", "text": "", "history": false},
+                    {"id": "404", "from": "agent", "text": "soft", "history": false},
+                    {"id": "405", "from": "agent", "text": "", "history": false},
                 ],
             },
             "queues": {},
-            "unread": {"t1": 3},
+            "unread": {"t1": 5},
         },
         "lone": lone,
     })
@@ -386,7 +418,7 @@ fn media_without_lone() -> Value {
     let mut fixture = media_reply();
     fixture.as_object_mut().unwrap().remove("lone");
     fixture["description"] = json!(
-        "A final reply's photos and videos come live as `image` and `video` messages after its text, and in its history copy as `blobs` on the reply; each carries a media key (`r…`) over the reply's anchor and its blob. After a restart the history copy shares keys with the live text, photo, and video, so it is dropped: nothing shows twice, nothing is lost."
+        "A final reply's photos, videos, and audio files come live as `image`, `video`, and `audio` messages after its text (an audio message's text is its link's text), and in its history copy as `blobs` on the reply; each carries a media key (`r…`) over the reply's anchor and its blob. After a restart the history copy shares keys with the live text, photo, video, and audio, so it is dropped: nothing shows twice, nothing is lost. A `speech` message is the reply read aloud, fetched with `blob`."
     );
     fixture
 }
@@ -395,13 +427,13 @@ fn media_without_lone() -> Value {
 fn media_history() -> Value {
     let fixture = media_reply();
     json!({
-        "description": "A chat that holds no live copy of a reply keeps its history copy, which carries the reply's photo and video as `blobs`.",
+        "description": "A chat that holds no live copy of a reply keeps its history copy, which carries the reply's photo, video, and audio file as `blobs`.",
         "frames": fixture["lone"],
         "expect": {
             "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
             "messages": {
                 "t1": [
-                    {"id": "350", "from": "agent", "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)", "history": true},
+                    {"id": "350", "from": "agent", "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)", "history": true},
                 ],
             },
             "queues": {},
@@ -410,8 +442,9 @@ fn media_history() -> Value {
     })
 }
 
-/// A marked send with typed text and a spoken note: live, then its
-/// transcript, then its history copy, which the live message stands for.
+/// A marked send with typed text, a spoken note on a video frame, and a typed
+/// note on an audio file's segment: live, then its transcript, then its
+/// history copy, which the live message stands for.
 fn media_voice() -> Value {
     let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
     let video = wire::BlobRef {
@@ -434,6 +467,26 @@ fn media_voice() -> Value {
         rect: None,
         stroke: None,
     };
+    let sample = wire::BlobRef {
+        id: "m-33333333333333333333333333333333".into(),
+        mime: "audio/mpeg".into(),
+        size: 864,
+        width: None,
+        height: None,
+        file_name: Some("whoosh-2.mp3".into()),
+        duration: None,
+        duration_ms: Some(432),
+    };
+    let tail = wire::Mark {
+        number: 2,
+        blob: sample.id.clone(),
+        note: "fade the tail".into(),
+        at_ms: None,
+        start_ms: Some(200),
+        end_ms: Some(432),
+        rect: None,
+        stroke: None,
+    };
     let clip = |id: &str| wire::BlobRef {
         id: id.into(),
         mime: "audio/mp4".into(),
@@ -444,8 +497,9 @@ fn media_voice() -> Value {
         duration: Some(2),
         duration_ms: None,
     };
+    let marks = vec![mark.clone(), tail];
     let block = crate::marks::render(
-        std::slice::from_ref(&mark),
+        &marks,
         &[crate::marks::Item {
             id: video.id.clone(),
             media: crate::marks::Media {
@@ -457,6 +511,18 @@ fn media_voice() -> Value {
             name: "intro.mp4".into(),
             sent_from: "/w/intro.mp4".into(),
             pinned: format!("/state/media/{}.mp4 (what the owner saw)", "2".repeat(64)),
+        },
+        crate::marks::Item {
+            id: sample.id.clone(),
+            media: crate::marks::Media {
+                kind: crate::marks::MediaKind::Audio,
+                width: 0,
+                height: 0,
+                duration_ms: Some(432),
+            },
+            name: "whoosh-2.mp3".into(),
+            sent_from: "/w/whoosh-2.mp3".into(),
+            pinned: format!("/state/media/{}.mp3 (what the owner heard)", "3".repeat(64)),
         }],
         &[],
         &crate::marks::Voice {
@@ -466,8 +532,8 @@ fn media_voice() -> Value {
     );
     let mut live = message("500", Some("t1"), Sender::Owner, "Fix the intro");
     live.reply_to = Some("450".into());
-    live.marks = vec![mark.clone()];
-    live.marked = vec![video.clone()];
+    live.marks = marks.clone();
+    live.marked = vec![video.clone(), sample.clone()];
     live.spoken = vec![wire::Spoken {
         mark: Some(1),
         blob: Some(clip("b500v0")),
@@ -478,8 +544,8 @@ fn media_voice() -> Value {
     heard.same.push(crate::marks::key(&block));
     heard.outcome = Some(wire::Outcome::Accepted);
     let mut copy = history(message("501", Some("t1"), Sender::Owner, "Fix the intro"));
-    copy.marks = vec![mark];
-    copy.marked = vec![video];
+    copy.marks = marks;
+    copy.marked = vec![video, sample];
     copy.spoken = vec![wire::Spoken {
         mark: Some(1),
         blob: None,
@@ -493,7 +559,7 @@ fn media_voice() -> Value {
         event(4, json!({"type": "messages", "messages": [copy]})),
     ];
     json!({
-        "description": "A marked send with a spoken note: its clip plays live, an edit brings the transcript and the marks key, and its history copy, which carries the transcript without audio, is dropped for the live message.",
+        "description": "A marked send with a spoken note on a video frame and a typed note on an audio file's segment: its clip plays live, an edit brings the transcript and the marks key, and its history copy, which carries the transcript without audio, is dropped for the live message.",
         "frames": frames,
         "expect": {
             "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],

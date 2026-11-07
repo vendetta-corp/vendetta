@@ -1,5 +1,5 @@
 {
-  "description": "A final reply's photos and videos come live as `image` and `video` messages after its text, and in its history copy as `blobs` on the reply; each carries a media key (`r…`) over the reply's anchor and its blob. After a restart the history copy shares keys with the live text, photo, and video, so it is dropped: nothing shows twice, nothing is lost.",
+  "description": "A final reply's photos, videos, and audio files come live as `image`, `video`, and `audio` messages after its text (an audio message's text is its link's text), and in its history copy as `blobs` on the reply; each carries a media key (`r…`) over the reply's anchor and its blob. After a restart the history copy shares keys with the live text, photo, video, and audio, so it is dropped: nothing shows twice, nothing is lost. A `speech` message is the reply read aloud, fetched with `blob`.",
   "expect": {
     "messages": {
       "t1": [
@@ -7,7 +7,7 @@
           "from": "agent",
           "history": false,
           "id": "401",
-          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)"
+          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)"
         },
         {
           "from": "agent",
@@ -19,6 +19,18 @@
           "from": "agent",
           "history": false,
           "id": "403",
+          "text": ""
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "404",
+          "text": "soft"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "405",
           "text": ""
         }
       ]
@@ -33,7 +45,7 @@
       }
     ],
     "unread": {
-      "t1": 3
+      "t1": 5
     }
   },
   "frames": [
@@ -61,9 +73,9 @@
           "id": "401",
           "kind": "text",
           "same": [
-            "e1df70ecfdf520b5"
+            "65a376b56f15490f"
           ],
-          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)",
+          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)",
           "topic": "t1",
           "ts": 1700000000401
         },
@@ -111,6 +123,44 @@
           "text": "",
           "topic": "t1",
           "ts": 1700000000403
+        },
+        {
+          "blobs": [
+            {
+              "duration_ms": 250,
+              "file_name": "whoosh-1.wav",
+              "id": "m-33333333333333333333333333333333",
+              "mime": "audio/wav",
+              "size": 4044
+            }
+          ],
+          "format": "plain",
+          "from": "agent",
+          "id": "404",
+          "kind": "audio",
+          "same": [
+            "rbe5437389240c19c"
+          ],
+          "text": "soft",
+          "topic": "t1",
+          "ts": 1700000000404
+        },
+        {
+          "blobs": [
+            {
+              "file_name": "reply.wav",
+              "id": "b405",
+              "mime": "audio/wav",
+              "size": 32044
+            }
+          ],
+          "format": "plain",
+          "from": "agent",
+          "id": "405",
+          "kind": "speech",
+          "text": "",
+          "topic": "t1",
+          "ts": 1700000000405
         }
       ],
       "queues": [],
@@ -168,6 +218,13 @@
               "mime": "video/mp4",
               "size": 4096,
               "width": 1920
+            },
+            {
+              "duration_ms": 250,
+              "file_name": "whoosh-1.wav",
+              "id": "m-33333333333333333333333333333333",
+              "mime": "audio/wav",
+              "size": 4044
             }
           ],
           "format": "markdown",
@@ -176,11 +233,12 @@
           "id": "350",
           "kind": "text",
           "same": [
-            "e1df70ecfdf520b5",
+            "65a376b56f15490f",
             "rca2c35472b04f72a",
-            "r5b0a8bd6d352678a"
+            "r5b0a8bd6d352678a",
+            "rbe5437389240c19c"
           ],
-          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)",
+          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)",
           "topic": "t1",
           "ts": 1700000000350
         }

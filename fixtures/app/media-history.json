@@ -1,5 +1,5 @@
 {
-  "description": "A chat that holds no live copy of a reply keeps its history copy, which carries the reply's photo and video as `blobs`.",
+  "description": "A chat that holds no live copy of a reply keeps its history copy, which carries the reply's photo, video, and audio file as `blobs`.",
   "expect": {
     "messages": {
       "t1": [
@@ -7,7 +7,7 @@
           "from": "agent",
           "history": true,
           "id": "350",
-          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)"
+          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)"
         }
       ]
     },
@@ -82,6 +82,13 @@
               "mime": "video/mp4",
               "size": 4096,
               "width": 1920
+            },
+            {
+              "duration_ms": 250,
+              "file_name": "whoosh-1.wav",
+              "id": "m-33333333333333333333333333333333",
+              "mime": "audio/wav",
+              "size": 4044
             }
           ],
           "format": "markdown",
@@ -90,11 +97,12 @@
           "id": "350",
           "kind": "text",
           "same": [
-            "e1df70ecfdf520b5",
+            "65a376b56f15490f",
             "rca2c35472b04f72a",
-            "r5b0a8bd6d352678a"
+            "r5b0a8bd6d352678a",
+            "rbe5437389240c19c"
           ],
-          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4)",
+          "text": "New intro ![plot](/w/plot.png) [intro](/w/intro.mp4) [soft](/w/whoosh-1.wav)",
           "topic": "t1",
           "ts": 1700000000350
         }
