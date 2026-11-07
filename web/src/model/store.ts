@@ -48,6 +48,7 @@ import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
+import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
 
 const FETCH_PREFIX = "fetch:";
@@ -305,6 +306,15 @@ export class AppStore {
   });
   /** The owner's mark drafts and marked sends, kept until accepted. */
   readonly marks: MarkStore = new MarkStore(this);
+  /** Videos' subtitle tracks and the caption chosen over each. */
+  readonly subtitles = new Subtitles(async (id, fresh) => {
+    const grant = await this.media.grant(id, fresh);
+    if (grant.kind !== "url") return undefined;
+    const response = await fetch(grant.url);
+    if (response.ok) return await response.text();
+    this.media.drop(id);
+    return undefined;
+  });
   drafts: Record<string, string> = readLocal("drafts", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
@@ -688,6 +698,7 @@ export class AppStore {
     this.media.clear();
     await this.marks.clear();
     await keptMedia.clear();
+    await this.subtitles.clear();
     this.kept = [];
     await keptVoice.save([]);
     this.state = chat.emptyState();

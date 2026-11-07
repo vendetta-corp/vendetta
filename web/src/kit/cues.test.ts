@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type DraftMark, MAX_BYTES, addedCue, addedHint, cueHeading, cueMark, cueMarksProblem, cueTable, cueWords, hintText, lengthHint, markOnCue, renderedBytes, renumbered, withCue } from "./cues";
+import { type DraftMark, MAX_BYTES, addedCue, editHint, editText, editTitle, editedMark, addedHint, cueHeading, cueMark, cueMarksProblem, cueTable, cueWords, hintText, lengthHint, markOnCue, renderedBytes, renumbered, withCue } from "./cues";
 import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 
@@ -223,5 +223,34 @@ describe("a sent cue mark", () => {
     // Before the track loads, and on a track no longer listed.
     expect(cueWords(sent.marks![0], undefined)).toBe("“Most never drove one.”");
     expect(cueHeading({ number: 1, blob: video, track: "m-x", cue: 0, cue_edit: "add", at_ms: 500 }, undefined)).toBe("New subtitle cue first, at 0:00.5");
+  });
+});
+
+describe("the edit sheet", () => {
+  const track = blob.subtitles![0];
+  const cue = narrationCues[1];
+  const base = { video, durationMs: 12480, track };
+  it("titles and pre-fills each kind", () => {
+    expect(editTitle({ ...base, kind: "change", cue })).toBe("Change cue 2");
+    expect(editTitle({ ...base, kind: "add", cue })).toBe("New cue after 2");
+    expect(editTitle({ ...base, kind: "add", atMs: 4200 })).toBe("New cue at 0:04.2");
+    expect(editText({ ...base, kind: "change", cue })).toBe(cue.text);
+    expect(editText({ ...base, kind: "add", cue })).toBe("");
+    expect(hintText(editHint({ ...base, kind: "change", cue }, cue.text, narrationCues)!)).toBe("≈ 2.4 s / 2.4 s");
+    expect(editHint({ ...base, kind: "note", cue }, "x", narrationCues)).toBeUndefined();
+  });
+  it("makes the mark each edit means", () => {
+    // Added after a cue: where it ends, following it.
+    expect(editedMark({ ...base, kind: "add", cue }, "Next", "", narrationCues)).toMatchObject({ cue: 2, at_ms: 5400, cue_edit: "add" });
+    // At the play head: after the last cue starting by then.
+    expect(editedMark({ ...base, kind: "add", atMs: 9000 }, "Here", "", narrationCues)).toMatchObject({ cue: 3, at_ms: 9000 });
+    // A note on a changed cue keeps the change.
+    const changed: DraftMark = { id: "x", seq: 1, mark: cueMark({ video, track: track.id, cue, edit: "change", text: "New" })! };
+    expect(editedMark({ ...base, kind: "note", cue, mark: changed }, "", "slower", narrationCues)).toMatchObject({ cue_edit: "change", suggest: "New", note: "slower" });
+    // A note alone, cut to 1,000 scalars.
+    expect(editedMark({ ...base, kind: "note", cue }, "", "é".repeat(1200), narrationCues)!.note).toBe("é".repeat(1000));
+    expect(editedMark({ ...base, kind: "note", cue }, "", " ", narrationCues)).toBeUndefined();
+    // A spoken note keeps a note alone that has no typed one.
+    expect(editedMark({ ...base, kind: "note", cue, mark: { id: "y", seq: 1, spoken: true, mark: cueMark({ video, track: track.id, cue, spoken: true })! } }, "", "", narrationCues)).toMatchObject({ cue: 2, note: "" });
   });
 });

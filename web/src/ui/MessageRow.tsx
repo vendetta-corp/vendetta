@@ -16,6 +16,7 @@ import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { MarkedReply } from "./MarkedReply";
 import { resendMarked } from "./markResend";
 import { markableItems, openMarks } from "./MarkEditor";
+import { VideoSubtitles } from "./CueSheet";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
@@ -309,6 +310,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {(message.kind === "image" || message.kind === "video" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
       {(message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
       {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} topic={message.topic} />}
+      {message.blobs.filter((b) => b.mime.startsWith("video/")).map((b) => <VideoSubtitles key={b.id} blob={b} />)}
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}

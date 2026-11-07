@@ -361,3 +361,83 @@ export function cueWords(mark: Wire.Mark, current: string | undefined): string |
       return now !== undefined ? quote(now) : undefined;
   }
 }
+
+// MARK: The edit sheet
+
+/** A note cut to what Muxscope takes, by scalars. */
+export function fitted(note: string): string {
+  return scalars(note) > MAX_NOTE ? [...note].slice(0, MAX_NOTE).join("") : note;
+}
+
+export type CueEditKind = "change" | "remove" | "add" | "note";
+
+/** What the owner is doing to a cue in the edit sheet. */
+export interface CueEditing {
+  video: string;
+  /** The video's length: an added cue starts within it. */
+  durationMs?: number;
+  kind: CueEditKind;
+  track: Wire.Subtitle;
+  /** The cue changed, removed, noted, or followed; undefined for an add at the play head. */
+  cue?: Cue;
+  /** Where an added cue starts. */
+  atMs?: number;
+  /** The mark being edited, if there is one. */
+  mark?: DraftMark;
+}
+
+/** Where an added cue starts: at the play head, or where the cue it follows ends. */
+export function editStart(editing: CueEditing): number {
+  return editing.atMs ?? editing.cue?.endMs ?? 0;
+}
+
+/** The sheet's title: "Change cue 3", "New cue after 3", "New cue at 0:04.2". */
+export function editTitle(editing: CueEditing): string {
+  const n = editing.cue?.number ?? 0;
+  switch (editing.kind) {
+    case "change":
+      return `Change cue ${n}`;
+    case "remove":
+      return `Remove cue ${n}`;
+    case "note":
+      return `Note on cue ${n}`;
+    case "add":
+      return editing.cue ? `New cue after ${editing.cue.number}` : `New cue at ${markTime(editStart(editing))}`;
+  }
+}
+
+/** The words the sheet starts with: the mark's suggestion, else the cue's own for a change. */
+export function editText(editing: CueEditing): string {
+  return editing.mark?.mark.suggest ?? (editing.kind === "change" ? (editing.cue?.text ?? "") : "");
+}
+
+/** The rough new length the sheet shows, for a change or an add. */
+export function editHint(editing: CueEditing, text: string, cues: Cue[]): LengthHint | undefined {
+  if (editing.kind === "change") return editing.cue ? lengthHint(editing.cue, text) : undefined;
+  if (editing.kind === "add") return addedHint(text, cues);
+  return undefined;
+}
+
+/**
+ * What a cue edit makes: a change only when the words differ, a note alone
+ * when they don't but there is a note, nothing otherwise.
+ */
+export function editedMark(editing: CueEditing, text: string, typed: string, cues: Cue[]): Wire.Mark | undefined {
+  const note = fitted(typed);
+  const spoken = !!editing.mark?.spoken;
+  const { video } = editing;
+  const track = editing.track.id;
+  const cue = editing.cue;
+  switch (editing.kind) {
+    case "change":
+      return cue && cueMark({ video, track, cue, edit: "change", text, note, spoken });
+    case "remove":
+      return cue && cueMark({ video, track, cue, edit: "remove", note });
+    case "note":
+      // A note on a changed or removed cue sits beside that suggestion, never in its place.
+      if (editing.mark?.mark.cue_edit) return { ...editing.mark.mark, note };
+      return cue && cueMark({ video, track, cue, note, spoken });
+    case "add":
+      return addedCue({ video, track, cues, atMs: editStart(editing), text, note, after: editing.cue?.number ?? editing.mark?.mark.cue, durationMs: editing.durationMs });
+  }
+}

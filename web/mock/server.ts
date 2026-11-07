@@ -15,6 +15,7 @@ import { WEB_PUSH_KEY, handlePush, pushFrames, pushRoute } from "./push";
 import { goneBlob, keep as keepMedia, mediaFixtures, mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { createMarks } from "./marks";
+import { keepIntroTracks, subtitledVideo } from "./subs";
 
 type J = Record<string, any>;
 
@@ -269,6 +270,9 @@ function keptAudio(name: string, seconds: number, freq: number): J {
 const chimes = [keptAudio("chime-1.wav", 20, 660), keptAudio("chime-2.wav", 0.8, 880)];
 // Bytes no browser decodes, under an audio file's name.
 const broken = keepMedia(Buffer.from("not audio at all, ".repeat(64)), "audio/wav", "broken.wav", { duration_ms: 1000 });
+// A video with narration and on-screen text tracks (GET /subs), and the tracks /marks names.
+const subtitled = subtitledVideo();
+keepIntroTracks();
 const spokenReply = blob("audio/wav", tone(1.5, 330), { file_name: "reply.wav" });
 /**
  * A reply with videos, as live events (GET /video): its text, a video, an album
@@ -2678,6 +2682,13 @@ Bun.serve({
         emit({ type: "message", message: add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Here is a page.", blobs: [page] }) });
         return new Response(page.id);
       });
+    }
+    if (url.pathname === "/subs") {
+      // An agent's video with its narration and on-screen text, as a live event.
+      const message = add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), kind: "video", text: "New cut", format: "plain", blob: subtitled });
+      emit({ type: "message", message });
+      // The video's ID.
+      return new Response(subtitled.id);
     }
     if (url.pathname === "/marks") {
       // A video with its narration and on-screen tracks, then the owner's suggestions on their cues.
