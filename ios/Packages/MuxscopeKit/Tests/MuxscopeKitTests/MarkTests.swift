@@ -415,6 +415,18 @@ final class MarkGroupTests: XCTestCase {
         XCTAssertEqual(["5", "6", "7"].map { groups[$0] }, ["5", "5", "5"])
     }
 
+    func testAReplysLabelledAudioFilesStayWithIt() {
+        var labelled = message("3", .agent, "soft", blobs: ["a1"])
+        labelled.kind = .audio
+        labelled.blobs = [Blob(id: "m-a1", mime: "audio/wav", size: 1)]
+        var plain = message("4", .agent, "", blobs: ["a2"])
+        plain.kind = .audio
+        plain.blobs = [Blob(id: "m-a2", mime: "audio/mpeg", size: 1)]
+        let groups = MarkGroups.groups([message("1", .agent, "Samples"), message("2", blobs: ["v1"]), labelled, plain, message("5", .agent, "Next")])
+        XCTAssertEqual(["2", "3", "4"].map { groups[$0] }, ["1", "1", "1"])
+        XCTAssertEqual(groups["5"], "5")
+    }
+
     func testProgressOrAnotherSenderEndsAGroup() {
         let groups = MarkGroups.groups([
             message("1", .agent, "Here it is"), message("2", blobs: ["p1"]),

@@ -8,7 +8,10 @@ import UIKit
 struct MediaViewer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// The photos and videos it pages through.
     let items: [MediaItem]
+    /// Everything Marks can hold, audio files too.
+    let markable: [MediaItem]
     /// Marks to show, from a sent reply; otherwise the draft's.
     var marks: [Mark]? = nil
     @State private var current: String
@@ -30,7 +33,8 @@ struct MediaViewer: View {
     ) {
         self.autoplay = autoplay
         _playerSet = State(initialValue: ViewerPlayers(adopted: playback?.blob.id == start ? playback : nil))
-        self.items = items
+        self.items = items.filter(\.blob.isMedia)
+        self.markable = items
         self.marks = marks
         startId = start
         startTime = time
@@ -115,7 +119,7 @@ struct MediaViewer: View {
         .onChange(of: current) { _, now in keepPlayers(around: now) }
         .onDisappear { playerSet.close() }
         .fullScreenCover(item: $marking) { start in
-            MarkEditor(items: items.filter { $0.group == start.item.group }, start: start.item.id, time: start.time)
+            MarkEditor(items: markable.filter { $0.group == start.item.group }, start: start.item.id, time: start.time)
                 .environment(model)
         }
         .sheet(item: $sharing) { ActivitySheet(items: [$0.url]).presentationDetents([.medium, .large]) }

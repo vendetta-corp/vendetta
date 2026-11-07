@@ -63,14 +63,14 @@ struct MediaItem: Identifiable, Equatable {
         self.group = group ?? message
     }
 
-    /// Every photo and video of `messages`, oldest first, each once.
+    /// Every photo, video, and audio file of `messages`, oldest first, each once.
     static func list(_ messages: [Message]) -> [MediaItem] {
         var seen: Set<String> = []
         var items: [MediaItem] = []
         let groups = MarkGroups.groups(messages)
         for message in messages {
             let group = groups[message.id] ?? message.id
-            for blob in message.media where !seen.contains(blob.id) {
+            for blob in message.blobs where blob.isMarkable && !seen.contains(blob.id) {
                 seen.insert(blob.id)
                 items.append(MediaItem(blob: blob, message: message.id, topic: message.topic, group: group))
             }
@@ -658,9 +658,17 @@ struct AudioFileRow: View {
     /// The link's text, when it says more than the name.
     let label: String
     var message: Message? = nil
-    /// Opens Marks on it; nil where marking isn't offered.
-    var mark: (() -> Void)? = nil
+    @Environment(\.chatMedia) private var chatMedia
     @State private var playback: VideoPlayback?
+    @State private var marking = false
+
+    /// The reply it came in, which Marks holds; nil where it can't be marked.
+    private var markable: [MediaItem]? {
+        guard !staticMessages, !blob.isGone, let item = chatMedia.first(where: { $0.id == blob.id }),
+            !item.message.isEmpty, !item.message.hasPrefix("local-")
+        else { return nil }
+        return chatMedia.filter { $0.group == item.group }
+    }
     @State private var dragging: Double?
 
     private var duration: Double { max(playback?.duration ?? 0, Double(blob.durationMs ?? 0) / 1000) }
@@ -711,8 +719,11 @@ struct AudioFileRow: View {
                     .accessibilityIdentifier("audio-scrubber-\(blob.id)")
                 }
             }
-            if let mark, !blob.isGone {
-                Button(action: mark) {
+            if markable != nil {
+                Button {
+                    playback?.pause()
+                    marking = true
+                } label: {
                     Image(systemName: "highlighter").frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -722,6 +733,9 @@ struct AudioFileRow: View {
         }
         .frame(maxWidth: 320, alignment: .leading)
         .accessibilityIdentifier("audio-\(blob.id)")
+        .fullScreenCover(isPresented: $marking) {
+            if let markable { MarkEditor(items: markable, start: blob.id).environment(model) }
+        }
         .onDisappear {
             playback?.stop()
             playback = nil

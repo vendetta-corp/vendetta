@@ -354,7 +354,7 @@ struct ChatView: View {
         .onChange(of: info?.pins.count ?? 0) { _, count in
             if count < 2 { pinsOpen = false }
         }
-        .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia) }
+        .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia.filter(\.blob.isMedia)) }
         .environment(\.chatMedia, chatMedia)
         .environment(\.openReference) { reference, refs in
             Task { await model.openReference(reference, refs: refs, from: topic) }

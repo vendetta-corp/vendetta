@@ -617,8 +617,9 @@ public enum VideoFrames {
 /// What one marks session holds: the media of the one reply it opened on.
 public enum MarkGroups {
     /// Each message's group, by message id. A live reply comes as its text
-    /// message, then its photos and videos as messages of their own: those,
-    /// media alone from the same sender right after it, join it. Anything
+    /// message, then its photos, videos, and audio files as messages of their
+    /// own: those, media alone from the same sender right after it, join it
+    /// (an audio message's text is its link's label). Anything
     /// else starts the next group: a message with text (progress, another
     /// reply), another sender, or a history copy, which holds its own media.
     public static func groups(_ messages: [Message]) -> [String: String] {
@@ -627,8 +628,10 @@ public enum MarkGroups {
         var sender: Sender?
         var open = false
         for message in messages {
-            let mediaAlone = !message.isHistory && !message.media.isEmpty
-                && message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            // A media message: its text, if any, is only a link's label (an audio file's).
+            let mediaAlone = !message.isHistory && message.blobs.contains(where: \.isMarkable)
+                && (message.kind == .audio || [.image, .video, .album].contains(message.kind)
+                    && message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if group == nil || !open || !mediaAlone || message.from != sender {
                 group = message.id
                 sender = message.from

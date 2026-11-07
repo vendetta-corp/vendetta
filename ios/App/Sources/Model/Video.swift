@@ -861,6 +861,33 @@ enum Posters {
         } ?? Array(repeating: nil, count: times.count)
     }
 
+    /// An audio file's loudness in `buckets` peaks of 0...1, read from its
+    /// kept copy on the decoder's queue; nil when it can't be read.
+    static func waveform(_ url: URL, buckets: Int) async -> [Float]? {
+        await work.run { () -> [Float]? in
+            let asset = AVURLAsset(url: url)
+            guard let track = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { return nil }
+            let output = AVAssetReaderTrackOutput(
+                track: track,
+                outputSettings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+                    AVLinearPCMIsBigEndianKey: false, AVNumberOfChannelsKey: 1,
+                ])
+            guard reader.canAdd(output) else { return nil }
+            reader.add(output)
+            guard reader.startReading() else { return nil }
+            var samples: [Int16] = []
+            while let buffer = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(buffer) {
+                let length = CMBlockBufferGetDataLength(block)
+                var chunk = [Int16](repeating: 0, count: length / 2)
+                chunk.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+                samples.append(contentsOf: chunk)
+                if samples.count > 20_000_000 { break }
+            }
+            return SoundPeaks.peaks(samples, buckets: buckets)
+        } ?? nil
+    }
+
     /// `count` frames spread over the video, for a scrubber.
     @MainActor
     static func strip(_ blob: String, asset: AVAsset, duration: Double, count: Int) async -> [UIImage] {
@@ -997,5 +1024,43 @@ class DrawingView: UIView {
         super.layoutSubviews()
         let empty = bounds.width < 1 || bounds.height < 1 || !bounds.width.isFinite || !bounds.height.isFinite
         if isHidden != empty { isHidden = empty }
+    }
+}
+
+/// Peaks of a sound, and the strip images drawn from them.
+enum SoundPeaks {
+    /// The loudest sample of each of `buckets` equal runs, 0...1, scaled to the loudest.
+    static func peaks(_ samples: [Int16], buckets: Int) -> [Float]? {
+        guard !samples.isEmpty, buckets > 0 else { return nil }
+        let per = max(1, samples.count / buckets)
+        var peaks: [Float] = []
+        var index = 0
+        while index < samples.count && peaks.count < buckets {
+            let run = samples[index..<min(index + per, samples.count)]
+            peaks.append(Float(run.map { abs(Int($0)) }.max() ?? 0) / Float(Int16.max))
+            index += per
+        }
+        let loudest = peaks.max() ?? 0
+        return loudest > 0 ? peaks.map { $0 / loudest } : peaks
+    }
+
+    /// The waveform drawn across `count` images, as the scrubber lays out frames.
+    @MainActor
+    static func slices(_ peaks: [Float], count: Int) -> [UIImage] {
+        let size = CGSize(width: 40, height: 40)
+        let per = max(1, peaks.count / count)
+        return (0..<count).map { slice in
+            let part = Array(peaks.dropFirst(slice * per).prefix(per))
+            return UIGraphicsImageRenderer(size: size).image { context in
+                UIColor(white: 0.12, alpha: 1).setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                UIColor(white: 1, alpha: 0.8).setFill()
+                let step = size.width / CGFloat(max(part.count, 1))
+                for (index, peak) in part.enumerated() {
+                    let height = max(1, CGFloat(peak) * size.height * 0.9)
+                    context.fill(CGRect(x: CGFloat(index) * step, y: (size.height - height) / 2, width: max(0.5, step - 0.5), height: height))
+                }
+            }
+        }
     }
 }

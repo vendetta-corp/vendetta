@@ -13,7 +13,9 @@ struct MarkedReply: View {
     @State private var viewing: GalleryStart?
 
     private var plan: [MarkPicture] {
-        MarkDraft(message: message.replyTo ?? "", topic: message.topic, blobs: [], numbered: marks).pictures
+        var draft = MarkDraft(message: message.replyTo ?? "", topic: message.topic, blobs: [], numbered: marks)
+        draft.audio = media.filter(\.isAudioFile).map(\.id)
+        return draft.pictures
     }
 
     private var media: [Blob] { message.marked ?? [] }
@@ -48,8 +50,11 @@ struct MarkedReply: View {
                         .onTapGesture { viewing = GalleryStart(id: blob.id, time: Double(picture.timeMs ?? 0) / 1000) }
                 }
             }
-            // Media with marks but no picture: a video's segments.
+            // Media with marks but no picture: a video's segments, or a sound, which plays here.
             ForEach(media.filter { blob in !plan.contains { $0.blob == blob.id } }) { blob in
+                if blob.isAudioFile {
+                    AudioFileRow(blob: blob, label: "")
+                } else {
                 Button {
                     viewing = GalleryStart(id: blob.id)
                 } label: {
@@ -58,6 +63,7 @@ struct MarkedReply: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(blob.isGone)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(marks) { mark in
