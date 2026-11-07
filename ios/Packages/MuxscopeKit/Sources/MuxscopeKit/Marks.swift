@@ -563,6 +563,22 @@ public enum VideoFrames {
         min(max(0, time), last(duration: duration, durationMs: durationMs, fps: fps))
     }
 
+    /// Where a video paused while playing stands: the start of the frame
+    /// showing at `seconds`, the latest one starting at or before it, within
+    /// the frames that can be marked.
+    public static func paused(at seconds: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
+        let rate = max(fps, 1)
+        let frame = (max(0, seconds) * rate + 1e-6).rounded(.down) / rate
+        return clamp(frame, duration: duration, durationMs: durationMs, fps: fps)
+    }
+
+    /// Where Play starts: where the owner stands, or from the start once on the last frame.
+    public static func playStart(_ time: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
+        let end = last(duration: duration, durationMs: durationMs, fps: fps)
+        guard end > 0 else { return max(0, time) }
+        return time >= end - 0.5 / max(fps, 1) ? 0 : max(0, time)
+    }
+
     /// Times to read an exact frame at: the one asked, then up to `tries` frames before it.
     public static func attempts(_ time: Double, fps: Double, tries: Int = 3) -> [Double] {
         let frame = 1 / max(fps, 1)
