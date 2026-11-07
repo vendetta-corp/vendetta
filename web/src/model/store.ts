@@ -39,6 +39,7 @@ import { type AlertSound, soundFor } from "../kit/alerts";
 import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from "../kit/pages";
 import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
+import { MediaGrants } from "./media";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, Session } from "./session";
 import { Speaker, VoiceMode } from "./speech";
@@ -259,6 +260,13 @@ export class AppStore {
   voiceMode?: VoiceMode;
   readonly speaker = new Speaker();
   readonly blobs = new BlobCache();
+  /** Streaming URLs for videos and audio files, one per blob, reused until near expiry. */
+  readonly media = new MediaGrants({
+    ask: (blob) => this.request({ type: "media", blob }, 20),
+    endpoint: () => this.server,
+    epoch: () => this.state.epoch,
+    online: () => this.isOnline,
+  });
   drafts: Record<string, string> = readLocal("drafts", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
@@ -599,6 +607,7 @@ export class AppStore {
     credentials.clear();
     await persistence.clear();
     await this.blobs.clear();
+    this.media.clear();
     this.kept = [];
     await keptVoice.save([]);
     this.state = chat.emptyState();
@@ -1361,17 +1370,9 @@ export class AppStore {
    * `gone` when the copy was removed since, `undefined` when it failed.
    */
   async mediaUrl(id: string): Promise<{ url: string; expires: number } | { gone: true } | undefined> {
-    const outcome = await this.request({ type: "media", blob: id }, 20);
-    if (outcome.kind !== "done") return undefined;
-    const value = outcome.value as { ok?: boolean; url?: unknown; expires_ms?: unknown; gone?: unknown } | null;
-    if (value?.gone === true) return { gone: true };
-    if (value?.ok !== true || typeof value.url !== "string" || typeof value.expires_ms !== "number") return undefined;
-    try {
-      const base = (this.server ?? location.href).replace(/^ws/, "http");
-      return { url: new URL(value.url, base).href, expires: value.expires_ms };
-    } catch {
-      return undefined;
-    }
+    const grant = await this.media.grant(id);
+    if (grant.kind === "gone") return { gone: true };
+    return grant.kind === "url" ? { url: grant.url, expires: grant.expires } : undefined;
   }
 
   private failFetch(id: string) {
