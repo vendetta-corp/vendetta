@@ -2179,8 +2179,7 @@ final class VideoHandoverTests: XCTestCase {
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         // The repository's tiny video, one second of H.264.
-        MockSocket.mediaURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../fixtures/media/tiny.mp4").standardized.absoluteString
+        MockSocket.mediaURL = TestFiles.url("media/tiny.mp4").absoluteString
         MockSocket.mediaRequests = 0
         MockSocket.mediaAsks = [:]
     }
@@ -2440,7 +2439,7 @@ final class VideoCacheTests: XCTestCase {
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../fixtures/media/tiny.mp4").standardized
+        source = TestFiles.url("media/tiny.mp4")
         size = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber).map { Int($0.int64Value) } ?? 0
         MockSocket.mediaURL = source.absoluteString
         MockSocket.mediaAsks = [:]
@@ -2587,7 +2586,7 @@ final class MarkedFrameTests: XCTestCase {
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../fixtures/media/tiny.mp4").standardized
+        source = TestFiles.url("media/tiny.mp4")
         size = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber).map { Int($0.int64Value) } ?? 0
         MockSocket.mediaURL = source.absoluteString
         MockSocket.mediaAsks = [:]
@@ -2716,7 +2715,7 @@ final class MarkSessionMediaTests: XCTestCase {
 final class AudioFileTests: XCTestCase {
     var directory: URL!
     var models: [AppModel] = []
-    let media = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../fixtures/media").standardized
+    let media = TestFiles.url("media")
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -2839,7 +2838,7 @@ final class AudioMarkSendTests: XCTestCase {
     }
 
     func fixture() throws -> JSON {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../fixtures/app/media-voice.json").standardized
+        let file = TestFiles.url("app/media-voice.json")
         let json = try JSON.parse(String(contentsOf: file, encoding: .utf8))
         return try XCTUnwrap(json["frames"].array?.first { $0["type"].string == "message" && $0["message"]["marks"].array != nil }?["message"])
     }
@@ -3024,7 +3023,7 @@ final class CueSendTests: XCTestCase {
     let onscreenCues = [Cue(number: 1, startMs: 0, endMs: 2500, text: "50% OFF"), Cue(number: 2, startMs: 9000, endMs: 12000, text: "Link")]
 
     func fixture() throws -> JSON {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../fixtures/app/media-subtitles.json").standardized
+        let file = TestFiles.url("app/media-subtitles.json")
         let json = try JSON.parse(String(contentsOf: file, encoding: .utf8))
         return try XCTUnwrap(json["frames"].array?.first { $0["type"].string == "message" }?["message"])
     }
@@ -3073,7 +3072,7 @@ final class CueSendTests: XCTestCase {
 /// The owner's sent cue marks, as their message shows them, live and in a history copy.
 final class CueMarkTextTests: XCTestCase {
     func messages() throws -> [Message] {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../fixtures/app/media-subtitles.json").standardized
+        let file = TestFiles.url("app/media-subtitles.json")
         let json = try JSON.parse(String(contentsOf: file, encoding: .utf8))
         return (json["frames"].array ?? []).flatMap { frame -> [Message] in
             if let message = Message(json: frame["message"]) { return [message] }
@@ -3100,5 +3099,14 @@ final class CueMarkTextTests: XCTestCase {
             XCTAssertEqual(CueMarkText.words(marks[2].cue!, current: nil), "\u{201C}Link in bio.\u{201D}")
             XCTAssertEqual(CueMarkText.words(marks[3].cue!, current: "50% OFF"), "\u{201C}50% OFF\u{201D} \u{2192} \u{201C}40% OFF\u{201D}")
         }
+    }
+}
+
+/// The repository's fixtures these tests use, copied beside them so a copy
+/// of ios/ alone (as the Linux simulator builds) still has them. MuxscopeKit's
+/// AppTestFixtureTests keeps the copies the same as fixtures/.
+enum TestFiles {
+    static func url(_ path: String) -> URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures").appendingPathComponent(path)
     }
 }

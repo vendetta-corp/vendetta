@@ -737,3 +737,23 @@ final class SpeechAndAudioKindTests: XCTestCase {
         XCTAssertNotNil(blob.durationMs)
     }
 }
+
+/// The App tests carry copies of the fixtures they read, so they run from a
+/// copy of ios/ alone; the copies must stay the repository's.
+final class AppTestFixtureTests: XCTestCase {
+    static let copies = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().appendingPathComponent("../../../../App/Tests/Fixtures").standardized
+    static let repository = FixtureTests.directory.deletingLastPathComponent()
+
+    func testTheAppTestsCopiesAreTheRepositorysFixtures() throws {
+        let walk = try XCTUnwrap(FileManager.default.enumerator(at: Self.copies, includingPropertiesForKeys: [.isRegularFileKey]))
+        var checked = 0
+        for case let copy as URL in walk where (try? copy.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            let path = String(copy.standardized.path.dropFirst(Self.copies.path.count + 1))
+            let original = Self.repository.appendingPathComponent(path)
+            XCTAssertEqual(try? Data(contentsOf: copy), try? Data(contentsOf: original), "ios/App/Tests/Fixtures/\(path) differs from fixtures/\(path)")
+            checked += 1
+        }
+        XCTAssertEqual(checked, 5, "the copies the App tests read")
+    }
+}
