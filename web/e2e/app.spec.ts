@@ -598,7 +598,9 @@ test("a voice note whose connection drops before Muxscope confirms it reads unco
   await note.locator(".audio").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Discard" })).toBeVisible();
   await page.keyboard.press("Escape");
+  // Muxscope may have it: the mark asks first.
   await note.locator(".failed-mark").click();
+  await page.getByRole("dialog", { name: "Send this again?" }).getByRole("button", { name: "Send Again" }).click();
   await expect(note.locator(".transcript")).toContainText("transcribed");
   await expect(note).toHaveCount(1);
 });

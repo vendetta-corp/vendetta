@@ -11,11 +11,13 @@ const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
+import { hear, linkRequest, refused, resetLink, silent } from "./link";
 
 type J = Record<string, any>;
 
 /** Long frames go deflated, as the server sends them. */
 function out(ws: any, text: string | Uint8Array) {
+  if (silent(ws)) return;
   if (typeof text === "string" && text.length >= 2048) return ws.send(deflateRawSync(text));
   return ws.send(text);
 }
@@ -2577,6 +2579,7 @@ Bun.serve({
   fetch(request, server) {
     if (new URL(request.url).pathname === "/reset") {
       reset();
+      resetLink();
       return new Response("reset");
     }
     const url = new URL(request.url);
@@ -2808,6 +2811,9 @@ Bun.serve({
       emit({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 0 });
       return new Response("added");
     }
+    const link = linkRequest(url, sockets);
+    if (link) return link;
+    if (url.pathname === "/v1" && refused()) return new Response("Unavailable", { status: 503 });
     if (new URL(request.url).pathname === "/v1" && server.upgrade(request, { data: { authed: false } })) return undefined;
     return new Response("Not found", { status: 404 });
   },
@@ -2820,12 +2826,14 @@ Bun.serve({
       sockets.delete(ws);
     },
     message(ws: any, raw) {
+      if (silent(ws)) return;
       let frame: J;
       try {
         frame = JSON.parse(String(raw));
       } catch {
         return out(ws, JSON.stringify({ type: "error", code: "invalid", message: "Invalid message" }));
       }
+      hear(frame);
       if (!ws.data.authed) {
         if (frame.type === "pair") {
           if (String(frame.code).toUpperCase() !== CODE) {
