@@ -371,7 +371,7 @@ struct VideoTile: View {
             overlay
         }
             .task(id: "\(blob.id) \(model.isOnline)") {
-                guard !staticMessages, poster == nil, !blob.isGone, model.isOnline else { return }
+                guard !staticMessages, poster == nil, !blob.isGone, model.canRead(blob) else { return }
                 poster = await Posters.poster(blob, model: model)
                 if case .gone? = model.mediaGrants[blob.id] { gone = true }
             }

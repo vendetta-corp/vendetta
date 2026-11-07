@@ -60,6 +60,11 @@ extension AppModel {
         return await media(blob.id).url
     }
 
+    /// Whether a blob can be read now: online, or offline from a copy on this device.
+    func canRead(_ blob: Blob) -> Bool {
+        isOnline || (blob.isVideo || blob.isAudioFile ? videoCache.file(blob) != nil : blobs.url(blob.id) != nil)
+    }
+
     /// Forgets a grant the server no longer honors (a 404), so the next ask is fresh.
     func dropGrant(_ blob: String) {
         if case .url? = mediaGrants[blob] { mediaGrants[blob] = nil }
@@ -645,6 +650,8 @@ final class SubtitleStore {
 
     func clear() {
         cues = [:]
+        choices = [:]
+        defaults.removeObject(forKey: Self.choicesKey)
         try? FileManager.default.removeItem(at: directory)
     }
 }
@@ -745,9 +752,12 @@ final class VideoCache {
         fetches[blob.id, default: 0] += 1
         let fetch = fetch
         let target = target(blob)
+        let generation = generation
         let task = Task { [weak self] () -> URL? in
             guard let temp = try? await fetch(url) else { return nil }
             defer { try? FileManager.default.removeItem(at: temp) }
+            // Cleared while it downloaded (a reset): nothing is kept.
+            guard generation == self?.generation else { return nil }
             let size = (try? FileManager.default.attributesOfItem(atPath: temp.path))?[.size] as? NSNumber
             // A short or long download is no copy at all.
             guard let size, VideoKeeping.whole(bytes: size.int64Value, size: blob.size) else { return nil }
@@ -796,7 +806,14 @@ final class VideoCache {
         for id in VideoKeeping.evictions(copies, cap: cap, keep: Set(downloads.keys).union(playing.keys).union([id])) { drop(id) }
     }
 
-    func clear() { try? FileManager.default.removeItem(at: directory) }
+    /// Lets go of every copy; a download still running keeps nothing.
+    func clear() {
+        generation += 1
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// One more each clear: a download begun before it keeps nothing after.
+    private var generation = 0
 }
 
 // MARK: Posters and frames
