@@ -2,7 +2,12 @@
 // the server checks them (plugins/messaging/src/marks.rs), echoed with
 // `marks`, `marked`, and `spoken`, accepted, or rejected, and their
 // transcripts sent by `edit`.
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 type J = any;
+
+/** Thirty seconds at 30 fps, each frame showing its number: exact frames can be told apart. */
+const COUNT = readFileSync(new URL("../../ios/App/Tests/Media/count.mp4", import.meta.url));
 
 export interface MarkDeps {
   add(message: J): J;
@@ -14,6 +19,9 @@ export interface MarkDeps {
   features: J;
   failures: Record<string, { message: string }>;
   svg(hue: number, label: string, w?: number, h?: number): string;
+  /** Kept copies `media` grants and `/media/` streams. */
+  keptMedia: Record<string, { mime: string; bytes: Buffer; file_name: string }>;
+  tone(seconds: number, freq?: number): string;
 }
 
 const MAX_MARKS = 20;
@@ -197,7 +205,28 @@ export function createMarks(deps: MarkDeps) {
     return live;
   }
 
+  /** Keeps a copy as the server does, named by its content. */
+  function kept(mime: string, bytes: Buffer, file_name: string, extra: J): J {
+    const id = "m-" + createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+    deps.keptMedia[id] = { mime, bytes, file_name };
+    return { id, mime, size: bytes.length, file_name, ...extra };
+  }
+
+  /** A reply with a video and an audio file, live. */
+  function videoReply(topic: string) {
+    const video = kept("video/mp4", COUNT, "count.mp4", { width: 256, height: 144, duration_ms: 30_000, frame_rate: 30 });
+    const sound = kept("audio/wav", Buffer.from(deps.tone(2.4, 520), "base64"), "whoosh-2.wav", { duration_ms: 2400 });
+    const live = [
+      deps.add({ topic, from: "agent", ts: Date.now(), text: "The countdown and its whoosh: [count](/w/count.mp4) [whoosh](/w/whoosh-2.wav)", format: "markdown" }),
+      deps.add({ topic, from: "agent", ts: Date.now(), kind: "video", text: "", format: "plain", blob: video }),
+      deps.add({ topic, from: "agent", ts: Date.now(), kind: "audio", text: "whoosh", format: "plain", blob: sound }),
+    ];
+    for (const message of live) deps.emit({ type: "message", message });
+    return live;
+  }
+
   function route(url: URL): Response | undefined {
+    if (url.pathname === "/video-reply") return Response.json(videoReply(url.searchParams.get("topic") ?? "t4").map((m) => m.id));
     if (url.pathname === "/photo-reply") {
       const live = photoReply(url.searchParams.get("topic") ?? "t4", Number(url.searchParams.get("n") ?? 2));
       return Response.json(live.map((m) => m.id));

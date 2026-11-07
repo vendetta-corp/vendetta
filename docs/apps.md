@@ -74,6 +74,14 @@ connection if nothing answers. Within about 11 seconds it is sent or reads "Offl
 Not sent."; Retry sends it again. One whose connection dropped after it went reads
 "Not confirmed", and Retry asks before sending it again or discarding it.
 
+**Marks** reply to an agent's photos, videos, and audio files: Mark, in the media
+viewer (on the web also in a message's menu and on an audio file), opens that reply's
+media to draw boxes and highlights, mark frames, times, and In and Out segments, each
+with a typed or spoken note, numbered across the reply. Send goes with optional words
+or a spoken reply, and one picture per marked photo or frame showing the numbers. The
+draft stays until the agent accepts the send; a refused or failed one goes again whole
+with Retry.
+
 Final replies are outlined. Settings can collapse what agents write between your
 prompt and their final reply into one row, which still shows the newest line
 while the agent works. A prompt the agent got elsewhere, from the Master, its

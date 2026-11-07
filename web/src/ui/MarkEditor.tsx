@@ -1,7 +1,7 @@
 // The owner's marks on one reply's photos, videos, and audio files: boxes and
 // highlights, each with a note, on photos and paused frames, and frames and
 // segments of videos and sounds. Closing keeps a draft; Send replies.
-import { ArrowUp, ChevronLeft, ChevronRight, Image as ImageIcon, Mic, MicOff, Pause, Play, Trash2, Video, Volume2, VolumeX, Waves, X } from "lucide-react";
+import { ArrowUp, ChevronLeft, Highlighter, ChevronRight, Image as ImageIcon, Mic, MicOff, Pause, Play, Trash2, Video, Volume2, VolumeX, Waves, X } from "lucide-react";
 import { type ComponentType, createContext, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as chat from "../kit/chatState";
@@ -1093,12 +1093,19 @@ function openTopic(): string | undefined {
 }
 
 /** "Mark", or "Marks (n)" with a draft, for a viewer's photo, video, or sound; nothing where it can't be marked. */
-export function MarkButton({ blob, topic, time, onOpen, className }: { blob: string; topic?: string; time?: number; onOpen?: () => void; className?: string }) {
+export function MarkButton({ blob, topic, time, onOpen, className, compact }: { blob: string; topic?: string; time?: number; onOpen?: () => void; className?: string; compact?: boolean }) {
   const where = topic ?? openTopic();
   // A primitive per render, as the store's snapshot must be: the reply's key, or none.
   const group = useApp(() => markableItems(where, blob)?.[0].group);
   const count = useApp((s) => (group ? (s.marks.draft(group)?.marks.length ?? 0) : 0));
   if (!group) return null;
+  if (compact) {
+    return (
+      <button type="button" className={cx("icon-button", className)} aria-label={count > 0 ? `Marks (${count})` : "Mark"} title={count > 0 ? `Marks (${count})` : "Mark"} data-testid={`audio-mark-${blob}`} onClick={() => (onOpen?.(), openMarks(where, blob, time))}>
+        <Highlighter size={15} />
+      </button>
+    );
+  }
   return (
     <button
       type="button"
