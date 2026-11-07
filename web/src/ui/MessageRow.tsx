@@ -4,6 +4,7 @@ import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, markLine, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
 import { isVisual } from "../kit/media";
+import type { ViewerItem } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
@@ -270,7 +271,7 @@ function VoiceTranscript({ text, collapsed, onToggle }: { text: string; collapse
   );
 }
 
-export function MessageContent({ message, active, collapsed, onToggle, gallery, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; gallery: Blob[]; onLink?: LinkHandler }) {
+export function MessageContent({ message, active, collapsed, onToggle, gallery, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; gallery: ViewerItem[]; onLink?: LinkHandler }) {
   const pages = message.blobs.filter(isPage);
   const files = message.blobs.filter((b) => !isPage(b) && !isVisual(b));
   const text = () => {
@@ -289,7 +290,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
   };
   return (
     <div className="content">
-      {(message.kind === "image" || message.kind === "video" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} />}
+      {(message.kind === "image" || message.kind === "video" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
       {(message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
       {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} />}
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
@@ -297,7 +298,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
       {message.text && (message.kind === "text" ? text() : <p className="plain">{linkified(message.text, onLink)}</p>)}
       {/* A history copy of a reply carries its photos and videos under its text. */}
-      {message.kind === "text" && message.blobs.some(isVisual) && <ImageGrid blobs={message.blobs} gallery={gallery} />}
+      {message.kind === "text" && message.blobs.some(isVisual) && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
       {/* The owner's marks, as plain lines: the app draws them over the media. */}
       {message.marks?.length ? (
         <ol className="marks-list">
@@ -336,7 +337,7 @@ const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, a
  * A prompt someone else sent in the owner's place: a card labeled with its sender,
  * whose name opens the sender's chat, a few lines tall until opened.
  */
-function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: { message: Message; origin: Origin; onLink: LinkHandler; gallery: Blob[]; highlighted?: boolean; preview?: boolean }) {
+function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: { message: Message; origin: Origin; onLink: LinkHandler; gallery: ViewerItem[]; highlighted?: boolean; preview?: boolean }) {
   // Origin cards start closed, so the collapsed list records those opened.
   const open = useApp((s) => s.collapsed.includes(message.id));
   const body = useRef<HTMLDivElement>(null);
@@ -411,7 +412,7 @@ export const MessageRow = memo(function MessageRow({
   running: boolean;
   lastInRun: boolean;
   firstInRun: boolean;
-  gallery: Blob[];
+  gallery: ViewerItem[];
   highlighted?: boolean;
   /** The reply a reference just opened, highlighted a moment. */
   referenced?: boolean;
