@@ -1,22 +1,18 @@
 /* Touch gestures: swipe actions, swipe to reply, pull to refresh, drag to reorder. */
 
-/* Swipe actions: the row slides over buttons beneath it. */
+/* Swipe actions: the row slides aside, its actions in the room it leaves. */
 .swipe {
-  position: relative;
-  overflow: hidden;
-}
-.swipe__content {
   position: relative;
   /* A finger's sideways drag is the row's; up and down still scroll, and pinching zooms. */
   touch-action: pan-y pinch-zoom;
-  transition: transform var(--dur-short) var(--ease-out);
+  transition: transform var(--dur-short) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
 }
-.swipe.is-dragging .swipe__content {
+.swipe.is-dragging {
   transition: none;
 }
-.swipe.is-open .swipe__content,
-.swipe.is-dragging .swipe__content {
-  background: var(--color-paper);
+/* The list a swiped row moves in never scrolls sideways for it. */
+:has(> .swipe) {
+  overflow-x: clip;
 }
 .swipe__actions {
   position: absolute;
@@ -24,12 +20,12 @@
   display: flex;
   overflow: hidden;
 }
+/* The first action of each side sits at the screen's edge. */
 .swipe__actions--leading {
-  left: 0;
+  right: 100%;
 }
-/* The first trailing action sits at the edge. */
 .swipe__actions--trailing {
-  right: 0;
+  left: 100%;
   flex-direction: row-reverse;
 }
 .swipe__action {
@@ -50,10 +46,19 @@
   background: var(--color-paper-3);
   transition: flex-grow var(--dur-short) var(--ease-out);
 }
+.swipe__action {
+  container-type: inline-size;
+}
 .swipe__action span {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+/* Squeezed while it opens, an action shows its icon alone. */
+@container (max-width: 60px) {
+  .swipe__action span {
+    display: none;
+  }
 }
 .swipe__action--danger {
   color: var(--color-paper);
@@ -113,6 +118,10 @@
   color: var(--color-muted);
   transition: height var(--dur-short) var(--ease-out);
 }
+/* At rest it takes no room, nor a gap in a grid. */
+.pull.is-idle {
+  display: none;
+}
 .pull.is-pulling {
   transition: none;
 }
@@ -145,4 +154,129 @@
   transition: none;
   background: var(--color-paper-2);
   box-shadow: 0 2px 12px oklch(0% 0 0 / 0.25);
+}
+
+/* The board on a phone: its lists a named button away, in a sheet over it. */
+.lists-button {
+  gap: 6px;
+}
+.canvas__corner .lists-button {
+  border: var(--rule-hair) solid var(--color-rule-2);
+  background: var(--canvas-chrome);
+  box-shadow: var(--shadow-card);
+}
+.lists-button__count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-round);
+  font-size: var(--text-2xs);
+  line-height: 18px;
+  text-align: center;
+  color: var(--color-paper);
+  background: var(--tone-alarm);
+}
+.lists-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+}
+.lists-sheet__scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--color-scrim);
+  animation: lists-fade var(--dur-short) var(--ease-out);
+}
+.lists-sheet__panel {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 55dvh;
+  display: flex;
+  flex-direction: column;
+  border-top: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--color-paper);
+  box-shadow: 0 -8px 32px oklch(0% 0 0 / 0.3);
+  outline: none;
+  transition: height var(--dur-long) var(--ease-out), transform var(--dur-short) var(--ease-out);
+  animation: lists-rise var(--dur-long) var(--ease-out);
+}
+.lists-sheet__panel.is-tall {
+  height: calc(100dvh - 48px);
+}
+.lists-sheet__panel.is-dragging {
+  transition: none;
+}
+.lists-sheet__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-md) var(--space-md) var(--space-xs);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  touch-action: none;
+  cursor: grab;
+}
+.lists-sheet__head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.lists-sheet__grabber {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  translate: -50% 0;
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-round);
+  background: var(--color-rule-2);
+}
+.lists-sheet__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lists-sheet__body .overview__inner {
+  padding: var(--space-md) var(--space-md) var(--space-xl);
+}
+@keyframes lists-rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes lists-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lists-sheet__panel,
+  .lists-sheet__scrim {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* The board at phone width: the toolbar fits the screen, fingers pinch rather than press Zoom in and out, and the board has the room the minimap would take. */
+.canvas.is-narrow .canvas__toolbar {
+  left: 8px;
+  right: auto;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  max-width: calc(100% - 16px);
+  transform: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.canvas.is-narrow .canvas__toolbar-rule:nth-last-of-type(1),
+.canvas.is-narrow .canvas__toolbar [aria-label="Zoom out"],
+.canvas.is-narrow .canvas__toolbar [aria-label="Zoom in"],
+.canvas.is-narrow .canvas__minimap {
+  display: none;
+}
+.canvas.is-narrow .canvas__corner {
+  top: 8px;
+  right: 8px;
 }

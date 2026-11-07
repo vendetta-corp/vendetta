@@ -135,6 +135,12 @@ The same port serves the web client: open
 `~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
 Each browser is its own paired device and, once you enable them in Settings, shows
 desktop notifications while its tab is in the background.
+On a touch screen it takes the iPhone app's gestures: swipe a message right to reply;
+swipe a chat right for Read, or left for Delete, Stop, Pin, and Voice Note; a history
+row left for Resume, Delete, and Keep; a task right for Done or left to snooze it to
+tomorrow; swipe the calendar to change the day; pull the lists, Tasks, and Schedules
+down to refresh; and drag pins by their grip to reorder them. A mouse and the
+keyboard keep the menus and buttons.
 Its address with `?conversation=HASH&reply=ANCHOR` (`reply` optional) opens that chat
 at that reply; Telegram and Discord link there when they have no message of their own.
 

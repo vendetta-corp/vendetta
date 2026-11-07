@@ -48,8 +48,11 @@ function swallowNextClick() {
   const stop = () => {
     clearTimeout(timer);
     window.removeEventListener("click", swallow, true);
+    window.removeEventListener("pointerdown", stop, true);
   };
   window.addEventListener("click", swallow, true);
+  // The next press is the owner's own.
+  window.addEventListener("pointerdown", stop, true);
   const timer = setTimeout(stop, 400);
 }
 
@@ -110,24 +113,24 @@ export interface SwipeAction {
 let openRow: { close: () => void; el: HTMLElement } | undefined;
 
 /**
- * A row with actions beneath it, as iOS's swipe actions: swipe right for the
+ * A row's actions beneath it, as iOS's swipe actions: swipe right for the
  * leading ones, left for the trailing ones, the first of each nearest the
  * edge. Swiped most of the way across, a row runs that first action.
+ *
+ * Spread `props` onto the row (it moves) and put `layer` inside it: the
+ * actions sit just outside the row, in the room it leaves. Call the row's own
+ * `onPointerDown` too, if it has one.
  */
-export function SwipeRow({
+export function useSwipeActions({
   leading = [],
   trailing = [],
   full = { leading: true, trailing: true },
-  className,
-  children,
 }: {
   leading?: SwipeAction[];
   trailing?: SwipeAction[];
   full?: { leading: boolean; trailing: boolean };
-  className?: string;
-  children: ReactNode;
 }) {
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement | null>(null);
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
   const rest = useRef(0);
@@ -146,7 +149,7 @@ export function SwipeRow({
     if (offset === 0 || dragging) return;
     const press = (event: PointerEvent) => {
       const target = event.target as Element;
-      if (root.current?.querySelector(".swipe__actions")?.contains(target)) return;
+      if (target.closest(".swipe__actions") && root.current?.contains(target)) return;
       // A press on the open row itself only closes it.
       if (root.current?.contains(target)) swallowNextClick();
       close();
@@ -199,32 +202,33 @@ export function SwipeRow({
   const actions = edge === "leading" ? leading : edge === "trailing" ? trailing : [];
   const width = root.current?.clientWidth ?? 0;
   const runs = !!edge && armed(offset, width, actions.length, full[edge]);
-  return (
-    <div ref={root} className={cx("swipe", dragging && "is-dragging", offset !== 0 && "is-open", className)}>
-      {edge && (
-        <div className={cx("swipe__actions", `swipe__actions--${edge}`, runs && "is-full")} style={{ width: Math.abs(offset) }}>
-          {actions.map((action, index) => (
-            <button
-              key={action.label}
-              type="button"
-              className={cx("swipe__action", `swipe__action--${action.tone ?? "plain"}`, index === 0 && "is-first")}
-              style={{ flexBasis: ACTION_WIDTH }}
-              onClick={() => {
-                close();
-                action.onSelect();
-              }}
-            >
-              {action.icon}
-              <span>{action.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="swipe__content" style={offset ? { transform: `translateX(${offset}px)` } : undefined} onPointerDown={onPointerDown}>
-        {children}
-      </div>
+  const layer = edge && (
+    <div className={cx("swipe__actions", `swipe__actions--${edge}`, runs && "is-full")} style={{ width: Math.abs(offset) }}>
+      {actions.map((action, index) => (
+        <button
+          key={action.label}
+          type="button"
+          className={cx("swipe__action", `swipe__action--${action.tone ?? "plain"}`, index === 0 && "is-first")}
+          style={{ flexBasis: ACTION_WIDTH }}
+          onClick={() => {
+            close();
+            action.onSelect();
+          }}
+        >
+          {action.icon}
+          <span>{action.label}</span>
+        </button>
+      ))}
     </div>
   );
+  return {
+    /** The row's swipe classes, to add to its own. */
+    className: cx("swipe", dragging && "is-dragging", offset !== 0 && "is-open"),
+    ref: (el: HTMLElement | null) => void (root.current = el),
+    style: offset ? { transform: `translateX(${offset}px)` } : undefined,
+    onPointerDown,
+    layer,
+  };
 }
 
 // MARK: Swipe right to reply
@@ -262,11 +266,13 @@ export function ReplyHint({ offset }: { offset: number }) {
 // MARK: Pull to refresh
 
 /**
- * Pulling a list down from its top refreshes it, as iOS's `refreshable`. Put
- * the returned indicator first inside the scrolling element `ref` names. The
- * indicator shows at least 0.6 s, longer while `refresh`'s promise runs.
+ * Pulling a list down from its top refreshes it, as iOS's `refreshable`. Give
+ * the scrolling element `ref` (or name it with `scroller`, for one always
+ * there) and put `indicator` first inside it. The indicator shows at least
+ * 0.6 s, longer while `refresh`'s promise runs.
  */
-export function usePullToRefresh(ref: React.RefObject<HTMLElement | null>, refresh: () => unknown, label = "Refreshing") {
+export function usePullToRefresh(refresh: () => unknown, { scroller, label = "Refreshing" }: { scroller?: React.RefObject<HTMLElement | null>; label?: string } = {}) {
+  const [el, setEl] = useState<HTMLElement | null>(null);
   const [distance, setDistance] = useState(0);
   const [pulling, setPulling] = useState(false);
   const [running, setRunning] = useState(false);
@@ -274,7 +280,9 @@ export function usePullToRefresh(ref: React.RefObject<HTMLElement | null>, refre
   latest.current = refresh;
   const busy = useRef(false);
   useLayoutEffect(() => {
-    const el = ref.current;
+    if (scroller) setEl(scroller.current);
+  });
+  useLayoutEffect(() => {
     if (!el) return;
     let from: { x: number; y: number } | undefined;
     let pull: boolean | undefined;
@@ -341,10 +349,10 @@ export function usePullToRefresh(ref: React.RefObject<HTMLElement | null>, refre
       el.removeEventListener("touchend", end);
       el.removeEventListener("touchcancel", end);
     };
-  }, [ref]);
+  }, [el]);
   const armedNow = distance >= PULL_TRIGGER;
-  return (
-    <div className={cx("pull", pulling && "is-pulling")} style={{ height: distance }} aria-hidden={!running}>
+  const indicator = (
+    <div className={cx("pull", pulling && "is-pulling", !distance && !running && "is-idle")} style={{ height: distance }} aria-hidden={!running}>
       {running ? (
         <Spinner size={16} label={label} />
       ) : (
@@ -352,6 +360,7 @@ export function usePullToRefresh(ref: React.RefObject<HTMLElement | null>, refre
       )}
     </div>
   );
+  return { ref: setEl, indicator };
 }
 
 // MARK: Calendar day swipe
@@ -439,4 +448,55 @@ export function useReorder<T>(items: readonly T[], reorder: (next: T[]) => void)
     return shift ? { transform: `translateY(${shift}px)` } : undefined;
   };
   return { grip, ref, style, dragging: drag?.from };
+}
+
+// MARK: Pinch
+
+/**
+ * Two fingers on `ref`'s element pinch: each step says how much they spread
+ * (`scale`), around which point of the element (`at`), and how far that point
+ * moved (`by`). The returned ref is true while two fingers are down.
+ */
+export function usePinch(ref: React.RefObject<HTMLElement | null>, onPinch: (step: { scale: number; at: { x: number; y: number }; by: { x: number; y: number } }) => void) {
+  const pinching = useRef(false);
+  const latest = useRef(onPinch);
+  latest.current = onPinch;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let last: { d: number; x: number; y: number } | undefined;
+    const read = (event: TouchEvent) => {
+      const [a, b] = [event.touches[0], event.touches[1]];
+      const rect = el.getBoundingClientRect();
+      return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2 - rect.left, y: (a.clientY + b.clientY) / 2 - rect.top };
+    };
+    const start = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      pinching.current = true;
+      last = read(event);
+    };
+    const move = (event: TouchEvent) => {
+      if (event.touches.length !== 2 || !last) return;
+      if (event.cancelable) event.preventDefault();
+      const now = read(event);
+      if (last.d > 0 && now.d > 0) latest.current({ scale: now.d / last.d, at: { x: now.x, y: now.y }, by: { x: now.x - last.x, y: now.y - last.y } });
+      last = now;
+    };
+    const end = (event: TouchEvent) => {
+      if (event.touches.length >= 2) return void (last = read(event));
+      last = undefined;
+      if (!event.touches.length) pinching.current = false;
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+    };
+  }, [ref]);
+  return pinching;
 }
