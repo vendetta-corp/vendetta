@@ -40,6 +40,7 @@ import * as webPush from "./push";
 import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from "../kit/pages";
 import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
+import { closeMedia } from "./viewer";
 import { MediaGrants } from "./media";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
@@ -1408,11 +1409,12 @@ export class AppStore {
     this.changed();
   }
 
-  /** Opens the alert's chat, closing a page that shows over it first. */
+  /** Opens the alert's chat, closing a page or the media viewer that shows over it first. */
   openAlertNotice() {
     const notice = this.alertNotice;
     if (!notice) return;
     for (const page of pagesOpen()) page.dispatchEvent(new Event("cancel", { cancelable: true }));
+    closeMedia();
     this.alertNotice = undefined;
     this.show({ kind: "topic", topic: notice.message.topic });
   }

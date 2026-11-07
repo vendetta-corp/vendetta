@@ -392,3 +392,16 @@ test("a message's menu stays open and with its message while the agent replies",
   await page.getByRole("menuitem", { name: "Reply" }).click();
   await expect(page.locator(".composer__reply")).toContainText("Shorter please");
 });
+
+test("the alert banner shows over the media viewer, and a tap leaves the viewer for the chat", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await page.locator(".tile").first().click();
+  const viewer = page.getByRole("dialog", { name: "Photos and videos" });
+  await expect(viewer).toBeVisible();
+  await fireAlert("t7", "Start set 4", "bell");
+  const banner = page.locator(".alert-banner");
+  await expect(banner).toBeVisible();
+  await banner.click();
+  await expect(viewer).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+});
