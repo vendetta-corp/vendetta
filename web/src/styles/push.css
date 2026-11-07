@@ -1,0 +1,4 @@
+/* Web Push: why it is not on, in the error colour. */
+.push-problem {
+  color: var(--color-error);
+}

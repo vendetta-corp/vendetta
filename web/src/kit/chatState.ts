@@ -46,6 +46,8 @@ export interface ChatState {
   transcription: boolean;
   /** The most voice one send carries, in seconds, as the server last said. */
   voiceMaxSeconds?: number;
+  /** The server's Web Push key (base64url), while it offers Web Push. */
+  webPushKey?: string;
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -113,6 +115,8 @@ export type Effect =
   /** One piece of a narration's audio, as soon as the server has it, with the server's estimate of the whole reading's seconds at 1×. */
   | { type: "narrationPart"; request: string; index: number; mime: string; data: string; length?: number }
   | { type: "pushRegistered" }
+  | { type: "webPushRegistered" }
+  | { type: "webPushUnregistered" }
   | { type: "resynced" }
   /** A `progress` event did not apply to the held copy: ask for the message (`get_message`). */
   | { type: "getMessage"; topic?: string; id: string };
@@ -226,6 +230,10 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
     }
     case "push_registered":
       return [state, [{ type: "pushRegistered" }]];
+    case "web_push_registered":
+      return [state, [{ type: "webPushRegistered" }]];
+    case "web_push_unregistered":
+      return [state, [{ type: "webPushUnregistered" }]];
     case "pong":
       return [state, []];
     case "events": {
@@ -256,6 +264,7 @@ function features(features: Wire.Features) {
     // Unsaid, as from a server before it could say, voice is offered.
     transcription: features.transcription !== false,
     voiceMaxSeconds: features.voice_max_seconds,
+    webPushKey: features.web_push_key,
   };
 }
 

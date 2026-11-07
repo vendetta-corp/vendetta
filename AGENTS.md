@@ -38,7 +38,7 @@ messaging is explicitly configured.
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
 - `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command.
-- `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port.
+- `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests.
 - `ios/`: the SwiftUI iOS app (`App/`) and `Packages/MuxscopeKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies.
@@ -561,6 +561,9 @@ supervises the real `muxscope-messaging` binary and the example in `docs/plugins
 owned state without credentials.
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Web Push changes also run `python3 tests/web_push.py`, which pairs with the real plugin
+against a stand-in worker and a stand-in push service on loopback, and decrypts and checks
+each push with WebCrypto in Bun (`tests/web_push_browser.ts`).
 App media or marks changes also run `python3 tests/app_media.py`, which has real OMP on
 synthetic loopback model traffic link a photo, a video, audio files, and a video's subtitle
 tracks, streams their ranges, sends marks and cue suggestions and checks the exact prompt, and

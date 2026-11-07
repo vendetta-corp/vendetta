@@ -11,6 +11,7 @@ const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
+import { WEB_PUSH_KEY, handlePush, pushFrames, pushRoute } from "./push";
 
 type J = Record<string, any>;
 
@@ -721,6 +722,7 @@ function reset() {
   for (const k of Object.keys(delays)) delete delays[k];
   for (const k of Object.keys(failures)) delete failures[k];
   voices.length = 0;
+  pushFrames.length = 0;
   for (const k of Object.keys(features)) delete features[k];
   Object.assign(features, INITIAL_FEATURES);
   drops.clear();
@@ -1510,7 +1512,7 @@ function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
 }
 
-const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900 };
+const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY };
 /** What the server offers; `/features` changes it for the next snapshot or welcome. */
 const features: J = { ...INITIAL_FEATURES };
 
@@ -1818,6 +1820,7 @@ function finishQuestion(d: Draft, cancelled: boolean, toast?: (text: string) => 
 }
 
 function handle(ws: any, frame: J) {
+  if (handlePush(frame, (text) => out(ws, text))) return;
   switch (frame.type) {
     case "ping":
       return out(ws, JSON.stringify({ type: "pong" }));
@@ -2778,12 +2781,16 @@ Bun.serve({
       // The byte ranges players asked for so far.
       return Response.json(mediaRanges);
     }
+    const pushed = pushRoute(url);
+    if (pushed) return pushed;
     if (url.pathname === "/features") {
       // `voice_max_seconds` and `transcription`, as a server configured so says; clients see them once they reconnect.
       const seconds = url.searchParams.get("voice_max_seconds");
       if (seconds) features.voice_max_seconds = Number(seconds);
       const transcription = url.searchParams.get("transcription");
       if (transcription) features.transcription = transcription === "true";
+      // `web_push=off`: a server with Web Push turned off.
+      if (url.searchParams.get("web_push") === "off") delete features.web_push_key;
       return Response.json(features);
     }
     if (url.pathname === "/voices") {

@@ -151,6 +151,8 @@ export function Settings() {
   const showCurrentTools = useApp((s) => s.showCurrentTools);
   const projectLimit = useApp((s) => s.projectLimit);
   const notifications = useApp((s) => s.notificationsEnabled);
+  const push = useApp((s) => s.pushEnabled);
+  const pushProblem = useApp((s) => s.pushProblem);
   const alertSounds = useApp((s) => s.alertSounds);
   const narration = useApp((s) => s.state.narration);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -273,6 +275,24 @@ export function Settings() {
                 onChange={async (on) => {
                   if (on) setPermission(await store.enableNotifications());
                   else store.disableNotifications();
+                }}
+              />
+            </div>
+            <div className="setting">
+              {push && !pushProblem ? <BellRing size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
+              <div className="setting__text">
+                <strong>Push notifications</strong>
+                <span className={pushProblem ? "small push-problem" : "small muted"}>
+                  {pushProblem ?? "Agent messages, questions, and alerts reach this browser with no tab open, as the iPhone app’s pushes do. A click opens the chat."}
+                </span>
+              </div>
+              <Switch
+                checked={push && !pushProblem}
+                label="Push notifications"
+                onChange={async (on) => {
+                  if (on) await store.enablePush();
+                  else await store.disablePush();
+                  if ("Notification" in window) setPermission(Notification.permission);
                 }}
               />
             </div>
