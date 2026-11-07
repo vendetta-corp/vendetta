@@ -2793,6 +2793,17 @@ final class MarkSessionMediaTests: XCTestCase {
         XCTAssertEqual(draft.pictures, [])
     }
 
+    /// Review finding 15: a restored draft's cue marks on another video get their track loaded too.
+    func testTheTracksADraftNamesAreLoaded() {
+        let shown = Subtitle(id: "m-t1", fileName: "a.narration.srt", role: .narration, label: "Narration", cues: 2)
+        let other = Subtitle(id: "m-t2", fileName: "b.onscreen.srt", role: .onscreen, label: "On-screen text", cues: 2)
+        let first = MediaItem(blob: Blob(id: "m-v1", mime: "video/mp4", size: 1, durationMs: 9000, subtitles: [shown]), message: "2", topic: "t")
+        let second = MediaItem(blob: Blob(id: "m-v2", mime: "video/mp4", size: 1, durationMs: 9000, subtitles: [other]), message: "3", topic: "t")
+        var draft = MarkDraft(message: "1", topic: "t", blobs: ["m-v1", "m-v2"])
+        draft.add(Mark(blob: "m-v2", time: .segment(start: 0, end: 1000), cue: CueMark(track: "m-t2", cue: 1, edit: .remove)))
+        XCTAssertEqual(MarkEditor.tracksToLoad(draft, items: [first, second], shown: [shown]).map(\.id), ["m-t1", "m-t2"])
+    }
+
     func testMarksOnAReplyHoldOnlyThatReplysMedia() {
         let items = MediaItem.list([
             message("10", .agent, "An older cut, from before the restart.", ["m-img-old", "m-vid-old"], history: true),
