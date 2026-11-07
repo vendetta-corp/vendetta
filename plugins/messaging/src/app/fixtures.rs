@@ -500,30 +500,32 @@ fn media_voice() -> Value {
     let marks = vec![mark.clone(), tail];
     let block = crate::marks::render(
         &marks,
-        &[crate::marks::Item {
-            id: video.id.clone(),
-            media: crate::marks::Media {
-                kind: crate::marks::MediaKind::Video,
-                width: 160,
-                height: 90,
-                duration_ms: Some(1000),
+        &[
+            crate::marks::Item {
+                id: video.id.clone(),
+                media: crate::marks::Media {
+                    kind: crate::marks::MediaKind::Video,
+                    width: 160,
+                    height: 90,
+                    duration_ms: Some(1000),
+                },
+                name: "intro.mp4".into(),
+                sent_from: "/w/intro.mp4".into(),
+                pinned: format!("/state/media/{}.mp4 (what the owner saw)", "2".repeat(64)),
             },
-            name: "intro.mp4".into(),
-            sent_from: "/w/intro.mp4".into(),
-            pinned: format!("/state/media/{}.mp4 (what the owner saw)", "2".repeat(64)),
-        },
-        crate::marks::Item {
-            id: sample.id.clone(),
-            media: crate::marks::Media {
-                kind: crate::marks::MediaKind::Audio,
-                width: 0,
-                height: 0,
-                duration_ms: Some(432),
+            crate::marks::Item {
+                id: sample.id.clone(),
+                media: crate::marks::Media {
+                    kind: crate::marks::MediaKind::Audio,
+                    width: 0,
+                    height: 0,
+                    duration_ms: Some(432),
+                },
+                name: "whoosh-2.mp3".into(),
+                sent_from: "/w/whoosh-2.mp3".into(),
+                pinned: format!("/state/media/{}.mp3 (what the owner heard)", "3".repeat(64)),
             },
-            name: "whoosh-2.mp3".into(),
-            sent_from: "/w/whoosh-2.mp3".into(),
-            pinned: format!("/state/media/{}.mp3 (what the owner heard)", "3".repeat(64)),
-        }],
+        ],
         &[],
         &crate::marks::Voice {
             message: false,
