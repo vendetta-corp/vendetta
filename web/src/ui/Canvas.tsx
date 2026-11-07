@@ -66,14 +66,18 @@ import { WorkingBar } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, Spinner, TeamTags, cx, mod, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
-import { OverviewList, OverviewPanel, PROVIDERS, Peek } from "./Overview";
+import { OverviewPanel, PROVIDERS, Peek } from "./Overview";
+import { ListsButton, ListsSheet } from "./ListsSheet";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 import { press } from "./press";
+import { usePinch } from "./touch";
 import { Meter, UsageDialog } from "./Usage";
 
-/** The overview: the canvas on a desktop, its lists alone on a phone. */
+/** The overview: the canvas, with its lists beside it, or in a sheet over it on a phone. */
 export function Home({ narrow }: { narrow: boolean }) {
-  return narrow ? <OverviewList /> : <CanvasScreen />;
+  // A phone's home is the chat list alone: the board waits until it is opened.
+  const home = useApp((s) => s.route.kind === "home");
+  return narrow && home ? null : <CanvasScreen narrow={narrow} />;
 }
 
 /** Rereads the board when any agent changes, and every 10 seconds while it shows. */
@@ -101,7 +105,7 @@ function useNoSwipeNavigation() {
   }, []);
 }
 
-function CanvasScreen() {
+function CanvasScreen({ narrow }: { narrow: boolean }) {
   const raw = useApp((s) => s.canvas);
   const held = useApp((s) => s.canvasMoves);
   const error = useApp((s) => s.canvasError);
@@ -112,10 +116,14 @@ function CanvasScreen() {
     setPanel(open);
     writeLocal("canvasPanel", open);
   };
+  // On a phone the lists open over the board, as iOS's sheet.
+  const [sheet, setSheet] = useState(false);
+  const closeSheet = useCallback(() => setSheet(false), []);
+  const beside = panel && !narrow;
   useCanvasReads();
   useNoSwipeNavigation();
   return (
-    <main className={cx("screen canvas", panel && "has-panel")} aria-label="Overview">
+    <main className={cx("screen canvas", beside && "has-panel", narrow && "is-narrow")} aria-label="Overview">
       <div className="canvas__stage">
         {canvas ? (
           <Board canvas={canvas} />
@@ -126,13 +134,20 @@ function CanvasScreen() {
         ) : (
           <CanvasLoading />
         )}
-        {!panel && (
+        {narrow ? (
           <div className="canvas__overlay canvas__corner">
-            <Button variant="secondary" size="sm" icon={<PanelRightOpen size={16} />} label="Show the side panel" onClick={() => showPanel(true)} />
+            <ListsButton onClick={() => setSheet(true)} />
           </div>
+        ) : (
+          !panel && (
+            <div className="canvas__overlay canvas__corner">
+              <Button variant="secondary" size="sm" icon={<PanelRightOpen size={16} />} label="Show the side panel" onClick={() => showPanel(true)} />
+            </div>
+          )
         )}
       </div>
-      {panel && (
+      {sheet && narrow && <ListsSheet onClose={closeSheet} />}
+      {beside && (
         <aside className="canvas__panel" aria-label="Overview panel">
           <OverviewPanel onClose={() => showPanel(false)} />
         </aside>
@@ -370,6 +385,14 @@ function Board({ canvas }: { canvas: Canvas }) {
     },
     [stopGlide, moveView],
   );
+  // Two fingers zoom around the point between them and pan with it, as on iOS.
+  const pinching = usePinch(viewport, ({ scale, at, by }) => {
+    if (!latest.current.shows) return;
+    setView((v) => {
+      const z = zoomAt(v, at, v.zoom * scale);
+      return { ...z, x: z.x + by.x, y: z.y + by.y };
+    });
+  });
   /** Whether the press going down caught a glide, which is all it does unless it pans or is held. */
   const caught = useRef(false);
   useEffect(() => {
@@ -555,9 +578,11 @@ function Board({ canvas }: { canvas: Canvas }) {
    * its menu.
    */
   const onPointerDown = (event: React.PointerEvent) => {
-    if (event.button !== 0 || !view || !shows || !within(event)) return;
+    // A second finger pinches; the first one's press stops panning meanwhile.
+    if (event.button !== 0 || !event.isPrimary || !view || !shows || !within(event)) return;
     const target = event.target as HTMLElement;
     if (target.closest(".canvas__overlay, [data-handle], button, a, textarea, input")) return;
+    let pinched = false;
     const key = target.closest<HTMLElement>("[data-window]")?.dataset.window;
     const stopped = caught.current;
     // A mouse's pan stops where it is let go; a trackpad's wheel brings its own glide.
@@ -568,10 +593,13 @@ function Board({ canvas }: { canvas: Canvas }) {
       move: (dx, dy, e) => {
         const by = { x: dx - gone.x, y: dy - gone.y };
         gone = { x: dx, y: dy };
+        if (pinching.current) pinched = true;
+        if (pinched) return;
         setView((v) => ({ ...v, x: v.x + by.x, y: v.y + by.y }));
         if (glides) samples = keep(samples, { t: e.timeStamp, x: dx, y: dy });
       },
       end: (dx, dy, moved, e) => {
+        if (pinched || pinching.current) return;
         if (moved) {
           if (glides && e.type === "pointerup") startGlide(velocity(keep(samples, { t: e.timeStamp, x: dx, y: dy })));
         } else if (!stopped) setSelected(key);
