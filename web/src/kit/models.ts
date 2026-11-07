@@ -230,7 +230,10 @@ export interface Blob {
   width?: number;
   height?: number;
   fileName?: string;
+  /** Seconds of a voice note or spoken reply. */
   duration?: number;
+  /** Milliseconds of a video or audio file. */
+  durationMs?: number;
 }
 
 function fromWireBlob(blob: Wire.BlobRef): Blob {
@@ -242,6 +245,7 @@ function fromWireBlob(blob: Wire.BlobRef): Blob {
     height: blob.height,
     fileName: blob.file_name,
     duration: blob.duration,
+    durationMs: blob.duration_ms,
   };
 }
 
@@ -618,6 +622,7 @@ export function preview(message: Message): string {
     case "album":
       return message.text || `${message.blobs.length} attachments`;
     case "audio":
+      return message.blobs[0]?.fileName ?? "Audio";
     case "speech":
       return "Spoken reply";
     case "voice":

@@ -10,7 +10,7 @@ import { formatTime } from "../kit/time";
 import { store, useApp } from "../model/store";
 import { type MenuItem, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
-import { AudioBubble, DocumentBubble, ImageGrid } from "./Media";
+import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
@@ -240,11 +240,14 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
   return (
     <div className="content">
       {(message.kind === "image" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} />}
-      {(message.kind === "audio" || message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
+      {(message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
+      {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} />}
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
       {message.text && (message.kind === "text" ? text() : <p className="plain">{linkified(message.text, onLink)}</p>)}
+      {/* A history copy of a reply carries its audio files. */}
+      {message.kind === "text" && message.blobs.filter((b) => b.mime.startsWith("audio/")).map((b) => <AudioFile key={b.id} blob={b} />)}
       {pages.map((b) => (
         <PageCard key={b.id} blob={b} topic={message.topic} />
       ))}

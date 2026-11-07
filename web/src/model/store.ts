@@ -1356,6 +1356,24 @@ export class AppStore {
     });
   }
 
+  /**
+   * A kept video or audio file's streaming URL for this device, an hour long:
+   * `gone` when the copy was removed since, `undefined` when it failed.
+   */
+  async mediaUrl(id: string): Promise<{ url: string; expires: number } | { gone: true } | undefined> {
+    const outcome = await this.request({ type: "media", blob: id }, 20);
+    if (outcome.kind !== "done") return undefined;
+    const value = outcome.value as { ok?: boolean; url?: unknown; expires_ms?: unknown; gone?: unknown } | null;
+    if (value?.gone === true) return { gone: true };
+    if (value?.ok !== true || typeof value.url !== "string" || typeof value.expires_ms !== "number") return undefined;
+    try {
+      const base = (this.server ?? location.href).replace(/^ws/, "http");
+      return { url: new URL(value.url, base).href, expires: value.expires_ms };
+    } catch {
+      return undefined;
+    }
+  }
+
   private failFetch(id: string) {
     this.blobWaiters.get(id)?.forEach((resolve) => resolve(undefined));
     this.blobWaiters.delete(id);

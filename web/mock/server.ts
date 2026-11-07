@@ -257,6 +257,30 @@ add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the no
 add({ topic: "t8", from: "owner", ts: now - 5 * 60 * minute, text: "Check the cluster and report anything unusual.", format: "plain", history: true });
 add({ topic: "t8", from: "agent", ts: now - 4.8 * 60 * minute, text: "All nodes are healthy. The release needs notes, so I started **Release notes** to draft them.", history: true });
 const voice = blob("audio/wav", tone(3.2), { duration: 3 });
+// An agent's audio files: kept copies, streamed through `media`, never fetched.
+const keptMedia: Record<string, { mime: string; bytes: Buffer; file_name: string }> = {};
+function keptAudio(name: string, seconds: number, freq: number): J {
+  const bytes = Buffer.from(tone(seconds, freq), "base64");
+  const id = "m-" + createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+  keptMedia[id] = { mime: "audio/wav", bytes, file_name: name };
+  return { id, mime: "audio/wav", size: bytes.length, duration_ms: Math.round(seconds * 1000), file_name: name };
+}
+const chimes = [keptAudio("chime-1.wav", 20, 660), keptAudio("chime-2.wav", 0.8, 880)];
+const spokenReply = blob("audio/wav", tone(1.5, 330), { file_name: "reply.wav" });
+/** A reply linking two audio files, then the files and the reply read aloud, as live events (GET /audio). */
+function audioReply(topic: string) {
+  const live = [
+    add({ topic, from: "agent", ts: Date.now(), text: "Two chimes for the checkout: [soft](/w/sfx/chime-1.wav) and [chime-2.wav](/w/sfx/chime-2.wav)", format: "markdown" }),
+    add({ topic, from: "agent", ts: Date.now(), kind: "audio", text: "soft", format: "plain", blob: chimes[0] }),
+    add({ topic, from: "agent", ts: Date.now(), kind: "audio", text: "", format: "plain", blob: chimes[1] }),
+    // The reply read aloud: an in-memory blob, fetched.
+    add({ topic, from: "agent", ts: Date.now(), kind: "speech", text: "", format: "plain", blob: spokenReply }),
+  ];
+  for (const message of live) emit({ type: "message", message });
+}
+/** Live media URLs by token. */
+const mediaGrants = new Map<string, string>();
+const mediaRanges: string[] = [];
 add({ topic: "t4", from: "owner", ts: now - 300 * minute, kind: "voice", text: "", format: "plain", blob: voice, transcript: "Make the checkout copy shorter and friendlier.", outcome: "accepted" });
 add({ topic: "t4", from: "agent", ts: now - 290 * minute, text: "Done. The checkout now says **\"Almost yours\"** above the summary, and the button reads *Pay securely*.", format: "markdown" });
 const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><title>HUD anchor options</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}button{min-height:44px;padding:0 16px}</style></head><body><h1>HUD anchor</h1><p>Pick where the panel sits.</p><button id="pick" onclick="reply('Use the top right anchor')">Top right</button><script>function reply(t){const b=window.webkit?.messageHandlers?.muxscope;if(b)b.postMessage({reply:t});fetch('https://example.com').then(()=>document.body.dataset.net='open').catch(()=>document.body.dataset.net='blocked')}</script></body></html>`;
@@ -670,6 +694,7 @@ function scheduleFrom(args: J, previous?: J): J | string {
 const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, machines });
 function reset() {
   launches.length = 0;
+  mediaRanges.length = 0;
   teamChoiceSets.length = 0;
   for (const k of Object.keys(teamChoices)) delete teamChoices[k];
   Object.assign(teamChoices, structuredClone(INITIAL_TEAM_CHOICES));
@@ -1883,6 +1908,13 @@ function handle(ws: any, frame: J) {
       if (!b) return out(ws, JSON.stringify({ type: "error", code: "request", request: "fetch", message: "The attachment is no longer available" }));
       return setTimeout(() => out(ws, JSON.stringify({ type: "blob", blob: frame.blob, ...b })), 250);
     }
+    case "media": {
+      const copy = keptMedia[frame.blob];
+      if (!copy) return out(ws, JSON.stringify({ type: "media_result", request: frame.request, ok: false, message: "Unknown media" }));
+      const token = createHash("sha256").update(frame.blob + newId()).digest("base64url");
+      mediaGrants.set(token, frame.blob);
+      return out(ws, JSON.stringify({ type: "media_result", request: frame.request, ok: true, url: `/media/${token}/${encodeURIComponent(copy.file_name)}`, expires_ms: Date.now() + 3600_000 }));
+    }
     case "presence":
       return;
     case "tasks":
@@ -2612,6 +2644,10 @@ Bun.serve({
         return new Response(page.id);
       });
     }
+    if (url.pathname === "/audio") {
+      audioReply(url.searchParams.get("topic") ?? "t4");
+      return new Response("sent");
+    }
     if (url.pathname === "/say") {
       // An agent's Markdown reply, as a live event.
       const message = add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "" });
@@ -2697,6 +2733,24 @@ Bun.serve({
         emit({ type: "topic", topic: topics[topic] });
       }
       return new Response(changed.length ? "changed" : "no such machine");
+    }
+    if (url.pathname.startsWith("/media/")) {
+      // A kept copy by its grant, with one byte range as the plugin serves it.
+      const copy = keptMedia[mediaGrants.get(url.pathname.split("/")[2]) ?? ""];
+      if (!copy) return new Response("Not found", { status: 404 });
+      const size = copy.bytes.length;
+      const headers = { "Content-Type": copy.mime, "Accept-Ranges": "bytes" };
+      const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") ?? "");
+      if (!range) return new Response(copy.bytes, { headers: { ...headers, "Content-Length": String(size) } });
+      const start = range[1] ? Number(range[1]) : size - Number(range[2]);
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start >= size || start > end) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+      mediaRanges.push(request.headers.get("range")!);
+      return new Response(copy.bytes.subarray(start, end + 1), { status: 206, headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${size}` } });
+    }
+    if (url.pathname === "/media-ranges") {
+      // The byte ranges players asked for so far.
+      return Response.json(mediaRanges);
     }
     if (url.pathname === "/features") {
       // `voice_max_seconds` and `transcription`, as a server configured so says; clients see them once they reconnect.

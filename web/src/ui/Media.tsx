@@ -1,5 +1,5 @@
 // Attachments: image collages and the gallery, voice and audio, and documents.
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, ImageOff, Pause, Play, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, ImageOff, Music, Pause, Play, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type Blob, aspectRatio } from "../kit/models";
@@ -203,6 +203,9 @@ export function ChatPhotos({ images, onClose }: { images: Blob[]; onClose: () =>
 
 // MARK: Audio
 
+/** The audio file playing, if any: one sound plays at a time across the app. */
+let fileAudio: HTMLAudioElement | undefined;
+
 /** One note plays at a time across the app. */
 class Playback {
   playing?: string;
@@ -227,6 +230,7 @@ class Playback {
     }
     this.stop();
     store.speaker.stop();
+    fileAudio?.pause();
     const audio = new Audio(url);
     this.audio = audio;
     this.playing = id;
@@ -298,6 +302,80 @@ export function AudioBubble({ blob, owner }: { blob: Blob; owner: boolean }) {
         <Waveform seed={blob.id} progress={player.playing === blob.id ? player.progress : 0} />
         <span className="audio__time num">{!url && done ? "Unavailable" : duration !== undefined ? clock(duration) : owner ? "Voice message" : "Spoken reply"}</span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * An audio file an agent sent: its name and length, and a player on the URL
+ * `media` grants, asked for on the first play and again once it fails or
+ * nears its end. Never fetched whole.
+ */
+export function AudioFile({ blob }: { blob: Blob }) {
+  const [grant, setGrant] = useState<{ url?: string; expires?: number; loading?: boolean; failed?: boolean; gone?: boolean }>({});
+  const element = useRef<HTMLAudioElement>(null);
+  // Where to carry on from, and whether to play, once a new URL loads.
+  const resume = useRef<{ at: number; play: boolean } | undefined>(undefined);
+  const name = blob.fileName ?? "Audio";
+  const gone = blob.size === 0 || grant.gone;
+  const load = useCallback(
+    async (play: boolean) => {
+      const audio = element.current;
+      resume.current = { at: audio?.currentTime ?? 0, play: play || (!!audio && !audio.paused) };
+      setGrant((was) => ({ ...was, loading: true, failed: false }));
+      const granted = await store.mediaUrl(blob.id);
+      if (!granted) setGrant((was) => ({ ...was, loading: false, failed: true }));
+      else if ("gone" in granted) setGrant({ gone: true });
+      else setGrant({ url: granted.url, expires: granted.expires });
+    },
+    [blob.id],
+  );
+  // Asked again five minutes before it expires, keeping the place.
+  useEffect(() => {
+    if (!grant.expires) return;
+    const timer = setTimeout(() => void load(false), Math.max(0, grant.expires - 5 * 60_000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [grant.expires, load]);
+  useEffect(
+    () => () => {
+      if (fileAudio === element.current) fileAudio = undefined;
+    },
+    [],
+  );
+  const started = () => {
+    const audio = element.current;
+    if (!audio) return;
+    if (fileAudio && fileAudio !== audio) fileAudio.pause();
+    fileAudio = audio;
+    playback.stop();
+    store.speaker.stop();
+  };
+  const loaded = () => {
+    const audio = element.current;
+    const carry = resume.current;
+    resume.current = undefined;
+    if (!audio || !carry) return;
+    if (carry.at) audio.currentTime = carry.at;
+    if (carry.play) audio.play().catch(() => {});
+  };
+  const seconds = blob.durationMs !== undefined ? Math.round(blob.durationMs / 1000) : undefined;
+  return (
+    <div className="audio-file" role="group" aria-label={`Audio ${name}`}>
+      <div className="audio-file__head">
+        <Music size={16} aria-hidden />
+        <span className="audio-file__name">{name}</span>
+        {seconds !== undefined && <span className="audio-file__meta num">{clock(seconds)}</span>}
+      </div>
+      {gone ? (
+        <span className="audio-file__note">No longer kept</span>
+      ) : grant.url ? (
+        <audio ref={element} className="audio-file__player" controls preload="metadata" src={grant.url} onPlay={started} onLoadedMetadata={loaded} onError={() => void load(false)} />
+      ) : (
+        <button type="button" className="btn btn--ghost btn--sm audio-file__play" onClick={() => void load(true)} disabled={grant.loading}>
+          {grant.loading ? <Spinner size={14} /> : <Play size={14} aria-hidden />}
+          <span>{grant.failed ? "Try again" : "Play"}</span>
+        </button>
+      )}
     </div>
   );
 }

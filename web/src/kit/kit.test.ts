@@ -271,6 +271,10 @@ describe("chat state", () => {
         { type: "narrationPart", request: "n1", index: 0, mime: "audio/mpeg", data: "AAA=" },
       ]);
     }
+    const granted = { type: "media_result", request: "m1", ok: true, url: "/media/t/a.mp3", expires_ms: 5 };
+    expect(chat.apply(empty, granted)[1]).toEqual([{ type: "result", result: { request: "m1", ok: true, value: granted, message: undefined, uncertain: false } }]);
+    const gone = { type: "media_result", request: "m2", ok: false, gone: true, message: "This media is no longer kept" };
+    expect(chat.apply(empty, gone)[1]).toEqual([{ type: "result", result: { request: "m2", ok: true, value: gone, message: undefined, uncertain: false } }]);
     const done = { type: "narration_result", request: "n1", ok: true, parts: 2 };
     expect(chat.apply(empty, done)[1]).toEqual([{ type: "result", result: { request: "n1", ok: true, value: done, message: undefined, uncertain: false } }]);
     expect(chat.apply(empty, { type: "narration_result", request: "n1", ok: false, message: "Voice service failed" })[1]).toEqual([

@@ -192,6 +192,7 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       return [state, [{ type: "narrationPart", request, index, mime: str(f.mime) ?? "audio/mpeg", data, ...(length !== undefined && length > 0 ? { length } : {}) }]];
     }
     case "narration_result":
+    case "media_result":
     case "queue_result":
     case "schedule_result":
     case "task_result":
@@ -201,8 +202,9 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       const request = str(f.request);
       if (!request) return [state, []];
       const type = str(f.type);
-      const ok = type === "queue_result" ? true : bool(f.ok) === true;
-      const whole = type === "narration_result" || type === "queue_result";
+      // A media grant's refusal says whether the copy is gone: the store reads the frame whole.
+      const ok = type === "queue_result" || type === "media_result" ? true : bool(f.ok) === true;
+      const whole = type === "narration_result" || type === "queue_result" || type === "media_result";
       // A machine refusal never reached the machine: certainly not applied.
       const reason = ok ? undefined : parseRefusal(f.reason);
       return [
