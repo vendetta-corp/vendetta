@@ -12,7 +12,7 @@
 
 The iOS app and the web client show Master and each project's agents as chats:
 live state, replies as they stream, questions as native cards, voice notes and
-read-aloud replies, photos and pages, a message queue for after the agent's
+read-aloud replies, photos, videos, audio files, and pages, a message queue for after the agent's
 turn, tasks, [schedules](scheduling.md) (a new agent each run, the same agent each
 time, or one exact conversation; on a time, once, or on demand, for Run now and
 [webhooks](webhooks.md)), the [overview board](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
@@ -20,6 +20,16 @@ private WebSocket, the same one for every client.
 
 Listen and voice mode read replies through `[plugins.messaging.narration]`, or the
 device's own voice without it.
+
+A video shows its first frame and length; alone in its message it plays in place,
+and its full-screen button opens it in the viewer with the same player, still playing.
+The viewer pages through every photo and video in the chat (**Photos and Videos** in
+the chat's menu): photos zoom, videos have a filmstrip to scrub, frame steps (held, they
+repeat), speeds from 0.25× to 2×, mute, Picture in Picture, Share, and Save. On a touch
+screen, pinch to zoom, swipe between items, and swipe down to close. A copy Muxscope
+removed reads "No longer kept". A video or audio file played once is kept on the device
+(1 GiB, the least recently used dropped first) and plays again without loading; a video
+the browser can't decode, such as HEVC in some browsers, offers Save instead.
 
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
@@ -147,8 +157,8 @@ desktop notifications while its tab is in the background. Push notifications, al
 Settings, reach it with no tab open, as the iPhone app's pushes do, and a click opens
 the chat; on an iPhone the web client must be added to the Home Screen first.
 It keeps attachments not yet sent and voice notes Muxscope has not accepted apart
-from downloaded files, of which it keeps the most recently used 256 MiB, and asks the
-browser not to evict its storage.
+from downloaded files, of which it keeps the most recently used 256 MiB, and videos and
+audio files played once apart again, up to 1 GiB; it asks the browser not to evict its storage.
 On a touch screen it takes the iPhone app's gestures: swipe a message right to reply;
 swipe a chat right for Read, or left for Delete, Stop, Pin, and Voice Note; a history
 row left for Resume, Delete, and Keep; a task right for Done or left to snooze it to
