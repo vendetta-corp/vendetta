@@ -1991,6 +1991,37 @@ final class MarkSendFlowTests: XCTestCase {
         XCTAssertFalse(model.blobs.has(clip.id))
     }
 
+    /// Review finding 2: a failed send with an audio time mark resends with
+    /// its saved pictures, numbered as first sent.
+    func testAFailedSendWithAnAudioMarkResendsItsPictures() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        MockSocket.failsMarks = true
+        MockSocket.markedSends = []
+        let clip = model.keepClip(
+            OutgoingAttachment(kind: .voice, mime: "audio/mp4", data: Data(repeating: 7, count: 512), fileName: nil, duration: 2))
+        let sample = Blob(id: "m-aud-two", mime: "audio/mpeg", size: 864, fileName: "whoosh-2.mp3", durationMs: 1850)
+        let plot = Blob(id: "m-img-plot", mime: "image/png", size: 100, width: 1500, height: 1000)
+        var draft = MarkDraft(message: "g-media", topic: "t-media", blobs: [sample.id, plot.id])
+        draft.audio = [sample.id]
+        draft.add(Mark(blob: sample.id, note: "Cut here", time: .at(420), voice: clip))
+        draft.add(Mark(blob: plot.id, note: "Bigger", region: .rect(MarkRect(x: 0.1, y: 0.1, w: 0.2, h: 0.2))))
+        XCTAssertEqual(draft.pictures.map(\.numbers), [[2]])
+        model.setMarkDraft(draft, for: "g-media")
+        let send = MarkSend(draft: "g-media", topic: "t-media", replyTo: "1", text: "", marks: draft.marks, marked: [sample, plot], replyVoice: nil)
+        let client = UUID().uuidString
+        model.postMarks(send, pictures: [(picture, [2])], clientId: client)
+        let failed = await wait { self.sent(model, client)?.delivery == .failed }
+        XCTAssertTrue(failed)
+        MockSocket.failsMarks = false
+        model.resend(try XCTUnwrap(sent(model, client)))
+        let settled = await wait { model.markSends.isEmpty }
+        XCTAssertTrue(settled, "resent, not refused for missing pictures")
+        let again = try XCTUnwrap(MockSocket.markedSends.last)
+        XCTAssertEqual((again["attachments"].array ?? []).filter { $0["kind"] == "photo" }.map { $0["marks"] }, [[2]])
+    }
+
     func testARestartSettlesASendAcceptedMeanwhile() async throws {
         let first = model()
         first.start()
