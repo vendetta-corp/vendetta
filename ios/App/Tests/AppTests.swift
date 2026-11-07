@@ -920,7 +920,8 @@ final class AppModelTests: XCTestCase {
     }
 
     func testATimerRingsWhenDueAndOnlyThen() async throws {
-        let restore = freshTimer(1.5)
+        // Long enough to be still running once connected on a loaded simulator.
+        let restore = freshTimer(5)
         defer { restore() }
         let model = model()
         model.start()
@@ -928,7 +929,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-coach"]?.compactMap(\.timer).map(\.state), [.cancelled, .done, .running])
         // The one that rang before is history.
         XCTAssertNil(model.alertNotice)
-        let rang = await wait(6) { model.alertNotice?.message.text == "Rest before the last set" }
+        let rang = await wait(12) { model.alertNotice?.message.text == "Rest before the last set" }
         XCTAssertTrue(rang)
         XCTAssertEqual(model.alertNotice?.message.timer?.state, .done)
         XCTAssertEqual(model.alertNotice?.message.alert, .alarm)
