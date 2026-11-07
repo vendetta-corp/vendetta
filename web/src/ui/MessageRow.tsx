@@ -1,5 +1,5 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, AppWindow, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, AppWindow, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, Volume2 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, markLine, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
@@ -17,6 +17,7 @@ import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
 import { ReplyHint, useSwipeToReply } from "./touch";
+import { canShare, shareText } from "./share";
 
 /** Collapsed long messages show about this much; they start expanded. */
 export const EXCERPT = 1200;
@@ -28,7 +29,7 @@ function isPage(blob: Blob) {
 
 /** What the agent did with a prompt Muxscope accepted: waiting, read, or dropped, with Resend while the chat takes input. */
 function ReceiptMark({ message }: { message: Message }) {
-  const open = useApp((s) => !!message.topic && !!s.state.topics[message.topic] && takesInput(s.state.topics[message.topic].state) && s.link.kind === "online");
+  const open = useApp((s) => takesPrompt(s, message.topic));
   switch (message.receipt) {
     case "waiting":
       return (
@@ -64,6 +65,11 @@ function ReceiptMark({ message }: { message: Message }) {
     default:
       return null;
   }
+}
+
+/** Whether the chat takes a prompt now, as Resend needs: it takes input, on a live link. */
+function takesPrompt(s: typeof store, topic?: string): boolean {
+  return !!topic && !!s.state.topics[topic] && takesInput(s.state.topics[topic].state) && s.link.kind === "online";
 }
 
 export function DeliveryMark({ message }: { message: Message }) {
@@ -429,6 +435,8 @@ export const MessageRow = memo(function MessageRow({
   const menu = useMenu();
   // A finger swiped right across a message replies to it.
   const swipe = useSwipeToReply(!preview && onReply ? () => onReply(message) : undefined);
+  // A dropped prompt is sent again, as a new message, only while the chat takes one.
+  const resendable = useApp((s) => message.receipt === "dropped" && !!resendText(message) && takesPrompt(s, message.topic));
   // A prompt someone else sent is not the owner's: no band, delivery, receipt, or Resend.
   const origin = message.from === "owner" ? message.origin : undefined;
   const owner = message.from === "owner" && !origin;
@@ -474,6 +482,8 @@ export const MessageRow = memo(function MessageRow({
         ]
       : []),
     ...copyLinks(message.links ?? []),
+    ...(message.text && canShare() ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => shareText(message.text) }] : []),
+    ...(owner && resendable && message.delivery !== "failed" && message.delivery !== "rejected" ? [{ label: "Resend", icon: <RotateCw size={15} />, onSelect: () => store.send(resendText(message), message.topic) }] : []),
     ...(message.delivery === "failed" && message.refusal
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "failed"
