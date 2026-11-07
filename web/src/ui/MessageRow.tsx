@@ -301,7 +301,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
     <div className="content">
       {(message.kind === "image" || message.kind === "video" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
       {(message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
-      {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} />}
+      {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} topic={message.topic} />}
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
       {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
@@ -311,7 +311,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {/* The owner's marks, drawn over the media they mark, then their notes. */}
       {message.marks?.length ? <MarkedReply message={message} /> : null}
       {/* A history copy of a reply carries its audio files. */}
-      {message.kind === "text" && message.blobs.filter((b) => b.mime.startsWith("audio/")).map((b) => <AudioFile key={b.id} blob={b} />)}
+      {message.kind === "text" && message.blobs.filter((b) => b.mime.startsWith("audio/")).map((b) => <AudioFile key={b.id} blob={b} topic={message.topic} />)}
       {pages.map((b) => (
         <PageCard key={b.id} blob={b} topic={message.topic} />
       ))}

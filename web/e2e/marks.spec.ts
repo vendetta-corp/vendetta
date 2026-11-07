@@ -286,3 +286,168 @@ test("the editor works at phone width", async ({ page }) => {
   // Nothing scrolls sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+/** The reply with a video and a sound, with the video's message's Mark open. */
+async function videoEditor(page: Page) {
+  await open(page, "#/topic/t4");
+  const [, , soundId] = (await (await fetch(`${MOCK}/video-reply?topic=t4`)).json()) as string[];
+  // The reply's video and sound are one session: open it from the sound, then go to the video.
+  await page.locator(`[data-message="${soundId}"]`).getByRole("button", { name: "Mark" }).click();
+  const editor = page.getByRole("dialog", { name: "Marks" });
+  await expect(editor.getByRole("tab")).toHaveCount(2);
+  await editor.getByRole("tab", { name: "Video 1" }).click();
+  // The exact first frame, ready to mark.
+  await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/, { timeout: 15_000 });
+  return editor;
+}
+
+test("marks a video's frames and a segment on its own player, and sends a picture per marked frame", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const editor = await videoEditor(page);
+  await expect(editor.getByTestId("marks-time")).toHaveText("0:00.0");
+  await expect(editor.getByText("Draw on the frame, or add a frame or an In and Out segment.")).toBeVisible();
+  // A frame mark here.
+  await editor.getByTestId("marks-frame").click();
+  await note(page, "Starts too abruptly");
+  // Three frames on, at 30 fps: a box on that exact frame.
+  for (let i = 0; i < 3; i++) await editor.getByTestId("marks-forward").click();
+  await expect(editor.getByTestId("marks-time")).toHaveText("0:00.1");
+  await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/);
+  await drag(page, [0.3, 0.3], [0.7, 0.7]);
+  await note(page, "Number too small");
+  // A segment, In here and Out further on.
+  await editor.getByTestId("marks-in").click();
+  for (let i = 0; i < 12; i++) await editor.getByTestId("marks-forward").click();
+  await editor.getByTestId("marks-out").click();
+  await note(page, "Slower here");
+  await expect(editor.locator(".mark-row")).toHaveCount(3);
+  await expect(editor.getByTestId("mark-row-2")).toContainText("0:00.1 · Area");
+  await expect(editor.getByTestId("mark-row-3")).toContainText("0:00.1–0:00.5 · Segment");
+  // The timeline shows them: two ticks and a range.
+  await expect(editor.locator(".scrubber__marker")).toHaveCount(3);
+  await expect(editor.locator(".scrubber__marker--range")).toHaveCount(1);
+  // Play, then a frame mark pauses first and lands on the frame shown.
+  await editor.getByTestId("marks-play").click();
+  await expect(editor.getByTestId("marks-playing")).toBeVisible();
+  await page.waitForTimeout(700);
+  await editor.getByTestId("marks-play").click();
+  await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/);
+  const paused = await editor.getByTestId("marks-time").textContent();
+  expect(paused).not.toBe("0:00.5");
+  await shot(page, "editor-video");
+  await editor.getByTestId("marks-send").click();
+  await expect(editor.getByTestId("marks-send-panel")).toContainText("3 marks on 2 pictures");
+  await editor.getByTestId("marks-send-confirm").click();
+  await expect(editor).toBeHidden();
+  await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
+  const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as (Sent & { marks: { at_ms?: number; start_ms?: number; end_ms?: number }[] })[];
+  // Where it opened, 0, then frame 3 at its middle, 3.5/30 s.
+  expect(sent.marks.map((m) => [m.number, m.at_ms, m.start_ms, m.end_ms, !!m.rect])).toEqual([
+    [1, 0, undefined, undefined, false],
+    [2, 117, undefined, undefined, true],
+    [3, undefined, 117, 517, false],
+  ]);
+  // Mark 1's frame, and mark 2's frame with the segment that starts there.
+  expect(sent.attachments.map((a) => [a.kind, a.marks])).toEqual([
+    ["photo", [1]],
+    ["photo", [2, 3]],
+  ]);
+  // The reply draws both frames.
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  await expect(chat.getByRole("group", { name: "Marks" }).last().locator(".marked__picture canvas")).toHaveCount(2, { timeout: 15_000 });
+  await expect(chat.getByRole("group", { name: "Marks" }).last().locator(".marked__time")).toHaveText(["0:00.0", "0:00.1"]);
+  await shot(page, "marked-reply-video");
+  expect(errors).toEqual([]);
+});
+
+test("marks a time and a segment on a sound's waveform", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const [, , soundId] = (await (await fetch(`${MOCK}/video-reply?topic=t4`)).json()) as string[];
+  const row = page.locator(`[data-message="${soundId}"]`).getByRole("group", { name: "Audio whoosh-2.wav" });
+  await row.getByRole("button", { name: "Mark" }).click();
+  const editor = page.getByRole("dialog", { name: "Marks" });
+  await expect(editor.getByTestId("marks-audio")).toBeVisible();
+  // No box or highlight on a sound.
+  await expect(editor.getByTestId("marks-tool")).toHaveCount(0);
+  await expect(editor.getByText("Add a time, or an In and Out segment, then its note.")).toBeVisible();
+  await expect(editor.getByTestId("marks-play")).toBeEnabled({ timeout: 10_000 });
+  for (let i = 0; i < 4; i++) await editor.getByTestId("marks-forward").click();
+  await editor.getByTestId("marks-frame").click();
+  await note(page, "Cut the attack here");
+  await editor.getByTestId("marks-in").click();
+  for (let i = 0; i < 6; i++) await editor.getByTestId("marks-forward").click();
+  await editor.getByTestId("marks-out").click();
+  await note(page, "Fade the tail");
+  // Its waveform, read from the file.
+  await expect.poll(() => editor.locator(".audio-stage__wave").evaluate((c: HTMLCanvasElement) => c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0))).toBe(true);
+  await shot(page, "editor-audio");
+  await editor.getByTestId("marks-send").click();
+  await expect(editor.getByTestId("marks-send-panel")).toContainText("2 marks");
+  await expect(editor.getByTestId("marks-send-panel")).not.toContainText("picture");
+  await editor.getByTestId("marks-send-confirm").click();
+  await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
+  const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as (Sent & { marks: { at_ms?: number; start_ms?: number; end_ms?: number }[] })[];
+  expect(sent.marks.map((m) => [m.at_ms, m.start_ms, m.end_ms])).toEqual([
+    [450, undefined, undefined],
+    [undefined, 450, 1050],
+  ]);
+  expect(sent.attachments).toEqual([]);
+});
+
+test("a mark's note is spoken: held on the mic, sent as its voice, and shown with its transcript", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await fetch(`${MOCK}/features?transcription=true`);
+  const { chat } = await (async () => {
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.goto("/#/topic/t4");
+    await page.reload();
+    await expect(page.locator(".link-dot.link-online")).toBeVisible();
+    await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
+    const chat = page.getByRole("main", { name: "Checkout copy" });
+    await expect(chat.locator(".tile img")).toHaveCount(1);
+    return { chat };
+  })();
+  await fetch(`${MOCK}/heard?text=${encodeURIComponent("make the logo smaller")}`);
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  const mic = editor.getByTestId("mark-mic");
+  const box = (await mic.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(editor.locator(".mic__bar")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await page.mouse.up();
+  await expect(editor.getByTestId("mark-row-1")).toContainText("Spoken 0:0");
+  await expect(editor.getByTestId("mark-row-1")).toContainText("Spoken note");
+  await editor.getByTestId("marks-send").click();
+  await expect(editor.getByTestId("marks-send-panel")).toContainText("1 mark on 1 picture · 1 spoken");
+  await editor.getByTestId("marks-send-confirm").click();
+  await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
+  const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
+  expect(sent.attachments.map((a) => [a.kind, a.mime, a.marks])).toEqual([
+    ["photo", "image/jpeg", [1]],
+    ["voice", "audio/webm", [1]],
+  ]);
+  // Its clip plays in the reply; the transcript arrives by edit.
+  const note1 = chat.getByTestId("marked-note-1").last();
+  await expect(note1).toContainText("make the logo smaller");
+  await expect(note1.locator(".audio")).toBeVisible();
+});
+
+test("without transcription the mic is dimmed and says why", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await fetch(`${MOCK}/features?transcription=false`);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/#/topic/t4");
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await editor.getByRole("button", { name: "Voice notes unavailable" }).click();
+  await expect(page.locator(".toast")).toHaveText("Voice notes need transcription in Muxscope. Type the note instead.");
+});

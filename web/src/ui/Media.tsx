@@ -233,7 +233,8 @@ export function AudioBubble({ blob, owner, url: given }: { blob: Blob; owner: bo
  * `media` grants, asked for on the first play and again once it fails or
  * nears its end. Never fetched whole.
  */
-export function AudioFile({ blob }: { blob: Blob }) {
+/** `topic` is the chat it is in, which Marks opens on; none where it can't be marked. */
+export function AudioFile({ blob, topic }: { blob: Blob; topic?: string }) {
   const [grant, setGrant] = useState<{ url?: string; expires?: number; loading?: boolean; failed?: boolean; gone?: boolean; unplayable?: boolean }>({});
   // A failing player asks for a new URL once; only playing again earns another.
   const retried = useRef(false);
@@ -293,6 +294,14 @@ export function AudioFile({ blob }: { blob: Blob }) {
         <Music size={16} aria-hidden />
         <span className="audio-file__name">{name}</span>
         {seconds !== undefined && <span className="audio-file__meta num">{clock(seconds)}</span>}
+        {!gone && (
+          <MarkButton
+            blob={blob.id}
+            topic={topic}
+            compact
+            onOpen={() => element.current?.pause()}
+          />
+        )}
       </div>
       {gone ? (
         <span className="audio-file__note">No longer kept</span>
