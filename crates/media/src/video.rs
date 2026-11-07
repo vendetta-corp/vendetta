@@ -17,6 +17,8 @@ use std::{
 pub const MAX_VIDEO_BYTES: u64 = 256 * 1024 * 1024;
 /// The most videos one reply attaches.
 pub const MAX_VIDEOS: usize = 10;
+/// A link's text kept as a label, in bytes: a name, not a paragraph.
+pub const MAX_LABEL: usize = 256;
 /// The most audio files one reply attaches.
 pub const MAX_AUDIO: usize = 20;
 const MAX_MOOV: u64 = 16 * 1024 * 1024;
@@ -151,10 +153,14 @@ pub fn media_references(text: &str) -> Vec<Reference> {
                 }
             }
             Event::Text(text) | Event::Code(text) => {
-                if let Some((reference, _)) = &mut open
-                    && reference.label.len() < 1024
-                {
-                    reference.label.push_str(&text);
+                if let Some((reference, _)) = &mut open {
+                    // Whole characters, up to the bound.
+                    for ch in text.chars() {
+                        if reference.label.len() + ch.len_utf8() > MAX_LABEL {
+                            break;
+                        }
+                        reference.label.push(ch);
+                    }
                 }
             }
             Event::End(TagEnd::Image | TagEnd::Link) => match open.take() {
@@ -754,6 +760,15 @@ pub(crate) mod tests {
         assert_eq!(media_reference_path("local://a.mp4"), None);
         assert_eq!(media_reference_path("/tmp/a.mp4?x"), None);
         assert_eq!(media_reference_path("/tmp/a.opus"), None);
+        // A long link text is cut at a character, within the bound.
+        let long = format!("[{}](/tmp/a.mp3)", "é".repeat(5000));
+        let label = &media_references(&long)[0].label;
+        assert!(
+            label.len() <= MAX_LABEL && label.chars().all(|ch| ch == 'é'),
+            "{}",
+            label.len()
+        );
+        assert_eq!(label.chars().count(), MAX_LABEL / 2);
         assert_eq!(
             media_reference_path("/tmp/intro.en.SRT"),
             Some((Linked::Subtitles, PathBuf::from("/tmp/intro.en.SRT")))
