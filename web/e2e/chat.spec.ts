@@ -108,3 +108,87 @@ test("resends a dropped prompt from the message menu, only while the chat takes 
   await expect(page.locator(".message--owner", { hasText: "Shorter please" })).toHaveCount(2);
   expect(frames.filter((f) => f.text === "Shorter please")).toHaveLength(2);
 });
+
+/** The `create` arguments the mock took, in order. */
+async function launched(): Promise<Record<string, unknown>[]> {
+  return (await fetch(`${MOCK}/launches`)).json();
+}
+const projectGroup = (page: Page, name: string) => page.locator(".sidebar").getByRole("region", { name, exact: true });
+
+test("a project's + offers that project alone with Start, and Another Project… for the rest", async ({ page }) => {
+  await open(page);
+  await projectGroup(page, "acme-art.shop").getByRole("button", { name: "Start an agent in acme-art.shop" }).click();
+  const dialog = page.getByRole("dialog", { name: "New agent" });
+  const options = dialog.getByRole("option");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("acme-art.shop");
+  await expect(options.first().locator(".project-option__start")).toHaveText("Start");
+  await expect(dialog.getByRole("combobox", { name: "Find a project" })).toHaveValue("");
+  // Another Project… lists the rest under it, the named one still on top with Start.
+  await dialog.getByRole("button", { name: "Another Project…" }).click();
+  await expect(dialog.getByRole("button", { name: "Another Project…" })).toHaveCount(0);
+  await expect(options.first()).toContainText("acme-art.shop");
+  expect(await options.count()).toBeGreaterThan(10);
+  await expect(dialog.locator(".field__label").filter({ hasText: /^Project/ })).toHaveText("Project · acme-art.shop, or pick another");
+  // A search finds any project; a tap on another starts it there at once.
+  await dialog.getByRole("combobox", { name: "Find a project" }).fill("garden");
+  await expect(options).toHaveText([/^garden-planner/]);
+  await options.first().click();
+  await expect(page.locator(".toast")).toContainText("Starting an agent in garden-planner");
+  expect((await launched()).map((l) => l.project)).toEqual(["garden-planner"]);
+});
+
+test("a search from a project's + finds every project, not just that one", async ({ page }) => {
+  await open(page);
+  await projectGroup(page, "muxscope").getByRole("button", { name: "Start an agent in muxscope" }).click();
+  const dialog = page.getByRole("dialog", { name: "New agent" });
+  await dialog.getByRole("combobox", { name: "Find a project" }).fill("re");
+  await expect(dialog.getByRole("option").first()).toContainText("recipes");
+  await expect(dialog.getByRole("button", { name: "Another Project…" })).toHaveCount(0);
+  await dialog.getByRole("combobox", { name: "Find a project" }).fill("");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  // Start in the footer starts the named one.
+  await dialog.getByRole("button", { name: "Start the agent in muxscope" }).click();
+  await expect(page.locator(".toast")).toContainText("Starting an agent in muxscope");
+  expect((await launched()).map((l) => l.project)).toEqual(["muxscope"]);
+});
+
+test("a new manager's list starts with five projects and Show all, keeping the one chosen", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
+  const options = dialog.getByRole("option");
+  await expect(options).toHaveCount(5);
+  const all = dialog.getByRole("button", { name: /^Show all \d+ projects$/ });
+  await expect(all).toBeVisible();
+  const total = Number((await all.textContent())!.match(/\d+/)![0]);
+  expect(total).toBeGreaterThan(6);
+  // An agent's list is never short.
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Agent" }).click();
+  await expect(options).toHaveCount(total);
+  await expect(all).toHaveCount(0);
+  // A project chosen past the first five stays in the short list.
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
+  await dialog.getByRole("combobox", { name: "Find a project" }).fill("recipes");
+  await dialog.getByRole("option", { name: /^recipes/ }).click();
+  await dialog.getByRole("combobox", { name: "Find a project" }).fill("");
+  await expect(options).toHaveCount(6);
+  await expect(options.last()).toContainText("recipes");
+  await expect(options.last()).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.locator(".field__label").filter({ hasText: /^Project/ })).toHaveText("Project · recipes");
+  await all.click();
+  await expect(options).toHaveCount(total);
+  await expect(all).toHaveCount(0);
+  expect(await launched()).toEqual([]);
+});
+
+test("a project's page starts an agent there with one press", async ({ page }) => {
+  await open(page, "#/project/acme-art.shop");
+  await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
+  const dialog = page.getByRole("dialog", { name: "New agent" });
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await dialog.getByRole("option").first().click();
+  await expect(page.locator(".toast")).toContainText("Starting an agent in acme-art.shop");
+  expect((await launched()).map((l) => l.project)).toEqual(["acme-art.shop"]);
+});
