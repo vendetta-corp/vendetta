@@ -47,6 +47,10 @@ pub(crate) struct Track {
     pub pinned: String,
 }
 
+/// The tracks cue marks name, by the video and the track: byte-identical
+/// tracks of two videos share an ID.
+pub(crate) type Tracks = HashMap<(String, String), Track>;
+
 /// How the prompt names a role: in a track's line, and before "cue".
 fn role_words(role: SubtitleRole) -> (&'static str, &'static str) {
     match role {
@@ -79,16 +83,11 @@ fn check_text(text: &str, what: &str) -> Result<()> {
 }
 
 /// Checks one cue mark against its track.
-fn validate_cue(
-    mark: &Mark,
-    item: &Media,
-    tracks: &HashMap<String, Track>,
-    spoken: &[u32],
-) -> Result<()> {
+fn validate_cue(mark: &Mark, item: &Media, tracks: &Tracks, spoken: &[u32]) -> Result<()> {
     let track = mark
         .track
         .as_ref()
-        .and_then(|id| tracks.get(id))
+        .and_then(|id| tracks.get(&(mark.blob.clone(), id.clone())))
         .filter(|track| track.video == mark.blob && item.kind == MediaKind::Video)
         .context("A cue mark names a track of the video it marks")?;
     ensure!(
@@ -217,7 +216,7 @@ pub(crate) fn validate(
     marks: &[Mark],
     pictures: &[Vec<u32>],
     media: &HashMap<String, Media>,
-    tracks: &HashMap<String, Track>,
+    tracks: &Tracks,
     spoken: &[u32],
 ) -> Result<()> {
     ensure!(
@@ -313,7 +312,7 @@ pub(crate) fn validate(
     for mark in marks.iter().filter(|mark| is_cue_mark(mark)) {
         if mark.cue_edit != Some(CueEdit::Add) {
             ensure!(
-                cues.insert((mark.track.clone(), mark.cue)),
+                cues.insert((&mark.blob, mark.track.clone(), mark.cue)),
                 "One mark per cue, besides new cues"
             );
         }
@@ -1610,7 +1609,7 @@ Photo 2 plot.png
                     None => {}
                 }
             }
-            validate(&marks, &pictures, &media, &tracks, &[]).unwrap();
+            validate(&marks, &pictures, &media, &keyed(&tracks), &[]).unwrap();
             let items: Vec<Item> = order(&marks)
                 .into_iter()
                 .map(|id| Item {
@@ -1925,6 +1924,14 @@ Audio 1 whoosh-2.mp3
         }
     }
 
+    /// Tracks by their video and ID, as the server keys them.
+    fn keyed(tracks: &HashMap<String, Track>) -> Tracks {
+        tracks
+            .values()
+            .map(|track| ((track.video.clone(), track.id.clone()), track.clone()))
+            .collect()
+    }
+
     fn tracks() -> HashMap<String, Track> {
         let track = |id: &str, file: &str, role, label: &str, cues| Track {
             id: id.into(),
@@ -2023,11 +2030,11 @@ Audio 1 whoosh-2.mp3
         let media = media();
         let tracks = tracks();
         let marks = cue_marks();
-        validate(&marks, &[], &media, &tracks, &[]).unwrap();
+        validate(&marks, &[], &media, &keyed(&tracks), &[]).unwrap();
         let fails = |change: &dyn Fn(&mut Mark), index: usize| {
             let mut changed = marks.clone();
             change(&mut changed[index]);
-            validate(&changed, &[], &media, &tracks, &[]).is_err()
+            validate(&changed, &[], &media, &keyed(&tracks), &[]).is_err()
         };
         // Times other than the cue's own, a cue it lacks, a region.
         assert!(fails(&|mark| mark.start_ms = Some(8201), 0));
@@ -2070,22 +2077,22 @@ Audio 1 whoosh-2.mp3
         assert!(fails(&|mark| mark.note.clear(), 4));
         let mut quiet = marks.clone();
         quiet[4].note.clear();
-        assert!(validate(&quiet, &[], &media, &tracks, &[5]).is_ok());
+        assert!(validate(&quiet, &[], &media, &keyed(&tracks), &[5]).is_ok());
         // One mark per cue, but any number of new ones; no pictures.
         let mut twice = marks.clone();
         twice[4] = Mark {
             note: "again".into(),
             ..cue_mark(5, NARRATION_ID, 3, None)
         };
-        assert!(validate(&twice, &[], &media, &tracks, &[]).is_err());
+        assert!(validate(&twice, &[], &media, &keyed(&tracks), &[]).is_err());
         let mut adds = marks.clone();
         adds[4] = Mark {
             number: 5,
             at_ms: Some(12_000),
             ..marks[2].clone()
         };
-        assert!(validate(&adds, &[], &media, &tracks, &[]).is_ok());
-        assert!(validate(&marks, &[vec![1]], &media, &tracks, &[]).is_err());
+        assert!(validate(&adds, &[], &media, &keyed(&tracks), &[]).is_ok());
+        assert!(validate(&marks, &[vec![1]], &media, &keyed(&tracks), &[]).is_err());
     }
 
     fn cue_items() -> Vec<Item> {
@@ -2173,5 +2180,34 @@ Video 1 intro.mp4
         assert!(parse(&broken).is_none());
         let lost = expected.replace("\n  Suggested: \"40% OFF\"", "");
         assert!(parse(&lost).is_none());
+    }
+
+    #[test]
+    fn one_track_on_two_videos_takes_marks_on_each() {
+        // Byte-identical tracks of two videos share an ID.
+        let mut media = media();
+        media.insert(OTHER.into(), media[VIDEO].clone());
+        let mut tracks = keyed(&tracks());
+        let on_other = Track {
+            video: OTHER.into(),
+            ..tracks[&(VIDEO.to_owned(), NARRATION_ID.to_owned())].clone()
+        };
+        tracks.insert((OTHER.into(), NARRATION_ID.into()), on_other);
+        let first = Mark {
+            note: "here".into(),
+            ..cue_mark(1, NARRATION_ID, 2, None)
+        };
+        let second = Mark {
+            number: 2,
+            blob: OTHER.into(),
+            ..first.clone()
+        };
+        validate(&[first.clone(), second], &[], &media, &tracks, &[]).unwrap();
+        // The same cue twice on one video is still one mark too many.
+        let again = Mark {
+            number: 2,
+            ..first.clone()
+        };
+        assert!(validate(&[first, again], &[], &media, &tracks, &[]).is_err());
     }
 }
