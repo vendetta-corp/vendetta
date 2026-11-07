@@ -796,6 +796,11 @@ enum Posters {
 
     /// Decodes on the decoder's queue; a frame that can't be read is nil.
     private static func decode(_ asset: AVAsset, at times: [Double], maxPixels: CGFloat, exact: Bool) -> [UIImage?] {
+        let generator = generator(asset, maxPixels: maxPixels, exact: exact)
+        return times.map { image(generator, at: $0) }
+    }
+
+    private static func generator(_ asset: AVAsset, maxPixels: CGFloat, exact: Bool) -> AVAssetImageGenerator {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPixels, height: maxPixels)
@@ -803,14 +808,40 @@ enum Posters {
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
         }
-        return times.map { seconds in
-            let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-            guard let image = try? generator.copyCGImage(at: time, actualTime: nil), image.width > 0, image.height > 0 else {
+        return generator
+    }
+
+    private static func image(_ generator: AVAssetImageGenerator, at seconds: Double) -> UIImage? {
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        guard let image = try? generator.copyCGImage(at: time, actualTime: nil), image.width > 0, image.height > 0 else {
+            return nil
+        }
+        // Decoded once more from JPEG: a plain bitmap whatever the decoder handed back.
+        return UIImage(cgImage: image).jpegData(compressionQuality: 0.92).flatMap(UIImage.init(data:))
+    }
+
+    struct ExactFrame: @unchecked Sendable {
+        let image: UIImage
+        /// Where it was read: the time asked, or a frame or a few before it.
+        let at: Double
+    }
+
+    /// Exact frames at several times in one pass over one asset, each found
+    /// as the editor finds it: the time asked, else up to three frames before.
+    /// Without `fps`, the frames before step back a thirtieth of a second.
+    static func exactFrames(_ asset: AVAsset, at times: [Double], fps: Double? = nil, maxPixels: CGFloat) async -> [ExactFrame?] {
+        nonisolated(unsafe) let asset = asset
+        return await work.run {
+            let rate = fps ?? 30
+            let tries = times.map { VideoFrames.attempts($0, fps: rate) }
+            let generator = generator(asset, maxPixels: maxPixels, exact: true)
+            return tries.map { attempts -> ExactFrame? in
+                for time in attempts {
+                    if let image = image(generator, at: time) { return ExactFrame(image: image, at: time) }
+                }
                 return nil
             }
-            // Decoded once more from JPEG: a plain bitmap whatever the decoder handed back.
-            return UIImage(cgImage: image).jpegData(compressionQuality: 0.92).flatMap(UIImage.init(data:))
-        }
+        } ?? Array(repeating: nil, count: times.count)
     }
 
     /// `count` frames spread over the video, for a scrubber.
