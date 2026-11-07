@@ -3277,6 +3277,8 @@ test("draws each project's frame in its color with its agents' windows, live scr
 test("dragging a window by its title bar saves the move, and its frame grows", async ({ page }) => {
   const moves = agentsSent(page, "canvas_move");
   await open(page, "#/", terminalView);
+  // Measured once the board shows, fitted, not while it is laid out hidden.
+  await expect(page.locator(".canvas__board")).toHaveAttribute("style", /transform/);
   const before = await frameBox(page, "acme-art.shop");
   await dragBy(page, canvasWindow(page, "Checkout copy").locator(".canvas-window__bar"), 0, 140);
   await expect.poll(() => moves.length).toBe(1);
