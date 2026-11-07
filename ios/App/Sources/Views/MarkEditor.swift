@@ -304,10 +304,10 @@ struct MarkEditor: View {
                             cue: cue, mark: draft.cueMark(video: video.id, track: track.id, cue: cue.number), playing: showing.contains(cue.number),
                             asset: playback?.asset, video: video.id, selected: selected,
                             go: { onFrame { go(to: cue) } },
-                            edit: { kind in cueEditing = CueEditing(video: video.id, kind: kind, track: track, cue: cue, mark: kind == .add ? nil : draft.cueMark(video: video.id, track: track.id, cue: cue.number)) },
+                            edit: { kind in cueEditing = CueEditing(video: video.id, durationMs: video.durationMs, kind: kind, track: track, cue: cue, mark: kind == .add ? nil : draft.cueMark(video: video.id, track: track.id, cue: cue.number)) },
                             addHere: {
                                 stopLive()
-                                cueEditing = CueEditing(video: video.id, kind: .add, track: track, cue: nil, atMs: timeMs)
+                                cueEditing = CueEditing(video: video.id, durationMs: video.durationMs, kind: .add, track: track, cue: nil, atMs: timeMs)
                             })
                         .id(cue.number)
                         ForEach(adds.filter { $0.cue?.cue == cue.number }) { added($0, track: track, cues: cues) }
@@ -1178,6 +1178,8 @@ struct CueEditing: Identifiable {
     enum Kind { case change, remove, add, note }
     let id = UUID()
     var video: String
+    /// The video's length: an added cue starts within it.
+    var durationMs: Int? = nil
     var kind: Kind
     var track: Subtitle
     /// The cue changed, removed, or noted; nil for an add.
@@ -1331,7 +1333,7 @@ struct CueEditSheet: View {
             let start = editing.atMs ?? editing.cue?.endMs ?? 0
             return CueMarks.added(
                 video: video, track: track, cues: cues, atMs: start, text: text, note: note,
-                after: editing.cue?.number ?? editing.mark?.cue?.cue)
+                after: editing.cue?.number ?? editing.mark?.cue?.cue, durationMs: editing.durationMs)
         }
     }
 

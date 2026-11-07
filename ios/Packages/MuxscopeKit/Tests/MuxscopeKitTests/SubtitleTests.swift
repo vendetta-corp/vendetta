@@ -276,3 +276,20 @@ final class SharedTrackTests: XCTestCase {
         XCTAssertNil(draft.problem(media: [first, second], cues: CueMarks.table([first, second], loaded: ["m-t": [cue]])))
     }
 }
+
+/// Review finding 4: an add after a last cue that runs past the video's end.
+final class AddAfterTheEndTests: XCTestCase {
+    func testAnAddedCueStartsWithinTheVideo() throws {
+        let last = Cue(number: 2, startMs: 9000, endMs: 13000, text: "Bye")
+        let video = Blob(
+            id: "m-v", mime: "video/mp4", size: 1, durationMs: 12480,
+            subtitles: [Subtitle(id: "m-t", fileName: "v.narration.srt", role: .narration, label: "Narration", cues: 2)])
+        let mark = try XCTUnwrap(CueMarks.added(
+            video: video.id, track: "m-t", cues: [Cue(number: 1, startMs: 0, endMs: 9000, text: "Hi"), last], atMs: last.endMs,
+            text: "Follow us", after: 2, durationMs: video.durationMs))
+        XCTAssertEqual(mark.time, .at(12480))
+        var draft = MarkDraft(message: "1", topic: "t", blobs: [video.id])
+        draft.add(mark)
+        XCTAssertNil(draft.problem(media: [video], cues: ["m-t": [Cue(number: 1, startMs: 0, endMs: 9000, text: "Hi"), last]]))
+    }
+}
