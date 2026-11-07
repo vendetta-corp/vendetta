@@ -4,9 +4,12 @@
 //! asking to upgrade goes on to the WebSocket handshake.
 use anyhow::{Context, Result, bail};
 use std::{
+    collections::HashMap,
     io::{ErrorKind, Read, Write},
     net::TcpStream,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -19,6 +22,9 @@ const HEAD_DEADLINE: Duration = Duration::from_secs(5);
 const SEND_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
+/// How many files' compressed copies are kept: a build is a page, one script,
+/// one stylesheet, and a few small files.
+const COMPRESSED: usize = 16;
 
 const PAGE_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob:; \
@@ -124,11 +130,18 @@ pub(crate) fn serve(mut stream: TcpStream, root: &Path, head_length: usize) -> R
             method == "HEAD",
         );
     };
-    let body = std::fs::read(&file)?;
     let extension = file
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default();
+    // Text goes compressed to a browser that takes it: the client's script and
+    // stylesheet are a third of their size, the most of a first load.
+    let gzip = compressible(extension) && accepts_gzip(&head);
+    let body = if gzip {
+        compressed(&file)?
+    } else {
+        Arc::new(std::fs::read(&file)?)
+    };
     let immutable = file
         .parent()
         .is_some_and(|parent| parent.file_name().is_some_and(|name| name == "assets"));
@@ -146,7 +159,69 @@ pub(crate) fn serve(mut stream: TcpStream, root: &Path, head_length: usize) -> R
     if extension == "html" {
         headers.push(("Content-Security-Policy", PAGE_POLICY));
     }
+    if compressible(extension) {
+        headers.push(("Vary", "Accept-Encoding"));
+    }
+    if gzip {
+        headers.push(("Content-Encoding", "gzip"));
+    }
     respond(&mut stream, "200 OK", &headers, &body, method == "HEAD")
+}
+
+fn compressible(extension: &str) -> bool {
+    matches!(
+        extension,
+        "html" | "js" | "mjs" | "css" | "json" | "webmanifest" | "svg" | "txt"
+    )
+}
+
+/// Whether the request's `Accept-Encoding` takes gzip, not refused with `q=0`.
+fn accepts_gzip(head: &str) -> bool {
+    head.lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("accept-encoding"))
+        .flat_map(|(_, value)| value.split(','))
+        .any(|coding| {
+            let mut parts = coding.split(';').map(str::trim);
+            parts
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                && parts.all(|parameter| {
+                    parameter
+                        .strip_prefix("q=")
+                        .is_none_or(|q| q.parse::<f32>().is_ok_and(|q| q > 0.0))
+                })
+        })
+}
+
+/// A file's gzip copy, compressed once per version of the file: the folder is
+/// read on every request, so a reinstalled client is served as soon as it lands.
+fn compressed(file: &Path) -> Result<Arc<Vec<u8>>> {
+    type Copies = Mutex<HashMap<PathBuf, ((u64, u64, i64, i64), Arc<Vec<u8>>)>>;
+    static COPIES: OnceLock<Copies> = OnceLock::new();
+    let metadata = std::fs::metadata(file)?;
+    let version = (
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+    );
+    let copies = COPIES.get_or_init(Default::default);
+    if let Some((held, copy)) = copies.lock().unwrap().get(file)
+        && *held == version
+    {
+        return Ok(copy.clone());
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(&std::fs::read(file)?)?;
+    let copy = Arc::new(encoder.finish()?);
+    let mut copies = copies.lock().unwrap();
+    if copies.len() >= COMPRESSED && !copies.contains_key(file) {
+        copies.clear();
+    }
+    copies.insert(file.to_path_buf(), (version, copy.clone()));
+    Ok(copy)
 }
 
 /// The file a request path names, only when it is a regular file inside `root`
@@ -301,6 +376,10 @@ mod tests {
     }
 
     fn exchange(root: &Path, request: &str) -> String {
+        String::from_utf8(exchange_bytes(root, request)).unwrap()
+    }
+
+    fn exchange_bytes(root: &Path, request: &str) -> Vec<u8> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let mut client = TcpStream::connect(address).unwrap();
@@ -308,9 +387,71 @@ mod tests {
         client.write_all(request.as_bytes()).unwrap();
         let length = page_request(&server).unwrap().expect("a page request");
         serve(server, root, length).unwrap();
-        let mut response = String::new();
-        client.read_to_string(&mut response).unwrap();
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).unwrap();
         response
+    }
+
+    /// The head as text and the body as sent.
+    fn split(response: &[u8]) -> (String, Vec<u8>) {
+        let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        (
+            String::from_utf8(response[..end + 4].to_vec()).unwrap(),
+            response[end + 4..].to_vec(),
+        )
+    }
+
+    #[test]
+    fn text_goes_gzipped_to_browsers_that_take_it() {
+        let (_dir, root) = site();
+        let script = "console.log('muxscope');\n".repeat(200);
+        std::fs::write(root.join("assets/app-1.js"), &script).unwrap();
+        let (head, body) = split(&exchange_bytes(
+            &root,
+            "GET /assets/app-1.js HTTP/1.1\r\nAccept-Encoding: gzip, deflate, br, zstd\r\n\r\n",
+        ));
+        assert!(head.contains("Content-Encoding: gzip\r\n"), "{head}");
+        assert!(head.contains("Vary: Accept-Encoding\r\n"));
+        assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())));
+        assert!(body.len() < script.len() / 10);
+        let mut unpacked = String::new();
+        flate2::read::GzDecoder::new(&body[..])
+            .read_to_string(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, script);
+        // A new build of the same file is compressed anew.
+        let rebuilt = "console.log('rebuilt');\n".repeat(100);
+        std::fs::write(root.join("assets/app-1.js"), &rebuilt).unwrap();
+        let (_, body) = split(&exchange_bytes(
+            &root,
+            "GET /assets/app-1.js HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n",
+        ));
+        let mut unpacked = String::new();
+        flate2::read::GzDecoder::new(&body[..])
+            .read_to_string(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, rebuilt);
+        // Refused, absent, or unasked for: sent as it is.
+        for request in [
+            "GET /assets/app-1.js HTTP/1.1\r\nAccept-Encoding: gzip;q=0, br\r\n\r\n",
+            "GET /assets/app-1.js HTTP/1.1\r\n\r\n",
+            "GET /assets/app-1.js HTTP/1.1\r\nAccept-Encoding: gzipped\r\n\r\n",
+        ] {
+            let (head, body) = split(&exchange_bytes(&root, request));
+            assert!(!head.contains("Content-Encoding"), "{request}: {head}");
+            assert!(head.contains("Vary: Accept-Encoding\r\n"));
+            assert_eq!(body, rebuilt.as_bytes(), "{request}");
+        }
+        // Images are not text: never compressed again.
+        std::fs::write(root.join("icon.png"), [0u8; 64]).unwrap();
+        let (head, _) = split(&exchange_bytes(
+            &root,
+            "GET /icon.png HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n",
+        ));
+        assert!(
+            !head.contains("Content-Encoding") && !head.contains("Vary"),
+            "{head}"
+        );
     }
 
     #[test]
