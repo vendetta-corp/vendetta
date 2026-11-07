@@ -5176,3 +5176,33 @@ test("lists the owner's suggestions on a video's subtitle cues as plain lines, a
   ]);
   expect(errors).toEqual([]);
 });
+
+test("an audio file that cannot play asks for its URL once more, then says so", async ({ page }) => {
+  const frames: { type?: string; blob?: string }[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => frames.push(JSON.parse(String(f.payload)))));
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/audio?topic=t4`);
+  const row = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio broken.wav" });
+  await row.getByRole("button", { name: "Play" }).click();
+  await expect(row).toContainText("This audio cannot be played");
+  await page.waitForTimeout(1500);
+  expect(frames.filter((f) => f.type === "media").length).toBe(2);
+});
+
+test("a clock ahead of the server's asks for an audio URL again no sooner than a minute", async ({ page }) => {
+  // The page's clock runs 56 minutes ahead: its URL seems to expire within the hour's last five minutes.
+  await page.addInitScript(() => {
+    const ahead = 56 * 60_000;
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + ahead;
+  });
+  const frames: { type?: string; blob?: string }[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => frames.push(JSON.parse(String(f.payload)))));
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/audio?topic=t4`);
+  const soft = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio chime-1.wav" });
+  await soft.getByRole("button", { name: "Play" }).click();
+  await expect(soft.locator("audio")).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(frames.filter((f) => f.type === "media").length).toBe(1);
+});
