@@ -418,7 +418,7 @@
   font-size: var(--text-sm);
 }
 
-.scrubber {
+.mark-scrubber {
   position: relative;
   flex: 1;
   min-width: 0;
@@ -429,25 +429,25 @@
   touch-action: none;
   cursor: pointer;
 }
-.scrubber__frames {
+.mark-scrubber__frames {
   position: absolute;
   inset: 0;
   display: flex;
 }
-.scrubber__frames canvas {
+.mark-scrubber__frames canvas {
   flex: 1;
   min-width: 0;
   height: 100%;
   object-fit: cover;
   opacity: 0.85;
 }
-.scrubber__wave {
+.mark-scrubber__wave {
   position: absolute;
   inset: 4px 0;
   width: 100%;
   height: calc(100% - 8px);
 }
-.scrubber__head {
+.mark-scrubber__head {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -457,14 +457,14 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
   pointer-events: none;
 }
-.scrubber__pending {
+.mark-scrubber__pending {
   position: absolute;
   top: 0;
   bottom: 0;
   background: color-mix(in oklab, var(--mark-ink) 25%, transparent);
   pointer-events: none;
 }
-.scrubber__marker {
+.mark-scrubber__marker {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -476,7 +476,7 @@
   opacity: 0.8;
   cursor: pointer;
 }
-.scrubber__marker span {
+.mark-scrubber__marker span {
   position: absolute;
   top: 2px;
   left: 4px;
@@ -486,24 +486,24 @@
   color: var(--mark-ink-text);
   font: 700 9px / 14px var(--font-mono);
 }
-.scrubber__marker--range {
+.mark-scrubber__marker--range {
   width: auto;
   margin-left: 0;
   background: color-mix(in oklab, var(--mark-ink) 35%, transparent);
   box-shadow: inset 0 -3px 0 var(--mark-ink);
 }
-.scrubber__marker--range span {
+.mark-scrubber__marker--range span {
   left: 2px;
 }
-.scrubber__marker.is-selected {
+.mark-scrubber__marker.is-selected {
   opacity: 1;
   background: var(--color-ink);
 }
-.scrubber__marker.is-selected span {
+.mark-scrubber__marker.is-selected span {
   background: var(--color-ink);
   color: var(--color-paper);
 }
-.scrubber__marker--range.is-selected {
+.mark-scrubber__marker--range.is-selected {
   background: color-mix(in oklab, var(--color-ink) 30%, transparent);
   box-shadow: inset 0 -3px 0 var(--color-ink);
 }
@@ -681,4 +681,13 @@
   .mark-editor__panel {
     max-height: 48vh;
   }
+}
+
+/* The marks over the viewer's photo or paused frame. */
+.viewer-marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }

@@ -17,6 +17,7 @@ import {
 import type { Message } from "../kit/models";
 import type * as Wire from "../kit/wire";
 import { blobToBase64 } from "./storage";
+import { refreshViewer } from "./viewer";
 
 type Store = ReturnType<typeof createStore>;
 let opened: { kv: Store; files: Store } | undefined;
@@ -120,6 +121,8 @@ export class MarkStore {
       this.drafts = rest;
     }
     this.save("drafts");
+    // The viewer's filmstrip shows the draft's marks.
+    refreshViewer();
     this.host.changed();
   }
 
