@@ -1510,7 +1510,7 @@ function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
 }
 
-const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900 };
+const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, transcription: true };
 /** What the server offers; `/features` changes it for the next snapshot or welcome. */
 const features: J = { ...INITIAL_FEATURES };
 
