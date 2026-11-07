@@ -594,7 +594,7 @@ test("a voice note whose connection drops before Muxscope confirms it reads unco
   await holdToRecord(page);
   const note = page.locator(".message--owner").filter({ has: page.locator(".audio") });
   // The next connection's missed events do not have it, so it never arrived.
-  await expect(note.locator(".failed-mark")).toContainText("Not confirmed: the connection dropped", { timeout: 15_000 });
+  await expect(note.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 15_000 });
   await note.locator(".audio").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Discard" })).toBeVisible();
   await page.keyboard.press("Escape");

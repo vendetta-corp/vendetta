@@ -122,6 +122,13 @@ export class Session {
     }
   }
 
+  /** The network may have moved under an open link: ping it now, whether
+   *  quiet or not, and replace it if nothing answers in time. */
+  probe() {
+    if (this.stopped || this.state.kind !== "online") return;
+    void this.check(0, LinkHealth.pingWait);
+  }
+
   /** The network went away: the link is down, and waits to be tried again. */
   down() {
     if (this.stopped || this.state.kind === "refused" || this.state.kind === "waiting") return;
