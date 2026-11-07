@@ -194,42 +194,20 @@ struct ActivitySheet: UIViewControllerRepresentable {
 }
 
 /// Photos and videos as files on this device, for sharing and saving: a
-/// photo from the blob cache, a video downloaded whole once.
+/// photo from the blob cache, a video's kept copy, downloaded whole once.
 enum MediaFiles {
-    static var videos: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("videos", isDirectory: true)
-    }
-
     @MainActor
     static func local(_ blob: Blob, model: AppModel) async -> URL? {
         guard blob.isVideo else { return await model.blobURL(blob.id) }
-        let ext = blob.mime == "video/quicktime" ? "mov" : "mp4"
-        let base = (blob.fileName.map { ($0 as NSString).deletingPathExtension } ?? blob.id)
-            .replacingOccurrences(of: "/", with: "-")
-        let folder = videos.appendingPathComponent(blob.id, isDirectory: true)
-        let target = folder.appendingPathComponent("\(base.isEmpty ? blob.id : base).\(ext)")
-        if FileManager.default.fileExists(atPath: target.path) { return target }
+        if let file = model.videoCache.file(blob) { return file }
+        if let download = model.videoCache.downloading(blob.id), let file = await download.value { return file }
         for fresh in [false, true] {
             guard let url = await model.media(blob.id, fresh: fresh).url else { return nil }
-            do {
-                let (download, response) = try await URLSession.shared.download(from: url)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                    model.dropGrant(blob.id)
-                    continue
-                }
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try? FileManager.default.removeItem(at: target)
-                try FileManager.default.moveItem(at: download, to: target)
-                return target
-            } catch {
-                if url.isFileURL { return url }
-                continue
-            }
+            if let file = await model.videoCache.keep(blob, from: url).value { return file }
+            model.dropGrant(blob.id)
         }
         return nil
     }
-
-    static func clear() { try? FileManager.default.removeItem(at: videos) }
 }
 
 /// Pages side by side, swiped like Photos: a paging scroll view of our own,

@@ -165,7 +165,7 @@ enum MarkedFrames {
         if let hit = cache[key] { return hit }
         var image: UIImage?
         if blob.isVideo {
-            guard let url = await model.media(blob.id).url else { return nil }
+            guard let url = await model.videoURL(blob) else { return nil }
             image = await Posters.frame(AVURLAsset(url: url), at: Double(timeMs ?? 0) / 1000, maxPixels: 720, exact: true)
         } else if let url = await model.blobURL(blob.id) {
             image = await Thumbnails.load(url, pixels: 720)
