@@ -222,12 +222,17 @@ struct MarkEditor: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            if let saved = model.markDrafts[message] { draft = Self.restored(saved, items: items) }
+            if let saved = model.markDrafts[message] {
+                draft = Self.restored(saved, items: items)
+                // Its cue marks' tracks, wherever they are, so Send needn't wait for a visit.
+                Task { for track in Self.tracksToLoad(draft, items: items, shown: []) { _ = await model.subtitles.load(track, model: model) } }
+            }
             await load(current)
         }
         .task(id: current) {
             // The video's tracks, each loaded once.
-            for track in tracks { _ = await model.subtitles.load(track, model: model) }
+            // The video's tracks, and those the draft's cue marks name on other videos, each once.
+            for track in Self.tracksToLoad(draft, items: items, shown: tracks) { _ = await model.subtitles.load(track, model: model) }
         }
         .sheet(item: $cueEditing) { editing in
             CueEditSheet(editing: editing, cues: model.subtitles.cues[editing.track.id] ?? []) { mark in
@@ -254,6 +259,19 @@ struct MarkEditor: View {
             stopLive()
             videos.values.forEach { $0.stop() }
         }
+    }
+
+    /// The tracks to load: the shown video's, and every track the draft's cue
+    /// marks name, so a restored draft sends without visiting each video.
+    static func tracksToLoad(_ draft: MarkDraft, items: [MediaItem], shown: [Subtitle]) -> [Subtitle] {
+        var tracks = shown
+        for mark in draft.marks {
+            guard let id = mark.cue?.track, !tracks.contains(where: { $0.id == id }),
+                let track = items.first(where: { $0.id == mark.blob })?.blob.tracks.first(where: { $0.id == id })
+            else { continue }
+            tracks.append(track)
+        }
+        return tracks
     }
 
     /// A saved draft brought up to the media shown now: their order, and which are sounds.
