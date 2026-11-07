@@ -516,7 +516,9 @@ final class EditorPlayer {
 
     /// Where a paused player stands: the start of the frame showing.
     static func standing(_ playback: VideoPlayback) -> Double {
-        let now = playback.player.currentTime().seconds
+        // Until the item can take it, a seek only waits: the player's own clock still reads 0.
+        let ready = playback.player.currentItem?.status == .readyToPlay
+        let now = playback.pendingSeek?.seconds ?? (ready ? playback.player.currentTime().seconds : playback.time)
         return VideoFrames.paused(
             at: now.isFinite ? now : playback.time, duration: playback.duration, durationMs: playback.blob.durationMs, fps: playback.fps)
     }
