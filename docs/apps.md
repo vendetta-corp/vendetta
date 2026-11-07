@@ -32,7 +32,7 @@ bubble says what the agent did with it:
 - **Read**: it is in the agent's input: it started a turn or joined the running one.
 - **Not delivered**, in red: the agent will never read it, as when Escape in Claude's
   terminal dropped it, or the agent exited or its conversation was replaced first.
-  **Resend** sends the same text as a new message (a voice note's transcript, as
+  **Resend**, beside it or in the message's menu, sends the same text as a new message (a voice note's transcript, as
   text), whenever the chat takes a prompt: idle, at work, or exited, which it
   resumes; not while a question or approval waits. Nothing is resent for you.
 
@@ -49,8 +49,9 @@ and leaves the app badge and the browser tab's count; its alerts still sound. Ag
 a manager starts begin muted, and the manager relays what you need.
 
 **New Agent** starts an agent, or a manager with your request, in any project: most
-recently used first, or searched by name and folder; opened from a project, that
-project comes first, chosen, and Start starts it there. Choose its model and effort, or
+recently used first, or searched by name and folder; opened from a project, it offers
+that project alone, where one press or Start starts it, and Another Project… lists the
+rest. A manager's list shows five projects until Show all. Choose its model and effort, or
 leave the provider's own. A new manager also takes its team's model and effort, what the
 agents it starts run on unless it picks others; change them later from the manager's
 chat. Left unset, they are `[harnesses.PROVIDER] team`'s. A manager's team folds under it (its team button on the
@@ -103,7 +104,9 @@ live on a device in the foreground, and as a time-sensitive push on the others: 
 iPhone app's when `[plugins.messaging.app.apns]` is set up, a browser's once Push
 notifications is on in its Settings. One
 set ten seconds or more ahead shows in the chat at once as a countdown, which
-you can cancel there; `muxscope alert --cancel ID` cancels it too. Pending
+you can cancel there; `muxscope alert --cancel ID` cancels it too. Outside its chat
+a banner tinted by its sound shows the alert for 8 seconds: tap it to open the chat,
+or swipe it up. Pending
 alerts live in the worker's memory; restarting it drops them.
 
 Typing `/` in a chat suggests the commands that chat can run: its agent's own,
