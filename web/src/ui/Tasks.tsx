@@ -34,6 +34,7 @@ import { readLocal, writeLocal } from "../model/storage";
 import * as chat from "../kit/chatState";
 import { routePath, store, useApp } from "../model/store";
 import { Button, Dialog, Empty, Menu, type MenuItem, Segmented, Spinner, Switch, cx, separator, useMenu } from "./common";
+import { useDaySwipe, usePullToRefresh, useSwipeActions } from "./touch";
 
 function describe(time: HubTime): string {
   return time.kind === "day" ? formatDay(hubStart(time) ?? new Date(), time.zone) : formatMoment(time.at, time.zone);
@@ -64,8 +65,18 @@ function TaskRow({ task, zone, busy, complete, edit, apply }: { task: PersonalTa
   const menu = useMenu();
   const now = new Date();
   const late = overdue(task, now);
+  // A finger's swipe, as the iOS task list: right marks it done, left snoozes it to tomorrow morning.
+  const swipe = useSwipeActions(
+    busy
+      ? {}
+      : {
+          leading: [{ label: "Done", icon: <Check size={18} />, tone: "live", onSelect: complete }],
+          trailing: [{ label: "Tomorrow", icon: <Moon size={18} />, onSelect: () => apply(changeSnooze(task, snoozeDate("tomorrow", zone))) }],
+        },
+  );
   return (
-    <li className="task" onContextMenu={menu.fromContext}>
+    <li className={cx("task", swipe.className)} ref={swipe.ref} style={swipe.style} onPointerDown={swipe.onPointerDown} onContextMenu={menu.fromContext}>
+      {swipe.layer}
       <button type="button" className={cx("task__check", priorityRank(task.priority) >= 2 && "is-high")} onClick={complete} disabled={busy} aria-label={`Mark ${task.title} done`}>
         {busy ? <Spinner size={14} /> : <Check size={13} className="task__tick" aria-hidden />}
       </button>
@@ -342,6 +353,8 @@ function TaskCalendar({ tasks, edit }: { tasks: TaskList; edit: (t: PersonalTask
   const lateList = ordered(tasks, now).filter((t) => overdue(t, now));
   const showsToday = days.some((d) => sameDay(d, today, zone));
   const step = (n: number) => setDay((d) => addDays(d, n, zone));
+  // A finger's swipe left shows the next day, right the one before, as on iOS; the week on a wide screen.
+  useDaySwipe(host, (by) => step(wide ? 7 * by : by));
   return (
     <div
       className="calendar"
@@ -471,6 +484,7 @@ export function Tasks({ project, open }: { project?: string; open?: string }) {
     }
   }, [open, opened, tasks]);
   const [working, setWorking] = useState<Set<string>>(new Set());
+  const pull = usePullToRefresh(() => store.refreshTasks());
   // Completed here this session, kept visible so they can be reopened.
   const [finished, setFinished] = useState<PersonalTask[]>([]);
   useEffect(() => {
@@ -578,7 +592,8 @@ export function Tasks({ project, open }: { project?: string; open?: string }) {
           <TaskCalendar tasks={tasks} edit={(t) => setEditing({ task: t })} />
         </div>
       ) : (
-        <div className="screen__body">
+        <div className="screen__body" ref={pull.ref}>
+          {pull.indicator}
           <div className="tasks">
             {!sections.length && !finished.length && (
               <Empty title="All clear" action={<Button variant="primary" onClick={() => setEditing({})}>New task</Button>}>

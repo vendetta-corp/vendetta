@@ -1,5 +1,6 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
+import { GripVertical } from "lucide-react";
 import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, ChevronRight, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
@@ -21,6 +22,7 @@ import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 import { ChoicePicker, TeamChoicesDialog, teamDefaults } from "./TeamChoices";
+import { type SwipeAction, usePullToRefresh, useReorder, useSwipeActions } from "./touch";
 import { UsageDialog } from "./Usage";
 
 type Tab = "chats" | "history";
@@ -219,8 +221,19 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
     }
   };
+  // A finger's swipe on its row, as the iOS chat list: Read to the right; Delete, Stop, Pin, and Voice Note to the left.
+  const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
+    leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
+    trailing: [
+      ...(!topic.master ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => onConfirm(deleteConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" ? [{ label: "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) },
+      ...(voiceOn ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
+    ],
+  };
   const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn }).map((action) => (action === RULE ? separator : item(action)));
   return {
+    swipes,
     onContextMenu: menu.fromContext,
     /** Opens the menu on a press held on the row. */
     onPointerDown: menu.fromHold,
@@ -314,6 +327,7 @@ export const TopicRow = memo(function TopicRow({
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
   const checked = useApp((s) => !!s.selection?.includes(topic.id));
   const actions = useChatActions(topic, title, onConfirm);
+  const swipe = useSwipeActions(selecting ? {} : actions.swipes);
   const subtitle = needsAttention(topic.state) || draft ? undefined : latest && topic.state !== "starting" ? preview(latest) : stateLabel[topic.state];
   const body = (
     <>
@@ -358,10 +372,16 @@ export const TopicRow = memo(function TopicRow({
   return (
     <div
       // While choosing, only the chosen rows stand out.
-      className={cx("row", selected && !selecting && "is-selected", unreadCount > 0 && "is-unread", topic.master && "row--master", depth === 1 && "row--member", team !== undefined && "row--team", checked && selecting && "is-checked")}
+      className={cx("row", selected && !selecting && "is-selected", unreadCount > 0 && "is-unread", topic.master && "row--master", depth === 1 && "row--member", team !== undefined && "row--team", checked && selecting && "is-checked", swipe.className)}
+      ref={swipe.ref}
+      style={swipe.style}
       onContextMenu={selecting ? undefined : actions.onContextMenu}
-      onPointerDown={selecting ? undefined : actions.onPointerDown}
+      onPointerDown={(event) => {
+        swipe.onPointerDown(event);
+        if (!selecting) actions.onPointerDown(event);
+      }}
     >
+      {swipe.layer}
       {team !== undefined && (
         <button
           type="button"
@@ -611,8 +631,33 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
       : []),
     ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: () => void remove() }] : []),
   ];
+  // A finger's swipe to the left, as the iOS history: Resume and Delete for an ended conversation, and Keep.
+  const swipe = useSwipeActions({
+    trailing: deleting
+      ? []
+      : [
+          ...(entry.exited
+            ? [
+                { label: "Resume", icon: <Play size={18} />, tone: "live" as const, onSelect: open },
+                { label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => void remove() },
+              ]
+            : []),
+          ...(entry.conversationKey || chat ? [{ label: entry.kept ? "Don’t Keep" : "Keep", icon: entry.kept ? <BookmarkOff size={18} /> : <Bookmark size={18} />, onSelect: () => !keeping && keep() }] : []),
+        ],
+  });
   return (
-    <div className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting")} aria-busy={deleting ? true : undefined} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
+    <div
+      className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting", swipe.className)}
+      aria-busy={deleting ? true : undefined}
+      ref={swipe.ref}
+      style={swipe.style}
+      onContextMenu={menu.fromContext}
+      onPointerDown={(event) => {
+        swipe.onPointerDown(event);
+        menu.fromHold(event);
+      }}
+    >
+      {swipe.layer}
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
         <Avatar name={entry.title} state={entry.state} avatar={avatar} size={32} dim={entry.exited || machineDown(entry.machine)} />
         <span className="row__body">
@@ -1269,13 +1314,21 @@ export function PinsDialog({ onClose }: { onClose: () => void }) {
     next.splice(index + step, 0, item);
     return next;
   };
+  // A finger drags a pin by its grip to reorder, as iOS's edit mode; Move up and down stay for the rest.
+  const drags = {
+    projects: useReorder(pins.projects, (next) => store.setPins({ ...store.pins, projects: next })),
+    chats: useReorder(pins.chats, (next) => store.setPins({ ...store.pins, chats: next })),
+  };
   const block = (kind: "projects" | "chats", label: (id: string) => string, empty: string) => (
     <section className="pins">
       <h3>{kind === "projects" ? "Projects" : "Chats"}</h3>
       {pins[kind].length === 0 && <p className="muted small">{empty}</p>}
-      <ol>
+      <ol className={cx(drags[kind].dragging !== undefined && "is-reordering")}>
         {pins[kind].map((id, index) => (
-          <li key={id} className="pins__item">
+          <li key={id} className={cx("pins__item", drags[kind].dragging === index && "is-lifted")} ref={drags[kind].ref(index)} style={drags[kind].style(index)}>
+            <span className="reorder-grip" aria-hidden {...drags[kind].grip(index)}>
+              <GripVertical size={15} />
+            </span>
             {kind === "projects" ? <Folder size={15} aria-hidden /> : <Pin size={15} aria-hidden />}
             <span className="pins__who">
               <span className="pins__name">{label(id)}</span>
@@ -1417,6 +1470,8 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", key);
   }, []);
   const showExited = useApp((s) => s.showExited);
+  // Pulled down, the chat list reconnects at once and the history rereads, as on iOS.
+  const pull = usePullToRefresh(() => (tab === "history" ? store.refreshHistory() : store.reconnectNow()), { scroller: list });
   const onResume = (entry: HistoryEntry) => setConfirm(resumeConfirmation(entry));
   return (
     <nav className="sidebar" aria-label="Chats">
@@ -1548,6 +1603,7 @@ export function Sidebar() {
       </div>
       <ConnectionBanner />
       <div className="sidebar__list" ref={list}>
+        {pull.indicator}
         {tab === "history" ? (
           <HistoryList query={query} onResume={onResume} onConfirm={setConfirm} />
         ) : layout === "projects" ? (
