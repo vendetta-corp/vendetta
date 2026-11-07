@@ -413,7 +413,8 @@ export interface MenuItem {
 export const separator: MenuItem = { label: "", separator: true };
 
 /** A menu at a point: opened by a button, a right-click, or the keyboard. */
-export function Menu({ items, at, onClose, side, anchor }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode; anchor?: RefObject<HTMLElement | null> }) {
+/** `within` is where it goes instead of the page, such as the modal dialog its button is in. */
+export function Menu({ items, at, onClose, side, anchor, within }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode; anchor?: RefObject<HTMLElement | null>; within?: Element | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(at);
   const [open, setOpen] = useState<string | null>(null);
@@ -507,7 +508,7 @@ export function Menu({ items, at, onClose, side, anchor }: { items: MenuItem[]; 
       </div>
       {side && <div className="menu-side">{side}</div>}
     </div>,
-    document.body,
+    within ?? document.body,
   );
 }
 

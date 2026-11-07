@@ -865,11 +865,14 @@ describe("marks as plain lines", () => {
     const { markLine } = await import("./models");
     expect(markLine({ ...base, number: 1, note: "Logo early", at_ms: 3200 }, [video])).toBe("1. intro.mp4 · At 0:03.2 — Logo early");
     expect(markLine({ ...base, number: 2, start_ms: 5000, end_ms: 7500 }, [video])).toBe("2. intro.mp4 · 0:05.0–0:07.5");
-    expect(markLine({ ...base, number: 3, track: "m-n", cue: 3, cue_edit: "change", start_ms: 8200, end_ms: 10900, suggest: "Most never drove one." }, [video])).toBe("3. intro.mp4 · Change cue 3 of Narration — “Most never drove one.”");
-    expect(markLine({ ...base, number: 4, track: "m-n", cue: 1, cue_edit: "remove", note: "too much" }, [video])).toBe("4. intro.mp4 · Remove cue 1 of Narration — too much");
-    expect(markLine({ ...base, number: 5, track: "m-n", cue: 3, cue_edit: "add", at_ms: 11500, suggest: "Link in bio." }, [video])).toBe("5. intro.mp4 · Add a cue to Narration after cue 3, at 0:11.5 — “Link in bio.”");
-    expect(markLine({ ...base, number: 6, track: "m-n", cue: 2 }, [video], [{ mark: 6, transcript: "the red car" }])).toBe("6. intro.mp4 · Note on cue 2 of Narration — 🎤 the red car");
+    const cues = { "m-n": [1, 2, 3].map((n) => ({ number: n, startMs: n * 1000, endMs: n * 1000 + 500, text: `Line ${n}` })) };
+    expect(markLine({ ...base, number: 3, track: "m-n", cue: 3, cue_edit: "change", start_ms: 3000, end_ms: 3500, suggest: "Most never drove one." }, [video], undefined, cues)).toBe("3. Change narration cue 3 · Narration — “Line 3” → “Most never drove one.”");
+    // Before the track loads, only the suggestion.
+    expect(markLine({ ...base, number: 3, track: "m-n", cue: 3, cue_edit: "change", suggest: "Most never drove one." }, [video])).toBe("3. Change narration cue 3 · Narration — “Most never drove one.”");
+    expect(markLine({ ...base, number: 4, track: "m-n", cue: 1, cue_edit: "remove", note: "too much" }, [video], undefined, cues)).toBe("4. Remove narration cue 1 · Narration — “Line 1” — too much");
+    expect(markLine({ ...base, number: 5, track: "m-n", cue: 3, cue_edit: "add", at_ms: 11500, suggest: "Link in bio." }, [video], undefined, cues)).toBe("5. New narration cue after 3, at 0:11.5 · Narration — “Link in bio.”");
+    expect(markLine({ ...base, number: 6, track: "m-n", cue: 2 }, [video], [{ mark: 6, transcript: "the red car" }], cues)).toBe("6. Note on narration cue 2 · Narration — “Line 2” — 🎤 the red car");
     // A track the message no longer lists still reads.
-    expect(markLine({ ...base, number: 7, track: "m-x", cue: 1, cue_edit: "remove" }, [])).toBe("7. Photo · Remove cue 1 of a track");
+    expect(markLine({ ...base, number: 7, track: "m-x", cue: 1, cue_edit: "remove" }, [])).toBe("7. Remove subtitle cue 1");
   });
 });

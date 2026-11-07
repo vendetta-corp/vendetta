@@ -1,4 +1,6 @@
 // Local views of the app protocol's generated wire types (wire.ts).
+import { cueHeading, cueWords } from "./cues";
+import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
@@ -236,6 +238,8 @@ export interface Blob {
   durationMs?: number;
   /** A video's frames a second, once the server says. */
   frameRate?: number;
+  /** A video's timed text tracks, in link order. */
+  subtitles?: Wire.Subtitle[];
 }
 
 function fromWireBlob(blob: Wire.BlobRef): Blob {
@@ -249,6 +253,7 @@ function fromWireBlob(blob: Wire.BlobRef): Blob {
     duration: blob.duration,
     durationMs: blob.duration_ms,
     frameRate: blob.frame_rate,
+    subtitles: blob.subtitles,
   };
 }
 
@@ -689,18 +694,26 @@ function at(ms: number): string {
 
 /**
  * One mark as plain text: what it marks, where, what the owner suggested, and
- * the note, typed and spoken. Drawing marks over their media is the app's.
+ * the note, typed and spoken. Drawing marks over their media is the app's. A
+ * cue mark says what it does on which track, then the words, current (from
+ * `cues`, the loaded tracks) → suggested.
  */
-export function markLine(mark: Wire.Mark, marked: Wire.BlobRef[], spoken?: Wire.Spoken[]): string {
+export function markLine(mark: Wire.Mark, marked: Wire.BlobRef[], spoken?: Wire.Spoken[], cues?: Record<string, Cue[] | undefined>): string {
   const blob = marked.find((b) => b.id === mark.blob);
+  const said = spoken?.find((s) => s.mark === mark.number)?.transcript;
+  if (mark.track !== undefined) {
+    const track = blob?.subtitles?.find((t) => t.id === mark.track);
+    const current = cues?.[mark.track]?.find((cue) => cue.number === mark.cue)?.text;
+    const parts = [`${mark.number}. ${cueHeading(mark, track)}`];
+    const words = cueWords(mark, current);
+    if (words) parts.push(words);
+    if (mark.note) parts.push(mark.note);
+    if (said) parts.push(`🎤 ${said}`);
+    return parts.join(" — ");
+  }
   const name = blob?.file_name ?? (blob?.mime.startsWith("video/") ? "Video" : blob?.mime.startsWith("audio/") ? "Audio" : "Photo");
-  const track = mark.track ? blob?.subtitles?.find((t) => t.id === mark.track) : undefined;
   let where: string;
-  if (mark.track) {
-    const label = track?.label ?? "a track";
-    const verb = mark.cue_edit === "change" ? "Change" : mark.cue_edit === "remove" ? "Remove" : mark.cue_edit === "add" ? "Add" : "Note on";
-    where = mark.cue_edit === "add" ? `Add a cue to ${label} after cue ${mark.cue ?? 0}, at ${at(mark.at_ms ?? 0)}` : `${verb} cue ${mark.cue ?? 0} of ${label}`;
-  } else if (mark.at_ms !== undefined) {
+  if (mark.at_ms !== undefined) {
     where = `At ${at(mark.at_ms)}`;
   } else if (mark.start_ms !== undefined && mark.end_ms !== undefined) {
     where = `${at(mark.start_ms)}–${at(mark.end_ms)}`;
@@ -710,7 +723,6 @@ export function markLine(mark: Wire.Mark, marked: Wire.BlobRef[], spoken?: Wire.
   const parts = [`${mark.number}. ${name} · ${where}`];
   if (mark.suggest !== undefined) parts.push(`“${mark.suggest}”`);
   if (mark.note) parts.push(mark.note);
-  const said = spoken?.find((s) => s.mark === mark.number)?.transcript;
   if (said) parts.push(`🎤 ${said}`);
   return parts.join(" — ");
 }
