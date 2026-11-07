@@ -133,15 +133,9 @@ span.video-tile__glyph:has(> .spin) {
   display: flex;
   flex-direction: column;
   color: var(--color-gallery-ink);
+  /* Lighter as a swipe down takes it away. */
+  background: color-mix(in oklch, var(--color-gallery) calc(var(--viewer-shade, 1) * 100%), transparent);
   animation: fade var(--dur-short) var(--ease-out);
-}
-.viewer::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--color-gallery);
-  opacity: var(--viewer-shade, 1);
 }
 .viewer .btn--ghost {
   color: var(--color-gallery-ink);
@@ -339,6 +333,8 @@ span.video-tile__glyph:has(> .spin) {
   outline: 2px solid var(--color-focus);
 }
 .viewer__speed select {
+  appearance: none;
+  text-align: center;
   height: 44px;
   min-width: 56px;
   padding: 0 var(--space-xs);
