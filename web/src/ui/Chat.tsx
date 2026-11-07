@@ -1,9 +1,10 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, Share, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
+import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, Empty, KeptMark, MachineMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
@@ -51,7 +52,18 @@ function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; acti
 /** A whole message, selectable, for text too long for its bubble. */
 export function Reader({ message, onClose }: { message: Message; onClose: () => void }) {
   return (
-    <Dialog title={message.format === "progress" ? "Progress" : "Message"} onClose={onClose} wide>
+    <Dialog
+      title={message.format === "progress" ? "Progress" : "Message"}
+      onClose={onClose}
+      wide
+      actions={
+        canShare() && message.text ? (
+          <button type="button" className="icon-button" onClick={() => shareText(message.text)} aria-label="Share" title="Share">
+            <Share size={16} />
+          </button>
+        ) : undefined
+      }
+    >
       <div className="reader">
         {message.format === "markdown" || message.format === "progress" ? (
           <Markdown text={message.text} dimQuotes={message.format === "progress"} />
