@@ -118,8 +118,8 @@ function restored(saved: MarkDraft | undefined, items: MediaItem[]): MarkDraft {
 }
 
 function frameRate(blob: Blob): number {
-  const rate = (blob as Blob & { frameRate?: number }).frameRate;
-  return rate && rate > 0 ? rate : 30;
+  // Without one Muxscope read, 30 a second.
+  return blob.frameRate && blob.frameRate > 0 ? blob.frameRate : 30;
 }
 
 /** As the server lists a blob. */
@@ -132,6 +132,7 @@ function wireBlob(blob: Blob): Wire.BlobRef {
     ...(blob.height !== undefined ? { height: blob.height } : {}),
     ...(blob.fileName !== undefined ? { file_name: blob.fileName } : {}),
     ...(blob.durationMs !== undefined ? { duration_ms: blob.durationMs } : {}),
+    ...(blob.frameRate !== undefined ? { frame_rate: blob.frameRate } : {}),
   };
 }
 
