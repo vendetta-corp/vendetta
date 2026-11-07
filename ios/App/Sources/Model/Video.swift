@@ -159,6 +159,8 @@ final class VideoPlayback {
     @ObservationIgnored private var loading: Task<Void, Never>?
     /// One more each stop: a load begun before a stop never lands after it.
     @ObservationIgnored private var generation = 0
+    /// Whether a load gives the player its item, or only reads the asset until it plays.
+    @ObservationIgnored private var wantsItem = false
     /// How many times it asked for its video: tests read it.
     @ObservationIgnored private(set) var loads = 0
     /// Held while the owner drags the scrubber, so the time doesn't jump back.
@@ -203,15 +205,18 @@ final class VideoPlayback {
         pendingSeek = nil
         player.replaceCurrentItem(with: nil)
         asset = nil
+        wantsItem = false
         phase = .loading
     }
 
     var durationMs: Int { Int((duration * 1000).rounded()) }
     var timeMs: Int { Int((time * 1000).rounded()) }
 
-    /// Loads the video and, with `play`, starts it at `at` seconds.
-    func start(model: AppModel, at: Double = 0, play: Bool = false) async {
+    /// Loads the video and, with `play`, starts it at `at` seconds. Without
+    /// `item` only its asset loads, for frames: the player gets its item when it plays.
+    func start(model: AppModel, at: Double = 0, play: Bool = false, item: Bool = true) async {
         self.model = model
+        if item { wantsItem = true }
         // Loaded, or loading for someone else (an inline tile just tapped): join it, never ask again.
         if asset == nil, let loading {
             await loading.value
@@ -252,12 +257,11 @@ final class VideoPlayback {
         case .url(let url, let expires):
             let asset = AVURLAsset(url: url)
             self.asset = asset
-            let item = AVPlayerItem(asset: asset)
-            watch(item)
-            player.replaceCurrentItem(with: item)
-            observe()
-            awaitReady(item)
-            if at > 0 { seek(to: at, exact: true) }
+            if wantsItem || play || player.currentItem != nil {
+                attach(asset, at: at)
+            } else {
+                time = at
+            }
             if play { self.play() }
             scheduleRefresh(expires)
             Task { [weak self] in
@@ -271,6 +275,17 @@ final class VideoPlayback {
                 }
             }
         }
+    }
+
+    /// Gives the player an item over the asset, at `at` seconds.
+    private func attach(_ asset: AVURLAsset, at: Double) {
+        wantsItem = true
+        let item = AVPlayerItem(asset: asset)
+        watch(item)
+        player.replaceCurrentItem(with: item)
+        observe()
+        awaitReady(item)
+        if at > 0 { seek(to: at, exact: true) }
     }
 
     private func watch(_ item: AVPlayerItem) {
@@ -374,6 +389,8 @@ final class VideoPlayback {
     func play() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         if atEnd { seek(to: 0, exact: true) }
+        // Loaded for its frames only: the item comes now.
+        if player.currentItem == nil, let asset { attach(asset, at: time) }
         playing = true
         // Until the item is ready, the next tick starts it.
         guard player.currentItem?.status == .readyToPlay else { return }
