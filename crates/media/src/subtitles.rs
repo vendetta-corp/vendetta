@@ -14,6 +14,15 @@ pub const SLACK_MS: u32 = 5000;
 pub const MAX_TRACKS: usize = 6;
 /// The most subtitle links one reply attaches.
 pub const MAX_LINKS: usize = 16;
+/// A cue's raw size before its tags go: far past what 1,000 scalars and
+/// their tags take, so a cue is never cleaned beyond it.
+const MAX_RAW_CUE: usize = 16 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// Bytes `clean` looked at, so a test can bound its work.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// What a track's text is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +131,9 @@ pub fn parse(bytes: &[u8], vtt: bool, duration_ms: u32) -> Result<Vec<Cue>, Refu
             return Err(Refusal::TooManyCues);
         }
         let bad = Refusal::BadCue(number);
+        if block.len() > MAX_RAW_CUE {
+            return Err(bad);
+        }
         let mut lines = block.lines();
         let mut timing = lines.next().ok_or(bad.clone())?;
         if !timing.contains("-->") {
@@ -197,23 +209,38 @@ fn time(text: &str, vtt: bool) -> Option<u32> {
     Some(((hours * 60 + minutes) * 60 + seconds) * 1000 + millis.parse::<u32>().ok()?)
 }
 
-/// A cue line's plain text: tags, ASS overrides, and entities gone.
+/// A cue line's plain text: tags, ASS overrides, and entities gone. Linear:
+/// once no closing `>` or `}` is left, none is looked for again.
 fn clean(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
+    let (mut angles, mut braces) = (true, true);
+    let find = |rest: &str, close: char| {
+        let found = rest.find(close);
+        #[cfg(test)]
+        LOOKED.with(|looked| looked.set(looked.get() + found.map_or(rest.len(), |end| end + 1)));
+        found
+    };
     while let Some(ch) = rest.chars().next() {
-        if ch == '<'
-            && let Some(end) = rest.find('>')
-        {
-            rest = &rest[end + 1..];
-            continue;
+        #[cfg(test)]
+        LOOKED.with(|looked| looked.set(looked.get() + 1));
+        if ch == '<' && angles {
+            match find(rest, '>') {
+                Some(end) => {
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+                None => angles = false,
+            }
         }
-        if ch == '{'
-            && rest[1..].starts_with('\\')
-            && let Some(end) = rest.find('}')
-        {
-            rest = &rest[end + 1..];
-            continue;
+        if ch == '{' && braces && rest[1..].starts_with('\\') {
+            match find(rest, '}') {
+                Some(end) => {
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+                None => braces = false,
+            }
         }
         if ch == '&' {
             let entity = [
@@ -554,5 +581,34 @@ mod tests {
             Err(Matching::Several(vec![0, 1]))
         );
         assert_eq!(video_for("intro.srt", &[]), Err(Matching::None));
+    }
+
+    #[test]
+    fn cleaning_looks_at_each_byte_a_bounded_number_of_times() {
+        for line in [
+            "<".repeat(100_000),
+            "{\\".repeat(50_000),
+            format!("{}<b>x</b>", "<a".repeat(40_000)),
+        ] {
+            LOOKED.with(|looked| looked.set(0));
+            let _ = clean(&line);
+            let looked = LOOKED.with(std::cell::Cell::get);
+            assert!(
+                looked <= 4 * line.len(),
+                "{looked} for {} bytes",
+                line.len()
+            );
+        }
+        // A cue far past what its text may hold is refused before cleaning.
+        let huge = format!(
+            "1\n00:00:01,000 --> 00:00:02,000\n{}\n",
+            "<".repeat(MAX_BYTES - 64)
+        );
+        LOOKED.with(|looked| looked.set(0));
+        assert_eq!(
+            parse(huge.as_bytes(), false, 10_000),
+            Err(Refusal::BadCue(1))
+        );
+        assert_eq!(LOOKED.with(std::cell::Cell::get), 0);
     }
 }
