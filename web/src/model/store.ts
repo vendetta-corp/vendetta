@@ -42,6 +42,7 @@ import { type Ref, type Reference, anchored, linkedReference, parseReference, re
 import { AlertPlayer } from "./alerts";
 import { closeMedia } from "./viewer";
 import { MediaGrants } from "./media";
+import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
@@ -301,6 +302,8 @@ export class AppStore {
     epoch: () => this.state.epoch,
     online: () => this.isOnline,
   });
+  /** The owner's mark drafts and marked sends, kept until accepted. */
+  readonly marks: MarkStore = new MarkStore(this);
   drafts: Record<string, string> = readLocal("drafts", {});
   collapsed: string[] = readLocal("collapsed", []);
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
@@ -682,6 +685,7 @@ export class AppStore {
     await persistence.clear();
     await this.blobs.clear();
     this.media.clear();
+    await this.marks.clear();
     this.kept = [];
     await keptVoice.save([]);
     this.state = chat.emptyState();
@@ -792,6 +796,8 @@ export class AppStore {
       }
     }
     this.reconcileKept();
+    this.marks.settle();
+    if (frame.type === "snapshot") this.marks.prune();
     this.rememberVoiceLimit();
     for (const effect of effects) {
       switch (effect.type) {
@@ -954,6 +960,20 @@ export class AppStore {
     return delivery;
   }
 
+  /** Puts the owner's marked reply in the chat; its pictures and recordings are the marks store's. */
+  stageMarked(clientId: string, message: { topic?: string; text: string; replyTo: string; marks: Wire.Mark[]; marked: Wire.BlobRef[]; spoken?: Wire.Spoken[] }) {
+    this.state = chat.addOutgoing(this.state, { clientId, kind: "text", blobs: [], ...message });
+    this.scheduleSave();
+    this.changed();
+  }
+
+  /** Takes a failed message out of the chat, as Send again replaces it. */
+  discardFailed(clientId: string) {
+    this.state = chat.discard(this.state, clientId);
+    this.scheduleSave();
+    this.changed();
+  }
+
   /** Puts the owner's message in the chat, its attachments kept in this browser until it is sent or discarded. Returns its client ID. */
   private stage(text: string, topic: string | undefined, replyTo: string | undefined, attachments: Outgoing[], page?: PageOrigin): string {
     const clientId = crypto.randomUUID();
@@ -1042,6 +1062,11 @@ export class AppStore {
     const retry = message.clientId ?? message.id;
     // A machine refusal never reached the machine; only the owner sends it anew, once the machine is back.
     if (message.refusal || this.retrying.has(retry)) return;
+    // A marked send goes again whole, with the pictures and recordings this browser kept.
+    if (message.marks?.length && message.clientId) {
+      await this.marks.resend(message);
+      return;
+    }
     this.retrying.add(retry);
     try {
       if (message.delivery === "failed" && message.clientId) {
@@ -1091,6 +1116,7 @@ export class AppStore {
     this.localUploads.delete(message.clientId);
     for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
     this.release(message.clientId);
+    this.marks.discarded(message.clientId);
     this.scheduleSave();
     this.changed();
   }

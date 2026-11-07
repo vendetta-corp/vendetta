@@ -547,7 +547,7 @@ export function upsert(state: ChatState, incoming: Message): ChatState {
 /** A local placeholder for a message being sent. */
 export function addOutgoing(
   state: ChatState,
-  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string },
+  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken">,
 ): ChatState {
   return upsert(state, {
     id: `local-${outgoing.clientId}`,
@@ -565,6 +565,8 @@ export function addOutgoing(
     clientId: outgoing.clientId,
     delivery: "sending",
     ...(outgoing.page ? { page: outgoing.page } : {}),
+    ...(outgoing.marks?.length ? { marks: outgoing.marks, marked: outgoing.marked ?? [] } : {}),
+    ...(outgoing.spoken?.length ? { spoken: outgoing.spoken } : {}),
   });
 }
 
