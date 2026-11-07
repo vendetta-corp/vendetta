@@ -244,7 +244,7 @@ enum MarkedFrames {
         guard let url = await model.blobURL(blob.id), let image = await Thumbnails.load(url, pixels: 720), usable(image) else {
             return .failed
         }
-        store(key, image)
+        store([(key, image)])
         return .image(image)
     }
 
@@ -253,9 +253,8 @@ enum MarkedFrames {
         guard !times.isEmpty, let url = await model.videoURL(blob) else { return }
         opened[blob.id, default: 0] += 1
         let frames = await Posters.exactFrames(AVURLAsset(url: url), at: times.map { Double($0) / 1000 }, maxPixels: 720)
-        for (time, frame) in zip(times, frames) {
-            if let frame, usable(frame.image) { store(key(blob, time), frame.image) }
-        }
+        let read = zip(times, frames).compactMap { time, frame in frame.flatMap { usable($0.image) ? (key(blob, time), $0.image) : nil } }
+        store(read)
     }
 
     @MainActor
@@ -266,11 +265,25 @@ enum MarkedFrames {
 
     private static func usable(_ image: UIImage) -> Bool { image.size.width >= 1 && image.size.height >= 1 }
 
+    /// At most this many frames stay in memory.
+    static let limit = 40
+
+    /// Keeps a read's frames, making room by letting go of others, never of the frames just read.
     @MainActor
-    private static func store(_ key: String, _ image: UIImage) {
-        if cache.count > 40 { cache.removeAll() }
-        cache[key] = image
+    static func store(_ frames: [(key: String, image: UIImage)]) {
+        let keeping = Set(frames.map(\.key))
+        let over = cache.count + frames.count - limit
+        if over > 0 {
+            for key in cache.keys.filter({ !keeping.contains($0) }).prefix(over) { cache[key] = nil }
+        }
+        for (key, image) in frames { cache[key] = image }
     }
+
+    @MainActor
+    static var cached: Int { cache.count }
+
+    @MainActor
+    static func cached(_ blob: Blob, _ timeMs: Int?) -> Bool { cache[key(blob, timeMs)] != nil }
 
     @MainActor
     static func clear() {
