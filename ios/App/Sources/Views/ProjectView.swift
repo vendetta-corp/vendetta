@@ -307,7 +307,7 @@ struct ProjectFileSection: View {
                     Button("Stop Trusting…", systemImage: "xmark.shield", role: .destructive) { untrusting = true }
                 }
             }
-            ForEach(file.pending, id: \.self) { item in
+            ForEach(file.pending, id: \.key) { item in
                 HStack {
                     Text(file.label(item)).font(.subheadline)
                     Spacer()
