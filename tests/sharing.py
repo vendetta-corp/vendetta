@@ -12,7 +12,9 @@ Checks: the directory and links; a project share as a viewer, then a
 collaborator; the role checked before sending and by the sharer; the sender line
 first and lookalike lines quoted; a collaborator starting an agent; a chat share;
 revocation; leaving; a person who sees nothing; what a link's raw caller may and
-may not do; the sharer's worker going away and coming back; and that nothing
+may not do; the sharer's worker going away and coming back; a shared agent's
+finished turn and question alerting the person, who answers it, and their mute
+silencing only their alerts; and that nothing
 inside the machine reaches the abstract sockets. Everything it creates is
 removed by exact name; nothing is pruned.
 
@@ -317,6 +319,93 @@ sys.exit(1)
         wait(lambda: [a for a in shared_agents(ana) if a['shared']['state'] == 'linked'],
              'linked again', timeout=60)
         print('PASS the sharer\'s worker going away leaves its agents unreachable, then linked again')
+
+        # Alerts: a shared agent's finished turn and question alert the person
+        # it is shared with, as their own agents do; their mute is theirs alone.
+        def alerts(control, event):
+            return [n for n in control.call('notifications')['notifications']
+                    if n['event'] == event and n['project'] == name]
+
+        def quiet(control):
+            """One alert per conversation in 20 s: waits that out after the newest."""
+            newest = max([n['at_ms'] for n in control.call('notifications')['notifications']], default=0)
+            time.sleep(max(0, newest / 1000 + 21 - time.time()))
+
+        def idle(process_key):
+            return any(a['state'] == 'idle' for a in owner.call('list_agents')['agents']
+                       if a['process_key'] == process_key)
+        theirs = {a['shared']['key']: a for a in shared_agents(ana)}
+        first, second = mine['conversation_key'], next(key for key in theirs if key != mine['conversation_key'])
+        own = {a['conversation_key']: a for a in owner.call('list_agents')['agents'] if a.get('machine')}
+        wait(lambda: idle(own[first]['process_key']) and idle(own[second]['process_key']),
+             'both agents idle', timeout=120)
+        titles = [a['title'] for a in owner.call('list_agents')['agents'] if a.get('machine')]
+        assert not any(title.startswith('Muxscope: from') for title in titles), titles
+        quiet(ana)
+        before = (len(alerts(ana, 'finished')), len(alerts(owner, 'finished')))
+        owner.call('send_message', {'id': own[first]['id'], 'text': 'a slow turn'})
+        seen_states = []
+
+        def finished_at_ana():
+            state = next((a['state'] for a in shared_agents(ana) if a['shared']['key'] == first), None)
+            if not seen_states or seen_states[-1] != state:
+                seen_states.append(state)
+            return len(alerts(ana, 'finished')) > before[0]
+        try:
+            wait(finished_at_ana, 'the finished turn alerting ana', timeout=120)
+        except AssertionError:
+            print('ana saw', seen_states, ana.call('notifications')['notifications'][-3:])
+            print('georgi', owner.call('notifications')['notifications'][-3:])
+            print(run([*inside, 'tail', '-12', '/tmp/model.log'], check=False).stdout)
+            raise
+        wait(lambda: len(alerts(owner, 'finished')) > before[1], 'the finished turn alerting georgi',
+             timeout=60)
+        print('PASS a shared agent\'s finished turn alerts the person it is shared with')
+
+        share(['project', name, '--with', 'ana', '--role', 'collaborator'], env=envs['georgi'])
+        wait(lambda: all(a['shared']['role'] == 'collaborator' for a in shared_agents(ana)),
+             'collaborator again')
+        asked_before = len(alerts(ana, 'needs input'))
+        owner.call('send_message', {'id': own[second]['id'], 'text': 'ask question'})
+        try:
+            asking = wait(lambda: len(alerts(ana, 'needs input')) > asked_before and alerts(ana, 'needs input'),
+                          'the question alerting ana', timeout=120)
+        except AssertionError:
+            entry = next(a for a in owner.call('list_agents')['agents'] if a['conversation_key'] == second)
+            print('georgi sees', {k: entry.get(k) for k in ('state', 'question_pending', 'detail')},
+                  'alerts', owner.call('notifications')['notifications'][-3:])
+            print('ana sees', [{k: a.get(k) for k in ('state', 'question_pending', 'detail')}
+                               for a in shared_agents(ana) if a['shared']['key'] == second])
+            print(json.dumps(owner.call('screen', {'id': entry['id']}))[-2500:])
+            print(json.dumps(owner.call('read_agent_history', {'id': entry['id']}))[-2500:])
+            print(run([*inside, 'tail', '-40', '/tmp/model.log'], check=False).stdout)
+            raise
+        own_asking = wait(lambda: alerts(owner, 'needs input'), 'the question alerting georgi')
+        assert asking[-1]['text'] == own_asking[-1]['text'], (asking[-1], own_asking[-1])
+        handle = next(a['id'] for a in shared_agents(ana) if a['shared']['key'] == second)
+        question = ana.call('read_agent_question', {'id': handle})
+        open_question = question.get('question') or question
+        answered = ana.call('answer_agent_question', {
+            'id': handle, 'question_id': open_question['id'],
+            'answers': [{'id': open_question['questions'][0]['id'], 'selected_options': ['Oat']}]})
+        assert answered.get('submitted') is True, (question, answered)
+        wait(lambda: idle(own[second]['process_key']), 'the answered question\'s turn to end', timeout=120)
+        print('PASS a shared agent\'s question alerts the person it is shared with, who answers it')
+
+        ana_key = theirs[first]['conversation_key']
+        ana.call('mute_agents', {'agents': [ana_key], 'muted': True})
+        assert next(a for a in shared_agents(ana) if a['shared']['key'] == first)['muted'], 'not muted at ana'
+        assert not next(a for a in owner.call('list_agents')['agents']
+                        if a['conversation_key'] == first)['muted'], 'ana\'s mute reached georgi'
+        # So that silence is the mute's.
+        quiet(ana)
+        quiet(owner)
+        before = (len(alerts(ana, 'finished')), len(alerts(owner, 'finished')))
+        owner.call('send_message', {'id': own[first]['id'], 'text': 'another slow turn'})
+        wait(lambda: len(alerts(owner, 'finished')) > before[1], 'georgi\'s own alert', timeout=120)
+        time.sleep(5)
+        assert len(alerts(ana, 'finished')) == before[0], 'a shared agent ana muted alerted her'
+        print('PASS ana\'s mute of a shared agent silences her alerts only')
     finally:
         georgi_worker.close()
         workers.close()
