@@ -47,14 +47,21 @@ muxscope project status            # project files Muxscope found, and each agen
 Trust or untrust a folder, and start a paused or failed agent, from the chooser or the
 Muxscope app.
 
-In the chooser, a project's row marks its file: ⚿ waiting for trust, ‼ invalid, ∅
-missing, ⧗ items awaiting approval; the preview says why. `A` on the project confirms
-trusting, approving, or untrusting it with the agents and schedules it runs. Declared
-agents carry ≡ and their state (‖ paused, ✗ failed, ⚠ start uncertain, ⊖ superseded,
-⧗ awaiting approval, ◷ waiting to start); those not running are listed in their project
-beneath their declared manager, and Enter starts a paused or failed one. File schedules
-are marked ≡ on the schedules screen, which offers pause and run now but not edit or
-delete. (These are the text glyphs; Nerd Font icons replace them when installed.)
+In the chooser, a project's row marks its file right after its name: ⚿ waiting for
+trust, ‼ invalid, ∅ missing, ⧗ items awaiting approval; the preview says why, and the
+overview lists such files under what needs you. Inside the project, the file has a row
+of its own, `≡ muxscope.toml` and its state, holding its schedules and the declared
+agents not running at the top of their team. Left and Right fold and open it; it is
+open while the file or a declared agent needs you and folded otherwise, until you fold
+or open it, which the chooser remembers for that folder. Enter on it shows the folder,
+its state and error, every agent and schedule it declares, and what waits for approval.
+`A` on the project, its file row, or that info confirms trusting, approving, or
+untrusting it with the agents and schedules it runs. Declared agents carry ≡ and their
+state (‖ paused, ✗ failed, ⚠ start uncertain, ⊖ superseded, ⧗ awaiting approval,
+◷ waiting to start); those not running are listed beneath their declared manager, and
+Enter starts a paused or failed one. File schedules are marked ≡ on the schedules
+screen, which offers pause and run now but not edit or delete. (These are the text
+glyphs; Nerd Font icons replace them when installed.)
 
 Muxscope finds `muxscope.toml` at the root of every project it knows: the git root
 of a folder an agent runs or ran in, or a tmux session's folder. An untrusted file

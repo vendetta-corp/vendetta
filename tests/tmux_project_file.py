@@ -5,10 +5,13 @@ key confirms with the agents (provider and team) and schedules it starts, and
 trusting starts the declared team, which nests beneath its manager with the
 declared badge; renaming one is refused; file schedules are marked and offer
 pause and run now, never edit or delete; a stopped declared agent shows paused
-and Enter starts it again. Every agent is the harmless fixture `omp` of
+and Enter starts it again. The file has a row of its own that folds, kept by
+folder, and Enter on it shows what it declares; the overview lists it while it
+needs the owner. Every agent is the harmless fixture `omp` of
 tests/project_file.py. `--screens` prints the rendered views."""
 import contextlib
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -173,17 +176,69 @@ def main():
             show('projects view, untrusted file')
             print('PASS an untrusted file marks its project and the preview says why')
 
-            # Its agents, not running, are listed beneath their declared manager.
+            # The overview lists the file among what needs the owner, and
+            # Enter there shows its info.
+            key('w')
+            wait_for(lambda: 'Project files' in screen() and 'shop · muxscope.toml' in screen(),
+                     'the overview did not list the project file')
+            show('overview, a file waiting for trust')
+            key('g')
+            key('Enter')
+            wait_for(lambda: "shop's muxscope.toml" in screen() and 'Folder' in screen(),
+                     'Enter in the overview did not show the file')
+            key('Escape')
+            wait_for(lambda: 'Folder' not in screen(), 'the info did not close')
+            print('PASS the overview lists the file and opens its info')
+
+            # Its agents, not running, are listed beneath their declared manager,
+            # inside the file's own row, open while it waits for trust.
+            select_project('shop')
             key('Enter')
             wait_for(lambda: '≡ ⚿ ⚑ Lead' in screen() and '≡ ⚿ Helper' in screen(),
                      'the declared agents were not listed')
-            rows = screen().splitlines()
+            rows = [row.split('││')[0] for row in screen().splitlines()]
+            file_row = next(row for row in rows if 'muxscope.toml' in row)
+            assert '▾ ≡ muxscope.toml  ⚿ Waiting for trust' in file_row, file_row
             lead = next(row for row in rows if 'Lead' in row and '≡' in row)
             helper = next(row for row in rows if 'Helper' in row and '≡' in row)
-            assert helper.index('└') > lead.index('└'), (lead, helper)
+            assert helper.index('└') > lead.index('└') > file_row.index('▾'), (file_row, lead, helper)
+            print('PASS declared agents not running nest beneath their declared manager')
+
+            # Enter on the file's row shows what it declares.
+            for _ in range(6):
+                if 'muxscope.toml' in selected():
+                    break
+                key('Up')
+            wait_for(lambda: 'muxscope.toml' in selected(), 'the file row could not be selected')
+            wait_for(lambda: 'Enter info' in screen(), 'the footer did not offer the info')
+            key('Enter')
+            wait_for(lambda: "shop's muxscope.toml" in screen(), 'Enter did not show the info')
+            text = screen()
+            for shown in [f'Folder   {folder}', 'State    Waiting for trust',
+                          'Lead (lead) · omp · ⚑ manages a team', 'waiting for the file',
+                          'nightly · Every day at 03:00, Europe/Athens (0 3 * * *)', 'prompts Lead',
+                          'A trust project file', 'Esc close']:
+                assert shown in text, (shown, text)
+            show('file info')
+            key('Escape')
+            wait_for(lambda: 'Folder' not in screen(), 'the info did not close')
+            # The fold key folds it to one row, and back; kept by folder.
+            key('Left')
+            wait_for(lambda: '≡ ⚿ Helper' not in screen(), 'Left did not fold the file row')
+            assert '▸ ≡ muxscope.toml  ⚿ Waiting for trust' in selected(), selected()
+            show('file row folded')
+            key('Right')
+            wait_for(lambda: '≡ ⚿ Helper' in screen(), 'Right did not open the file row')
+            def kept():
+                try:
+                    return json.loads((hooks / 'chooser.json').read_text()).get('project_file_open')
+                except (OSError, ValueError):
+                    return None
+            chosen = wait_for(kept, 'the fold was not kept')
+            assert chosen == {folder: True}, chosen
             key('Escape')
             wait_for(lambda: 'shop' in selected(), 'Esc did not return to the projects')
-            print('PASS declared agents not running nest beneath their declared manager')
+            print('PASS the file row folds and unfolds, kept by folder, and Enter shows its info')
 
             # Trusting confirms with what it starts and schedules.
             key('A')
@@ -221,12 +276,25 @@ def main():
             wait_for(lambda: 'rename it there' in screen(), 'renaming a declared agent was not refused')
             print('PASS the declared team shows nested with its badge, and renaming is refused')
 
+            # Trusted now, the file row stays as the owner left it, open, its
+            # schedules first inside it; folded, it is one line.
+            for _ in range(8):
+                if 'muxscope.toml' in selected():
+                    break
+                key('Up')
+            wait_for(lambda: '▾ ≡ muxscope.toml  Trusted' in selected(), 'the file row was not open')
+            key('Left')
+            wait_for(lambda: '▸ ≡ muxscope.toml  Trusted' in selected() and 'cron file-' not in screen(),
+                     'Left did not fold the trusted file row')
+            show('trusted file row folded')
+            key('Right')
+            wait_for(lambda: 'cron file-' in screen(), 'Right did not open the file row')
             # File schedules: marked, pause and run now, no edit or delete.
-            # Listed first in the project; s opens the selected one.
+            # Listed first in the file's row; s opens the selected one.
             for _ in range(6):
                 if 'cron file-' in selected():
                     break
-                key('Up')
+                key('Down')
             wait_for(lambda: 'cron file-' in selected() and '≡' in selected(),
                      'the file schedule row was not marked')
             key('s')

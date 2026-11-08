@@ -54,6 +54,8 @@ pub(crate) enum Entry {
     Ended(String),
     Schedule(String),
     Task(String),
+    /// A project's `muxscope.toml` that needs the owner, by folder.
+    ProjectFile(String),
 }
 
 pub(crate) enum Outcome {
@@ -578,6 +580,12 @@ impl Screen {
             for value in list(&overview[*key]) {
                 listed.push((agent(value, false), Some(value)));
             }
+            // Project files that need the owner follow the agents that do.
+            if *key == "attention" {
+                for file in list(&overview["project_files"]) {
+                    listed.push((Entry::ProjectFile(text(&file["folder"]).to_owned()), None));
+                }
+            }
         }
         let schedules = &overview["schedules"];
         for schedule in list(&schedules["next"])
@@ -608,7 +616,11 @@ impl Screen {
         let sizes = self
             .live_sections()
             .iter()
-            .map(|key| list(&overview[*key]).len())
+            .flat_map(|key| {
+                let files = (*key == "attention").then(|| list(&overview["project_files"]).len());
+                [Some(list(&overview[*key]).len()), files]
+            })
+            .flatten()
             .chain([
                 list(&schedules["next"]).len() + list(&schedules["problems"]).len(),
                 list(&overview["tasks"]["items"]).len(),
@@ -1673,6 +1685,7 @@ impl Screen {
         let mut hints = vec![(Action::Confirm, "open")];
         match self.target() {
             Some(Entry::Agent { exited: true, .. }) => hints.push((Action::Close, "delete")),
+            Some(Entry::ProjectFile(_)) => hints[0].1 = "info",
             Some(Entry::Ended(_)) => {
                 hints[0].1 = "restore";
                 hints.extend([(Action::Actions, "actions"), (Action::Close, "delete")]);
@@ -1818,7 +1831,10 @@ impl Screen {
                 );
             }
         };
-        agents(self.live_sections(), &mut index, &mut lines, &mut places);
+        let (attention, rest) = self.live_sections().split_at(1);
+        agents(attention, &mut index, &mut lines, &mut places);
+        file_section(overview, icons, width, &mut index, &mut lines, &mut places);
+        agents(rest, &mut index, &mut lines, &mut places);
         plan_sections(
             overview,
             icons,
@@ -2781,6 +2797,55 @@ fn agent_section(
 }
 
 /// The schedule and task sections' lines, one line per entry.
+/// The project files that need the owner, under the agents that do; nothing
+/// when none does.
+fn file_section(
+    overview: &Value,
+    icons: &IconSet,
+    width: usize,
+    index: &mut usize,
+    lines: &mut Vec<Line<'static>>,
+    places: &mut Vec<Place>,
+) {
+    let files = list(&overview["project_files"]);
+    if files.is_empty() {
+        return;
+    }
+    if !lines.is_empty() {
+        lines.push(Line::default());
+    }
+    lines.push(heading("Project files", Some(files.len())));
+    for file in files {
+        places.push(Place {
+            line: lines.len(),
+            lines: 1,
+            entry: *index,
+        });
+        *index += 1;
+        let pending = list(&file["pending"]).len();
+        let (icon, tone, state) = if !file["error"].is_null() {
+            (Icon::Invalid, RED, "invalid".to_owned())
+        } else {
+            match text(&file["state"]) {
+                "untrusted" => (Icon::Untrusted, YELLOW, "waiting for trust".to_owned()),
+                "missing" => (Icon::Missing, YELLOW, "missing".to_owned()),
+                _ => (
+                    Icon::Awaiting,
+                    YELLOW,
+                    format!("{pending} awaiting approval"),
+                ),
+            }
+        };
+        lines.push(entry(
+            Span::styled(format!("{} ", icons.get(icon)), tone),
+            &format!("{} · muxscope.toml", text(&file["project"])),
+            &team::Tags::default(),
+            vec![Span::styled(format!(" {state}"), tone)],
+            width,
+        ));
+    }
+}
+
 fn plan_sections(
     overview: &Value,
     icons: &IconSet,
@@ -3138,6 +3203,54 @@ mod tests {
         assert!(
             narrow.contains("● a") && !narrow.contains("Coming up"),
             "{narrow}"
+        );
+    }
+
+    #[test]
+    fn project_files_that_need_the_owner_follow_the_agents_that_do() {
+        let (mut screen, sender, _) = screen();
+        let mut next = overview();
+        next["project_files"] = json!([
+            {"folder":"/p/shop","project":"shop","state":"untrusted","trusted":false,"error":null,"pending":[]},
+            {"folder":"/p/api","project":"api","state":"untrusted","trusted":false,"error":"unknown key","pending":[]},
+            {"folder":"/p/web","project":"web","state":"trusted","trusted":true,"error":null,
+             "pending":[{"kind":"agent","id":"x"},{"kind":"schedule","id":"y"}]},
+        ]);
+        sender
+            .send(Read {
+                canvas: Ok(board()),
+                overview: Ok(next),
+                teams: None,
+            })
+            .unwrap();
+        screen.poll();
+        let compact = draw(&screen, 80, 40, true);
+        for text in [
+            "Project files 3",
+            "⚿ shop · muxscope.toml",
+            "waiting for trust",
+            "‼ api · muxscope.toml",
+            "invalid",
+            "⧗ web · muxscope.toml",
+            "2 awaiting approval",
+        ] {
+            assert!(compact.contains(text), "{text}\n{compact}");
+        }
+        let entries = screen.entries();
+        assert_eq!(entries[1], Entry::ProjectFile("/p/shop".into()));
+        assert_eq!(entries[3], Entry::ProjectFile("/p/web".into()));
+        // Its own section for Tab, between the agents that need the owner and
+        // those working; Enter opens it.
+        press(&mut screen, KeyCode::Tab);
+        assert_eq!(screen.entries()[screen.selected], entries[1]);
+        press(&mut screen, KeyCode::Tab);
+        assert!(matches!(
+            screen.entries()[screen.selected],
+            Entry::Agent { pid: 4, .. }
+        ));
+        screen.selected = 1;
+        assert!(
+            matches!(press(&mut screen, KeyCode::Enter), Outcome::Open(entry) if entry == entries[1])
         );
     }
 

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 const FG: Color = Color::Rgb(205, 214, 244);
 const MUTED: Color = Color::Rgb(127, 132, 156);
+const RED: Color = crate::dialog::RED;
 
 /// A project's `muxscope.toml`, as `project_files` lists it.
 pub(crate) type File = FileStatus;
@@ -78,12 +79,59 @@ impl FileStatus {
     /// The file's mark beside its project, when it needs the owner.
     pub(crate) fn icon(&self) -> Option<Icon> {
         match self.state {
+            // One that does not check needs fixing before it can be trusted.
+            _ if self.error.is_some() => Some(Icon::Invalid),
             "untrusted" => Some(Icon::Untrusted),
             "invalid" => Some(Icon::Invalid),
             "missing" => Some(Icon::Missing),
             _ if !self.pending.is_empty() => Some(Icon::Awaiting),
             _ => None,
         }
+    }
+}
+
+/// The key of a project's file row, by its folder.
+pub(crate) fn file_row_key(folder: &str) -> String {
+    format!("{FILE_ROW_PREFIX}{folder}")
+}
+
+pub(crate) const FILE_ROW_PREFIX: &str = "toml:";
+
+impl FileStatus {
+    /// The file's state in a few words, as its folded row says it.
+    pub(crate) fn summary(&self) -> String {
+        let state = match self.state {
+            _ if self.error.is_some() => "Invalid",
+            "untrusted" => "Waiting for trust",
+            "missing" => "Missing",
+            _ => "Trusted",
+        };
+        match self.pending.len() {
+            0 => state.into(),
+            waiting => format!("{state} · {waiting} awaiting approval"),
+        }
+    }
+
+    /// Whether its row is open unless the owner folded or opened it: while
+    /// the file, or a declared agent that failed, needs the owner.
+    pub(crate) fn opens_by_default(&self) -> bool {
+        self.icon().is_some() || self.agents.iter().any(|agent| agent.state == "failed")
+    }
+}
+
+/// When a schedule runs, in words, with its timing as the file gives it.
+pub(crate) fn in_words(schedule: &ScheduleStatus) -> String {
+    match (&schedule.cron, &schedule.at) {
+        (Some(cron), _) => {
+            let words =
+                crate::scheduling_ui::describe_cron(cron).unwrap_or_else(|| format!("cron {cron}"));
+            match &schedule.timezone {
+                Some(zone) => format!("{words}, {zone} ({cron})"),
+                None => format!("{words}, UTC: the file names no timezone ({cron})"),
+            }
+        }
+        (None, Some(at)) => format!("Once, at {at}"),
+        (None, None) => "Only when run now".into(),
     }
 }
 
@@ -376,19 +424,9 @@ pub(crate) fn start(
         .map_err(|error| format!("{error:#}"))
 }
 
-/// What the preview shows of a file: where it is, its state and why, and
-/// what it declares.
-pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<'static>> {
-    let muted = Style::default().fg(MUTED);
-    let mut lines = vec![Line::styled(
-        format!(
-            "{} {}/muxscope.toml",
-            icons.get(Icon::Declared),
-            file.folder.trim_end_matches('/')
-        ),
-        Style::default().fg(FG).bold(),
-    )];
-    let state = match file.state {
+/// What the file's state means and what the trust key does about it.
+fn state_note(file: &File, icons: &IconSet, trust_key: &str) -> String {
+    match file.state {
         "untrusted" if file.error.is_some() => format!(
             "{} Waiting for your trust, but it does not check: {}. Fix it to trust it.",
             icons.get(Icon::Untrusted),
@@ -420,8 +458,22 @@ pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<
             if file.pending.len() == 1 { "s" } else { "" },
         ),
         _ => format!("Trusted. {trust_key} stops trusting it."),
-    };
-    lines.push(Line::raw(state));
+    }
+}
+
+/// What the preview shows of a file: where it is, its state and why, and
+/// what it declares.
+pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<'static>> {
+    let muted = Style::default().fg(MUTED);
+    let mut lines = vec![Line::styled(
+        format!(
+            "{} {}/muxscope.toml",
+            icons.get(Icon::Declared),
+            file.folder.trim_end_matches('/')
+        ),
+        Style::default().fg(FG).bold(),
+    )];
+    lines.push(Line::raw(state_note(file, icons, trust_key)));
     if !file.agents.is_empty() {
         lines.push(Line::raw(""));
         for agent in &file.agents {
@@ -446,6 +498,117 @@ pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<
             ));
         }
     }
+    lines
+}
+
+/// A declared agent's state for people.
+fn agent_state(state: &str) -> &'static str {
+    match state {
+        "running" => "running",
+        "starting" => "starting",
+        "waiting" => "waiting to start",
+        "paused" => "paused",
+        "failed" => "failed",
+        "superseded" => "no longer in the file; runs on as an ordinary agent",
+        "awaiting_approval" => "waiting for your approval",
+        "untrusted" => "waiting for the file's trust",
+        _ => "unknown",
+    }
+}
+
+/// Everything the chooser knows of a file, for its info dialog: where it is,
+/// its state and what that means, its agents, schedules, and what waits for
+/// approval, then `actions`, what the trust key does here. Prompts and briefs
+/// never reach the chooser.
+pub(crate) fn info(
+    file: &File,
+    icons: &IconSet,
+    trust_key: &str,
+    actions: Option<&str>,
+) -> Vec<Line<'static>> {
+    let muted = Style::default().fg(MUTED);
+    let heading = |text: &str| Line::styled(text.to_owned(), Style::default().fg(FG).bold());
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Project  ", muted),
+            Span::styled(file.project.clone(), Style::default().fg(FG)),
+        ]),
+        Line::from(vec![
+            Span::styled("Folder   ", muted),
+            Span::styled(file.folder.clone(), Style::default().fg(FG)),
+        ]),
+        Line::from(vec![
+            Span::styled("State    ", muted),
+            Span::styled(file.summary(), Style::default().fg(FG)),
+        ]),
+        Line::raw(""),
+        Line::raw(state_note(file, icons, trust_key)),
+    ];
+    if let Some(error) = &file.error {
+        lines.push(Line::raw(""));
+        lines.push(heading("Error"));
+        lines.extend(
+            error
+                .lines()
+                .map(|line| Line::styled(format!("  {line}"), Style::default().fg(RED))),
+        );
+    }
+    lines.push(Line::raw(""));
+    lines.push(heading("Agents"));
+    if file.agents.is_empty() {
+        lines.push(Line::styled("  None declared", muted));
+    }
+    for agent in &file.agents {
+        lines.push(agent_row(file, agent, icons));
+        let mut state = agent_state(agent.state).to_owned();
+        if let Some(reason) = &agent.reason {
+            state.push_str(": ");
+            state.push_str(reason);
+        }
+        lines.push(Line::styled(format!("      {state}"), muted));
+    }
+    lines.push(Line::raw(""));
+    lines.push(heading("Schedules"));
+    if file.schedules.is_empty() {
+        lines.push(Line::styled("  None declared", muted));
+    }
+    for schedule in &file.schedules {
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("  {} ", schedule.id),
+                Style::default().fg(FG).bold(),
+            ),
+            Span::styled(format!("· {}", in_words(schedule)), muted),
+        ]));
+        lines.push(Line::styled(
+            format!("      {}", target(file, schedule)),
+            muted,
+        ));
+    }
+    if !file.pending.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(heading("Waiting for your approval"));
+        for item in &file.pending {
+            match (&item.agent, &item.schedule) {
+                (Some(agent), _) => lines.push(agent_row(file, agent, icons)),
+                (None, Some(schedule)) => lines.push(schedule_row(file, schedule)),
+                (None, None) => {
+                    lines.push(Line::styled(format!("  {} {}", item.kind, item.id), muted))
+                }
+            }
+        }
+    }
+    lines.push(Line::raw(""));
+    lines.push(match actions {
+        Some(actions) => Line::raw(format!("{trust_key} {actions}, after confirming.")),
+        None => Line::styled("Nothing to decide until the file checks.", muted),
+    });
+    lines.push(Line::styled(
+        "Trusting a file lets Muxscope start and keep running what it declares, \
+         with later edits applying on their own. Edit the file in its repository; \
+         here you only trust, approve, or stop trusting it.",
+        muted,
+    ));
     lines
 }
 
