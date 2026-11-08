@@ -506,7 +506,7 @@ impl Reconciler {
         if let Some((declared, spec, project)) = start {
             self.starts.push_back(now);
             heartbeat.beat();
-            self.launch(&declared, &spec, &project, &store)?;
+            self.launch(&declared, &spec, &project, &store, heartbeat)?;
             heartbeat.beat();
         }
         self.teams_and_names(heartbeat)?;
@@ -520,6 +520,7 @@ impl Reconciler {
         spec: &project_file::Agent,
         project: &str,
         store: &project_file::Store,
+        heartbeat: &muxscope_protocol::Heartbeat,
     ) -> Result<()> {
         let key = (declared.folder.clone(), declared.id.clone());
         let (folder, id) = key.clone();
@@ -538,10 +539,10 @@ impl Reconciler {
         let declared = &declared;
         let choice = choice_for(spec, store, &declared.folder);
         let result = match &declared.session_id {
-            Some(session) => self.resume(declared, spec, project, &choice, session),
+            Some(session) => self.resume(declared, spec, project, &choice, session, heartbeat),
             None => {
                 let manager = manager_key(spec, store, &declared.folder);
-                self.fresh(spec, project, &choice, manager.as_deref())
+                self.fresh(spec, project, &choice, manager.as_deref(), heartbeat)
             }
         };
         let run = self.runs.entry(key).or_default();
@@ -618,6 +619,7 @@ impl Reconciler {
         project: &str,
         choice: &crate::harnesses::Choice,
         manager: Option<&str>,
+        heartbeat: &muxscope_protocol::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
         // any error after that may have started it.
@@ -651,32 +653,45 @@ impl Reconciler {
             None => control.call("create_agent", args),
         };
         let receipt = created.map_err(Failed::Uncertain)?;
-        let found =
-            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Uncertain)?;
+        heartbeat.beat();
+        // One bounded wait: for its process, or with a brief to send, for it
+        // to take input. Each step below beats the heartbeat.
+        let briefing = (!spec.manager).then_some(spec.brief.as_ref()).flatten();
+        let found = await_agent(control, &receipt, spec.provider, false, heartbeat)
+            .map_err(Failed::Uncertain)?;
         let mut note = None;
         if spec.manager {
             if receipt["briefed"] == false {
                 note = receipt["brief_error"].as_str().map(str::to_owned);
             }
-        } else if let Some(brief) = &spec.brief {
+        } else if let Some(brief) = briefing {
             // Its first prompt, once it takes input.
-            match await_agent(control, &receipt, spec.provider, true) {
-                Ok(ready) => match control.send_as_worker(&ready.id, brief, "Project brief") {
-                    Ok(sent) if sent["submitted"] == true || sent["prompt"].is_string() => {}
-                    Ok(sent) => {
-                        note = Some(format!(
-                            "its brief was not taken: {}",
-                            sent["reason"].as_str().unwrap_or("refused")
-                        ));
+            match await_agent(control, &receipt, spec.provider, true, heartbeat) {
+                Ok(ready) => {
+                    heartbeat.beat();
+                    match control.send_as_worker(&ready.id, brief, "Project brief") {
+                        Ok(sent) if sent["submitted"] == true || sent["prompt"].is_string() => {}
+                        Ok(sent) => {
+                            note = Some(format!(
+                                "its brief was not taken: {}",
+                                sent["reason"].as_str().unwrap_or("refused")
+                            ));
+                        }
+                        Err(error) => {
+                            note = Some(format!("its brief may not have been sent: {error:#}"))
+                        }
                     }
-                    Err(error) => {
-                        note = Some(format!("its brief may not have been sent: {error:#}"))
-                    }
-                },
+                    heartbeat.beat();
+                    return Ok(Started {
+                        process_key: ready.process_key,
+                        conversation_key: ready.conversation_key,
+                        session_id: ready.session_id,
+                        note,
+                    });
+                }
                 Err(error) => note = Some(format!("its brief was not sent: {error:#}")),
             }
         }
-        let found = await_agent(control, &receipt, spec.provider, false).unwrap_or(found);
         Ok(Started {
             process_key: found.process_key,
             conversation_key: found.conversation_key,
@@ -692,6 +707,7 @@ impl Reconciler {
         project: &str,
         choice: &crate::harnesses::Choice,
         session: &str,
+        heartbeat: &muxscope_protocol::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         let (control, host) = self.control().map_err(Failed::Certain)?;
         let receipt = crate::launch::declared(
@@ -714,8 +730,9 @@ impl Reconciler {
         let (_, pane) = rest.split_once('.').unwrap_or_default();
         let receipt = json!({"pane": pane, "server_key": receipt.server_key});
         // Launched, it never showed: whether it runs is unknown.
-        let found =
-            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Uncertain)?;
+        heartbeat.beat();
+        let found = await_agent(control, &receipt, spec.provider, false, heartbeat)
+            .map_err(Failed::Uncertain)?;
         Ok(Started {
             process_key: found.process_key,
             conversation_key: found.conversation_key,
@@ -949,13 +966,16 @@ fn listed(control: &mut Control) -> Vec<Value> {
 }
 
 /// The agent a launch started, by its pane; with `ready`, once it names its
-/// conversation and takes input.
+/// conversation and takes input. At most [`STARTUP`], beating `heartbeat`
+/// each round, and no longer once the process it saw has exited.
 fn await_agent(
     control: &mut Control,
     receipt: &Value,
     provider: Provider,
     ready: bool,
+    heartbeat: &muxscope_protocol::Heartbeat,
 ) -> Result<Found> {
+    let mut seen: Option<String> = None;
     let pane = receipt["pane"].as_str().unwrap_or_default().to_owned();
     let server = receipt["server_key"]
         .as_str()
@@ -964,11 +984,19 @@ fn await_agent(
     anyhow::ensure!(!pane.is_empty(), "The launch named no pane");
     let deadline = Instant::now() + STARTUP;
     loop {
-        if let Some(agent) = listed(control).into_iter().find(|agent| {
+        heartbeat.beat();
+        let agent = listed(control).into_iter().find(|agent| {
             agent["pane"] == pane.as_str()
                 && agent["server_key"] == server.as_str()
                 && agent["provider"] == provider.as_str()
-        }) {
+        });
+        if agent.is_none() && seen.as_deref().is_some_and(|key| !process_alive(Some(key))) {
+            anyhow::bail!(
+                "The started agent exited before it {}",
+                if ready { "took input" } else { "settled" }
+            );
+        }
+        if let Some(agent) = agent {
             let session = agent["session_id"]
                 .as_str()
                 .filter(|id| !id.is_empty())
@@ -990,6 +1018,9 @@ fn await_agent(
                             json!({"id": found.id, "lines": 1, "check_input": true}),
                         )
                         .is_ok_and(|status| status["input_ready"] == true));
+            if !found.process_key.is_empty() {
+                seen = Some(found.process_key.clone());
+            }
             if !found.process_key.is_empty() && taking {
                 return Ok(found);
             }
