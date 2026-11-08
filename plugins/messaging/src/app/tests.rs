@@ -399,6 +399,25 @@ fn resume_replays_missed_events_and_resyncs_otherwise() {
 }
 
 #[test]
+fn a_batch_keeps_the_last_project_files_list() {
+    let events: Vec<Arc<String>> = [
+        json!({"type": "project_files", "seq": 1, "files": [{"folder": "/p", "state": "untrusted"}]}),
+        json!({"type": "delivered", "seq": 2, "id": "4"}),
+        json!({"type": "project_files", "seq": 3, "files": [{"folder": "/p", "state": "trusted"}]}),
+    ]
+    .iter()
+    .map(|event| Arc::new(event.to_string()))
+    .collect();
+    assert_eq!(
+        batch(&events, 3, &HashMap::new()),
+        json!({"type": "events", "seq": 3, "events": [
+            {"type": "project_files", "seq": 1, "files": [{"folder": "/p", "state": "trusted"}]},
+            {"type": "delivered", "seq": 2, "id": "4"},
+        ]})
+    );
+}
+
+#[test]
 fn a_batch_keeps_each_subject_once_in_its_first_place() {
     let events: Vec<Arc<String>> = [
         json!({"type": "message", "seq": 1, "message": {"id": "5", "text": "a"}}),

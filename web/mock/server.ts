@@ -1537,6 +1537,15 @@ function change(next: J): J {
   return after;
 }
 
+/** Project files: one waiting for trust, as `project_files` lists them. */
+const projectFiles: J[] = [
+  {
+    folder: "/home/demo/shop", project: "shop", state: "untrusted",
+    agents: [{ id: "lead", name: "Lead", state: "untrusted" }, { id: "backend", name: "Backend", state: "untrusted" }],
+    schedules: ["nightly-review"],
+  },
+];
+
 function emit(frame: J) {
   seq += 1;
   const text = JSON.stringify({ ...(frame.type === "topic" ? { ...frame, topic: wireTopic(frame.topic) } : frame), seq });
@@ -2271,6 +2280,26 @@ function handle(ws: any, frame: J) {
           if (typeof byKey !== "string" || !historyEntries().some((e) => e.conversation_key === byKey)) return fail("Unknown conversation");
           keep(byKey, frame.args.kept);
           return ok({ conversation_key: byKey, kept: frame.args.kept });
+        }
+        case "project_files":
+          return ok({ files: projectFiles });
+        case "trust_project": {
+          // As the server: the owner trusts a folder once; its agents start.
+          const file = projectFiles.find((f) => f.folder === frame.args?.folder);
+          if (!file || typeof frame.args?.trusted !== "boolean") return fail("Unknown project folder");
+          file.state = frame.args.trusted ? "trusted" : "untrusted";
+          for (const agent of file.agents) agent.state = frame.args.trusted ? "running" : "untrusted";
+          emit({ type: "project_files", files: projectFiles });
+          return ok({ folder: file.folder, trusted: frame.args.trusted });
+        }
+        case "start_declared": {
+          const file = projectFiles.find((f) => f.folder === frame.args?.folder);
+          const agent = file?.agents.find((a) => a.id === frame.args?.id);
+          if (!file || !agent) return fail("No such declared agent");
+          agent.state = "running";
+          delete agent.reason;
+          emit({ type: "project_files", files: projectFiles });
+          return ok({ folder: file.folder, id: agent.id, started: true });
         }
         case "mute": {
           const topic = frame.args?.topic;

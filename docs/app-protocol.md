@@ -545,7 +545,10 @@ project's `muxscope.toml`: clients show it read-only; `update` and `delete` refu
 
 `agents` actions `project_files` (every project file with its agents' states, as the core's
 `project_files`), `trust_project {folder, trusted}`, and `start_declared {folder, id}` are
-the owner's; Telegram and Discord offer none of them.
+the owner's; Telegram and Discord offer none of them. While a device is connected, the
+server sends a `project_files {files}` event, the same list, whenever the core reports a
+file found, edited, or trusted, or a declared agent's state changing, so trust prompts and
+declared states update without asking; a batch keeps only the last one.
 
 `task_result` and `schedule_result` carry `request`, `action`, and either
 `ok: true` with `value`, or `ok: false` with `message` and `uncertain`. An
