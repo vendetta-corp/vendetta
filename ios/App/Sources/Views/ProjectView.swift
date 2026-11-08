@@ -501,7 +501,7 @@ struct ProjectFileInfo: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(schedule.id).font(.body.weight(.medium).monospaced())
                             Text(schedule.when).font(.subheadline)
-                            Text(file.target(schedule)).font(.subheadline).foregroundStyle(.secondary)
+                            Text(schedule.target).font(.subheadline).foregroundStyle(.secondary)
                             if let cwd = schedule.cwd {
                                 Text(cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
                                     .lineLimit(1).truncationMode(.head)
@@ -521,7 +521,7 @@ struct ProjectFileInfo: View {
                                 if let schedule = item.schedule {
                                     Text(schedule.when).font(.caption).foregroundStyle(.secondary)
                                 }
-                                let run = item.agent.map(file.run) ?? item.schedule.map(file.target) ?? ""
+                                let run = item.agent.map(file.run) ?? item.schedule.map(\.target) ?? ""
                                 if !run.isEmpty { Text(run).font(.caption).foregroundStyle(.secondary) }
                             }
                             Spacer()

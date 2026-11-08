@@ -40,22 +40,15 @@ extension ProjectFile {
 
     /// Its state on one line, as the folded section shows it.
     public var stateLine: String {
+        // An untrusted file that doesn't check reads as both.
         let state: String =
-            if error != nil { "Invalid" } else {
-                switch self.state {
-                case .untrusted: "Waiting for trust"
-                case .invalid: "Invalid"
-                case .missing: "Missing"
-                case .trusted: "Trusted"
-                }
+            switch self.state {
+            case .untrusted: error == nil ? "Waiting for trust" : "Untrusted, invalid"
+            case .invalid: "Invalid"
+            case .missing: "Missing"
+            case .trusted: "Trusted"
             }
         return pending.isEmpty ? state : "\(state) · \(pending.count) awaiting approval"
-    }
-
-    /// Whom a schedule prompts, a declared agent by its name.
-    public func target(_ schedule: WireFileSchedule) -> String {
-        guard let id = schedule.agent else { return schedule.target }
-        return "Prompts agent \(agents.first { $0.id == id }?.title ?? id)"
     }
 
     /// What trust means, and where the file is changed.
@@ -101,57 +94,94 @@ public struct FileFolds: Equatable, Sendable {
     }
 }
 
-/// A cron in words for the patterns schedules commonly use; nil for the rest.
+/// A five-field cron in words for the common patterns ("Daily at 10:30",
+/// "Every 15 minutes"), others as "On cron", in the web client's words.
 public enum CronWords {
-    static let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    static let weekdayNames = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"]
+    static let monthNames = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+        "December",
+    ]
 
-    public static func describe(_ cron: String) -> String? {
-        let fields = cron.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-        guard fields.count == 5 else { return nil }
+    public static func describe(_ cron: String) -> String {
+        let fields = cron.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard fields.count == 5 else { return "On cron" }
         let (minute, hour, day, month, weekday) = (fields[0], fields[1], fields[2], fields[3], fields[4])
-        guard month == "*" else { return nil }
-        if hour == "*" && day == "*" && weekday == "*" {
+        if hour == "*" && day == "*" && month == "*" && weekday == "*" {
             if minute == "*" { return "Every minute" }
-            if minute.hasPrefix("*/"), let n = Int(minute.dropFirst(2)), n > 0 { return "Every \(n) minutes" }
-            if let m = Int(minute), (0..<60).contains(m) { return m == 0 ? "Hourly" : "Hourly at :\(pad(m))" }
-            return nil
+            if let every = step(minute) { return every == "1" ? "Every minute" : "Every \(every) minutes" }
+            if let m = number(minute) { return m == 0 ? "Hourly" : "Hourly at :\(pad(minute))" }
+            return "On cron"
         }
-        guard let m = Int(minute), (0..<60).contains(m), let h = Int(hour), (0..<24).contains(h) else { return nil }
-        let time = "\(pad(h)):\(pad(m))"
-        switch (day, weekday) {
-        case ("*", "*"): return "Daily at \(time)"
-        case ("*", "1-5"): return "Weekdays at \(time)"
-        case ("*", "0,6"), ("*", "6,0"): return "Weekends at \(time)"
-        case ("*", _):
-            let list = weekday.split(separator: ",").map { Int($0) }
-            guard !list.isEmpty, list.allSatisfy({ $0.map { (0...7).contains($0) } ?? false }) else { return nil }
-            let names = list.map { days[$0! % 7] }
-            return "Every \(names.joined(separator: ", ")) at \(time)"
-        case (_, "*"):
-            guard let d = Int(day), (1...31).contains(d) else { return nil }
-            return "Monthly on day \(d) at \(time)"
-        default: return nil
+        guard number(minute) != nil else { return "On cron" }
+        if let hours = step(hour), day == "*" && month == "*" && weekday == "*" {
+            return "Every \(hours) hours at :\(pad(minute))"
         }
+        guard number(hour) != nil else { return "On cron" }
+        let time = "\(pad(hour)):\(pad(minute))"
+        if day == "*" && month == "*" {
+            let days = weekday == "*" ? "Daily" : weekdays(weekday)
+            return days.map { "\($0) at \(time)" } ?? "On cron"
+        }
+        if let d = number(day), weekday == "*" {
+            if month == "*" { return "Monthly on the \(ordinal(d)) at \(time)" }
+            if let m = number(month), (1...12).contains(m) { return "Yearly on \(monthNames[m - 1]) \(d) at \(time)" }
+        }
+        return "On cron"
     }
 
-    static func pad(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+    /// A day-of-week field in words: "Mondays", "Weekdays", "Mondays and Thursdays".
+    static func weekdays(_ field: String) -> String? {
+        var days = Set<Int>()
+        for part in field.split(separator: ",", omittingEmptySubsequences: false) {
+            let bounds = part.split(separator: "-", omittingEmptySubsequences: false)
+            guard (1...2).contains(bounds.count), bounds.allSatisfy({ $0.count == 1 }),
+                let from = number(String(bounds[0])), let to = number(String(bounds.last!))
+            else { return nil }
+            guard from <= 7, to <= 7, to >= from else { return nil }
+            for d in from...to { days.insert(d % 7) }
+        }
+        let sorted = days.sorted { ($0 + 6) % 7 < ($1 + 6) % 7 }
+        if sorted.count == 7 { return "Daily" }
+        if sorted.count == 5 && [1, 2, 3, 4, 5].allSatisfy(days.contains) { return "Weekdays" }
+        if sorted.count == 2 && days.contains(0) && days.contains(6) { return "Weekends" }
+        let names = sorted.map { weekdayNames[$0] }
+        return names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names.last!
+    }
+
+    static func step(_ field: String) -> String? {
+        guard field.hasPrefix("*/") else { return nil }
+        let n = String(field.dropFirst(2))
+        return number(n) != nil ? n : nil
+    }
+
+    static func number(_ field: String) -> Int? {
+        !field.isEmpty && field.allSatisfy(\.isASCII) && field.allSatisfy(\.isNumber) ? Int(field) : nil
+    }
+
+    static func pad(_ field: String) -> String { field.count < 2 ? String(repeating: "0", count: 2 - field.count) + field : field }
+
+    static func ordinal(_ n: Int) -> String {
+        let suffix = (11...13).contains(n % 100) ? "th" : (n % 10 < 4 ? ["th", "st", "nd", "rd"][n % 10] : "th")
+        return "\(n)\(suffix)"
+    }
 }
 
 extension WireFileSchedule {
+    static let providerNames = ["claude": "Claude Code", "codex": "Codex", "omp": "omp", "opencode": "OpenCode"]
+
     /// When it runs in words, with the raw timing: "Daily at 10:30, Europe/Athens (30 10 * * *)".
     /// A cron without a timezone runs in UTC.
     public var when: String {
-        if let cron {
-            let zone = timezone ?? "UTC"
-            return CronWords.describe(cron).map { "\($0), \(zone) (\(cron))" } ?? "Cron \(cron), \(zone)"
-        }
-        if let at { return "Once at \(at)" }
-        return "Run by hand or webhook only"
+        if let cron { return "\(CronWords.describe(cron)), \(timezone ?? "UTC (no timezone given)") (\(cron))" }
+        if let at { return "Once at \(at)" + (timezone.map { ", \($0)" } ?? "") }
+        return "On demand: run now and webhooks only"
     }
 
     /// Whom it prompts: a declared agent, or a provider's new or reused agent.
     public var target: String {
-        if let agent { return "Prompts agent \(agent)" }
-        return reuse == true ? "\(provider), the same agent each run" : "\(provider), a new agent each run"
+        if let agent { return "Prompts declared agent \(agent), while it runs" }
+        let name = Self.providerNames[provider] ?? provider
+        return reuse == true ? "\(name), the same conversation each run" : "A new \(name) agent each run"
     }
 }
