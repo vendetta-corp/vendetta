@@ -2217,7 +2217,11 @@ test("shows tasks on a week calendar and opens them", async ({ page }) => {
   await open(page, "#/tasks", { tasksCalendar: "true" });
   await expect(page.locator(".calendar__head")).toHaveCount(7);
   await expect(page.locator(".late-label")).toHaveText("1 overdue");
-  await page.locator(".entry", { hasText: "Coach check-in" }).click();
+  // The task is two to three hours ahead: late on a Sunday, that is next week.
+  const entry = page.locator(".entry", { hasText: "Coach check-in" });
+  await expect(page.locator(".entry").first()).toBeVisible();
+  if (!(await entry.count())) await page.getByRole("button", { name: "Next week" }).click();
+  await entry.click();
   await expect(page.getByRole("dialog", { name: "edit task" }).or(page.locator("dialog", { hasText: "edit task" }))).toBeVisible();
 });
 
