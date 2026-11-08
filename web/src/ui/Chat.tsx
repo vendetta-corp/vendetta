@@ -447,7 +447,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       }}
     >
       <header className="chat__head">
-        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={30} dim={machineDown(info?.machine)} />
+        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={30} dim={machineDown(info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>
