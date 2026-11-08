@@ -169,15 +169,20 @@ pub fn write_frame(writer: &mut impl Write, frame: &Frame) -> Result<()> {
 
 /// Read one frame. `Ok(None)` is a clean end of stream between frames.
 pub fn read_frame<R: BufRead>(reader: &mut R) -> Result<Option<Frame>> {
+    read_frame_within(reader, MAX_FRAME)
+}
+
+/// Read one frame of at most `limit` bytes.
+pub fn read_frame_within<R: BufRead>(reader: &mut R, limit: usize) -> Result<Option<Frame>> {
     let mut line = Vec::new();
     let read = reader
         .by_ref()
-        .take(MAX_FRAME as u64 + 1)
+        .take(limit as u64 + 1)
         .read_until(b'\n', &mut line)?;
     if read == 0 {
         return Ok(None);
     }
-    ensure!(line.len() <= MAX_FRAME, "Control frame is too large");
+    ensure!(line.len() <= limit, "Control frame is too large");
     ensure!(line.ends_with(b"\n"), "Control stream ended inside a frame");
     Ok(Some(
         serde_json::from_slice(&line).context("Invalid control frame")?,
