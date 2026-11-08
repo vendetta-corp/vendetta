@@ -4,7 +4,7 @@
 import { CalendarClock, Check, FileCode2, Play, ShieldCheck } from "lucide-react";
 import { shortPath } from "../kit/launch";
 import { type AgentState, type Topic } from "../kit/models";
-import { type DeclaredAgent, type ProjectFile, DECLARED_LABEL, agentLine, awaitsApproval, canStart, declaredTree, pendingLine, reasonText, scheduleLine } from "../kit/projectFiles";
+import { type DeclaredAgent, type ProjectFile, DECLARED_LABEL, agentLine, awaitsApproval, canStart, canTrust, declaredTree, pendingLine, reasonText, scheduleLine } from "../kit/projectFiles";
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, type Confirmation, cx } from "./common";
@@ -47,7 +47,8 @@ export function untrustConfirmation(file: ProjectFile): Confirmation {
 function fileNote(file: ProjectFile): string | undefined {
   switch (file.state) {
     case "untrusted":
-      return "Nothing in it runs until you trust this folder.";
+      // Nobody trusts a file that does not check.
+      return file.error ? "It does not check. Fix the file first: only then can you trust this folder." : "Nothing in it runs until you trust this folder.";
     case "invalid":
       return "Nothing changed from it: what it declared runs on as it was.";
     case "missing":
@@ -70,13 +71,14 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
         <span className="project-file__folder mono" title={file.folder}>
           {shortPath(file.folder)}
         </span>
-        <span className={cx("project-file__state", file.state === "invalid" && "is-alarm")}>{FILE_LABEL[file.state]}</span>
+        <span className={cx("project-file__state", file.error && "is-alarm")}>{file.state === "untrusted" && file.error ? "Untrusted, invalid" : FILE_LABEL[file.state]}</span>
         <span className="screen__spacer" />
-        {file.state === "untrusted" ? (
+        {canTrust(file) && (
           <Button size="sm" variant="primary" icon={<ShieldCheck size={14} />} busy={busy} onClick={() => onConfirm(trustConfirmation(file))}>
             Trust
           </Button>
-        ) : (
+        )}
+        {file.trusted && (
           <Button size="sm" variant="ghost" busy={busy} onClick={() => onConfirm(untrustConfirmation(file))}>
             Untrust
           </Button>
