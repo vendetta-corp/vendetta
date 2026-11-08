@@ -407,6 +407,7 @@ struct JobProgressView: View {
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("job-\(job.id)")
     }
 }
