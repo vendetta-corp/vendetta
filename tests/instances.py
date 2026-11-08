@@ -4,8 +4,13 @@
 The stand-ins (tests/stand_in_instances.py) log every command and act on a
 fake root under the test's own folder; the owner's installed artifacts are a
 fixture folder, and the instance's worker is a loopback HTTP fixture.
+
+Then the same through an owned worker's methods, as the apps call them: jobs
+and their steps, the `sudo_password` refusal, and a pairing code made by a
+fixture instance's worker over the link (`MUXSCOPE_PEER_TEST`).
 """
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -15,8 +20,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import owned_worker  # noqa: E402
 
 
 def free_port():
@@ -130,6 +138,8 @@ def main():
         fixture = Fixture(Path(base), Path(options.binary).resolve())
         try:
             scenario(fixture)
+            fixture.stop_workers()
+            worker_scenario(fixture)
         finally:
             fixture.stop_workers()
     print('instances: ok')
@@ -271,6 +281,142 @@ def scenario(fixture):
     check('sudo userdel cat' in ran, ran)
     check((fixture.root / archive.lstrip('/') / '.config/muxscope/config.toml').is_file(),
           'home not kept')
+
+
+def wait_job(control, job, timeout=90):
+    """The job once it ended, with every step it was seen at."""
+    seen = []
+    deadline = time.monotonic() + timeout
+    while True:
+        listed = {entry['id']: entry for entry in control.call('jobs')['jobs']}
+        current = listed[job['id']]
+        if current.get('step') and (not seen or seen[-1] != current['step']):
+            seen.append(current['step'])
+        if current['state'] != 'running':
+            return current, seen
+        check(time.monotonic() < deadline, f'job did not end: {current}')
+        time.sleep(0.05)
+
+
+def worker_scenario(fixture):
+    """The apps' methods on the admin's worker, and pairing over the link."""
+    base = fixture.base
+    runtime = Path(tempfile.mkdtemp(prefix='mxi-'))
+    pid = os.getpid()
+    people = [{'name': 'georgi', 'display_name': 'Georgi', 'admin': True,
+               'socket': f'muxscope-test-peer-{pid}-georgi'},
+              {'name': 'ana', 'display_name': 'Ana', 'socket': f'muxscope-test-peer-{pid}-ana'}]
+    stack = contextlib.ExitStack()
+    try:
+        envs = {}
+        for person in ('georgi', 'ana'):
+            home = base / f'worker-{person}'
+            (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+            (home / 'state').chmod(0o700)
+            env = dict(fixture.env, XDG_STATE_HOME=str(home / 'state'),
+                       XDG_CONFIG_HOME=str(home / 'config'),
+                       XDG_RUNTIME_DIR=str(runtime / person),
+                       MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': people}))
+            (runtime / person).mkdir(mode=0o700)
+            port = free_port()
+            config = home / 'config.toml'
+            config.write_text(f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+                              f'public_url = "wss://test.ts.net:{port}/v1"\n')
+            stack.enter_context(owned_worker.worker(
+                fixture.binary, runtime / person / 'no-tmux.sock', config, env, home / 'worker.log'))
+            envs[person] = env
+        georgi = owned_worker.Control(envs['georgi'], name='app')
+        ana = owned_worker.Control(envs['ana'], name='app')
+        registry = base / 'worker-georgi/state/muxscope/instances.json'
+        fixture.commands()
+
+        check(georgi.call('instances')['instances'] == [], 'instances before any')
+        refused = ana.call('instances', error=True)
+        check(refused.startswith('admin_only'), refused)
+
+        # sudo that asks for a password refuses before anything runs.
+        (base / 'sudo-password').touch()
+        refused = georgi.call('instance_add', {'name': 'ana'}, error=True)
+        check(refused.startswith('sudo_password'), refused)
+        check(fixture.actions() == [], 'a refused add ran something')
+        check(not registry.exists(), 'a refused add wrote the registry')
+        (base / 'sudo-password').unlink()
+
+        # A failing step fails the job with its output; running it again finishes it.
+        port = free_port()
+        fixture.fail_at('enable-linger')
+        job = georgi.call('instance_add', {'name': 'ana', 'display_name': 'Ana', 'port': port})['job']
+        check(job['kind'] == 'instance_add' and job['state'] == 'running', job)
+        check(job['steps'][0] == 'record' and 'pair' not in job['steps'], job)
+        ended, steps = wait_job(georgi, job)
+        check(ended['state'] == 'failed' and ended['step'] == 'linger', ended)
+        check('injected failure' in ended['error'], ended)
+        check('linger' in steps, steps)
+        job = georgi.call('instance_add', {'name': 'ana', 'display_name': 'Ana', 'port': port})['job']
+        ended, _ = wait_job(georgi, job)
+        check(ended['state'] == 'done', ended)
+        check(ended['result']['web_url'] == f'https://test.ts.net:{port}/', ended)
+        entry = next(i for i in json.loads(registry.read_text())['instances'] if i['name'] == 'ana')
+        check(entry['state'] == 'ready' and entry['display_name'] == 'Ana', entry)
+        refused = georgi.call('instance_add', {'name': 'ana'}, error=True)
+        check(refused.startswith('exists'), refused)
+        fixture.actions()
+
+        # The registry with each person's link and projects, read over it.
+        deadline = time.monotonic() + 30
+        while True:
+            row = georgi.call('instances')['instances'][0]
+            if row['link'] == 'linked':
+                break
+            check(time.monotonic() < deadline, f'ana never linked: {row}')
+            time.sleep(0.2)
+        check(row['name'] == 'ana' and row['display_name'] == 'Ana', row)
+        check(row['state'] == 'ready' and row['endpoint_up'] and row['current'], row)
+        check(isinstance(row['projects'], list), row)
+
+        # A pairing code made by her worker, as her, never by the admin's.
+        paired = georgi.call('instance_pair', {'name': 'ana'})
+        check(len(paired['code']) >= 16 and paired['qr'].startswith('muxscope://pair?'), paired)
+        check(paired['expires_ms'] > time.time() * 1000, paired)
+        pairing = json.loads(
+            (base / 'worker-ana/state/muxscope/notifications/app-devices.json').read_text())
+        check(pairing.get('pairing'), 'no pairing in her own state')
+        refused = ana.call('instance_pair', {'name': 'georgi'}, error=True)
+        check(refused.startswith('admin_only'), refused)
+
+        georgi.call('instance_rename', {'name': 'ana', 'display_name': 'Ana B'})
+        entry = next(i for i in json.loads(registry.read_text())['instances'] if i['name'] == 'ana')
+        check(entry['display_name'] == 'Ana B', entry)
+
+        # Update: a new owner build is copied as a job.
+        (fixture.source / 'bin/muxscope-messaging').write_text('messaging 3\n')
+        job = georgi.call('instance_update', {'name': 'ana'})['job']
+        ended, _ = wait_job(georgi, job)
+        check(ended['state'] == 'done' and ended['target'] == 'ana', ended)
+        check((fixture.root / 'home/ana/.local/bin/muxscope-messaging').read_text()
+              == 'messaging 3\n', 'not updated')
+        fixture.actions()
+
+        # Removal goes only while the plan is the one shown.
+        plan = georgi.call('instance_remove_plan', {'name': 'ana'})
+        check(plan['lines'][0].startswith("Ana B's home goes"), plan)
+        (fixture.root / 'tmp/tmux-ana').mkdir(exist_ok=True)
+        job = georgi.call('instance_remove', {'plan': plan['plan']})['job']
+        ended, _ = wait_job(georgi, job)
+        check(ended['state'] == 'failed' and 'changed' in ended['error'], ended)
+        check(not any('userdel' in command for command in fixture.actions()), 'removed on a stale plan')
+        plan = georgi.call('instance_remove_plan', {'name': 'ana'})
+        check(any('/tmp/tmux-ana' in line for line in plan['lines']), plan)
+        job = georgi.call('instance_remove', {'plan': plan['plan']})['job']
+        ended, steps = wait_job(georgi, job)
+        check(ended['state'] == 'done', ended)
+        check('sudo userdel --remove ana' in fixture.actions(), 'not removed')
+        check(json.loads(registry.read_text())['instances'] == [], 'registry entry left')
+        georgi.close()
+        ana.close()
+    finally:
+        stack.close()
+        shutil.rmtree(runtime, ignore_errors=True)
 
 
 if __name__ == '__main__':

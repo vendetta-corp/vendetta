@@ -125,6 +125,8 @@ def as_user(args):
 
 
 def sudo(args):
+    if args == ['-n', 'true'] and (BASE / 'sudo-password').exists():
+        return 1
     if args in (['-v'], ['-n', 'true']):
         return 0
     if args[0] == '-u':
