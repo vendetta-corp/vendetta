@@ -5398,7 +5398,7 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   await expect(declaredRow(card, "coach")).toContainText("Untrusted");
   // The file changes after the page showed it.
   await fetch(`${MOCK}/project-file?folder=/home/demo/peak-coach&hash=coach-2`);
-  await card.getByRole("button", { name: "Trust" }).click();
+  await card.getByRole("button", { name: "Trust", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Trust ~/peak-coach?" });
   // Exactly what trusting starts: each agent and schedule, as the file the page showed declares them.
   await expect(dialog.locator("li")).toHaveText([
@@ -5411,14 +5411,14 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
   // Reread, so a second press carries the file as it is now.
   await expect.poll(() => trusts.length).toBe(1);
-  await card.getByRole("button", { name: "Trust" }).click();
+  await card.getByRole("button", { name: "Trust", exact: true }).click();
   await page.getByRole("dialog", { name: "Trust ~/peak-coach?" }).getByRole("button", { name: "Trust folder" }).click();
   await expect(card.locator(".project-file__state")).toHaveText("Trusted");
   expect(trusts.map((t) => t.hash)).toEqual(["coach-1", "coach-2"]);
   expect(trusts[1]).toEqual({ folder: "/home/demo/peak-coach", trusted: true, hash: "coach-2" });
   await expect(declaredRow(card, "coach")).toContainText("Running");
   // Untrusting asks first, and says what stays.
-  await card.getByRole("button", { name: "Untrust" }).click();
+  await card.getByRole("button", { name: "Untrust", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Stop trusting ~/peak-coach?" })).toContainText("its agents keep running as ordinary agents");
 });
 
@@ -5511,13 +5511,13 @@ test("offers Trust only for an untrusted folder whose file checks, and Untrust o
   // Trusted and not checking: Untrust only.
   await open(page, "#/project/recipes");
   const recipes = fileCard(page, "~/recipes");
-  await expect(recipes.getByRole("button", { name: "Untrust" })).toBeVisible();
+  await expect(recipes.getByRole("button", { name: "Untrust", exact: true })).toBeVisible();
   await expect(recipes.getByRole("button", { name: "Trust", exact: true })).toHaveCount(0);
   // Untrusted and checking: Trust only.
   await open(page, "#/project/peak-coach");
   const coach = fileCard(page, "~/peak-coach");
   await expect(coach.getByRole("button", { name: "Trust", exact: true })).toBeVisible();
-  await expect(coach.getByRole("button", { name: "Untrust" })).toHaveCount(0);
+  await expect(coach.getByRole("button", { name: "Untrust", exact: true })).toHaveCount(0);
   // A file that does not check reads as one to fix, trusted or not.
   await open(page);
   await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
@@ -5608,7 +5608,7 @@ test("opens a project file's details from its header: state, agents, schedules i
   await expect(schedules.locator('li[data-schedule="weekly-deps"]')).toContainText("Codex, the same conversation each run");
   await expect(schedules.locator('li[data-schedule="weekly-deps"]')).toContainText("/home/demo/billing/backend");
   await expect(info).toContainText("The file is edited in the repository, not here.");
-  await expect(info.getByRole("button", { name: "Untrust" })).toBeVisible();
+  await expect(info.getByRole("button", { name: "Untrust", exact: true })).toBeVisible();
   // Approving from it asks as the section does.
   await info.getByRole("region", { name: "Awaiting approval" }).locator("li", { hasText: "API docs" }).getByRole("button", { name: "Approve" }).click();
   await expect(page.getByRole("dialog", { name: "Approve docs?" }).locator("li")).toHaveText(["Agent API docs (docs): omp, low effort, in Billing lead’s team"]);
