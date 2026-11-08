@@ -523,13 +523,19 @@ impl Reconciler {
     ) -> Result<()> {
         let key = (declared.folder.clone(), declared.id.clone());
         let (folder, id) = key.clone();
-        // The fence: until this clears, its outcome is unknown.
-        project_file::update(|store| {
-            if let Some(agent) = find(store, &folder, &id) {
-                agent.starting = Some(chrono::Utc::now().timestamp_millis());
-            }
-            Ok(())
-        })?;
+        // The fence, set only while it is as this pass saw it: an owner who
+        // paused or deleted it since wins. Until it clears, its outcome is unknown.
+        let Some(declared) = project_file::update(|store| {
+            Ok(claim_start(
+                store,
+                declared,
+                chrono::Utc::now().timestamp_millis(),
+            ))
+        })?
+        else {
+            return Ok(());
+        };
+        let declared = &declared;
         let choice = choice_for(spec, store, &declared.folder);
         let result = match &declared.session_id {
             Some(session) => self.resume(declared, spec, project, &choice, session),
@@ -1052,6 +1058,25 @@ fn manager_key(
         .and_then(|agent| agent.key().map(str::to_owned))
 }
 
+/// Sets the start fence on `seen`'s binding and returns it as it is now,
+/// unless it changed since: paused, failed, already starting, no longer
+/// trusted or managed, or its conversation forgotten or replaced.
+fn claim_start(store: &mut project_file::Store, seen: &Declared, now_ms: i64) -> Option<Declared> {
+    let agent = find(store, &seen.folder, &seen.id)?;
+    if agent.paused
+        || agent.failed.is_some()
+        || agent.starting.is_some()
+        || !agent.active()
+        || agent.session_id != seen.session_id
+        || agent.provider != seen.provider
+        || agent.cwd != seen.cwd
+    {
+        return None;
+    }
+    agent.starting = Some(now_ms);
+    Some(agent.clone())
+}
+
 fn find<'a>(
     store: &'a mut project_file::Store,
     folder: &str,
@@ -1249,6 +1274,54 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bound(session: Option<&str>) -> Declared {
+        Declared {
+            folder: "/p".into(),
+            id: "a".into(),
+            provider: "omp".into(),
+            cwd: "/p".into(),
+            process_key: None,
+            conversation_key: None,
+            session_id: session.map(str::to_owned),
+            paused: false,
+            failed: None,
+            superseded: false,
+            untrusted: false,
+            starting: None,
+            spec: project_file::Spec::default(),
+        }
+    }
+
+    #[test]
+    fn a_start_is_claimed_only_while_the_binding_is_as_seen() {
+        let seen = bound(Some("s1"));
+        let mut store = project_file::Store {
+            agents: vec![seen.clone()],
+        };
+        let claimed = claim_start(&mut store, &seen, 7).unwrap();
+        assert_eq!(claimed.starting, Some(7));
+        assert!(
+            claim_start(&mut store, &seen, 8).is_none(),
+            "already starting"
+        );
+        for change in [
+            |agent: &mut Declared| agent.paused = true,
+            |agent: &mut Declared| agent.session_id = None,
+            |agent: &mut Declared| {
+                agent.failed = Some(project_file::Failure::new("crash_loop", None))
+            },
+            |agent: &mut Declared| agent.untrusted = true,
+        ] {
+            let mut agent = seen.clone();
+            change(&mut agent);
+            let mut store = project_file::Store {
+                agents: vec![agent],
+            };
+            assert!(claim_start(&mut store, &seen, 9).is_none());
+            assert!(store.agents[0].starting.is_none());
+        }
+    }
 
     #[test]
     fn backoff_grows_and_caps() {
