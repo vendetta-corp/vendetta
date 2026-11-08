@@ -642,6 +642,7 @@ fn subject(event: &Value) -> Option<String> {
         "queue" => ("queue", &event["topic"]),
         "read" => ("read", &event["topic"]),
         "tasks" => return Some("tasks".into()),
+        "project_files" => return Some("project_files".into()),
         _ => return None,
     };
     Some(format!("{family} {id}"))

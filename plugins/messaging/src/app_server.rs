@@ -184,6 +184,7 @@ pub(crate) fn start(
     if options.teams {
         watch_teams(shared.clone())?;
     }
+    watch_project_files(shared.clone())?;
     serve(listener, shared)?;
     Ok(address)
 }
@@ -253,6 +254,75 @@ fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
             }
         })?;
     Ok(())
+}
+
+/// Sends every connected device the project files as soon as the core says
+/// they changed (a file found, edited, or trusted, or a declared agent's
+/// state), as a `project_files` event, when the list differs from the last.
+fn watch_project_files(shared: Arc<Shared>) -> Result<()> {
+    thread::Builder::new()
+        .name("app-project-files".into())
+        .spawn(move || {
+            let mut last: Option<String> = None;
+            let mut events: Option<muxscope_protocol::Client> = None;
+            let mut checked = Instant::now();
+            while !shared.stop.load(Ordering::Acquire) {
+                if events
+                    .as_ref()
+                    .is_none_or(muxscope_protocol::Client::closed)
+                {
+                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                        .and_then(|client| {
+                            client.subscribe(&[muxscope_protocol::Topic::ProjectFiles])?;
+                            Ok(client)
+                        })
+                        .ok();
+                    if events.is_none() {
+                        thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                }
+                let changed = match events
+                    .as_ref()
+                    .map(|client| client.next_event(Duration::from_secs(1)))
+                {
+                    Some(Ok(Some(_))) => true,
+                    Some(Ok(None)) => checked.elapsed() >= TASK_RECHECK,
+                    _ => {
+                        events = None;
+                        continue;
+                    }
+                };
+                if !changed {
+                    continue;
+                }
+                checked = Instant::now();
+                if shared.active.load(Ordering::Acquire) == 0 {
+                    last = None;
+                    continue;
+                }
+                let Some(frame) = project_files(&shared) else {
+                    continue;
+                };
+                let fingerprint = frame.to_string();
+                if last.as_ref() != Some(&fingerprint) {
+                    last = Some(fingerprint);
+                    shared.hub.lock().emit(frame);
+                    shared.hub.changed.notify_all();
+                }
+            }
+        })?;
+    Ok(())
+}
+
+/// The `project_files` event: every project file and its agents' states.
+fn project_files(shared: &Shared) -> Option<Value> {
+    let listed = client(shared)
+        .ok()?
+        .call_timeout("project_files", json!({}), CALL_TIMEOUT)
+        .ok()?;
+    let files: Vec<wire::ProjectFile> = serde_json::from_value(listed["files"].clone()).ok()?;
+    Some(json!({"type": "project_files", "files": files}))
 }
 
 /// Chats are rechecked this often even without a core event: a manager's
