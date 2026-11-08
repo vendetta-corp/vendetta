@@ -199,6 +199,11 @@ enum Action {
         #[command(subcommand)]
         command: machines::cli::Command,
     },
+    /// Share container projects and chats with other people on this computer.
+    Share {
+        #[command(subcommand)]
+        command: peers::cli::Command,
+    },
     /// Run optional desktop/ntfy alerts and configured agent messaging.
     Notify {
         #[command(subcommand)]
@@ -303,6 +308,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Machine { command }) = cli.command {
         return machines::cli::command(cli.config, command);
+    }
+    if let Some(Action::Share { command }) = cli.command {
+        return peers::cli::command(command);
     }
     if let Some(Action::Project { command }) = cli.command {
         return project_file::command(command);

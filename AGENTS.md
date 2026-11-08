@@ -76,6 +76,12 @@ messaging is explicitly configured.
 - `src/preview.rs`: terminal emulator and viewport scrolling.
 - `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
 - `install.sh`: local binary, initial config, and integration installation.
+- `src/peers/`: people and shares between instances on this computer: `identity.rs`
+  (who is who: the admin's registry, an instance's stamp, the test seam), `shares.rs`
+  (`shares.json`), `serve.rs` (the abstract link socket, answering only what is shared,
+  by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
+  (shared entries merged into listings, calls forwarded, `people` and share methods),
+  and `cli.rs` (`muxscope share`).
 - `src/instances/`: `muxscope instance`, another person's Muxscope under their own Linux user: checked
   steps through `sudo` (`system.rs` is the runner and what it observes), `instances.json`, and `setup.rs`,
   what runs as them. `docs/instances.md` is its guide.
@@ -539,6 +545,9 @@ whose folder for its socket has never existed.
 Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
 and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
 traffic through new, reused, and exact-conversation runs.
+Sharing changes also run `python3 tests/sharing.py`, which has three owned workers stand
+for three people (`MUXSCOPE_PEER_TEST`) with an owned machine: shares, roles, the sender
+line, revocation, a link's raw caller, and the sharer's worker going away.
 Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
 command against stand-in `sudo` and `tailscale` (`tests/stand_in_instances.py`) on a fake root,
 failing at several steps and rerunning; never a real user, sudo, or tailnet.

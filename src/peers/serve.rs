@@ -367,7 +367,11 @@ impl Session {
     }
 
     fn listing(&mut self, method: &str, list: &str, params: Value, history: bool) -> Result<Value> {
-        let params = json!({"limit": params["limit"].as_u64().unwrap_or(2000).min(2000)});
+        let params = if history {
+            json!({"limit": params["limit"].as_u64().unwrap_or(2000).min(2000)})
+        } else {
+            json!({})
+        };
         let listed = self.control.read(|control| control.call(method, params))?;
         let shares = self.shares();
         let mut entries = Vec::new();
@@ -634,7 +638,7 @@ impl Session {
             }
         }
         for session in sessions["sessions"].as_array().into_iter().flatten() {
-            if let Some(name) = session["name"].as_str()
+            if let Some(name) = session["tmux_session_name"].as_str()
                 && seen.insert(name.to_owned())
             {
                 projects.push(json!({"name": name}));

@@ -196,6 +196,10 @@ pub(crate) enum Command {
         /// The effort the new manager's agents run with, as --team-model.
         #[arg(long, requires = "manager")]
         team_effort: Option<String>,
+        /// In a container project another person shares with you as a
+        /// collaborator: their name, as `muxscope share people` lists it.
+        #[arg(long, requires = "project", conflicts_with_all = ["manager", "placement", "profile"])]
+        person: Option<String>,
     },
     /// The model and effort a manager's agents of one provider run with when
     /// its create names none. Without --manager, the calling agent's team; an
@@ -523,6 +527,25 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             ]),
         ),
         Command::Create {
+            provider,
+            project,
+            name,
+            model,
+            effort,
+            person: Some(person),
+            ..
+        } => (
+            "create_agent",
+            object([
+                ("person", json!(person)),
+                ("project", json!(project)),
+                ("provider", json!(provider)),
+                ("name", json!(name)),
+                ("model", json!(model)),
+                ("effort", json!(effort)),
+            ]),
+        ),
+        Command::Create {
             cwd,
             provider,
             project,
@@ -537,6 +560,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             task,
             team_model,
             team_effort,
+            person: None,
         } => {
             let members = members
                 .iter()
