@@ -34,6 +34,9 @@ pub(crate) struct Instance {
     /// The owner's artifact hashes at the last add or update.
     #[serde(default)]
     pub(crate) installed: BTreeMap<String, String>,
+    /// What people see them called; their name when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) display_name: Option<String>,
 }
 
 pub(crate) struct Store {

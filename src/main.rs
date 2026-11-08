@@ -34,6 +34,7 @@ mod mcp_messages;
 mod mutes;
 mod names;
 mod navigation;
+mod peers;
 mod teams;
 use muxscope_media as media;
 mod notifications;

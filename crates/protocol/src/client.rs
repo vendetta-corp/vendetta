@@ -64,6 +64,12 @@ impl Client {
     pub fn connect(path: &Path, plugin: &str) -> Result<Self> {
         let stream = UnixStream::connect(path)
             .with_context(|| format!("Control socket {} is unavailable", path.display()))?;
+        Self::over(stream, plugin)
+    }
+
+    /// Speak the protocol over a connected stream, such as another person's
+    /// worker's link socket, whose peer the caller has already checked.
+    pub fn over(stream: UnixStream, plugin: &str) -> Result<Self> {
         let reader_stream = stream.try_clone()?;
         let shared = Arc::new(Shared {
             writer: Mutex::new(stream),

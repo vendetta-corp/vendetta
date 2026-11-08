@@ -472,6 +472,15 @@ impl Deletion {
             crate::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
             Ok(())
         });
+        // A deleted conversation is no longer shared with anyone.
+        let _ = crate::peers::shares::update(|shares| {
+            Ok(shares.retain(|share| {
+                share
+                    .conversation_key
+                    .as_ref()
+                    .is_none_or(|key| !gone.iter().any(|deleted| deleted == key))
+            }))
+        });
         let processes: Vec<String> = fresh
             .entries
             .iter()

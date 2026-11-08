@@ -1,0 +1,787 @@
+//! The far end of other people's links: this worker's abstract socket, which
+//! answers only what this person shares with the caller, as the caller's uid
+//! names them, within the share's role. Each call reads the shares afresh, so
+//! one ended or lowered takes effect on the next call.
+//!
+//! A peer's calls run on a control of their own with the owner's rights, so
+//! nothing here may pass a call on that the role table does not list, nor
+//! name anything the caller was not shown.
+
+use super::{
+    Peers,
+    identity::{Directory, Person},
+    shares::{Share, Shares},
+};
+use crate::mcp_control::Control;
+use anyhow::{Context, Result, bail, ensure};
+use muxscope_protocol::{
+    Event, Frame, Hello, PROTOCOL, ShareKind, ShareRole, Subscribe, Topic, Welcome,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    io::BufReader,
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Receiver,
+    },
+    thread::{self, JoinHandle},
+};
+
+/// What a peer may subscribe to.
+const TOPICS: [Topic; 6] = [
+    Topic::Agents,
+    Topic::History,
+    Topic::Transcripts,
+    Topic::Prompts,
+    Topic::Shares,
+    Topic::People,
+];
+
+/// The most peer connections served at once.
+const MAX_CONNECTIONS: usize = 64;
+
+/// Reads a role allows, on a shared agent or conversation.
+const VIEWER_BY_ID: [&str; 10] = [
+    "read_agent_messages",
+    "prepare_agent_messages",
+    "read_agent_history",
+    "read_agent_progress",
+    "read_agent_todos",
+    "read_agent_question",
+    "read_agent_page",
+    "agent_info",
+    "screen",
+    "wait_for_agent",
+];
+
+/// What a collaborator may also do.
+const COLLABORATOR_BY_ID: [&str; 7] = [
+    "send_message",
+    "send_image",
+    "answer_agent_question",
+    "interrupt_agent",
+    "agent_commands",
+    "read_agent_file_image",
+    "resume_agent",
+];
+
+/// Whether `role` may call `method` on a shared agent; `None` for a method
+/// no peer may call on one.
+pub fn allowed(method: &str, role: ShareRole) -> Option<bool> {
+    if VIEWER_BY_ID.contains(&method) {
+        Some(true)
+    } else if COLLABORATOR_BY_ID.contains(&method) {
+        Some(role == ShareRole::Collaborator)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn bind(name: &str) -> Result<UnixListener> {
+    use std::os::linux::net::SocketAddrExt;
+    let address = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes())?;
+    UnixListener::bind_addr(&address)
+        .with_context(|| format!("Another process holds the instance link socket @{name}"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bind(_name: &str) -> Result<UnixListener> {
+    bail!("Instance links need Linux")
+}
+
+#[cfg(target_os = "linux")]
+pub fn connect(name: &str) -> Result<UnixStream> {
+    use std::os::linux::net::SocketAddrExt;
+    let address = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes())?;
+    Ok(UnixStream::connect_addr(&address)?)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn connect(_name: &str) -> Result<UnixStream> {
+    bail!("Instance links need Linux")
+}
+
+pub fn listen(peers: Arc<Peers>) -> Result<()> {
+    let listener = bind(&peers.directory().me.socket)?;
+    let live = Arc::new(Mutex::new(0usize));
+    thread::Builder::new()
+        .name("peer-accept".into())
+        .spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                {
+                    let mut live = live.lock().unwrap();
+                    if *live >= MAX_CONNECTIONS {
+                        continue;
+                    }
+                    *live += 1;
+                }
+                let (serving, counted) = (peers.clone(), live.clone());
+                let spawned =
+                    thread::Builder::new()
+                        .name("peer-connection".into())
+                        .spawn(move || {
+                            if let Err(error) = connection(&serving, stream) {
+                                eprintln!("Instance link ended: {error:#}");
+                            }
+                            *counted.lock().unwrap() -= 1;
+                        });
+                if spawned.is_err() {
+                    *live.lock().unwrap() -= 1;
+                }
+            }
+        })?;
+    Ok(())
+}
+
+type Writer = Arc<Mutex<UnixStream>>;
+
+fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
+    let mut frame = match result {
+        Ok(result) => Frame::Response {
+            id,
+            result: Some(result),
+            error: None,
+        },
+        Err(error) => Frame::Response {
+            id,
+            result: None,
+            error: Some(format!("{error:#}")),
+        },
+    };
+    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= muxscope_protocol::MAX_FRAME) {
+        frame = Frame::Response {
+            id,
+            result: None,
+            error: Some("Response exceeds the frame limit".into()),
+        };
+    }
+    muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
+}
+
+/// The person on the other end: by the kernel's uid; under the test seam,
+/// by the name the hello's label gives, from this same user only.
+fn caller(directory: &Directory, uid: u32, label: &str) -> Option<Person> {
+    if directory.claimed {
+        let name = label.strip_prefix("peer:")?;
+        (uid == super::identity::current_uid())
+            .then(|| directory.by_name(name).cloned())
+            .flatten()
+    } else {
+        directory.by_uid(uid).cloned()
+    }
+}
+
+fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
+    let (_, uid) = muxscope_protocol::process::peer(&stream)?;
+    let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
+    let mut reader = BufReader::new(stream);
+    let Some(Frame::Request { id, method, params }) = muxscope_protocol::read_frame(&mut reader)?
+    else {
+        bail!("A link must start with a request");
+    };
+    ensure!(method == "hello", "hello must come first");
+    let hello: Hello = serde_json::from_value(params)?;
+    let Some(person) = caller(&peers.directory(), uid, &hello.plugin) else {
+        // Nobody this worker knows: nothing is said, not even why.
+        bail!("uid {uid} is nobody this worker knows");
+    };
+    if hello.protocol != PROTOCOL {
+        return respond(&writer, id, Err(anyhow::anyhow!("Unsupported protocol")));
+    }
+    respond(
+        &writer,
+        id,
+        Ok(serde_json::to_value(Welcome {
+            protocol: PROTOCOL,
+            tmux_socket: PathBuf::new(),
+        })?),
+    )?;
+    let context = &peers.context;
+    let control = Control::new(crate::host::open(Some(context.tmux_socket.clone()))?)
+        .owner(|| true)
+        .without_peers()
+        .prompts(context.prompts.clone())
+        .sharing_scans(context.scans.clone());
+    let mut session = Session {
+        peers: peers.clone(),
+        person,
+        control,
+        allowed: HashMap::new(),
+        references: HashSet::new(),
+        process_keys: Arc::new(Mutex::new(HashSet::new())),
+        subscription: None,
+    };
+    let result = (|| -> Result<()> {
+        while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
+            let Frame::Request { id, method, params } = frame else {
+                bail!("Links may only send requests");
+            };
+            let result = if method == "subscribe" {
+                session.subscribe(&writer, params)
+            } else {
+                session.call(&method, params)
+            };
+            if let Err(error) = &result
+                && muxscope_protocol::uncertain(error)
+            {
+                bail!("{method} is uncertain: {error:#}");
+            }
+            respond(&writer, id, result)?;
+        }
+        Ok(())
+    })();
+    if let Some((stop, thread)) = session.subscription.take() {
+        stop.store(true, Ordering::Release);
+        let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
+        let _ = thread.join();
+    }
+    result
+}
+
+/// What a listing showed this connection: a shared agent or conversation.
+#[derive(Clone)]
+struct Shown {
+    keys: Vec<String>,
+}
+
+struct Session {
+    peers: Arc<Peers>,
+    person: Person,
+    control: Control,
+    /// Every handle a listing gave this connection, with its keys.
+    allowed: HashMap<String, Shown>,
+    /// Final references this connection was given, which `read_final` takes.
+    references: HashSet<String>,
+    /// Process keys of the shared agents last listed, whose transcript
+    /// events this connection hears.
+    process_keys: Arc<Mutex<HashSet<String>>>,
+    subscription: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
+}
+
+fn keys_of(entry: &Value) -> Vec<String> {
+    ["conversation_key", "process_key"]
+        .iter()
+        .filter_map(|field| entry[*field].as_str())
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn as_refs(keys: &[String]) -> Vec<&str> {
+    keys.iter().map(String::as_str).collect()
+}
+
+/// A listed entry as a peer may see it: only when shared with them, with
+/// the share that lets them and nothing of who else sees it.
+pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Value> {
+    let keys = keys_of(entry);
+    let share = shares.covering(person, &as_refs(&keys))?;
+    let mut entry = entry.clone();
+    let map = entry.as_object_mut()?;
+    map.remove("shares");
+    map.remove("cwd");
+    map.remove("transcript_path");
+    if let Some(manager) = map.get("managed_by").and_then(Value::as_str)
+        && shares.covering(person, &[manager]).is_none()
+    {
+        map.insert("managed_by".into(), Value::Null);
+    }
+    if let Some(machine) = map.get_mut("machine").and_then(Value::as_object_mut) {
+        machine.insert("host_pane".into(), Value::Null);
+    }
+    map.insert("share".into(), share_json(share));
+    Some(entry)
+}
+
+fn share_json(share: &Share) -> Value {
+    json!({"id": share.id, "role": share.role, "kind": share.kind})
+}
+
+/// A person's `via`: what of theirs sent a prompt, said by their worker,
+/// shown and never trusted. Anything malformed is left out.
+fn via(value: Option<Value>) -> Option<crate::prompts::Via> {
+    let via: crate::prompts::Via = serde_json::from_value(value?).ok()?;
+    let name_ok = via
+        .name
+        .as_ref()
+        .is_none_or(|name| name.chars().count() <= 60 && !name.chars().any(char::is_control));
+    name_ok.then_some(via)
+}
+
+impl Session {
+    fn shares(&self) -> Arc<Shares> {
+        super::shares::current()
+    }
+
+    fn directory(&self) -> Directory {
+        self.peers.directory()
+    }
+
+    fn subscribe(&mut self, writer: &Writer, params: Value) -> Result<Value> {
+        ensure!(self.subscription.is_none(), "Already subscribed");
+        let subscribe: Subscribe = serde_json::from_value(params)?;
+        ensure!(
+            subscribe.topics.iter().all(|topic| TOPICS.contains(topic)),
+            "peer_unsupported: a link subscribes to agents, history, transcripts, prompts, shares, and people only"
+        );
+        let (events, overflowed) = (self.peers.context.subscribe)(subscribe.topics);
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (writer, stop, keys) = (writer.clone(), stop.clone(), self.process_keys.clone());
+            thread::Builder::new()
+                .name("peer-events".into())
+                .spawn(move || write_events(&events, &overflowed, &writer, &stop, &keys))?
+        };
+        self.subscription = Some((stop, thread));
+        Ok(json!({}))
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        match method {
+            "peer_hello" => {
+                let me = self.directory().me;
+                Ok(json!({"name": me.name, "display_name": me.display_name,
+                    "admin": me.admin, "version": env!("CARGO_PKG_VERSION")}))
+            }
+            "list_agents" => self.listing("list_agents", "agents", params, false),
+            "list_history" => self.listing("list_history", "entries", params, true),
+            "overview" => self.overview(),
+            "prompts" => Ok(self.prompts()),
+            "shares_with_me" => Ok(self.shares_with_me()),
+            "leave_share" => self.leave(params),
+            "read_final" => self.read_final(params),
+            "create_agent" => self.create(params),
+            "directory" => self.take_directory(params),
+            "projects" => self.projects(),
+            _ => match allowed(method, ShareRole::Viewer) {
+                Some(_) => self.by_id(method, params),
+                None => bail!("peer_unsupported: {method} is not offered across a share"),
+            },
+        }
+    }
+
+    fn listing(&mut self, method: &str, list: &str, params: Value, history: bool) -> Result<Value> {
+        let params = json!({"limit": params["limit"].as_u64().unwrap_or(2000).min(2000)});
+        let listed = self.control.read(|control| control.call(method, params))?;
+        let shares = self.shares();
+        let mut entries = Vec::new();
+        let mut process_keys = HashSet::new();
+        for entry in listed[list].as_array().into_iter().flatten() {
+            let Some(entry) = shared_entry(&shares, &self.person.name, entry) else {
+                continue;
+            };
+            if let Some(id) = entry["id"].as_str() {
+                self.allowed.insert(
+                    id.to_owned(),
+                    Shown {
+                        keys: keys_of(&entry),
+                    },
+                );
+            }
+            if !history && let Some(key) = entry["process_key"].as_str() {
+                process_keys.insert(key.to_owned());
+            }
+            entries.push(entry);
+        }
+        if !history {
+            *self.process_keys.lock().unwrap() = process_keys;
+        }
+        // A bounded number of handles: listing again names them afresh.
+        if self.allowed.len() > 16384 {
+            self.allowed.clear();
+        }
+        Ok(json!({ list: entries }))
+    }
+
+    fn overview(&mut self) -> Result<Value> {
+        let overview = self
+            .control
+            .read(|control| control.call("overview", json!({})))?;
+        let shares = self.shares();
+        let person = &self.person.name;
+        let mut result = json!({"as_of_ms": overview["as_of_ms"]});
+        for list in ["attention", "running", "ready", "ended"] {
+            let entries: Vec<Value> = overview[list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| shared_entry(&shares, person, entry))
+                .collect();
+            result[list] = json!(entries);
+        }
+        Ok(result)
+    }
+
+    fn prompts(&self) -> Value {
+        let shares = self.shares();
+        let mut listed: Vec<Value> = self
+            .peers
+            .context
+            .prompts
+            .lock()
+            .unwrap()
+            .list()
+            .into_iter()
+            .filter_map(|prompt| serde_json::to_value(prompt).ok())
+            .collect();
+        listed.extend(crate::machines::route::machine_prompts());
+        let prompts: Vec<Value> = listed
+            .into_iter()
+            .filter(|prompt| {
+                prompt["conversation_key"]
+                    .as_str()
+                    .is_some_and(|key| shares.covering(&self.person.name, &[key]).is_some())
+            })
+            .map(|mut prompt| {
+                if let Some(origin) = prompt.get_mut("origin").and_then(Value::as_object_mut) {
+                    origin.remove("conversation_key");
+                }
+                prompt
+            })
+            .collect();
+        json!({ "prompts": prompts })
+    }
+
+    fn shares_with_me(&self) -> Value {
+        let me = self.directory().me;
+        let shares: Vec<Value> = self
+            .shares()
+            .shares
+            .iter()
+            .filter(|share| share.person == self.person.name)
+            .map(|share| {
+                json!({"id": share.id, "kind": share.kind, "project": share.project,
+                    "conversation_key": share.conversation_key, "role": share.role,
+                    "created_ms": share.created_ms})
+            })
+            .collect();
+        json!({"by": me.display_name, "person": me.name, "shares": shares})
+    }
+
+    fn leave(&self, params: Value) -> Result<Value> {
+        let id = params["id"].as_str().context("leave_share takes an id")?;
+        let person = self.person.name.clone();
+        let removed = super::shares::update(|shares| {
+            Ok(shares.retain(|share| !(share.id == id && share.person == person)))
+        })?;
+        ensure!(removed, "share_none: no such share with you");
+        (self.peers.context.publish)(&Event::Shares);
+        (self.peers.context.publish)(&Event::Agents);
+        (self.peers.context.publish)(&Event::History);
+        Ok(json!({"left": id}))
+    }
+
+    /// The current share for what a handle names: revoked when none is.
+    fn current(&self, shown: &Shown) -> Result<Share> {
+        self.shares()
+            .covering(&self.person.name, &as_refs(&shown.keys))
+            .cloned()
+            .context("share_revoked: this is no longer shared with you")
+    }
+
+    fn by_id(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        let shown = match params["id"].as_str() {
+            Some(id) => self
+                .allowed
+                .get(id)
+                .cloned()
+                .context("share_none: list first; this handle is not one you were given")?,
+            // agent_info and agent_commands may name a conversation.
+            None => {
+                let key = params["conversation_key"]
+                    .as_str()
+                    .filter(|_| matches!(method, "agent_info" | "agent_commands"))
+                    .context("share_none: name a shared agent by its handle")?;
+                Shown {
+                    keys: vec![key.to_owned()],
+                }
+            }
+        };
+        let share = self.current(&shown)?;
+        ensure!(
+            allowed(method, share.role) == Some(true),
+            "share_role: a viewer cannot {method}"
+        );
+        let via = via(params.as_object_mut().and_then(|map| map.remove("via")));
+        if matches!(method, "send_message" | "send_image") {
+            let text = params["text"].as_str().unwrap_or_default();
+            ensure!(
+                !crate::mcp_control::quits(text),
+                "share_role: only its owner stops an agent"
+            );
+            let origin = crate::prompts::Origin {
+                kind: crate::prompts::OriginKind::Person,
+                conversation_key: None,
+                name: Some(self.person.display_name.clone()),
+                via,
+            };
+            self.control.speak_for(Some(origin));
+        }
+        let result = self.control.call(method, params);
+        self.control.speak_for(None);
+        let result = result?;
+        if method == "read_agent_messages" {
+            self.remember_references(&result);
+        }
+        Ok(result)
+    }
+
+    fn remember_references(&mut self, result: &Value) {
+        for message in result["messages"].as_array().into_iter().flatten() {
+            if let Some(reference) = message.get("final_reference").filter(|r| !r.is_null()) {
+                if self.references.len() >= 4096 {
+                    self.references.clear();
+                }
+                self.references.insert(reference.to_string());
+            }
+        }
+    }
+
+    fn read_final(&mut self, params: Value) -> Result<Value> {
+        let reference = params
+            .get("reference")
+            .context("read_final takes a reference")?;
+        ensure!(
+            self.references.contains(&reference.to_string()),
+            "share_none: a reply you were not shown"
+        );
+        self.control.call("read_final", params)
+    }
+
+    fn create(&mut self, params: Value) -> Result<Value> {
+        let project = params["project"]
+            .as_str()
+            .context("create_agent across a share names its project")?;
+        let shares = self.shares();
+        let share = shares
+            .shares
+            .iter()
+            .filter(|share| {
+                share.person == self.person.name
+                    && share.project == project
+                    && share.kind == ShareKind::Project
+            })
+            .max_by_key(|share| share.role)
+            .context("share_none: no project share of that project with you")?;
+        ensure!(
+            share.role == ShareRole::Collaborator,
+            "share_role: a viewer cannot start agents"
+        );
+        let mut args = json!({"project": project, "cwd": ""});
+        for field in ["provider", "name", "model", "effort"] {
+            if let Some(value) = params.get(field).filter(|value| value.is_string()) {
+                args[field] = value.clone();
+            }
+        }
+        let mut receipt = self.control.call("create_agent", args)?;
+        if let Some(map) = receipt.as_object_mut() {
+            for field in [
+                "target",
+                "server_key",
+                "pane",
+                "window",
+                "tmux_session_id",
+                "cwd",
+            ] {
+                map.remove(field);
+            }
+        }
+        (self.peers.context.publish)(&Event::Agents);
+        Ok(receipt)
+    }
+
+    fn take_directory(&self, params: Value) -> Result<Value> {
+        let directory = self.directory();
+        ensure!(
+            self.person.admin && !directory.me.admin,
+            "peer_unsupported: only the admin sends people"
+        );
+        let people: Vec<Person> = serde_json::from_value(params["people"].clone())?;
+        ensure!(people.len() <= 256, "Too many people");
+        self.peers.take_directory(people);
+        Ok(json!({}))
+    }
+
+    /// The admin's view of this person's projects: names and machine states,
+    /// never their chats.
+    fn projects(&mut self) -> Result<Value> {
+        ensure!(
+            self.person.admin,
+            "admin_only: only the admin lists another person's projects"
+        );
+        let sessions = self
+            .control
+            .call("list_tmux_sessions", json!({}))
+            .unwrap_or_default();
+        let machines = self
+            .control
+            .call("list_machines", json!({}))
+            .unwrap_or_default();
+        let mut projects: Vec<Value> = Vec::new();
+        let mut seen = HashSet::new();
+        for machine in machines["machines"].as_array().into_iter().flatten() {
+            if let Some(name) = machine["name"].as_str()
+                && seen.insert(name.to_owned())
+            {
+                projects.push(json!({"name": name,
+                    "machine": {"name": name, "state": machine["state"]}}));
+            }
+        }
+        for session in sessions["sessions"].as_array().into_iter().flatten() {
+            if let Some(name) = session["name"].as_str()
+                && seen.insert(name.to_owned())
+            {
+                projects.push(json!({"name": name}));
+            }
+        }
+        Ok(json!({ "projects": projects }))
+    }
+}
+
+fn write_events(
+    events: &Receiver<Event>,
+    overflowed: &AtomicBool,
+    writer: &Writer,
+    stop: &AtomicBool,
+    process_keys: &Mutex<HashSet<String>>,
+) {
+    let mut seq = 0;
+    while let Ok(mut event) = events.recv() {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        if overflowed.swap(false, Ordering::AcqRel) {
+            while events.try_recv().is_ok() {}
+            event = Event::Resync;
+        }
+        if let Event::Transcript { process_key } = &event
+            && !process_keys.lock().unwrap().contains(process_key)
+        {
+            continue;
+        }
+        seq += 1;
+        let frame = Frame::Event { seq, event };
+        if muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame).is_err() {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::peers::shares::Share;
+
+    fn conversation(machine: &str, session: &str) -> String {
+        let inner = muxscope_protocol::serialized_key("conversation", &["claude", session]);
+        muxscope_protocol::machine_key(machine, &inner).unwrap()
+    }
+
+    #[test]
+    fn the_role_table() {
+        for method in VIEWER_BY_ID {
+            assert_eq!(allowed(method, ShareRole::Viewer), Some(true), "{method}");
+        }
+        for method in COLLABORATOR_BY_ID {
+            assert_eq!(allowed(method, ShareRole::Viewer), Some(false), "{method}");
+            assert_eq!(
+                allowed(method, ShareRole::Collaborator),
+                Some(true),
+                "{method}"
+            );
+        }
+        for method in [
+            "close_agent",
+            "close_idle_agent",
+            "delete_history",
+            "plan_history_deletion",
+            "delete_member",
+            "rename_agent",
+            "keep_agents",
+            "mute_agents",
+            "assign_agents",
+            "release_agents",
+            "team",
+            "set_team_choice",
+            "answer_agent_approval",
+            "read_agent_approval",
+            "create_schedule",
+            "trust_project",
+            "focus_machine_agent",
+            "delete_selection",
+            "read_agent",
+            "bind_session_profile",
+        ] {
+            assert_eq!(allowed(method, ShareRole::Collaborator), None, "{method}");
+        }
+    }
+
+    #[test]
+    fn a_peer_sees_only_what_is_shared_and_not_with_whom() {
+        let a = conversation("groceries", "a");
+        let b = conversation("groceries", "b");
+        let mut shares = Shares::default();
+        shares
+            .add(Share {
+                id: "s1".into(),
+                kind: ShareKind::Chat,
+                project: "groceries".into(),
+                conversation_key: Some(a.clone()),
+                person: "ana".into(),
+                role: ShareRole::Viewer,
+                created_ms: 1,
+            })
+            .unwrap();
+        let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
+            "managed_by": b, "cwd": "/secret", "shares": [{"person": "bob"}],
+            "machine": {"name": "groceries", "host_pane": "%4"}});
+        let seen = shared_entry(&shares, "ana", &entry).unwrap();
+        assert_eq!(seen["share"]["id"], "s1");
+        assert!(seen.get("shares").is_none());
+        assert!(seen.get("cwd").is_none());
+        assert!(seen["managed_by"].is_null(), "its manager is not shared");
+        assert!(seen["machine"]["host_pane"].is_null());
+        assert!(shared_entry(&shares, "bob", &entry).is_none());
+        let other = json!({"id": "y", "conversation_key": b});
+        assert!(shared_entry(&shares, "ana", &other).is_none());
+    }
+
+    #[test]
+    fn via_is_bounded_plain_text() {
+        assert!(via(Some(json!({"kind": "agent", "name": "Shopper"}))).is_some());
+        assert!(via(Some(json!({"kind": "agent", "name": "a\nb"}))).is_none());
+        assert!(via(Some(json!({"kind": "owner"}))).is_none());
+        assert!(via(Some(json!({"kind": "app", "extra": 1}))).is_none());
+    }
+
+    #[test]
+    fn only_known_uids_are_callers() {
+        let me = Person {
+            name: "georgi".into(),
+            display_name: "Georgi".into(),
+            uid: 1000,
+            admin: true,
+            socket: "s".into(),
+        };
+        let ana = Person {
+            name: "ana".into(),
+            uid: 1001,
+            admin: false,
+            ..me.clone()
+        };
+        let directory = Directory {
+            me: me.clone(),
+            people: vec![ana.clone()],
+            claimed: false,
+        };
+        assert_eq!(caller(&directory, 1001, "peer:georgi"), Some(ana));
+        assert_eq!(caller(&directory, 1000, "peer:ana"), None, "not by label");
+        assert_eq!(caller(&directory, 1002, ""), None);
+    }
+}

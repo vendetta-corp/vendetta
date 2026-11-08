@@ -5,7 +5,7 @@
 //! run observes, runs the first step not done, and observes again, so a rerun
 //! after a failure finishes the job; `--dry-run` prints one observation's plan.
 
-mod registry;
+pub(crate) mod registry;
 pub(crate) mod setup;
 mod system;
 
@@ -84,6 +84,14 @@ pub(crate) enum Command {
         port: u16,
         #[arg(long)]
         public_url: String,
+        /// The instance's own name, and the admin's uid and name, which its
+        /// worker links to (docs/protocol.md, "Instance links").
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        admin_uid: u32,
+        #[arg(long)]
+        admin_name: String,
     },
     /// Run as the person: move the copied files into place.
     #[command(hide = true)]
@@ -101,7 +109,21 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             home,
             port,
             public_url,
-        } => return setup::setup(&home, port, &public_url),
+            name,
+            admin_uid,
+            admin_name,
+        } => {
+            return setup::setup(
+                &home,
+                port,
+                &public_url,
+                &setup::Admin {
+                    name,
+                    uid: admin_uid,
+                    admin_name,
+                },
+            );
+        }
         Command::Place { home, stamp } => return setup::place(&home, &stamp),
         _ => {}
     }
@@ -444,6 +466,12 @@ impl Plan<'_> {
                     self.port.to_string(),
                     "--public-url".into(),
                     self.public_url.into(),
+                    "--name".into(),
+                    self.name.into(),
+                    "--admin-uid".into(),
+                    crate::peers::identity::current_uid().to_string(),
+                    "--admin-name".into(),
+                    crate::peers::identity::own_name(),
                 ],
             )],
         )
@@ -1096,6 +1124,7 @@ fn add(
                     failed_step: None,
                     created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     installed: Default::default(),
+                    display_name: None,
                 });
                 store.save(&registry)
             }
@@ -1573,6 +1602,7 @@ mod tests {
             failed_step: None,
             created: String::new(),
             installed: BTreeMap::new(),
+            display_name: None,
         }
     }
 
@@ -1606,6 +1636,7 @@ mod tests {
                     .chain([("claude".into(), "2.1.318".into())])
                     .collect(),
                 sections: vec![],
+                ..Default::default()
             }),
             active: Some(true),
             endpoint: true,

@@ -39,9 +39,33 @@ pub(crate) struct Origin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
     /// What to call the sender: the sending agent's title, the schedule's ID,
-    /// or what Muxscope sent ("Team update").
+    /// what Muxscope sent ("Team update"), or a person's display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// For a `person`: what of theirs sent it, as their worker says; shown,
+    /// never trusted for rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Via>,
+}
+
+/// What of a person's sent a prompt across a share.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Via {
+    pub kind: ViaKind,
+    /// The agent's title, for `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ViaKind {
+    App,
+    Chooser,
+    Agent,
+    Dictation,
+    Schedule,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +79,9 @@ pub(crate) enum OriginKind {
     Worker,
     Schedule,
     Dictation,
+    /// Another person, across a share: `name` is their display name, from
+    /// the uid of the link it came over.
+    Person,
 }
 
 impl Origin {
@@ -67,6 +94,7 @@ impl Origin {
             kind,
             conversation_key: None,
             name,
+            via: None,
         }
     }
 }
@@ -675,6 +703,7 @@ mod tests {
                 kind: OriginKind::Agent,
                 conversation_key: Some("lead".into()),
                 name: Some("Lead".into()),
+                via: None,
             },
             "Look at this",
             2,

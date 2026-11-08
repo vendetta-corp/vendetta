@@ -38,6 +38,10 @@ pub struct FinalReference {
     /// through that machine, never opening `path` itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// The person who shares the conversation: the reply is read through
+    /// their worker, and nothing here opens `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
 }
 
 impl FinalReference {
@@ -60,7 +64,8 @@ impl FinalReference {
                 && self
                     .machine
                     .as_deref()
-                    .is_none_or(crate::valid_machine_name),
+                    .is_none_or(crate::valid_machine_name)
+                && self.peer.as_deref().is_none_or(crate::valid_person_name),
             "Invalid final reference"
         );
         Ok(())
@@ -224,6 +229,7 @@ mod tests {
             device: 2,
             inode: 3,
             machine: None,
+            peer: None,
         }
     }
 

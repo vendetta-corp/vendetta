@@ -214,6 +214,13 @@ pub struct Control {
     local_only: bool,
     /// See [`Self::machine_link`].
     machine_link: bool,
+    /// The person another worker's link speaks for, while it sends a prompt
+    /// across a share: every prompt it sends is theirs.
+    person: Option<crate::prompts::Origin>,
+    /// This connection's handles for what other people share.
+    peer_handles: crate::peers::route::Handles,
+    /// Never reach other people: a link's own control, which answers them.
+    without_peers: bool,
 }
 
 #[derive(Deserialize)]
@@ -341,6 +348,11 @@ struct RecordPrompt {
 /// call themselves: a schedule or dictation, a short single-line name.
 /// A provider command that ends the session: `/exit` and `/quit` (Claude
 /// Code, Codex, omp), and their short forms.
+/// Whether a prompt would end its agent's session, which only its owner may.
+pub(crate) fn quits(text: &str) -> bool {
+    quit_command(text)
+}
+
 fn quit_command(text: &str) -> bool {
     let command = text.split_whitespace().next().unwrap_or_default();
     matches!(
@@ -831,6 +843,9 @@ impl Control {
             depth: 0,
             local_only: false,
             machine_link: false,
+            person: None,
+            peer_handles: Default::default(),
+            without_peers: false,
         }
     }
 
@@ -882,6 +897,12 @@ impl Control {
         self
     }
 
+    /// Who the prompts this control sends from now on come from: a person
+    /// across a share, as the link's uid names them; `None` again after.
+    pub(crate) fn speak_for(&mut self, person: Option<crate::prompts::Origin>) {
+        self.person = person;
+    }
+
     pub(crate) fn owner_caller(&self) -> bool {
         self.is_owner()
     }
@@ -903,6 +924,22 @@ impl Control {
     pub(crate) fn machine_handle(&mut self, target: crate::machines::route::Target) -> String {
         let namespace = self.namespace.clone();
         self.machine_handles.handle(&namespace, target)
+    }
+
+    pub(crate) fn peer_handle(&mut self, target: crate::peers::route::Target) -> String {
+        let namespace = self.namespace.clone();
+        self.peer_handles.handle(&namespace, target)
+    }
+
+    pub(crate) fn peer_handles(&self) -> &crate::peers::route::Handles {
+        &self.peer_handles
+    }
+
+    /// Keeps this control to this person's own agents and machines: a link's
+    /// control, which answers other people and never reaches them.
+    pub(crate) fn without_peers(mut self) -> Self {
+        self.without_peers = true;
+        self
     }
 
     /// The host's panes, from this call's scan.
@@ -1047,6 +1084,9 @@ impl Control {
     /// is, else the owner.
     fn prompt_origin(&mut self, claimed: Option<crate::prompts::Origin>) -> crate::prompts::Origin {
         use crate::prompts::{Origin, OriginKind};
+        if let Some(origin) = &self.person {
+            return origin.clone();
+        }
         if let Some(origin) = &self.sending_as {
             return origin.clone();
         }
@@ -1070,6 +1110,7 @@ impl Control {
                 kind: OriginKind::Agent,
                 conversation_key: Some(key),
                 name,
+                via: None,
             };
         }
         claimed.unwrap_or_else(Origin::owner)
@@ -3243,17 +3284,32 @@ impl Control {
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         self.depth += 1;
-        let result = if self.depth == 1 && !self.local_only {
-            match crate::machines::route::route(self, name, &arguments) {
+        let result = if self.depth == 1 && !self.local_only && !self.without_peers {
+            match crate::peers::route::route(self, name, &arguments) {
                 Ok(Some(result)) => Ok(result),
-                Ok(None) => self.call_host(name, arguments),
+                Ok(None) => self.call_local(name, arguments),
                 Err(error) => Err(error),
             }
+        } else if self.depth == 1 && !self.local_only {
+            self.call_local(name, arguments)
         } else {
             self.call_host(name, arguments)
         };
         self.depth -= 1;
         result
+    }
+
+    /// This person's own answer, machines merged, without other people's:
+    /// what the peers route builds on.
+    pub(crate) fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        if !self.local_only {
+            match crate::machines::route::route(self, name, &arguments) {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.call_host(name, arguments)
     }
 
     fn call_host(&mut self, name: &str, arguments: Value) -> Result<Value> {

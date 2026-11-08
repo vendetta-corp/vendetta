@@ -215,6 +215,39 @@ impl Server {
         Box::new(move |event| hub.lock().unwrap().publish(event))
     }
 
+    /// What another person's link needs of this worker: its events, its
+    /// prompts and scans, and its tmux server.
+    pub(crate) fn peer_context(&self, tmux_socket: PathBuf) -> crate::peers::Context {
+        let (prompts, scans) = {
+            let hub = self.hub.lock().unwrap();
+            (hub.prompts.clone(), hub.scans.clone())
+        };
+        let hub = self.hub.clone();
+        let subscribe: crate::peers::Subscribe = Arc::new(move |topics: Vec<Topic>| {
+            let (queue, events) = mpsc::sync_channel(QUEUE);
+            let overflowed = Arc::new(AtomicBool::new(false));
+            let mut hub = hub.lock().unwrap();
+            hub.next += 1;
+            let key = hub.next;
+            hub.subscribers.insert(
+                key,
+                Subscriber {
+                    topics: topics.into_iter().chain([Topic::Resync]).collect(),
+                    queue,
+                    overflowed: overflowed.clone(),
+                },
+            );
+            (events, overflowed)
+        });
+        crate::peers::Context {
+            tmux_socket,
+            subscribe,
+            publish: Arc::from(self.publisher()),
+            prompts,
+            scans,
+        }
+    }
+
     /// Publish `tasks` events when this personal hub vault's tasks or inbox change.
     pub(crate) fn watch_tasks(&self, vault: PathBuf) {
         self.hub.lock().unwrap().vault = Some(vault);
@@ -1019,7 +1052,9 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
         })
         .collect::<Result<Vec<_>>>()?;
     // A machine's agent takes the same validated batch through its machine.
-    if control.machine_handles().get(&request.id).is_some() {
+    if control.machine_handles().get(&request.id).is_some()
+        || control.peer_handles().get(&request.id).is_some()
+    {
         return control.call(
             "send_image",
             json!({"id": request.id, "text": request.text, "images": request.images}),
