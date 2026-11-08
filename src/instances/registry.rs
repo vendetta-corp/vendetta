@@ -21,6 +21,16 @@ pub(crate) enum State {
     Removing,
 }
 
+/// Whose Claude login the instance uses: the admin's, through the proxy, or
+/// its own account (`instance login`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Claude {
+    #[default]
+    Proxy,
+    Own,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Instance {
     pub(crate) name: String,
@@ -37,6 +47,8 @@ pub(crate) struct Instance {
     /// What people see them called; their name when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) display_name: Option<String>,
+    #[serde(default)]
+    pub(crate) claude: Claude,
 }
 
 pub(crate) struct Store {

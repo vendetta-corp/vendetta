@@ -289,7 +289,13 @@ impl Runtime {
             .then(|| output.stdout.trim().to_owned()))
     }
 
-    pub fn build_arguments(&self, tag: &str, context: &Path, claude: Option<&str>) -> Vec<String> {
+    pub fn build_arguments(
+        &self,
+        tag: &str,
+        context: &Path,
+        claude: Option<&str>,
+        proxy: super::ProxyMode,
+    ) -> Vec<String> {
         let (uid, gid) = image_uid(self.kind);
         let mut arguments = strings(&["build", "--tag", tag]);
         for (name, value) in [("UID", uid.to_string()), ("GID", gid.to_string())] {
@@ -297,6 +303,19 @@ impl Runtime {
         }
         if let Some(version) = claude {
             arguments.extend(["--build-arg".into(), format!("CLAUDE_VERSION={version}")]);
+        }
+        if proxy == super::ProxyMode::Token {
+            for argument in [
+                "CLAUDE_PROXY=token".to_owned(),
+                "CLAUDE_PROXY_SOCKET=".into(),
+                format!("CLAUDE_PROXY_BASE=http://{}", crate::claude_proxy::FORWARD),
+                format!(
+                    "CLAUDE_PROXY_TOKEN={}",
+                    crate::claude_proxy::TOKEN_MODE_TOKEN
+                ),
+            ] {
+                arguments.extend(["--build-arg".into(), argument]);
+            }
         }
         arguments.push(context.display().to_string());
         arguments
@@ -324,11 +343,71 @@ impl Runtime {
             format!("--env=MUXSCOPE_PROJECT_DIR={clone}"),
             format!("--env={}={}", super::INSIDE_ENV, machine.name),
         ]);
+        // Claude's own traffic goes through the admin's proxy on this socket;
+        // without one, Claude runs as the image would without the proxy.
+        match &machine.claude_dir {
+            Some(dir) => arguments.push(format!(
+                "--volume={}:{}:ro",
+                dir.display(),
+                crate::claude_proxy::MOUNT
+            )),
+            None => {
+                arguments.extend(
+                    [
+                        "ANTHROPIC_UNIX_SOCKET",
+                        "ANTHROPIC_BASE_URL",
+                        "CLAUDE_CODE_OAUTH_TOKEN",
+                    ]
+                    .map(|name| format!("--env={name}=")),
+                );
+                arguments.push("--env=MUXSCOPE_CLAUDE_PROXY=own".into());
+            }
+        }
         if self.kind == Kind::Podman {
             // The owner is uid 1000 inside, so the clone's files stay theirs.
             arguments.push("--userns=keep-id:uid=1000,gid=1000".into());
         }
         arguments.push(image.into());
+        arguments
+    }
+
+    /// The Claude proxy check: the image's Claude with no network, its
+    /// socket folder `scratch` mounted where a machine's is, asked once.
+    pub fn check_arguments(
+        &self,
+        tag: &str,
+        scratch: &Path,
+        mode: super::ProxyMode,
+    ) -> Vec<String> {
+        let mut arguments = strings(&["run", "--rm", "--network=none"]);
+        arguments.push(format!(
+            "--volume={}:{}:ro",
+            scratch.display(),
+            crate::claude_proxy::MOUNT
+        ));
+        if self.kind == Kind::Podman {
+            arguments.push("--userns=keep-id:uid=1000,gid=1000".into());
+        }
+        match mode {
+            super::ProxyMode::Socket => {
+                arguments.extend([
+                    "--entrypoint".into(),
+                    CLAUDE.into(),
+                    tag.into(),
+                    "-p".into(),
+                    "ok".into(),
+                ]);
+            }
+            super::ProxyMode::Token => {
+                arguments.extend([
+                    "--entrypoint".into(),
+                    "/bin/sh".into(),
+                    tag.into(),
+                    "-c".into(),
+                    format!("{MUXSCOPE} claude-forward & sleep 1; exec {CLAUDE} -p ok"),
+                ]);
+            }
+        }
         arguments
     }
 
@@ -472,7 +551,9 @@ mod tests {
 
     #[test]
     fn run_arguments_differ_only_in_the_user_namespace() {
-        let docker = runtime(Kind::Docker).run_arguments(&machine(), "img:1", "abc");
+        let mut machine = machine();
+        machine.claude_dir = Some(PathBuf::from("/state/machines/groceries/claude"));
+        let docker = runtime(Kind::Docker).run_arguments(&machine, "img:1", "abc");
         assert_eq!(
             docker,
             [
@@ -493,10 +574,11 @@ mod tests {
                 "--workdir=/state/machines/groceries/groceries",
                 "--env=MUXSCOPE_PROJECT_DIR=/state/machines/groceries/groceries",
                 "--env=MUXSCOPE_MACHINE=groceries",
+                "--volume=/state/machines/groceries/claude:/run/muxscope-claude:ro",
                 "img:1",
             ]
         );
-        let podman = runtime(Kind::Podman).run_arguments(&machine(), "img:1", "abc");
+        let podman = runtime(Kind::Podman).run_arguments(&machine, "img:1", "abc");
         let mut expected = docker.clone();
         expected.insert(
             expected.len() - 1,
@@ -508,8 +590,63 @@ mod tests {
                 .iter()
                 .any(|argument| argument.starts_with("--publish")
                     || argument.starts_with("-p")
-                    || argument.contains("docker.sock"))
+                    || argument.contains("docker.sock")
+                    || argument.starts_with("--network")
+                    || argument.starts_with("--net="))
         );
+        // An instance with its own Claude account: no proxy, its own /login.
+        machine.claude_dir = None;
+        let own = runtime(Kind::Docker).run_arguments(&machine, "img:1", "abc");
+        assert!(
+            !own.iter()
+                .any(|argument| argument.contains("muxscope-claude"))
+        );
+        for blank in [
+            "--env=ANTHROPIC_UNIX_SOCKET=",
+            "--env=ANTHROPIC_BASE_URL=",
+            "--env=CLAUDE_CODE_OAUTH_TOKEN=",
+            "--env=MUXSCOPE_CLAUDE_PROXY=own",
+        ] {
+            assert!(own.contains(&blank.to_owned()), "{blank}");
+        }
+    }
+
+    #[test]
+    fn the_proxy_check_runs_claude_with_no_network_on_the_mounted_socket() {
+        let socket = runtime(Kind::Docker).check_arguments(
+            "t:1",
+            Path::new("/s/.check"),
+            super::super::ProxyMode::Socket,
+        );
+        assert_eq!(
+            socket,
+            [
+                "run",
+                "--rm",
+                "--network=none",
+                "--volume=/s/.check:/run/muxscope-claude:ro",
+                "--entrypoint",
+                "/usr/local/bin/claude",
+                "t:1",
+                "-p",
+                "ok"
+            ]
+        );
+        let token = runtime(Kind::Podman).check_arguments(
+            "t:1",
+            Path::new("/s/.check"),
+            super::super::ProxyMode::Token,
+        );
+        assert!(token.contains(&"--userns=keep-id:uid=1000,gid=1000".to_owned()));
+        assert!(token.last().unwrap().contains("claude-forward"));
+        let build = runtime(Kind::Docker).build_arguments(
+            "t:1",
+            Path::new("/ctx"),
+            None,
+            super::super::ProxyMode::Token,
+        );
+        assert!(build.contains(&"CLAUDE_PROXY=token".to_owned()));
+        assert!(build.contains(&"CLAUDE_PROXY_BASE=http://127.0.0.1:47111".to_owned()));
     }
 
     #[test]
@@ -540,8 +677,12 @@ mod tests {
                 "machine-report"
             ]
         );
-        let build =
-            runtime(Kind::Podman).build_arguments("t:1", Path::new("/ctx"), Some("2.1.318"));
+        let build = runtime(Kind::Podman).build_arguments(
+            "t:1",
+            Path::new("/ctx"),
+            Some("2.1.318"),
+            super::super::ProxyMode::Socket,
+        );
         assert_eq!(
             build,
             [

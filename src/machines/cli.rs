@@ -151,6 +151,7 @@ impl Machines {
 
     fn run(&self, machine: &Machine) -> Result<()> {
         let built = self.image()?;
+        claude_ready(machine)?;
         self.runtime.checked(
             &self
                 .runtime
@@ -272,17 +273,27 @@ fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
         .join(format!("machines/.build-{}", std::process::id()));
     let result = (|| {
         let hash = build_context(&directory)?;
+        let mode = context.settings.claude_proxy;
         let tag = format!(
-            "{}:{}-{hash}{}",
+            "{}:{}-{hash}{}{}",
             context.settings.image,
             env!("CARGO_PKG_VERSION"),
             claude
                 .map(|version| format!("-claude{version}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if mode == super::ProxyMode::Token {
+                "-token"
+            } else {
+                ""
+            }
         );
         let status = context
             .runtime
-            .command(&context.runtime.build_arguments(&tag, &directory, claude))
+            .command(
+                &context
+                    .runtime
+                    .build_arguments(&tag, &directory, claude, mode),
+            )
             .status()?;
         ensure!(status.success(), "The image build failed");
         // A host glibc newer than the image's shows here, not in a machine.
@@ -306,6 +317,29 @@ fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
                 check.stderr.trim()
             );
         }
+        // Claude's socket mode (or token mode) must still reach the proxy.
+        let scratch = context
+            .state
+            .join(format!("machines/.check-{}", std::process::id()));
+        let checked = super::proxy_check::check(&context.runtime, &tag, mode, &scratch);
+        let _ = std::fs::remove_dir_all(&scratch);
+        if let Err(error) = checked {
+            let _ = context
+                .runtime
+                .output(&strings(&["image", "rm", &tag]), Duration::from_secs(60));
+            bail!(
+                "Claude {} no longer works with Muxscope's Claude proxy in {} mode ({error:#}): \
+                 build with --claude <the last version that worked>, or set [machines] claude_proxy = \"{}\"",
+                claude.unwrap_or("(the image's default)"),
+                mode.name(),
+                if mode == super::ProxyMode::Socket {
+                    "token"
+                } else {
+                    "socket"
+                }
+            );
+        }
+        println!("Checked the Claude proxy's {} mode", mode.name());
         let id = context
             .runtime
             .image_id(&tag)?
@@ -400,10 +434,37 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
         )?;
     }
     context.run(machine)?;
-    println!(
-        "Created {}: muxscope machine login {} to sign Claude in",
-        machine.name, machine.name
-    );
+    if machine.claude_dir.is_some() {
+        println!(
+            "Created {}: its Claude uses your login through the Claude proxy",
+            machine.name
+        );
+    } else {
+        println!(
+            "Created {}: muxscope machine login {} to sign Claude in",
+            machine.name, machine.name
+        );
+    }
+    Ok(())
+}
+
+/// The machine's Claude proxy folder, made before the container mounts it,
+/// and the proxy's socket waited for briefly. A socket that has not come is
+/// said, not fatal: Claude retries.
+fn claude_ready(machine: &Machine) -> Result<()> {
+    let Some(dir) = &machine.claude_dir else {
+        return Ok(());
+    };
+    let admin = std::env::var_os("HOME")
+        .is_none_or(|home| !crate::claude_proxy::is_instance(std::path::Path::new(&home)));
+    let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
+    if !crate::claude_proxy::prepare_machine(dir, admin, wait)? {
+        eprintln!(
+            "The Claude proxy has no socket for {} yet; its Claude waits for it. \
+             Is [plugins.claude-proxy] on? See muxscope claude-proxy status.",
+            machine.name
+        );
+    }
     Ok(())
 }
 
@@ -415,6 +476,7 @@ pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
         )
     })?;
     if container.status != Status::Running {
+        claude_ready(machine)?;
         context
             .runtime
             .checked(&strings(&["start", &machine.container]), "Starting")?;

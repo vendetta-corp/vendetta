@@ -274,6 +274,49 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str, admin: &Admin) -> 
     Ok(())
 }
 
+/// Where the instance's systemd user manager, and so its worker, tmux, and
+/// every Claude they start, gets the Claude proxy's variables. Claude reads
+/// its socket mode from its process environment only, not from settings.
+pub(crate) const CLAUDE_ENVIRONMENT: &str = ".config/environment.d/60-muxscope-claude.conf";
+
+/// The instance's Claude login: with the admin's proxy, the socket mode's
+/// variables and no credentials file (Claude would adopt one on a 401); with
+/// its own account, neither variable file.
+pub(crate) fn claude_login(home: &Path, claude: super::registry::Claude) -> Result<()> {
+    let environment = home.join(CLAUDE_ENVIRONMENT);
+    match claude {
+        super::registry::Claude::Proxy => {
+            let name = home
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("The home has no name")?;
+            let socket =
+                crate::claude_proxy::instance_host_dir(name).join(crate::claude_proxy::SOCKET);
+            let text: String = crate::claude_proxy::environment(&socket)
+                .iter()
+                .map(|(key, value)| format!("{key}={value}\n"))
+                .collect();
+            fs::create_dir_all(environment.parent().context("No parent")?)?;
+            write_replacing(
+                &environment,
+                &format!("# Muxscope: Claude through the admin's Claude proxy.\n{text}"),
+                0o644,
+            )?;
+            match fs::remove_file(home.join(".claude/.credentials.json")) {
+                Ok(()) => println!("Removed this instance's own Claude login: it uses the admin's"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        super::registry::Claude::Own => match fs::remove_file(&environment) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        },
+    }
+    Ok(())
+}
+
 /// Tell Claude its copied binary is its native install, as its installer
 /// would, only when `installMethod` is missing. The key is inserted as text,
 /// so the rest of the file stays byte for byte; a file that is not a JSON

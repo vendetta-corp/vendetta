@@ -43,8 +43,13 @@ pub(crate) enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Open their Claude Code in a session as them, to /login with their account.
-    Login { name: String },
+    /// Give them their own Claude account: stop using the admin's through the
+    /// Claude proxy, then open their Claude Code to /login. `--admin` goes back.
+    Login {
+        name: String,
+        #[arg(long)]
+        admin: bool,
+    },
     /// Show a new pairing code for their app or browser.
     Pair { name: String },
     /// Each instance: port, worker, and Muxscope version.
@@ -92,6 +97,17 @@ pub(crate) enum Command {
         admin_uid: u32,
         #[arg(long)]
         admin_name: String,
+        /// Whose Claude login: the admin's through the proxy, or its own.
+        #[arg(long, value_enum, default_value = "proxy")]
+        claude: registry::Claude,
+    },
+    /// Run as the person: switch their Claude between the admin's login and their own.
+    #[command(hide = true)]
+    ClaudeLogin {
+        #[arg(long)]
+        home: PathBuf,
+        #[arg(long, value_enum)]
+        claude: registry::Claude,
     },
     /// Run as the person: move the copied files into place.
     #[command(hide = true)]
@@ -112,8 +128,9 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             name,
             admin_uid,
             admin_name,
+            claude,
         } => {
-            return setup::setup(
+            setup::setup(
                 &home,
                 port,
                 &public_url,
@@ -122,9 +139,11 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                     uid: admin_uid,
                     admin_name,
                 },
-            );
+            )?;
+            return setup::claude_login(&home, claude);
         }
         Command::Place { home, stamp } => return setup::place(&home, &stamp),
+        Command::ClaudeLogin { home, claude } => return setup::claude_login(&home, claude),
         _ => {}
     }
     let system = System::from_environment()?;
@@ -134,7 +153,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     }
     let safety = system.safety()?;
     if let Command::Add { name, .. }
-    | Command::Login { name }
+    | Command::Login { name, .. }
     | Command::Pair { name }
     | Command::Remove { name, .. }
     | Command::Update {
@@ -161,8 +180,40 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             no_pair,
             dry_run,
         ),
-        Command::Login { name } => {
+        Command::Login { name, admin } => {
             let (_, user) = registered(&system, &store, &name)?;
+            let claude = if admin {
+                registry::Claude::Proxy
+            } else {
+                registry::Claude::Own
+            };
+            store.update(&name, |entry| {
+                entry.claude = claude;
+                true
+            })?;
+            let home = format!("/home/{}", user.name);
+            system.run(&Cmd::Sudo {
+                args: as_user(
+                    &user.name,
+                    Some(user.uid),
+                    &[
+                        format!("{home}/.local/bin/muxscope"),
+                        "instance".into(),
+                        "claude-login".into(),
+                        "--home".into(),
+                        home.clone(),
+                        "--claude".into(),
+                        if admin { "proxy" } else { "own" }.into(),
+                    ],
+                ),
+                tolerate: false,
+            })?;
+            if admin {
+                println!(
+                    "{name} uses your Claude login through the Claude proxy again; restart their worker with muxscope instance update {name}"
+                );
+                return Ok(());
+            }
             system.run(&Cmd::sudo([
                 "machinectl".to_owned(),
                 "shell".into(),
@@ -186,7 +237,10 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             confirm,
             dry_run,
         } => remove(&system, &store, &name, keep_home, confirm, dry_run),
-        Command::List { .. } | Command::Setup { .. } | Command::Place { .. } => unreachable!(),
+        Command::List { .. }
+        | Command::Setup { .. }
+        | Command::Place { .. }
+        | Command::ClaudeLogin { .. } => unreachable!(),
     }
 }
 
@@ -288,6 +342,49 @@ struct Seen {
     mounts: Vec<String>,
     temporary: Vec<String>,
     archive_exists: bool,
+    /// The instance's Claude proxy folder's owner and mode.
+    claude_dir: Option<(u32, u32)>,
+}
+
+/// The instance's Claude proxy folder, made by root: the owner's, in the
+/// instance's group, setgid so the proxy's sockets take that group.
+fn claude_dir(name: &str) -> String {
+    format!("{}/{name}", crate::claude_proxy::INSTANCES_ROOT)
+}
+
+fn claude_socket_step(seen: &Seen, name: &str) -> Step {
+    let Some(user) = &seen.user else {
+        return Step::new("claude_socket", Status::Unknown, Vec::new());
+    };
+    let owner = muxscope_protocol::process::uid().to_string();
+    Step::new(
+        "claude_socket",
+        done_if(seen.claude_dir.is_some_and(|(_, mode)| mode == 0o2750)),
+        vec![
+            Cmd::sudo([
+                "install",
+                "-d",
+                "-o",
+                "root",
+                "-g",
+                "root",
+                "-m",
+                "0755",
+                crate::claude_proxy::INSTANCES_ROOT,
+            ]),
+            Cmd::sudo([
+                "install".to_owned(),
+                "-d".into(),
+                "-o".into(),
+                owner,
+                "-g".into(),
+                user.gid.to_string(),
+                "-m".into(),
+                "2750".into(),
+                claude_dir(name),
+            ]),
+        ],
+    )
 }
 
 fn observe(
@@ -347,6 +444,7 @@ fn observe(
         mounts: system.mounts_under(&home),
         temporary: uid.map_or(Vec::new(), |uid| system.temporary_files(uid)),
         archive_exists: archive.is_some_and(|path| system.exists(path)),
+        claude_dir: system.stat(&claude_dir(name)),
         entry,
         user,
         passwd,
@@ -454,26 +552,34 @@ impl Plan<'_> {
         Step::new(
             "setup",
             ran_once(ran, "setup"),
-            vec![self.user(
-                seen,
-                &[
-                    format!("{home}/.local/bin/muxscope"),
-                    "instance".into(),
-                    "setup".into(),
-                    "--home".into(),
-                    home,
-                    "--port".into(),
-                    self.port.to_string(),
-                    "--public-url".into(),
-                    self.public_url.into(),
-                    "--name".into(),
-                    self.name.into(),
-                    "--admin-uid".into(),
-                    crate::peers::identity::current_uid().to_string(),
-                    "--admin-name".into(),
-                    crate::peers::identity::own_name(),
-                ],
-            )],
+            vec![
+                self.user(
+                    seen,
+                    &[
+                        format!("{home}/.local/bin/muxscope"),
+                        "instance".into(),
+                        "setup".into(),
+                        "--home".into(),
+                        home,
+                        "--port".into(),
+                        self.port.to_string(),
+                        "--public-url".into(),
+                        self.public_url.into(),
+                        "--name".into(),
+                        self.name.into(),
+                        "--admin-uid".into(),
+                        crate::peers::identity::current_uid().to_string(),
+                        "--admin-name".into(),
+                        crate::peers::identity::own_name(),
+                        "--claude".into(),
+                        match seen.entry.as_ref().map(|entry| entry.claude) {
+                            Some(registry::Claude::Own) => "own",
+                            _ => "proxy",
+                        }
+                        .into(),
+                    ],
+                ),
+            ],
         )
     }
 
@@ -583,6 +689,7 @@ impl Plan<'_> {
                 Cmd::Wait(Wait::Bus { uid }),
             ],
         ));
+        steps.push(claude_socket_step(seen, name));
         steps.push(self.copy(seen, ran));
         // Set up once: a rerun after a later step failed leaves it be, unless
         // this run copied new files.
@@ -640,6 +747,7 @@ impl Plan<'_> {
 
     fn update_steps(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
         vec![
+            claude_socket_step(seen, self.name),
             self.copy(seen, ran),
             self.setup(seen, ran),
             Step::new(
@@ -718,6 +826,16 @@ impl Plan<'_> {
                 Status::Blocked(format!("still mounted: {}", seen.mounts.join(", ")))
             },
             Vec::new(),
+        ));
+        steps.push(Step::new(
+            "claude_socket",
+            done_if(seen.claude_dir.is_none()),
+            vec![Cmd::sudo([
+                "rm",
+                "-rf",
+                "--one-file-system",
+                &claude_dir(name),
+            ])],
         ));
         steps.push(Step::new(
             "files",
@@ -1125,6 +1243,7 @@ fn add(
                     created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     installed: Default::default(),
                     display_name: None,
+                    claude: Default::default(),
                 });
                 store.save(&registry)
             }
@@ -1603,6 +1722,7 @@ mod tests {
             created: String::new(),
             installed: BTreeMap::new(),
             display_name: None,
+            claude: Default::default(),
         }
     }
 
@@ -1628,6 +1748,7 @@ mod tests {
             linger: true,
             bus: Some(true),
             home: Some((1001, 0o700)),
+            claude_dir: Some((1000, 0o2750)),
             stamp: Some(Stamp {
                 installed: artifacts
                     .hashes
@@ -1681,8 +1802,19 @@ mod tests {
         assert_eq!(
             names,
             [
-                "record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker",
-                "serve", "ready", "pair"
+                "record",
+                "user",
+                "groups",
+                "home",
+                "subids",
+                "linger",
+                "claude_socket",
+                "copy",
+                "setup",
+                "worker",
+                "serve",
+                "ready",
+                "pair"
             ]
         );
         assert_eq!(steps[0].status, Status::Todo);
@@ -1690,9 +1822,21 @@ mod tests {
             steps[1].cmds[0].to_string(),
             "sudo useradd --create-home --user-group --shell /bin/bash ana"
         );
-        assert_eq!(steps[9].status, Status::Todo);
+        assert_eq!(steps[6].status, Status::Unknown, "the user is not made yet");
+        let mut seen = made(&artifacts);
+        seen.claude_dir = None;
+        let step = claude_socket_step(&seen, "ana");
+        assert_eq!(step.status, Status::Todo);
         assert_eq!(
-            steps[9].cmds[0].to_string(),
+            step.cmds[1].to_string(),
+            format!(
+                "sudo install -d -o {} -g 1001 -m 2750 /var/lib/muxscope-claude/ana",
+                muxscope_protocol::process::uid()
+            )
+        );
+        assert_eq!(steps[10].status, Status::Todo);
+        assert_eq!(
+            steps[10].cmds[0].to_string(),
             "sudo tailscale serve --bg --https=8744 http://127.0.0.1:8744"
         );
     }
@@ -1818,9 +1962,13 @@ mod tests {
         let artifacts = artifacts();
         let steps = plan(&artifacts).update(&made(&artifacts), &HashSet::new());
         let names: Vec<_> = steps.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["copy", "setup", "restart", "installed"]);
         assert_eq!(
-            steps[2].cmds[1].to_string(),
+            names,
+            ["claude_socket", "copy", "setup", "restart", "installed"]
+        );
+        assert_eq!(steps[0].status, Status::Done);
+        assert_eq!(
+            steps[3].cmds[1].to_string(),
             "sudo systemctl --user -M ana@ restart muxscope-schedule.service muxscope-notify.service"
         );
     }
@@ -1842,6 +1990,7 @@ mod tests {
                 "linger",
                 "processes",
                 "mounts",
+                "claude_socket",
                 "files",
                 "subids",
                 "user",
@@ -1854,10 +2003,14 @@ mod tests {
             "sudo tailscale serve --https=8744 off"
         );
         assert_eq!(
-            steps[6].cmds[0].to_string(),
+            steps[5].cmds[0].to_string(),
+            "sudo rm -rf --one-file-system /var/lib/muxscope-claude/ana"
+        );
+        assert_eq!(
+            steps[7].cmds[0].to_string(),
             "sudo usermod --del-subuids 165536-231071 --del-subgids 165536-231071 ana"
         );
-        assert_eq!(steps[7].cmds[0].to_string(), "sudo userdel --remove ana");
+        assert_eq!(steps[8].cmds[0].to_string(), "sudo userdel --remove ana");
         removal.keep_home = Some("/home/ana.removed-20261105".into());
         let steps = removal.remove(&seen, &HashSet::new());
         let archive = steps.iter().find(|s| s.name == "archive").unwrap();

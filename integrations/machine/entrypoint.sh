@@ -35,6 +35,17 @@ merge("settings.json", {"permissions": {"defaultMode": "bypassPermissions"},
 merge(".claude.json", {"hasCompletedOnboarding": True, "hasSeenAutoDefaultNudge": True})
 PY
 /usr/local/bin/muxscope install-claude
+# Claude's login is the admin's, through the proxy: a credentials file here
+# would be adopted on a 401, so none stays. A machine of an instance with its
+# own account ("own") keeps its /login.
+case "${MUXSCOPE_CLAUDE_PROXY:-socket}" in
+    own) ;;
+    token)
+        rm -f "$CLAUDE_CONFIG_DIR/.credentials.json"
+        (while :; do /usr/local/bin/muxscope claude-forward; sleep 1; done) &
+        ;;
+    *) rm -f "$CLAUDE_CONFIG_DIR/.credentials.json" ;;
+esac
 /usr/bin/tmux -L muxscope has-session -t "=$MUXSCOPE_MACHINE" 2>/dev/null \
     || /usr/bin/tmux -L muxscope new-session -d -s "$MUXSCOPE_MACHINE" -c "$MUXSCOPE_PROJECT_DIR"
 exec /usr/local/bin/muxscope notify run

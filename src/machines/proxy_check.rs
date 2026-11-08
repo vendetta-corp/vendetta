@@ -1,0 +1,255 @@
+//! The image check for the Claude proxy: a fresh image's Claude, with no
+//! network, asks a stand-in on a socket like the proxy's and must get its
+//! reply. It needs no runtime network and no credentials. A Claude version
+//! whose socket mode changed fails here, not in a machine.
+
+use super::{ProxyMode, runtime::Runtime};
+use anyhow::{Context, Result, ensure};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+
+/// The stand-in's answer, which Claude prints.
+pub const REPLY: &str = "MUXSCOPE PROXY CHECK OK";
+
+/// What the stand-in saw: method, path, and the credential, if any.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub method: String,
+    pub path: String,
+    pub authorization: Option<String>,
+}
+
+fn event(name: &str, data: serde_json::Value) -> String {
+    format!("event: {name}\ndata: {data}\n\n")
+}
+
+fn answer(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, String) {
+    let path = path.split('?').next().unwrap_or_default();
+    match (method, path) {
+        ("HEAD", "/api/hello") => (200, "application/json", String::new()),
+        ("GET", "/api/claude_code/policy_limits") => {
+            (200, "application/json", r#"{"restrictions":{}}"#.into())
+        }
+        ("POST", "/v1/messages/count_tokens") => {
+            (200, "application/json", r#"{"input_tokens":1}"#.into())
+        }
+        ("POST", "/v1/messages") => {
+            let stream = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|request| request["stream"].as_bool())
+                .unwrap_or(false);
+            let message = serde_json::json!({"id": "msg_check", "type": "message", "role": "assistant",
+                "model": "claude-sonnet-4-5", "stop_sequence": null,
+                "usage": {"input_tokens": 1, "output_tokens": 1}});
+            if !stream {
+                let mut whole = message.clone();
+                whole["content"] = serde_json::json!([{"type": "text", "text": REPLY}]);
+                whole["stop_reason"] = "end_turn".into();
+                return (200, "application/json", whole.to_string());
+            }
+            let mut start = message;
+            start["content"] = serde_json::json!([]);
+            start["stop_reason"] = serde_json::Value::Null;
+            let body = [
+                event("message_start", serde_json::json!({"type": "message_start", "message": start})),
+                event("content_block_start", serde_json::json!({"type": "content_block_start", "index": 0,
+                    "content_block": {"type": "text", "text": ""}})),
+                event("content_block_delta", serde_json::json!({"type": "content_block_delta", "index": 0,
+                    "delta": {"type": "text_delta", "text": REPLY}})),
+                event("content_block_stop", serde_json::json!({"type": "content_block_stop", "index": 0})),
+                event("message_delta", serde_json::json!({"type": "message_delta",
+                    "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 1}})),
+                event("message_stop", serde_json::json!({"type": "message_stop"})),
+            ]
+            .concat();
+            (200, "text/event-stream", body)
+        }
+        _ => (
+            404,
+            "application/json",
+            r#"{"type":"error","error":{"type":"not_found_error","message":"check"}}"#.into(),
+        ),
+    }
+}
+
+/// Serves one connection's requests, noting each.
+fn serve(stream: UnixStream, seen: &Mutex<Vec<Seen>>) -> Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(90)))?;
+    let mut reader = BufReader::new(stream);
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let mut parts = line.split_whitespace();
+        let (method, path) = (
+            parts.next().unwrap_or_default().to_owned(),
+            parts.next().unwrap_or_default().to_owned(),
+        );
+        let mut length = 0usize;
+        let mut authorization = None;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header)?;
+            let header = header.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.split_once(':') {
+                match name.trim().to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap_or(0),
+                    "authorization" | "x-api-key" => authorization = Some(value.trim().to_owned()),
+                    _ => {}
+                }
+            }
+        }
+        ensure!(length <= 64 * 1024 * 1024, "Too large");
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        seen.lock().unwrap().push(Seen {
+            method: method.clone(),
+            path: path.clone(),
+            authorization,
+        });
+        let (status, kind, text) = answer(&method, &path, &body);
+        let out = reader.get_mut();
+        write!(
+            out,
+            "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\r\n{text}",
+            text.len()
+        )?;
+        out.flush()?;
+    }
+}
+
+/// Whether what the stand-in saw is Claude's proxy mode working: the reply's
+/// request, the policy fetch in socket mode, and no credential but the
+/// placeholder.
+pub fn judge(mode: ProxyMode, seen: &[Seen], output: &str) -> Result<()> {
+    let expected = match mode {
+        ProxyMode::Socket => crate::claude_proxy::PLACEHOLDER,
+        ProxyMode::Token => crate::claude_proxy::TOKEN_MODE_TOKEN,
+    };
+    for request in seen {
+        if let Some(credential) = &request.authorization {
+            ensure!(
+                credential == &format!("Bearer {expected}") || credential == expected,
+                "Claude sent a credential other than its placeholder on {} {}",
+                request.method,
+                request.path
+            );
+        }
+    }
+    let path = |prefix: &str| seen.iter().any(|request| request.path.starts_with(prefix));
+    ensure!(
+        path("/v1/messages"),
+        "Claude sent no /v1/messages request on the socket"
+    );
+    if mode == ProxyMode::Socket {
+        ensure!(
+            path("/api/claude_code/policy_limits"),
+            "Claude did not fetch policy_limits on the socket"
+        );
+    }
+    ensure!(
+        output.contains(REPLY),
+        "Claude did not print the stand-in's reply"
+    );
+    Ok(())
+}
+
+/// Runs the check against image `tag` in `scratch` (a private folder that is
+/// removed after).
+pub fn check(runtime: &Runtime, tag: &str, mode: ProxyMode, scratch: &Path) -> Result<()> {
+    std::fs::create_dir_all(scratch)?;
+    std::fs::set_permissions(scratch, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let socket = scratch.join(crate::claude_proxy::SOCKET);
+    let _ = std::fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).context("The check's socket")?;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    {
+        let seen = seen.clone();
+        thread::Builder::new()
+            .name("proxy check".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let seen = seen.clone();
+                    thread::spawn(move || {
+                        let _ = serve(stream, &seen);
+                    });
+                }
+            })?;
+    }
+    let output = runtime.output(
+        &runtime.check_arguments(tag, scratch, mode),
+        Duration::from_secs(120),
+    )?;
+    let text = format!("{}{}", output.stdout, output.stderr);
+    let seen = seen.lock().unwrap().clone();
+    let judged = judge(mode, &seen, &output.stdout);
+    ensure!(
+        output.status.success() || judged.is_ok(),
+        "Claude exited with {} in the check: {}",
+        output.status,
+        text.trim().chars().take(400).collect::<String>()
+    );
+    judged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(path: &str, authorization: Option<&str>) -> Seen {
+        Seen {
+            method: "GET".into(),
+            path: path.into(),
+            authorization: authorization.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_judge_wants_the_reply_the_policy_and_only_the_placeholder() {
+        let good = [
+            seen("/api/claude_code/policy_limits", None),
+            seen("/v1/messages?beta=true", Some("Bearer ssh-placeholder")),
+        ];
+        judge(ProxyMode::Socket, &good, REPLY).unwrap();
+        assert!(judge(ProxyMode::Socket, &good, "nothing").is_err());
+        assert!(judge(ProxyMode::Socket, &good[1..], REPLY).is_err());
+        judge(
+            ProxyMode::Token,
+            &good[1..2]
+                .iter()
+                .map(|s| Seen {
+                    authorization: Some("Bearer muxscope-proxy".into()),
+                    ..s.clone()
+                })
+                .collect::<Vec<_>>(),
+            REPLY,
+        )
+        .unwrap();
+        let leaked = [
+            good[0].clone(),
+            seen("/v1/messages", Some("Bearer sk-ant-oat01-x")),
+        ];
+        assert!(judge(ProxyMode::Socket, &leaked, REPLY).is_err());
+    }
+
+    #[test]
+    fn the_stand_in_streams_when_asked() {
+        let (_, kind, body) = answer("POST", "/v1/messages?beta=true", br#"{"stream":true}"#);
+        assert_eq!(kind, "text/event-stream");
+        assert!(body.contains(REPLY) && body.contains("message_stop"));
+        let (_, kind, body) = answer("POST", "/v1/messages", b"{}");
+        assert_eq!(kind, "application/json");
+        assert!(body.contains(REPLY));
+        assert_eq!(answer("GET", "/api/oauth/profile", b"").0, 404);
+    }
+}

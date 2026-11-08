@@ -7,6 +7,7 @@
 pub mod cli;
 pub mod inside;
 pub mod link;
+pub mod proxy_check;
 pub mod report;
 pub mod route;
 pub mod runtime;
@@ -40,7 +41,28 @@ pub struct Settings {
     pub image: String,
     pub memory: String,
     pub prefix: String,
+    /// How machines' Claude reaches the admin's Claude proxy.
+    pub claude_proxy: ProxyMode,
     pub projects: BTreeMap<String, Project>,
+}
+
+/// `socket`: Claude's native socket mode. `token`: a dummy token and a base
+/// URL on a forwarder inside the machine, for a Claude whose socket mode broke.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyMode {
+    #[default]
+    Socket,
+    Token,
+}
+
+impl ProxyMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Socket => "socket",
+            Self::Token => "token",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -51,6 +73,7 @@ impl Default for Settings {
             image: "muxscope-machine".into(),
             memory: "2g".into(),
             prefix: "muxscope-".into(),
+            claude_proxy: ProxyMode::Socket,
             projects: BTreeMap::new(),
         }
     }
@@ -167,6 +190,9 @@ pub struct Machine {
     pub inbox: PathBuf,
     pub directory: PathBuf,
     pub memory: String,
+    /// The Claude proxy target's folder, mounted at /run/muxscope-claude;
+    /// none for an instance with its own Claude account.
+    pub claude_dir: Option<PathBuf>,
 }
 
 impl Machine {
@@ -187,6 +213,7 @@ impl Machine {
             // Named after the machine, so the project inside is named as on the host.
             clone: directory.join(name),
             inbox: directory.join("inbox"),
+            claude_dir: crate::claude_proxy::machine_target_dir(&directory, name),
             directory,
             memory: project
                 .memory
