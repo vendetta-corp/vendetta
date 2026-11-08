@@ -123,6 +123,8 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
         if let Some(shared) = &shared {
             project = received_project(&project, &shared.by);
             value["project"] = json!(project);
+            // The sharer's paths are never sent; nothing here is in their folders.
+            value["cwd"] = json!("");
         }
         let shares = value["shares"]
             .as_array()
