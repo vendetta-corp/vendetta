@@ -958,19 +958,10 @@ fn machine_state(machine: &crate::machines_ui::MachineAgent) -> Option<Icon> {
 const SHARED: Color = Color::Rgb(245, 194, 231);
 
 /// What a machine agent's preview header says of its shares, after its
-/// title: who shares it, with this person's role; or who this person shares
-/// it with.
+/// title: who shares it; or who this person shares it with.
 fn share_line(machine: &crate::machines_ui::MachineAgent, icons: &IconSet) -> String {
     if let Some(shared) = &machine.shared {
-        let role = match shared.role {
-            muxscope_protocol::ShareRole::Viewer => "viewer",
-            muxscope_protocol::ShareRole::Collaborator => "collaborator",
-        };
-        return format!(
-            "  {} shared by {} · {role}",
-            icons.get(Icon::Received),
-            shared.by
-        );
+        return format!("  {} shared by {}", icons.get(Icon::Received), shared.by);
     }
     if machine.shares.is_empty() {
         return String::new();
@@ -1007,24 +998,6 @@ fn share_spans<'a>(
         ));
     }
     spans
-}
-
-/// The role this person has on a received project's entries: a collaborator
-/// when any lets them drive it.
-fn received_role<'a>(
-    machines: impl IntoIterator<Item = &'a crate::machines_ui::MachineAgent>,
-) -> Option<&'static str> {
-    let roles: Vec<_> = machines
-        .into_iter()
-        .filter_map(|machine| machine.shared.as_ref().map(|shared| shared.role))
-        .collect();
-    (!roles.is_empty()).then(|| {
-        if roles.contains(&muxscope_protocol::ShareRole::Collaborator) {
-            "collaborator"
-        } else {
-            "viewer"
-        }
-    })
 }
 
 /// An agent's state icon, dimmed to its machine's state when that is down.
@@ -1081,14 +1054,6 @@ fn summary(
         // The project runs agents in its machine.
         spans.extend(machine_badge);
         spans.extend(shares);
-        // A received project says this person's role on it.
-        if let Some(role) = received_role(
-            row.agents
-                .iter()
-                .filter_map(|i| machines.get(&unplaced[*i].agent.pid)),
-        ) {
-            spans.push(Span::styled(format!("{role} "), SHARED));
-        }
         return Line::from(spans);
     }
     let mut spans = Vec::new();
@@ -1581,8 +1546,8 @@ impl App {
     }
 
     /// Why `action` does nothing on what another person shares with this one,
-    /// said before anything is sent: what a share never allows, and what this
-    /// person's role does not. The sharer's worker checks again, and decides.
+    /// said before anything is sent: what the sharer keeps, and anything while
+    /// their Muxscope does not answer. The sharer's worker checks again, and decides.
     fn share_refusal(&self, action: Action) -> Option<String> {
         let tagged = matches!(
             action,
@@ -1597,7 +1562,6 @@ impl App {
         let shared = machine.shared.as_ref()?;
         let by = clean(&shared.by);
         let unreachable = shared.state == muxscope_protocol::SharedState::Unreachable;
-        let viewer = !machine.collaborator();
         Some(match action {
             Action::Close | Action::CloseTagged | Action::Stop => format!(
                 "{by} stops and deletes their own agents; you can leave the share in the apps."
@@ -1613,24 +1577,7 @@ impl App {
                 format!("Schedules stay with their owner; {by}'s agents cannot be scheduled here.")
             }
             Action::Trust => format!("{by}'s project file is theirs to trust."),
-            Action::NewAgent => {
-                let project_share = self.teams.machines.values().any(|other| {
-                    other.project == machine.project
-                        && other.shared.as_ref().is_some_and(|other| {
-                            other.kind == muxscope_protocol::ShareKind::Project
-                                && other.role == muxscope_protocol::ShareRole::Collaborator
-                        })
-                });
-                if unreachable {
-                    format!("{by}'s Muxscope is not reachable.")
-                } else if viewer {
-                    format!("A viewer cannot start agents in {by}'s project.")
-                } else if !project_share {
-                    format!("Only a project share lets you start agents in {by}'s project.")
-                } else {
-                    return None;
-                }
-            }
+            Action::NewAgent if unreachable => format!("{by}'s Muxscope is not reachable."),
             Action::Confirm if live => format!(
                 "{by}'s agents run on their computer: the preview shows its screen, and the apps open its chat."
             ),
@@ -1638,9 +1585,6 @@ impl App {
                 format!("{by}'s project has no session here; its agents are listed beneath it.")
             }
             Action::Confirm if unreachable => format!("{by}'s Muxscope is not reachable."),
-            Action::Confirm if viewer => {
-                format!("A viewer cannot resume {by}'s conversations.")
-            }
             _ => return None,
         })
     }
@@ -6286,11 +6230,7 @@ impl App {
                         format!(" {}", self.icons.get(Icon::Machine)),
                         MACHINE,
                     ));
-                    // Another person's, with this person's role; or this
-                    // person's, with how many people see some of it.
-                    if let Some(role) = received_role(self.row_machines(row)) {
-                        spans.push(Span::styled(format!(" {role}"), SHARED));
-                    }
+                    // This person's own, with how many people see some of it.
                     let given = share_spans(
                         self.row_machines(row)
                             .filter(|machine| machine.shared.is_none()),
@@ -12412,12 +12352,7 @@ mod tests {
 
     /// `value`, a machine entry, as another person's worker lists it to this
     /// one: its keys wrapped with their name, and `shared`.
-    fn received_value(
-        mut value: serde_json::Value,
-        role: &str,
-        kind: &str,
-        state: &str,
-    ) -> serde_json::Value {
+    fn received_value(mut value: serde_json::Value, state: &str) -> serde_json::Value {
         let wrap = |key: &serde_json::Value| {
             muxscope_protocol::peer_key("georgi", key.as_str().unwrap()).unwrap()
         };
@@ -12430,28 +12365,22 @@ mod tests {
         value["process_key"] = wrap(&value["process_key"]).into();
         value["conversation_key"] = wrap(&inner).into();
         value["shared"] = serde_json::json!({"by": "Georgi", "person": "georgi",
-            "role": role, "kind": kind, "key": inner, "state": state});
+            "key": inner, "state": state});
         // As the worker lists it: no path of the sharer's.
         value.as_object_mut().unwrap().remove("cwd");
         value
     }
 
     #[test]
-    fn shared_agents_list_apart_and_refuse_what_their_role_lacks() {
+    fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
         let mut app = App::new(tree());
         let mut panes = tracked_panes();
         // This person's own machine project of the same name, shared with Ana.
         let mut own = machine_value(170, "running", "running");
-        own["shares"] = serde_json::json!([{"id": "s-1", "person": "ana", "name": "Ana",
-            "role": "viewer", "kind": "project"}]);
+        own["shares"] = serde_json::json!([{"id": "s-1", "person": "ana", "name": "Ana"}]);
         let mut listed = vec![
             own,
-            received_value(
-                machine_value(171, "running", "running"),
-                "viewer",
-                "project",
-                "linked",
-            ),
+            received_value(machine_value(171, "running", "running"), "linked"),
         ];
         let mut machines = crate::machines_ui::assign(&mut listed);
         let mut ended = machine_value(160, "idle", "running");
@@ -12461,7 +12390,7 @@ mod tests {
         for field in ["boot", "server", "tmux_session", "process_start"] {
             ended[field] = "".into();
         }
-        let mut recorded = vec![received_value(ended, "viewer", "project", "linked")];
+        let mut recorded = vec![received_value(ended, "linked")];
         machines.extend(crate::machines_ui::assign(&mut recorded));
         app.unplaced = place_agents(&mut panes, &listed);
         app.panes = panes;
@@ -12509,18 +12438,17 @@ mod tests {
         assert!(theirs.contains(received_glyph), "{theirs}");
         let screen = rendered(&mut app, 160, 30);
         assert!(screen.contains("project ⇄ Georgi"), "{screen}");
-        assert!(screen.contains("viewer"), "{screen}");
 
-        // The preview names the sharer and the role.
+        // The preview names the sharer.
         app.selected = agent_row(&app, 1);
         let screen = rendered(&mut app, 160, 30);
-        assert!(screen.contains("shared by Georgi · viewer"), "{screen}");
+        assert!(screen.contains("shared by Georgi"), "{screen}");
         assert!(
             process_label(app.unplaced[1].agent.pid, listed[1]["process_key"].as_str())
                 .contains("georgi's machine project")
         );
 
-        // A viewer: what a share never allows, and what the role lacks, say why.
+        // What the sharer keeps says why.
         for action in [
             Action::Close,
             Action::Stop,
@@ -12529,7 +12457,6 @@ mod tests {
             Action::Absorb,
             Action::TeamChoice,
             Action::Schedule,
-            Action::NewAgent,
             Action::Confirm,
         ] {
             let refusal = app.share_refusal(action);
@@ -12540,11 +12467,13 @@ mod tests {
                 "{action:?}: {refusal:?}"
             );
         }
+        // Everyone a project is shared with may start agents in it, and mute.
+        assert_eq!(app.share_refusal(Action::NewAgent), None);
         assert_eq!(app.share_refusal(Action::Mute), None);
         assert!(
-            app.share_refusal(Action::NewAgent)
+            app.share_refusal(Action::Confirm)
                 .unwrap()
-                .contains("viewer")
+                .contains("run on their computer")
         );
         // This person's own agent is unaffected.
         app.selected = agent_row(&app, 0);
@@ -12553,43 +12482,6 @@ mod tests {
         app.tags.insert(app.rows[agent_row(&app, 1)].key.clone());
         assert!(app.share_refusal(Action::Stop).is_some());
         app.tags.clear();
-
-        // A viewer cannot resume; a collaborator can, and starts agents only
-        // with a project share.
-        app.focus = Focus::History;
-        app.history_selected = 0;
-        assert!(
-            app.share_refusal(Action::Confirm)
-                .unwrap()
-                .contains("cannot resume")
-        );
-        for machine in app.teams.machines.values_mut() {
-            if let Some(shared) = machine.shared.as_mut() {
-                shared.role = muxscope_protocol::ShareRole::Collaborator;
-                shared.kind = muxscope_protocol::ShareKind::Chat;
-            }
-        }
-        assert_eq!(app.share_refusal(Action::Confirm), None);
-        assert!(app.share_refusal(Action::Close).is_some());
-        app.focus = Focus::Tree;
-        app.selected = agent_row(&app, 1);
-        assert!(
-            app.share_refusal(Action::NewAgent)
-                .unwrap()
-                .contains("Only a project share")
-        );
-        for machine in app.teams.machines.values_mut() {
-            if let Some(shared) = machine.shared.as_mut() {
-                shared.kind = muxscope_protocol::ShareKind::Project;
-            }
-        }
-        assert_eq!(app.share_refusal(Action::NewAgent), None);
-        // The live agent opens only in the apps, and the project has no session here.
-        assert!(
-            app.share_refusal(Action::Confirm)
-                .unwrap()
-                .contains("run on their computer")
-        );
         app.selected = received;
         assert!(
             app.share_refusal(Action::Confirm)
@@ -12597,11 +12489,27 @@ mod tests {
                 .contains("no session here")
         );
 
+        // An ended conversation resumes, unless the sharer cannot be reached.
+        app.focus = Focus::History;
+        app.history_selected = 0;
+        assert_eq!(app.share_refusal(Action::Confirm), None);
+        assert!(app.share_refusal(Action::Close).is_some());
+        for machine in app.teams.machines.values_mut() {
+            if let Some(shared) = machine.shared.as_mut() {
+                shared.state = muxscope_protocol::SharedState::Unreachable;
+            }
+        }
+        assert!(
+            app.share_refusal(Action::Confirm)
+                .unwrap()
+                .contains("not reachable")
+        );
+
         // A share refusal from the worker shows its sentence.
-        app.error = "worker error: share_role: a viewer cannot send_message".into();
+        app.error = "worker error: share_none: nobody called x".into();
         let screen = rendered(&mut app, 160, 30);
         assert!(
-            screen.contains("Your role on this share does not allow that."),
+            screen.contains("This is not shared with you, or no longer."),
             "{screen}"
         );
     }
