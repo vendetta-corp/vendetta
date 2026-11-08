@@ -1,0 +1,371 @@
+// People, shares, container projects, jobs, and the Claude login: what the
+// app wire says of them, parsed so a value this client cannot read is left out
+// rather than guessed (docs/app-protocol.md, People through Claude login).
+import { type AgentMachine, arr, bool, num, obj, parseMachine, str } from "./models";
+import type * as Wire from "./wire";
+
+export type ShareRole = Wire.ShareRole;
+export type ShareKind = Wire.ShareKind;
+export type PeerState = Wire.PeerState;
+export type SharedFrom = Wire.SharedFrom;
+export type ShareTo = Wire.ShareTo;
+export type Share = Wire.Share;
+export type ReceivedShare = Wire.ReceivedShare;
+export type Shares = Wire.Shares;
+export type Person = Wire.Person;
+export type Job = Wire.Job;
+export type Instance = Wire.Instance;
+export type Pairing = Wire.Pairing;
+export type ContainerProject = Wire.ContainerProject;
+export type ClaudeLogin = Wire.ClaudeLogin;
+export type LoginTarget = Wire.LoginTarget;
+
+const ROLES: ShareRole[] = ["viewer", "collaborator"];
+const KINDS: ShareKind[] = ["chat", "project"];
+const PEER_STATES: PeerState[] = ["linked", "unreachable", "squatted"];
+
+const role = (value: unknown): ShareRole | undefined => (ROLES.includes(value as ShareRole) ? (value as ShareRole) : undefined);
+const kind = (value: unknown): ShareKind | undefined => (KINDS.includes(value as ShareKind) ? (value as ShareKind) : undefined);
+/** A link state this client does not know reads unreachable: never taken for one that takes input. */
+const peerState = (value: unknown): PeerState => (PEER_STATES.includes(value as PeerState) ? (value as PeerState) : "unreachable");
+
+export const ROLE_LABEL: Record<ShareRole, string> = { viewer: "Viewer", collaborator: "Collaborator" };
+
+/** A chat's or entry's `shared`: another person's, with a role this client knows, or none. */
+export function parseShared(value: unknown): SharedFrom | undefined {
+  if (value === undefined || value === null) return undefined;
+  const f = obj(value);
+  const by = str(f.by);
+  const r = role(f.role);
+  const k = kind(f.kind);
+  if (!by || !r || !k) return undefined;
+  return { by, role: r, kind: k, state: peerState(f.state) };
+}
+
+/** A chat's `shares`: who this person shares it with. */
+export function parseShareTo(value: unknown): ShareTo[] {
+  return arr(value).flatMap((item) => {
+    const f = obj(item);
+    const id = str(f.id);
+    const name = str(f.name);
+    const r = role(f.role);
+    const k = kind(f.kind);
+    return id && name && r && k ? [{ id, name, role: r, kind: k }] : [];
+  });
+}
+
+/** A project group: its sharer and machine when it has them. */
+export interface GroupInfo {
+  id: string;
+  name: string;
+  sharedBy?: string;
+  machine?: AgentMachine;
+}
+
+export function parseGroup(value: unknown): GroupInfo | undefined {
+  const f = obj(value);
+  const id = str(f.id);
+  const name = str(f.name);
+  if (id === undefined || name === undefined) return undefined;
+  const sharedBy = str(f.shared_by);
+  const machine = parseMachine(f.machine);
+  return { id, name, ...(sharedBy ? { sharedBy } : {}), ...(machine ? { machine } : {}) };
+}
+
+/**
+ * What a project's list shows it as: a shared one is its own project, named
+ * with its sharer, so it never merges with one of this person's of the same name.
+ */
+export function groupTitle(group: { name: string; sharedBy?: string }): string {
+  return group.sharedBy ? `${group.name} · ${group.sharedBy}` : group.name;
+}
+
+export function parseShares(value: unknown): Shares {
+  const f = obj(value);
+  const given = arr(f.given).flatMap((item): Share[] => {
+    const s = obj(item);
+    const id = str(s.id);
+    const k = kind(s.kind);
+    const project = str(s.project);
+    const person = str(s.person);
+    const r = role(s.role);
+    if (!id || !k || !project || !person || !r) return [];
+    const topic = str(s.topic);
+    const key = str(s.conversation_key);
+    return [{ id, kind: k, project, ...(topic ? { topic } : {}), ...(key ? { conversation_key: key } : {}), person, name: str(s.name) ?? person, role: r, created_ms: num(s.created_ms) ?? 0 }];
+  });
+  const received = arr(f.received).flatMap((item): ReceivedShare[] => {
+    const s = obj(item);
+    const id = str(s.id);
+    const k = kind(s.kind);
+    const project = str(s.project);
+    const by = str(s.by);
+    const r = role(s.role);
+    if (!id || !k || !project || !by || !r) return [];
+    const topic = str(s.topic);
+    const group = str(s.group);
+    return [{ id, kind: k, project, ...(topic ? { topic } : {}), ...(group ? { group } : {}), by, role: r, state: peerState(s.state) }];
+  });
+  return { given, received };
+}
+
+export function parsePeople(value: unknown): Person[] {
+  return arr(obj(value).people).flatMap((item) => {
+    const p = obj(item);
+    const name = str(p.name);
+    if (!name) return [];
+    return [{ name, display_name: str(p.display_name) || name, admin: p.admin === true, me: p.me === true, state: peerState(p.state) }];
+  });
+}
+
+/** The people a share can name: everyone but this person. */
+export const shareable = (people: Person[]): Person[] => people.filter((p) => !p.me);
+
+const JOB_STATES: Wire.JobState[] = ["running", "done", "failed"];
+
+export function parseJobs(value: unknown): Job[] {
+  return arr(obj(value).jobs).flatMap((item): Job[] => {
+    const j = obj(item);
+    const id = str(j.id);
+    const state = j.state as Wire.JobState;
+    if (!id || !JOB_STATES.includes(state)) return [];
+    const steps = arr(j.steps).filter((s): s is string => typeof s === "string");
+    const error = str(j.error);
+    const ended = num(j.ended_ms);
+    return [
+      {
+        id,
+        kind: (str(j.kind) ?? "project_create") as Wire.JobKind,
+        instance: str(j.instance) ?? "",
+        target: str(j.target) ?? "",
+        step: str(j.step) ?? "",
+        steps,
+        state,
+        ...(error ? { error } : {}),
+        started_ms: num(j.started_ms) ?? 0,
+        ...(ended !== undefined ? { ended_ms: ended } : {}),
+      },
+    ];
+  });
+}
+
+export type StepState = "done" | "running" | "failed" | "waiting";
+
+/** Each step of a job with how far it got: those before `step` done, `step` itself as the job is, the rest waiting. */
+export function jobSteps(job: Job): { step: string; state: StepState }[] {
+  const at = job.steps.indexOf(job.step);
+  return job.steps.map((step, index) => {
+    if (job.state === "done") return { step, state: "done" };
+    if (at < 0 || index > at) return { step, state: "waiting" };
+    if (index < at) return { step, state: "done" };
+    return { step, state: job.state === "failed" ? "failed" : "running" };
+  });
+}
+
+/** What people read for a step's name. */
+export const STEP_LABEL: Record<string, string> = {
+  user: "Linux user",
+  install: "Install Muxscope",
+  service: "Start their Muxscope",
+  config: "Configuration",
+  image: "Build the machine image",
+  clone: "Clone the repository",
+  create: "Create the machine",
+  restart_enabled: "Start with the computer",
+  login: "Claude login",
+  ready: "Ready",
+  stop: "Stop the machine",
+  remove: "Remove",
+  volumes: "Remove its volumes",
+  shares: "End its shares",
+  pair: "Pairing code",
+};
+
+export const stepLabel = (step: string): string => STEP_LABEL[step] ?? step.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+export function parseInstances(value: unknown): Instance[] {
+  return arr(obj(value).instances).flatMap((item): Instance[] => {
+    const i = obj(item);
+    const name = str(i.name);
+    if (!name) return [];
+    const uid = num(i.uid);
+    return [
+      {
+        name,
+        display_name: str(i.display_name) || name,
+        ...(uid !== undefined ? { uid } : {}),
+        port: num(i.port) ?? 0,
+        web_url: str(i.web_url) ?? "",
+        state: str(i.state) ?? "",
+        worker_running: i.worker_running === true,
+        endpoint_up: i.endpoint_up === true,
+        current: i.current === true,
+        link: peerState(i.link),
+        projects: arr(i.projects).flatMap((p) => {
+          const o = obj(p);
+          const project = str(o.name);
+          if (!project) return [];
+          const machine = parseMachine(o.machine);
+          return [{ name: project, ...(machine ? { machine } : {}) }];
+        }),
+      },
+    ];
+  });
+}
+
+export function parsePairing(value: unknown): Pairing | undefined {
+  const f = obj(value);
+  const code = str(f.code);
+  if (!code) return undefined;
+  return { code, qr: str(f.qr) ?? "", web_url: str(f.web_url) ?? "", expires_ms: num(f.expires_ms) ?? 0 };
+}
+
+const CONTAINER_STATES: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent"];
+const ORIGINS: Wire.ContainerOrigin[] = ["existing", "new", "clone"];
+
+export function parseContainerProjects(value: unknown): ContainerProject[] {
+  return arr(obj(value).projects).flatMap((item): ContainerProject[] => {
+    const p = obj(item);
+    const name = str(p.name);
+    if (!name) return [];
+    const state = CONTAINER_STATES.includes(p.state as Wire.ContainerState) ? (p.state as Wire.ContainerState) : "unreachable";
+    const unfetched = arr(p.unfetched).filter((b): b is string => typeof b === "string");
+    const shares = parseShareTo(p.shares);
+    const error = str(p.error);
+    return [
+      {
+        name,
+        state,
+        repo: str(p.repo) ?? "",
+        origin: ORIGINS.includes(p.origin as Wire.ContainerOrigin) ? (p.origin as Wire.ContainerOrigin) : "existing",
+        image_current: p.image_current !== false,
+        memory: str(p.memory) ?? "",
+        agents: num(p.agents) ?? 0,
+        ...(unfetched.length ? { unfetched } : {}),
+        ...(shares.length ? { shares } : {}),
+        ...(error ? { error } : {}),
+      },
+    ];
+  });
+}
+
+/** A removal plan: what the worker will do, in lines to show, and the token `remove` takes. */
+export interface RemovalPlan {
+  plan: unknown;
+  lines: string[];
+}
+
+export function parsePlan(value: unknown): RemovalPlan | undefined {
+  const f = obj(value);
+  if (f.plan === undefined || f.plan === null) return undefined;
+  return { plan: f.plan, lines: arr(f.lines).filter((l): l is string => typeof l === "string") };
+}
+
+const LOGIN_STATES: Wire.LoginTargetState[] = ["working", "pending", "failing", "unreachable", "own"];
+
+/** The Claude login's status; a token, were one ever sent, is never read. */
+export function parseClaudeLogin(value: unknown): ClaudeLogin | undefined {
+  const f = obj(value);
+  const enabled = bool(f.enabled);
+  if (enabled === undefined) return undefined;
+  const expires = num(f.expires_ms);
+  return {
+    enabled,
+    present: f.present === true,
+    ...(expires !== undefined ? { expires_ms: expires } : {}),
+    targets: arr(f.targets).flatMap((item): LoginTarget[] => {
+      const t = obj(item);
+      const target = str(t.target);
+      if (!target) return [];
+      const state = LOGIN_STATES.includes(t.state as Wire.LoginTargetState) ? (t.state as Wire.LoginTargetState) : "unreachable";
+      const asOf = num(t.as_of_ms);
+      const detail = str(t.detail);
+      return [{ target, state, ...(asOf !== undefined ? { as_of_ms: asOf } : {}), ...(detail ? { detail } : {}) }];
+    }),
+  };
+}
+
+// MARK: What a share allows
+
+/** Something done to a chat that a share may or may not allow (docs/protocol.md, roles). */
+export type ChatAction = "send" | "answer" | "interrupt" | "commands" | "photo" | "resume" | "create" | "stop" | "delete" | "rename" | "keep" | "team" | "approve" | "mute" | "share";
+
+const COLLABORATOR: ReadonlySet<ChatAction> = new Set(["send", "answer", "interrupt", "commands", "photo", "resume", "mute"]);
+
+/**
+ * Whether this person may do it in a chat: everything in their own; in a shared
+ * one what the role allows, and nothing that writes while the sharer is out of reach.
+ * Their own mute of a shared chat is theirs, so a Viewer may mute too.
+ */
+export function allows(shared: SharedFrom | undefined, action: ChatAction, kindOfShare?: ShareKind): boolean {
+  if (!shared) return true;
+  if (action === "mute") return true;
+  if (shared.state !== "linked") return false;
+  if (shared.role !== "collaborator") return false;
+  if (action === "create") return (kindOfShare ?? shared.kind) === "project";
+  return COLLABORATOR.has(action);
+}
+
+/** Why a shared chat takes no input, as the composer's place says it; none when it does. */
+export function inputBlocked(shared: SharedFrom | undefined): string | undefined {
+  if (!shared) return undefined;
+  if (shared.state !== "linked") return `${shared.by}’s Muxscope is not reachable.`;
+  if (shared.role === "viewer") return `${shared.by} shares this with you to view. Only collaborators can send.`;
+  return undefined;
+}
+
+/** Only a container project, or a chat in one, of this person's own can be shared. */
+export function canShare(item: { machine?: AgentMachine; shared?: SharedFrom; sharedBy?: string } | undefined): boolean {
+  return !!item?.machine && !item.shared && !item.sharedBy;
+}
+
+export const ONLY_CONTAINERS = "Only container projects can be shared.";
+
+/** "Shared with Ana", "Shared with Ana and Ben", "Shared with Ana and 2 others". */
+export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
+  const names = [...new Set((shares ?? []).map((s) => s.name))];
+  if (!names.length) return undefined;
+  if (names.length === 1) return `Shared with ${names[0]}`;
+  if (names.length === 2) return `Shared with ${names[0]} and ${names[1]}`;
+  return `Shared with ${names[0]} and ${names.length - 1} others`;
+}
+
+/** A refusal reason's sentence when the worker's own message is missing. */
+export const REFUSAL_TEXT: Partial<Record<Wire.Refusal, string>> = {
+  share_none: "This isn’t shared with you.",
+  share_role: "Your role doesn’t allow that.",
+  share_revoked: "This share ended.",
+  peer_unreachable: "Their Muxscope is not reachable.",
+  peer_unsupported: "That can’t be done across a share.",
+  not_container: ONLY_CONTAINERS,
+  not_git: "That folder isn’t a git repository.",
+  sudo_password: "Run `muxscope instance add NAME` in a terminal once: sudo needs a password here.",
+  admin_only: "Only the admin can do that.",
+};
+
+/** The removal a person's name must be typed for: their home goes. */
+export function removalWarning(person: string): string {
+  return `${person}’s home goes: their conversations, chats, paired devices, Claude login, and their container projects with their clones.`;
+}
+
+/** Project and repository names the worker takes for `new` and `clone`. */
+export function validProjectName(name: string): boolean {
+  return /^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name);
+}
+
+/** The project a clone URL names, as `git clone` would: its last part without `.git`. */
+export function cloneName(url: string): string {
+  const last = url.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "";
+  return last.replace(/\.git$/, "").toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[^a-z0-9]+/, "");
+}
+
+/** Instance names `muxscope instance add` takes: a Linux user name. */
+export function validPersonName(name: string): boolean {
+  return /^[a-z_][a-z0-9_-]{0,31}$/.test(name);
+}
+
+/** Display names: 1–40 characters, no newline, quote, or control character. */
+export function validDisplayName(name: string): boolean {
+  // biome-ignore lint: control characters are what is refused
+  return name.length >= 1 && name.length <= 40 && !/["\u0000-\u001f\u007f]/.test(name);
+}

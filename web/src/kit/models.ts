@@ -6,6 +6,7 @@ import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
 import { speakable } from "./speakable";
 import { type Ref, parseRefs } from "./references";
+import { parseShareTo, parseShared } from "./sharing";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -62,6 +63,10 @@ export const stateLabel: Record<AgentState, string> = {
 export interface ProjectGroup {
   id: string;
   name: string;
+  /** A project another person shares: their display name. */
+  sharedBy?: string;
+  /** The project's machine, when it is a container project. */
+  machine?: AgentMachine;
 }
 
 export interface Topic {
@@ -95,6 +100,10 @@ export interface Topic {
   machine?: AgentMachine;
   /** The project file that declares the agent: it always runs, a stop pauses it. */
   declared?: Declared;
+  /** Another person shares this chat: whose, with what role, and whether their Muxscope answers. */
+  shared?: Wire.SharedFrom;
+  /** Who this person shares the chat with. */
+  shares?: Wire.ShareTo[];
 }
 
 export type Declared = Wire.Declared;
@@ -134,7 +143,21 @@ export function parseMachine(value: unknown): AgentMachine | undefined {
 /** A machine agent that takes no input now: its machine is stopped, out of reach, or its runtime is unusable. */
 export const machineDown = (machine?: AgentMachine): boolean => !!machine && machine.state !== "running";
 
-const REFUSALS: Wire.Refusal[] = ["machine_stopped", "machine_unreachable", "machine_unavailable", "machine_unsupported"];
+const REFUSALS: Wire.Refusal[] = [
+  "machine_stopped",
+  "machine_unreachable",
+  "machine_unavailable",
+  "machine_unsupported",
+  "share_none",
+  "share_role",
+  "share_revoked",
+  "peer_unreachable",
+  "peer_unsupported",
+  "not_container",
+  "not_git",
+  "sudo_password",
+  "admin_only",
+];
 
 /** A refusal's reason, when a failure carries one this client knows. */
 export function parseRefusal(value: unknown): Wire.Refusal | undefined {
@@ -218,6 +241,8 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
   const pins = parsePins(topic.pins);
   const machine = parseMachine(topic.machine);
   const declared = parseDeclared(topic.declared);
+  const shared = parseShared(topic.shared);
+  const shares = parseShareTo(topic.shares);
   return {
     id: topic.id,
     title: topic.title,
@@ -233,6 +258,8 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     ...(topic.state === "exited" && !topic.kept && typeof topic.deletes_ms === "number" ? { deletesMs: topic.deletes_ms } : {}),
     ...(machine ? { machine } : {}),
     ...(declared ? { declared } : {}),
+    ...(shared ? { shared } : {}),
+    ...(shares.length && !shared ? { shares } : {}),
     ...(avatar ? { avatar } : {}),
     ...(tools.length ? { tools } : {}),
     ...(pins.length ? { pins } : {}),
