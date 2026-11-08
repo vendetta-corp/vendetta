@@ -328,10 +328,15 @@ pub(crate) fn remembered(name: &str) -> Option<bool> {
 /// Remembers a choice beside the others. Best effort: an unsaved choice
 /// still applies while the chooser is open.
 pub(crate) fn remember(name: &str, value: bool) {
+    remember_value(name, serde_json::json!(value));
+}
+
+/// Remembers any choice beside the others, as `remember` does.
+fn remember_value(name: &str, value: serde_json::Value) {
     let path = chooser_state();
     let temporary = path.with_extension(format!("json.{}", std::process::id()));
     let mut choices = chooser_choices();
-    choices[name] = serde_json::json!(value);
+    choices[name] = value;
     let saved = muxscope_protocol::private_state_directory(&muxscope_protocol::state_directory())
         .and_then(|()| {
             std::fs::write(&temporary, choices.to_string())?;
@@ -350,6 +355,33 @@ fn load_hide_exited() -> bool {
 
 fn save_hide_exited(hide: bool) {
     remember("hide_exited", hide);
+}
+
+/// What the trust key does about a file: trust it, approve what it added, or
+/// stop trusting it; nothing for one that does not check in an untrusted folder.
+fn file_actions(file: &crate::project_file_ui::File) -> Option<&'static str> {
+    Some(match file.state {
+        // One that does not check is never trusted; its trusted folder can
+        // be untrusted.
+        _ if file.error.is_some() && !file.trusted => return None,
+        "untrusted" => "trust project file",
+        _ if !file.pending.is_empty() => "approve",
+        _ => "untrust project file",
+    })
+}
+
+/// The project file rows the owner opened or folded, by folder.
+fn load_file_open() -> HashMap<String, bool> {
+    chooser_choices()["project_file_open"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(folder, open)| Some((folder.clone(), open.as_bool()?)))
+        .collect()
+}
+
+fn save_file_open(open: &HashMap<String, bool>) {
+    remember_value("project_file_open", serde_json::json!(open));
 }
 
 /// Each history entry with whether it exited: as the worker says, or, for a
@@ -463,6 +495,8 @@ enum Mode {
     Release(Vec<TeamAgent>),
     /// Confirming a decision about a project's `muxscope.toml`.
     ProjectFile(crate::project_file_ui::Confirm),
+    /// What a project's `muxscope.toml` declares and where it stands, by folder.
+    FileInfo(String),
 }
 
 /// A live agent to stop, pinned by PID and process start.
@@ -780,6 +814,11 @@ struct App {
     offset: usize,
     height: usize,
     expanded: HashMap<String, bool>,
+    /// Each project file's row the owner opened or folded, by folder; the
+    /// rest open while their file needs the owner.
+    file_open: HashMap<String, bool>,
+    /// `file_open` changed since it was saved.
+    file_open_changed: bool,
     // Native Agents windows holding several panes expand by default with tabs.
     agent_windows: HashSet<String>,
     tags: HashSet<String>,
@@ -1098,6 +1137,8 @@ impl App {
             offset: 0,
             height: 20,
             expanded: HashMap::new(),
+            file_open: HashMap::new(),
+            file_open_changed: false,
             agent_windows: HashSet::new(),
             tags: HashSet::new(),
             query: String::new(),
@@ -1470,6 +1511,16 @@ impl App {
                     self.error = format!("This agent runs outside tmux. {error:#}");
                 }
             }
+            return None;
+        }
+        if self.focus == Focus::Tree
+            && let Some(folder) = self.rows.get(self.selected).and_then(|row| {
+                row.key
+                    .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)
+            })
+        {
+            self.help_scroll = 0;
+            self.mode = Mode::FileInfo(folder.to_owned());
             return None;
         }
         if self.focus == Focus::Tree
@@ -1856,6 +1907,34 @@ impl App {
                 }
                 None
             }
+            // A project file: its row selected, and its info open.
+            Entry::ProjectFile(folder) => {
+                self.overview = None;
+                self.focus = Focus::Tree;
+                let project = self
+                    .teams
+                    .files
+                    .iter()
+                    .find(|file| file.folder == folder)
+                    .and_then(|file| {
+                        self.rows
+                            .iter()
+                            .find(|row| row.kind == Kind::Session && row.label == file.project)
+                    })
+                    .map(|row| row.key.clone());
+                if let Some(project) = project {
+                    self.expanded.insert(project, true);
+                    self.rebuild();
+                }
+                let key = crate::project_file_ui::file_row_key(&folder);
+                if let Some(row) = self.rows.iter().position(|row| row.key == key) {
+                    self.selected = row;
+                    self.keep_visible();
+                }
+                self.help_scroll = 0;
+                self.mode = Mode::FileInfo(folder);
+                None
+            }
             Entry::Task(id) => {
                 self.open_tasks(hosts.socket(), false);
                 if let Some(screen) = &mut self.tasks_screen {
@@ -2209,7 +2288,9 @@ impl App {
         }
         units.sort_by_cached_key(|unit| {
             let row = &unit[0];
-            if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
+            if row.key.starts_with(crate::project_file_ui::FILE_ROW_PREFIX) {
+                (-1, 0)
+            } else if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
                 (0, 0)
             } else if let Some(archive) = row.archive {
                 (3, -self.history[archive].updated_ms)
@@ -2566,6 +2647,18 @@ impl App {
         // Finished one-time schedules stay folded unless opened or searched.
         if key.ends_with(PAST_SCHEDULES) {
             return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(false);
+        }
+        // A project file's row, by its folder: open while searching, as the
+        // owner left it, or while the file needs them.
+        if let Some(folder) = key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX) {
+            return !self.query.is_empty()
+                || self.file_open.get(folder).copied().unwrap_or_else(|| {
+                    self.teams
+                        .files
+                        .iter()
+                        .find(|file| file.folder == folder)
+                        .is_some_and(|file| file.opens_by_default())
+                });
         }
         let session = !key.contains('\x1f');
         // The projects view lists a project's agents apart from it.
@@ -3170,6 +3263,61 @@ impl App {
             }
             let label = rows[first - 1].label.clone();
             for file in self.teams.files.iter().filter(|file| file.project == label) {
+                // The file's own row, first in its project, holding its
+                // schedules and the declared agents not running at its top.
+                let file_key = crate::project_file_ui::file_row_key(&file.folder);
+                let searchable = format!(
+                    "muxscope.toml {} {} {}",
+                    file.project,
+                    file.folder,
+                    file.summary()
+                )
+                .to_lowercase();
+                let listed = !(self.attention_only && file.icon().is_none())
+                    && passes(&file.project, &searchable);
+                let open = listed && self.is_expanded(&file_key);
+                let mut schedules = Vec::new();
+                let mut at = first;
+                while at < rows.len() {
+                    let declared = rows[at].parent.as_ref() == Some(&session)
+                        && rows[at].key.strip_prefix("cron:").is_some_and(|id| {
+                            self.schedules.iter().any(|record| {
+                                record.schedule.id == id
+                                    && record
+                                        .schedule
+                                        .source
+                                        .as_ref()
+                                        .is_some_and(|source| source.folder == file.folder)
+                            })
+                        });
+                    if declared && listed {
+                        schedules.push(rows.remove(at));
+                    } else {
+                        at += 1;
+                    }
+                }
+                if listed {
+                    rows.insert(
+                        first,
+                        Row {
+                            key: file_key.clone(),
+                            parent: Some(session.clone()),
+                            kind: Kind::Window,
+                            pane: None,
+                            archive: None,
+                            members: vec![],
+                            agents: vec![],
+                            label: "muxscope.toml".into(),
+                        },
+                    );
+                }
+                if open {
+                    for (index, mut row) in schedules.into_iter().enumerate() {
+                        row.parent = Some(file_key.clone());
+                        row.kind = Kind::Pane;
+                        rows.insert(first + 1 + index, row);
+                    }
+                }
                 for agent in self.placeholders(file) {
                     let searchable = format!(
                         "{} {} {} {}",
@@ -3228,6 +3376,21 @@ impl App {
                                 end += 1;
                             }
                             (rows[index].key.clone(), end, Kind::Pane)
+                        }
+                        // At the top: beneath the file's row, while it is open.
+                        None if listed => {
+                            if !open {
+                                continue;
+                            }
+                            let mut inside = HashSet::from([file_key.clone()]);
+                            let mut end = first + 1;
+                            while let Some(row) = rows.get(end)
+                                && row.parent.as_ref().is_some_and(|p| inside.contains(p))
+                            {
+                                inside.insert(row.key.clone());
+                                end += 1;
+                            }
+                            (file_key.clone(), end, Kind::Pane)
                         }
                         None => (session.clone(), rows.len(), Kind::Window),
                     };
@@ -3664,7 +3827,7 @@ impl App {
             if self.is_expanded(&row.key) {
                 self.move_by(1);
             } else {
-                self.expanded.insert(row.key, true);
+                self.set_expanded(row.key, true);
                 self.rebuild();
             }
         } else if !open {
@@ -3683,13 +3846,26 @@ impl App {
                 && row.hostless().is_none()
                 && self.is_expanded(&row.key)
             {
-                self.expanded.insert(row.key, false);
+                self.set_expanded(row.key, false);
                 self.rebuild();
             } else if let Some(parent) = row.parent
                 && let Some(i) = self.rows.iter().position(|r| r.key == parent)
             {
                 self.selected = i;
                 self.keep_visible();
+            }
+        }
+    }
+
+    /// Opens or folds the row `key`; a project file's is remembered.
+    fn set_expanded(&mut self, key: String, open: bool) {
+        match key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX) {
+            Some(folder) => {
+                self.file_open.insert(folder.to_owned(), open);
+                self.file_open_changed = true;
+            }
+            None => {
+                self.expanded.insert(key, open);
             }
         }
     }
@@ -4079,6 +4255,14 @@ impl App {
             .find(|file| file.project == row.label)
     }
 
+    /// The project file a project's file row stands for.
+    fn file_of_row(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
+        let folder = row
+            .key
+            .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)?;
+        self.teams.files.iter().find(|file| file.folder == folder)
+    }
+
     /// The declared agent a row stands for while it is not running.
     fn placeholder(
         &self,
@@ -4136,7 +4320,10 @@ impl App {
         }
         let row = self.rows.get(self.selected)?;
         let trust = self.config.keys.label(Action::Trust);
-        if let Some(file) = self.row_file(row).filter(|file| file.icon().is_some()) {
+        if let Some(file) = self
+            .file_of_row(row)
+            .or_else(|| self.row_file(row).filter(|file| file.icon().is_some()))
+        {
             return Some(crate::project_file_ui::detail(file, &self.icons, &trust));
         }
         let (file, agent) = self.placeholder(row)?;
@@ -4211,16 +4398,9 @@ impl App {
             Some((file, _)) if file.state == "untrusted" => file,
             Some(_) => return None,
             None if row.kind == Kind::Session => self.row_file(row)?,
-            None => return None,
+            None => self.file_of_row(row)?,
         };
-        Some(match file.state {
-            // One that does not check is never trusted; its trusted folder
-            // can be untrusted.
-            _ if file.error.is_some() && !file.trusted => return None,
-            "untrusted" => "trust project file",
-            _ if !file.pending.is_empty() => "approve",
-            _ => "untrust project file",
-        })
+        file_actions(file)
     }
 
     /// The trust key: trusting the selected project's file, approving what it
@@ -4814,6 +4994,78 @@ impl App {
             ));
         }
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+    }
+
+    /// A project file's info: what it declares and where it stands, with
+    /// what the trust key decides about it.
+    fn draw_file_info(&mut self, frame: &mut Frame) {
+        let Mode::FileInfo(folder) = &self.mode else {
+            return;
+        };
+        let keys = &self.config.keys;
+        let trust = keys.label(Action::Trust);
+        let file = self.teams.files.iter().find(|file| &file.folder == folder);
+        let actions = file.and_then(file_actions);
+        let (title, lines) = match file {
+            Some(file) => (
+                format!("{}'s muxscope.toml", file.project),
+                crate::project_file_ui::info(file, &self.icons, &trust, actions),
+            ),
+            None => (
+                "muxscope.toml".to_owned(),
+                vec![Line::raw(format!(
+                    "The worker no longer lists {}/muxscope.toml.",
+                    folder.trim_end_matches('/')
+                ))],
+            ),
+        };
+        let area = frame.area();
+        let width = self.overlay_width(area, 100);
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
+        let inner = crate::dialog::modal(
+            frame,
+            &title,
+            width,
+            count.saturating_add(4).min(area.height),
+        );
+        let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+        self.help_max_scroll = count.saturating_sub(areas[0].height);
+        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
+        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[0]);
+        let mut hints = Vec::new();
+        if let Some(actions) = actions {
+            hints.push((trust, actions));
+        }
+        hints.push((keys.label(Action::Cancel), "close"));
+        if self.help_max_scroll > 0 {
+            hints.push((
+                format!("{}/{}", keys.label(Action::Up), keys.label(Action::Down)),
+                "scroll",
+            ));
+        }
+        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[1]);
+    }
+
+    /// The trust key on a project file's info: the same decision as on its
+    /// row, confirmed the same way.
+    fn decide_file(&mut self, folder: &str) {
+        if let Some(error) = &self.teams.files_error {
+            self.error = error.clone();
+            return;
+        }
+        let Some(file) = self.teams.files.iter().find(|file| file.folder == folder) else {
+            self.error = "The worker no longer lists that project file.".into();
+            self.mode = Mode::Normal;
+            return;
+        };
+        match crate::project_file_ui::decide(file, None, &self.icons) {
+            Ok(confirm) => {
+                self.help_scroll = 0;
+                self.mode = Mode::ProjectFile(confirm);
+            }
+            Err(error) => self.error = error,
+        }
     }
 
     fn draw_stop(&mut self, frame: &mut Frame, targets: &[StopTarget]) {
@@ -5417,6 +5669,13 @@ impl App {
                         .is_some_and(|(_, agent)| crate::project_file_ui::startable(agent.state))
                     {
                         "start"
+                    } else if self
+                        .rows
+                        .get(self.selected)
+                        .and_then(|row| self.file_of_row(row))
+                        .is_some()
+                    {
+                        "info"
                     } else {
                         "open"
                     },
@@ -5513,6 +5772,7 @@ impl App {
             }
             Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
             Mode::ProjectFile(_) => self.draw_project_file(frame),
+            Mode::FileInfo(_) => self.draw_file_info(frame),
             _ => {}
         }
         // Small dialogs float over the chooser they were opened from.
@@ -5809,6 +6069,30 @@ impl App {
                 );
                 continue;
             }
+            if let Some(file) = self.file_of_row(row) {
+                let mut spans = vec![Span::styled(
+                    format!("{} muxscope.toml  ", self.icons.get(Icon::Declared)),
+                    FG,
+                )];
+                let color = match file.icon() {
+                    Some(icon) => {
+                        let color = if matches!(icon, Icon::Invalid) {
+                            RED
+                        } else {
+                            YELLOW
+                        };
+                        spans.push(Span::styled(format!("{} ", self.icons.get(icon)), color));
+                        color
+                    }
+                    None => MUTED,
+                };
+                spans.push(Span::styled(file.summary(), color));
+                frame.render_widget(
+                    Paragraph::new(Line::from(spans)).style(style),
+                    Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
+                );
+                continue;
+            }
             if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
                 frame.render_widget(
                     Paragraph::new(fit(&clean(label), available)).style(style.fg(
@@ -5927,16 +6211,25 @@ impl App {
                         MUTED,
                     ));
                 }
-                if let Some(span) = self.file_span(row) {
-                    badges.spans.push(span);
-                }
+                // A project's file mark sits right after its name, never
+                // among the agents' icons.
+                let file = self.file_span(row);
+                let file_width = file.as_ref().map_or(0, |span| span.width() as u16);
                 if compact && row.kind == Kind::Session {
                     let badge_width = (badges.width() as u16).min(available / 2);
                     let name_width = available.saturating_sub(badge_width + 1);
                     let x = rect.x + rect.width - available;
                     frame.render_widget(
-                        Paragraph::new(Line::from(Span::styled(fit(&label, name_width), color)))
-                            .style(style),
+                        Paragraph::new(Line::from(
+                            [Span::styled(
+                                fit(&label, name_width.saturating_sub(file_width)),
+                                color,
+                            )]
+                            .into_iter()
+                            .chain(file)
+                            .collect::<Vec<_>>(),
+                        ))
+                        .style(style),
                         Rect::new(x, rect.y, name_width, 1),
                     );
                     frame.render_widget(
@@ -5948,7 +6241,9 @@ impl App {
                 let room = available.saturating_sub(badges.width() as u16);
                 let mut badges = badges.spans;
                 let spans = if row.kind == Kind::Session {
-                    let mut spans = vec![Span::styled(label, color), Span::raw("  ")];
+                    let mut spans = vec![Span::styled(label, color)];
+                    spans.extend(file);
+                    spans.push(Span::raw("  "));
                     spans.append(&mut badges);
                     spans.extend(tasks.map(|tasks| tasks.style(Style::default().fg(MUTED))));
                     spans
@@ -7029,6 +7324,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let mut app = App::new(config);
     app.wake = Some(wake_sender.clone());
     app.hide_exited = load_hide_exited();
+    app.file_open = load_file_open();
     // Personal tasks come from the worker, reread when it reports a change. The
     // worker serves the Master's tmux server, so other servers never read them.
     if crate::personal_hub::configured(&hub_config) {
@@ -7431,6 +7727,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 app.preview_pane = Some(pane);
             }
             terminal.draw(|f| app.draw(f))?;
+            if std::mem::take(&mut app.file_open_changed) {
+                save_file_open(&app.file_open);
+            }
             if app.interaction.is_some() && app.preview_area.is_empty() {
                 app.interaction = None;
                 app.error = "Preview is hidden; returned to navigation.".into();
@@ -7985,6 +8284,29 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             app.stopping = Some(stop_agents(&hosts, targets));
                             app.tags.clear();
                             app.mode = Mode::Normal;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                Mode::FileInfo(folder) => {
+                    let folder = folder.clone();
+                    match action {
+                        Some(Action::Cancel | Action::Confirm | Action::Quit) => {
+                            app.mode = Mode::Normal
+                        }
+                        Some(Action::Trust) => app.decide_file(&folder),
+                        Some(Action::Down) => {
+                            app.help_scroll =
+                                app.help_scroll.saturating_add(1).min(app.help_max_scroll);
+                        }
+                        Some(Action::Up) => app.help_scroll = app.help_scroll.saturating_sub(1),
+                        Some(Action::PageDown) => {
+                            app.help_scroll =
+                                app.help_scroll.saturating_add(10).min(app.help_max_scroll);
+                        }
+                        Some(Action::PageUp) => {
+                            app.help_scroll = app.help_scroll.saturating_sub(10)
                         }
                         _ => {}
                     }
@@ -9597,10 +9919,11 @@ mod tests {
         app.teams.files =
             crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
         app.rebuild();
-        // The project shows though nothing of it runs, its agents beneath it
-        // and the member beneath its manager.
+        // The project shows though nothing of it runs, its file's row first
+        // with its agents beneath it, and the member beneath its manager.
         let shop = row_of(&app, "shop");
         let lead = crate::project_file_ui::row_key(&folder, "lead");
+        let file = crate::project_file_ui::file_row_key(&folder);
         let rows: Vec<_> = app.rows[shop + 1..]
             .iter()
             .take_while(|row| row.kind != Kind::Session)
@@ -9609,9 +9932,10 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("Lead".to_owned(), Some(app.rows[shop].key.clone())),
+                ("muxscope.toml".to_owned(), Some(app.rows[shop].key.clone())),
+                ("Lead".to_owned(), Some(file.clone())),
                 ("Backend".to_owned(), Some(lead.clone())),
-                ("web".to_owned(), Some(app.rows[shop].key.clone())),
+                ("web".to_owned(), Some(file.clone())),
             ]
         );
         app.selected = shop;
@@ -9684,6 +10008,105 @@ mod tests {
             confirm.decision,
             crate::project_file_ui::Decision::Approve(vec![("agent".into(), "web".into())])
         );
+    }
+
+    #[test]
+    fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
+        use crate::project_file_ui::tests::listing;
+        let folder = "/p/shop".to_owned();
+        let mut app = App::new(Config {
+            view: View::All,
+            sort: Sort::Name,
+            icons: crate::icons::Icons::Text,
+            ..tree()
+        });
+        app.panes = tracked_panes();
+        app.teams.files =
+            crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
+        app.rebuild();
+        let key = crate::project_file_ui::file_row_key(&folder);
+        let beneath = |app: &App| {
+            let shop = row_of(app, "shop");
+            app.rows[shop + 1..]
+                .iter()
+                .take_while(|row| row.kind != Kind::Session)
+                .map(|row| row.label.clone())
+                .collect::<Vec<_>>()
+        };
+        // Open while the file waits for trust, its state on the row.
+        app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
+        let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+        assert!(
+            screen.contains("▾ ≡ muxscope.toml  ⚿ Waiting for trust"),
+            "{screen}"
+        );
+        assert!(screen.contains("Enter info"), "{screen}");
+        assert!(screen.contains("A trust project file"), "{screen}");
+        assert_eq!(beneath(&app).len(), 4);
+        // Folded by the fold key, to one row; the owner's choice is kept by
+        // folder, for the loop to save.
+        app.branch(false);
+        assert_eq!(beneath(&app), ["muxscope.toml"]);
+        assert_eq!(app.file_open.get(&folder), Some(&false));
+        assert!(app.file_open_changed);
+        let screen = rendered(&mut app, 200, 50);
+        assert!(screen.contains("▸ ≡ muxscope.toml"), "{screen}");
+        // Its trust key still decides from the folded row.
+        app.project_file_mode();
+        assert!(matches!(&app.mode, Mode::ProjectFile(confirm)
+            if confirm.decision == crate::project_file_ui::Decision::Trust));
+        app.mode = Mode::Normal;
+        app.branch(true);
+        assert_eq!(beneath(&app).len(), 4);
+        // Trusted with nothing waiting: folded unless the owner opened it,
+        // its paused agent inside.
+        app.file_open.clear();
+        app.teams.files = crate::project_file_ui::parse(listing(
+            &folder,
+            "trusted",
+            ["running", "paused", "running"],
+        ))
+        .unwrap();
+        app.rebuild();
+        assert_eq!(beneath(&app), ["muxscope.toml"]);
+        app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
+        let screen = rendered(&mut app, 200, 50);
+        assert!(screen.contains("▸ ≡ muxscope.toml  Trusted"), "{screen}");
+        // Enter shows what it declares, its schedule in words, and the action.
+        let hosts = &Hosts::new("/unused".into());
+        assert_eq!(app.open_selected(hosts), None);
+        assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
+        let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+        for shown in [
+            "shop's muxscope.toml",
+            "Folder   /p/shop",
+            "State    Trusted",
+            "Lead (lead) · Claude Code · opus · ⚑ manages a team",
+            "Backend (backend) · Codex · in Lead's team, muted",
+            "nightly · Every day at 03:00, Europe/Athens (0 3 * * *)",
+            "prompts Lead",
+            "A untrust project file, after confirming.",
+            "Edit the file in its repository",
+            "A untrust project file  Esc close",
+        ] {
+            assert!(screen.contains(shown), "{shown}\n{screen}");
+        }
+        app.decide_file(&folder);
+        assert!(matches!(&app.mode, Mode::ProjectFile(confirm)
+            if confirm.decision == crate::project_file_ui::Decision::Untrust));
+        // Scrollable on a phone-sized terminal.
+        app.mode = Mode::FileInfo(folder.clone());
+        rendered(&mut app, 40, 14);
+        assert!(app.help_max_scroll > 0);
+        // From the overview: its row selected, and its info open.
+        app.mode = Mode::Normal;
+        app.selected = 0;
+        app.open_overview(
+            crate::overview_ui::Entry::ProjectFile(folder.clone()),
+            hosts,
+        );
+        assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
+        assert_eq!(app.rows[app.selected].key, key);
     }
 
     #[test]
