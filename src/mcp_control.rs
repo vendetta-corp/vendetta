@@ -440,6 +440,8 @@ struct Mute {
 struct ProjectCall {
     folder: String,
     trusted: Option<bool>,
+    /// `agent` or `schedule`, for `approve_project_item`.
+    kind: Option<String>,
     id: Option<String>,
 }
 #[derive(Deserialize)]
@@ -4861,14 +4863,21 @@ impl Control {
                 empty(&arguments)?;
                 Ok(crate::project_file::listing())
             }
-            "trust_project" | "start_declared" => {
+            "trust_project" | "start_declared" | "approve_project_item" => {
                 // Not "no agent among the caller's ancestors": an agent escapes
                 // its ancestry with a detached tmux window, setsid, or a timer.
                 ensure!(
                     self.is_owner(),
-                    "owner_only: only the owner trusts a project folder or starts its agents, from the chooser or the Muxscope app"
+                    "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Muxscope app"
                 );
                 let args: ProjectCall = serde_json::from_value(arguments)?;
+                if name == "approve_project_item" {
+                    let (Some(kind), Some(id)) = (args.kind.as_deref(), args.id.as_deref()) else {
+                        bail!("approve_project_item takes {{folder, kind, id}}");
+                    };
+                    return crate::project_file::approve(&args.folder, kind, id);
+                }
+                ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
                 match (name, args.trusted, args.id) {
                     ("trust_project", Some(trusted), None) => {
                         crate::project_file::set_trust(&args.folder, trusted)

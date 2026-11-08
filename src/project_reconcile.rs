@@ -371,6 +371,26 @@ impl Reconciler {
             wanted.entry(folder).or_insert(None);
         }
         for (folder, checked) in wanted {
+            // Only what the owner approved applies: an id that left the
+            // valid file loses its approval, and a new one waits for it.
+            let checked = match checked {
+                Some(checked) if trust.trusts(&folder) => {
+                    let present = checked
+                        .agents
+                        .iter()
+                        .map(|agent| project_file::item("agent", &agent.id))
+                        .chain(checked.schedules.iter().filter_map(|schedule| {
+                            Some(project_file::item(
+                                "schedule",
+                                &schedule.source.as_ref()?.id,
+                            ))
+                        }))
+                        .collect();
+                    project_file::keep_approvals(&folder, &present)?;
+                    Some(approved_only(checked, &project_file::trust()?))
+                }
+                other => other,
+            };
             let schedules = checked
                 .as_ref()
                 .map(|checked| checked.schedules.clone())
@@ -817,12 +837,17 @@ impl Reconciler {
             .get(&declared.folder)
             .filter(|seen| seen.error.is_none() && !seen.missing)
             .and_then(|seen| seen.checked.as_ref());
+        let approved = self
+            .last_trust
+            .as_ref()
+            .is_some_and(|trust| trust.approves(&declared.folder, "agent", &declared.id));
         match checked {
-            Some(checked) => checked
+            Some(checked) if approved => checked
                 .agents
                 .iter()
                 .find(|agent| agent.id == declared.id)
                 .map(|agent| (agent.clone(), checked.project.clone(), true)),
+            Some(_) => None,
             None => declared
                 .recorded()
                 .map(|(agent, project)| (agent, project, false)),
@@ -849,6 +874,7 @@ impl Reconciler {
                 "trusted"
             };
             let mut agents = Vec::new();
+            let mut pending = Vec::new();
             // The last valid file's agents, else the bindings it left.
             let declared_ids: Vec<(String, Option<String>)> = match seen.checked.as_ref() {
                 Some(checked) => checked
@@ -878,8 +904,19 @@ impl Reconciler {
                         })
                     })
                 });
+                let approved = trust.approves(folder, "agent", id);
+                if trusted && !approved && seen.checked.is_some() {
+                    pending.push(project_file::Pending {
+                        kind: "agent",
+                        id: id.clone(),
+                    });
+                }
                 let (state, reason) = match binding {
                     _ if !trusted => ("untrusted", None),
+                    _ if !approved && seen.checked.is_some() => (
+                        "awaiting_approval",
+                        Some("added to the file since you trusted it: approve it from the chooser or the app".into()),
+                    ),
                     Some(binding) if binding.failed.is_some() => (
                         "failed",
                         binding.failed.as_ref().map(project_file::Failure::shown),
@@ -924,6 +961,20 @@ impl Reconciler {
                 project: seen.project.clone(),
                 state,
                 error: seen.error.clone(),
+                pending: {
+                    if trusted && let Some(checked) = &seen.checked {
+                        pending.extend(checked.schedules.iter().filter_map(|schedule| {
+                            let id = &schedule.source.as_ref()?.id;
+                            (!trust.approves(folder, "schedule", id)).then(|| {
+                                project_file::Pending {
+                                    kind: "schedule",
+                                    id: id.clone(),
+                                }
+                            })
+                        }));
+                    }
+                    pending
+                },
                 agents,
                 schedules: seen
                     .checked
@@ -1079,6 +1130,21 @@ fn choice_for(
             .as_deref()
             .and_then(|key| teams.choice(key, spec.provider.as_str())),
     )
+}
+
+/// The part of a checked file the owner approved.
+fn approved_only(mut checked: Checked, trust: &project_file::Trust) -> Checked {
+    let folder = checked.folder.clone();
+    checked
+        .agents
+        .retain(|agent| trust.approves(&folder, "agent", &agent.id));
+    checked.schedules.retain(|schedule| {
+        schedule
+            .source
+            .as_ref()
+            .is_some_and(|source| trust.approves(&folder, "schedule", &source.id))
+    });
+    checked
 }
 
 /// The key of a declared agent's declared manager, once it has one.

@@ -1538,6 +1538,7 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "project_files" => "project_files",
         "trust_project" => "trust_project",
         "start_declared" => "start_declared",
+        "approve_project_item" => "approve_project_item",
         "canvas" => "canvas",
         "canvas_move" => "canvas_move",
         "canvas_tidy" => "canvas_tidy",

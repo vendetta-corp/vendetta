@@ -689,6 +689,19 @@ pub struct ProjectFile {
     /// Its schedules' ids in the file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<String>,
+    /// Agents and schedules added to the trusted file since it was trusted:
+    /// none runs until the owner approves it (`approve_project_item`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<PendingItem>,
+}
+
+/// An agent or schedule a trusted project file added, waiting for approval.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingItem {
+    /// `agent` or `schedule`.
+    pub kind: String,
+    pub id: String,
 }
 
 #[typeshare]
@@ -733,6 +746,8 @@ pub enum DeclaredState {
     Failed,
     /// An old conversation left running unmanaged after its file changed.
     Superseded,
+    /// Added to a trusted file since it was trusted: waits for the owner.
+    AwaitingApproval,
     /// Its folder is not trusted.
     Untrusted,
 }
