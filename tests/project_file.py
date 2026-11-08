@@ -246,6 +246,9 @@ def run(temp, env, shop, sessions):
                     lambda: f'The third level is not in its sub-manager\'s team: {declared("deep")}')
     assert declared('helper')['manager'] is True and deep['muted'] is True and deep['title'] == 'Deep', deep
     assert wait_for(lambda: 'DEEP BRIEF' in typed(deep['session_id']), 'The third level got no brief')
+    # The sub-manager started in its manager's team: its brief names that manager.
+    brief = typed(declared('helper')['session_id'])
+    assert "Your manager's request" in brief and 'HELPER BRIEF' in brief, brief
     teams = {team['manager']: team['members'] for team in owner.call('teams')['teams']}
     assert teams[lead['conversation_key']] == [helper['conversation_key']], teams
     assert teams[helper['conversation_key']] == [deep['conversation_key']], teams

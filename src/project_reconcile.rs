@@ -540,7 +540,10 @@ impl Reconciler {
         let choice = choice_for(spec, store, &declared.folder);
         let result = match &declared.session_id {
             Some(session) => self.resume(declared, spec, project, &choice, session),
-            None => self.fresh(spec, project, &choice),
+            None => {
+                let manager = manager_key(spec, store, &declared.folder);
+                self.fresh(spec, project, &choice, manager.as_deref())
+            }
         };
         let run = self.runs.entry(key).or_default();
         match result {
@@ -608,6 +611,7 @@ impl Reconciler {
         spec: &project_file::Agent,
         project: &str,
         choice: &crate::harnesses::Choice,
+        manager: Option<&str>,
     ) -> std::result::Result<Started, Failed> {
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let before = listed_keys(control);
@@ -632,7 +636,12 @@ impl Reconciler {
                 args["task"] = json!(brief);
             }
         }
-        let receipt = match control.call("create_agent", args) {
+        // In its manager's team from the start, so a sub-manager's brief names it.
+        let created = match manager {
+            Some(manager) => control.create_for(manager, args),
+            None => control.call("create_agent", args),
+        };
+        let receipt = match created {
             Ok(receipt) => receipt,
             Err(error) => {
                 // Anything new in its folder may be this start.
@@ -1015,15 +1024,11 @@ fn choice_for(
         model: spec.model.clone(),
         effort: spec.effort.clone(),
     };
-    let Some(manager) = &spec.managed_by else {
+    if spec.managed_by.is_none() {
         return chosen;
-    };
+    }
     let teams = crate::teams::current();
-    let manager_key = store
-        .agents
-        .iter()
-        .find(|agent| agent.folder == folder && agent.id == *manager && agent.active())
-        .and_then(|agent| agent.key().map(str::to_owned));
+    let manager_key = manager_key(spec, store, folder);
     crate::harnesses::team_choice(
         spec.provider,
         chosen,
@@ -1031,6 +1036,20 @@ fn choice_for(
             .as_deref()
             .and_then(|key| teams.choice(key, spec.provider.as_str())),
     )
+}
+
+/// The key of a declared agent's declared manager, once it has one.
+fn manager_key(
+    spec: &project_file::Agent,
+    store: &project_file::Store,
+    folder: &str,
+) -> Option<String> {
+    let manager = spec.managed_by.as_ref()?;
+    store
+        .agents
+        .iter()
+        .find(|agent| agent.folder == folder && agent.id == *manager && agent.active())
+        .and_then(|agent| agent.key().map(str::to_owned))
 }
 
 fn find<'a>(
