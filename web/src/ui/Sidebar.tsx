@@ -351,7 +351,7 @@ export const TopicRow = memo(function TopicRow({
           {checked && <Check size={12} strokeWidth={2.5} />}
         </span>
       )}
-      <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} dim={machineDown(topic.machine)} />
+      <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
       <span className="row__body">
         <span className="row__top">
           <span className="row__title">{highlight(title, query)}</span>
