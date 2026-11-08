@@ -390,16 +390,4 @@ final class SharingTests: XCTestCase {
         let out = try XCTUnwrap(ClaudeLogin(["source": ["present": false], "targets": []]))
         XCTAssertEqual(out.sourceLine(now: now), "Not logged in. Run /login in your own Claude.")
     }
-
-    func testTheClaudeLoginAlsoReadsTheFirstShape() throws {
-        let login = try XCTUnwrap(
-            ClaudeLogin([
-                "enabled": true, "present": true, "expires_ms": 0,
-                "targets": [["target": "ana/garden", "state": "failing", "detail": "401 from Claude"], ["target": "ben", "state": "own"]],
-            ]))
-        XCTAssertEqual(login.targets.map(\.instance), ["ana", "ben"])
-        XCTAssertEqual(login.targets.map(\.machine), ["garden", nil])
-        XCTAssertEqual(login.targets.map(\.stateLabel), ["Failing", "Own login"])
-        XCTAssertEqual(login.targets[0].error, "401 from Claude")
-    }
 }

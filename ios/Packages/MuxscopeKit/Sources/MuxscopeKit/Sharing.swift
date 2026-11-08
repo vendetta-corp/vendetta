@@ -527,16 +527,11 @@ public struct ClaudeLogin: Equatable, Sendable {
             case "active": "Active"
             case "refused": "Refused a connection"
             case "error": "Error"
-            case "working": "Working"
-            case "pending": "Pending"
-            case "failing": "Failing"
-            case "unreachable": "Not reachable"
-            case "own": "Own login"
             default: state.prefix(1).uppercased() + state.dropFirst()
             }
         }
 
-        public var trouble: Bool { ["refused", "error", "failing", "unreachable"].contains(state) }
+        public var trouble: Bool { state == "refused" || state == "error" }
 
         /// "42 requests · 120k in · 8k out", when it was used.
         public var usage: String? {
@@ -563,28 +558,16 @@ public struct ClaudeLogin: Equatable, Sendable {
             expiresMs = source["expires_ms"].number.map { Int64($0) }
             refreshedMs = source["refreshed_ms"].number.map { Int64($0) }
             refresh = source["refresh"].string
-        } else if let present = value["present"].bool {
-            // The status as first written down, before the proxy.
-            self.present = present
-            expiresMs = value["expires_ms"].number.map { Int64($0) }
         }
-        unavailable = value["plugin"].string == "unavailable" || value["enabled"].bool == false
+        unavailable = value["plugin"].string == "unavailable"
         targets = (value["targets"].array ?? []).compactMap { target in
-            guard let state = target["state"].string else { return nil }
-            if let id = target["id"].string {
-                return Target(
-                    id: id, kind: target["kind"].string ?? "machine", instance: target["instance"].string,
-                    machine: target["machine"].string, state: state,
-                    lastUsedMs: target["last_used_ms"].number.map { Int64($0) },
-                    requests: Int(target["requests"].number ?? 0), inputTokens: Int(target["input_tokens"].number ?? 0),
-                    outputTokens: Int(target["output_tokens"].number ?? 0), error: target["error"].string)
-            }
-            guard let name = target["target"].string else { return nil }
-            let parts = name.split(separator: "/", maxSplits: 1).map(String.init)
+            guard let state = target["state"].string, let id = target["id"].string else { return nil }
             return Target(
-                id: name, kind: parts.count == 2 ? "machine" : "instance", instance: parts.first,
-                machine: parts.count == 2 ? parts[1] : nil, state: state, lastUsedMs: target["as_of_ms"].number.map { Int64($0) },
-                requests: 0, inputTokens: 0, outputTokens: 0, error: target["detail"].string)
+                id: id, kind: target["kind"].string ?? "machine", instance: target["instance"].string,
+                machine: target["machine"].string, state: state,
+                lastUsedMs: target["last_used_ms"].number.map { Int64($0) },
+                requests: Int(target["requests"].number ?? 0), inputTokens: Int(target["input_tokens"].number ?? 0),
+                outputTokens: Int(target["output_tokens"].number ?? 0), error: target["error"].string)
         }
     }
 
