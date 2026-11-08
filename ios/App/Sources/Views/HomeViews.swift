@@ -1107,7 +1107,7 @@ struct OverviewLists: View {
                             Spacer(minLength: 8)
                             Text(Self.fileState(file))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(file.state == .invalid ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                                .foregroundStyle(file.state == .invalid ? Color.red : Color.secondary)
                         }
                         .contentShape(Rectangle())
                     }

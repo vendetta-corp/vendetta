@@ -398,7 +398,8 @@ final class AppModel {
             if next != listing { listing = next }
         }
         if synced != !state.epoch.isEmpty { synced = !state.epoch.isEmpty }
-        if projectFiles != state.projectFiles { projectFiles = state.projectFiles }
+        // A pushed list replaces the one shown; a read sets it directly.
+        if let old, old.projectFiles != state.projectFiles { projectFiles = state.projectFiles }
     }
 
     /// Renders the newest messages of the chats most likely opened next in the
@@ -1368,7 +1369,9 @@ final class AppModel {
     /// Every project's muxscope.toml and its agents' states.
     func refreshProjectFiles() async {
         if case .done(let value) = await request("agents", "project_files") {
-            state.projectFiles = ProjectFiles(json: value)
+            // Not through the state: a read changes nothing the chats show.
+            let files = ProjectFiles(json: value)
+            if files != projectFiles { projectFiles = files }
         }
     }
 
