@@ -160,10 +160,12 @@ conversation key (`provider:session_id`) when discovery names it, as `teams.json
 does. Later starts resume exactly that `session_id` through the launch journal's
 `ResumeGuard`, with the file's current model and effort. Nothing is ever adopted
 by name, cwd, or title. What can fail before the host is asked to launch is checked
-first; any error after that, or a launched agent that never shows, leaves the outcome
+first; any error after that, or a fresh agent that never shows, leaves the outcome
 unknown, as does a `starting` left over from a worker that stopped: such a start is
 never repeated, and the agent turns failed (`start_uncertain`, with what happened)
-until the owner starts it. The start fence is set under the store's lock only while
+until the owner starts it. A resumed agent that never shows goes back on the backoff:
+its next try runs through the resume journal, which refuses while anything runs that
+conversation or the last launch's pane root has not exited. The start fence is set under the store's lock only while
 the binding is as the pass saw it, so a pause, deletion, or failure since wins, and a
 resume takes the conversation recorded now. While its file is invalid or missing, a
 binding resumes from what it recorded (project, name, model, effort, team); a fresh
