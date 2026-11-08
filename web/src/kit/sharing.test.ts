@@ -152,6 +152,11 @@ describe("events", () => {
     expect(effects).toEqual([{ type: "shareEnded", title: "shopper", by: "Georgi" }]);
     expect(after.topics.s).toBeUndefined();
     expect(chat.apply(after, { type: "topic_deleted", seq: 4, topic: "o" })[1]).toEqual([]);
+    // A project share's chat names the project.
+    let project = chat.emptyState();
+    [project] = chat.apply(project, { type: "group", seq: 1, group: { id: "g", name: "recipes", shared_by: "Ana" } });
+    [project] = chat.apply(project, { type: "topic", seq: 2, topic: topic({ id: "m", title: "Meal plan", group: "g", shared: collaborator }) });
+    expect(chat.apply(project, { type: "topic_deleted", seq: 3, topic: "m" })[1]).toEqual([{ type: "shareEnded", title: "recipes", by: "Georgi" }]);
   });
 
   test("a refused share request carries its reason and is certain", () => {
