@@ -141,7 +141,8 @@ impl Router {
                 | Event::Canvas
                 | Event::Teams
                 | Event::Actions
-                | Event::Machines => {}
+                | Event::Machines
+                | Event::ProjectFiles => {}
             }
         }
     }

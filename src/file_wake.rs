@@ -37,17 +37,20 @@ impl Wake {
     /// Sleeps until `deadline`, or until a watched directory changes, but
     /// never past `deadline` nor before `earliest`: changes until then are
     /// one wake, so a burst of writes is one pass of the loop.
-    pub(crate) fn sleep(&mut self, earliest: Instant, deadline: Instant) {
+    /// Whether a change woke it.
+    pub(crate) fn sleep(&mut self, earliest: Instant, deadline: Instant) -> bool {
         #[cfg(target_os = "linux")]
         if let Some(inner) = self.inner.as_mut() {
             if inner.wait(deadline) {
                 sleep_until(earliest.min(deadline));
                 inner.drain();
+                return true;
             }
-            return;
+            return false;
         }
         let _ = earliest;
         sleep_until(deadline);
+        false
     }
 }
 

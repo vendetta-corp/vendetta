@@ -200,6 +200,24 @@ pub struct Schedule {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubSchedule>,
+    /// Declared in a project's `muxscope.toml`, which it is kept in step with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+}
+
+/// Where a schedule comes from, when not from the owner: a project file.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    /// `file`.
+    pub kind: String,
+    /// The project folder whose `muxscope.toml` declares it.
+    pub folder: String,
+    /// Its id in the file.
+    pub id: String,
+    /// The declared agent it prompts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// The conversation a reusing schedule's runs go to.
@@ -633,7 +651,7 @@ pub(crate) fn parse_at(value: &str) -> Result<chrono::DateTime<Utc>> {
     Ok(at.with_timezone(&Utc))
 }
 
-fn normalize_at(value: &str) -> Result<String> {
+pub(crate) fn normalize_at(value: &str) -> Result<String> {
     Ok(parse_at(value)?.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
@@ -649,8 +667,27 @@ fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i6
     Ok(())
 }
 
-fn validate(schedule: &Schedule) -> Result<()> {
+pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     validate_id(&schedule.id)?;
+    match &schedule.source {
+        Some(source) => ensure!(
+            source.kind == "file"
+                && schedule.hub.is_none()
+                && schedule.session_id.is_none()
+                && schedule
+                    .id
+                    .starts_with(crate::project_file::SCHEDULE_PREFIX)
+                && (source.agent.is_none() || !schedule.reuse),
+            "Invalid project file schedule"
+        ),
+        None => ensure!(
+            !schedule
+                .id
+                .starts_with(crate::project_file::SCHEDULE_PREFIX),
+            "Schedule IDs starting with {} belong to project files",
+            crate::project_file::SCHEDULE_PREFIX
+        ),
+    }
     match (&schedule.cron, &schedule.at) {
         (Some(cron), None) => {
             Cron::parse(cron)?;
@@ -793,6 +830,23 @@ fn request_at(
             ),
         "Personal hub schedules are managed; edit the task through hub_mutate/hub_resolve. After owner reconciliation only enable --acknowledge-uncertain may clear a dispatch block, never replay it"
     );
+    if let Some(id) = managed_id {
+        let file = paths
+            .state()?
+            .records
+            .iter()
+            .any(|record| record.schedule.id == *id && record.schedule.source.is_some());
+        ensure!(
+            !(matches!(&command, Command::Add { .. })
+                && id.starts_with(crate::project_file::SCHEDULE_PREFIX)),
+            "Schedule IDs starting with {} belong to project files",
+            crate::project_file::SCHEDULE_PREFIX
+        );
+        ensure!(
+            !file || !matches!(&command, Command::Update { .. } | Command::Remove { .. }),
+            "read_only: this schedule comes from its project's muxscope.toml; edit the file to change or remove it (pausing and running it now still work)"
+        );
+    }
     if let Some(expected) = expected {
         let id = match &command {
             Command::Update { id, .. }
@@ -979,6 +1033,7 @@ fn request_at(
                         tmux_session,
                         prompt,
                         hub: None,
+                        source: None,
                     };
                     validate(&schedule)?;
                     validate_changed_at(
@@ -1308,7 +1363,9 @@ fn reconcile_hub(state: &mut State, desired: Vec<Schedule>, now: i64) -> Result<
     for schedule in &desired {
         validate(schedule)?;
     }
-    state.retired.retain(|id| wanted.contains(id));
+    state
+        .retired
+        .retain(|id| wanted.contains(id) || id.starts_with(crate::project_file::SCHEDULE_PREFIX));
     let desired: Vec<_> = desired
         .into_iter()
         .filter(|schedule| !state.retired.contains(&schedule.id))
@@ -1356,6 +1413,125 @@ fn reconcile_hub(state: &mut State, desired: Vec<Schedule>, now: i64) -> Result<
     Ok(())
 }
 
+/// Keeps `folder`'s file schedules as `desired` says, its whole set: new ones
+/// added (a one-off already past added as done), changed ones given the new
+/// configuration only, and the rest removed. `None` removes them all. A pause,
+/// claims, recovery, and a reusing schedule's conversation stay. Whether
+/// anything changed.
+pub(crate) fn sync_file(folder: &str, desired: Option<Vec<Schedule>>) -> Result<bool> {
+    let paths = Paths::new()?;
+    let _lock = paths.lock("state.lock")?;
+    let mut state = paths.state()?;
+    let changed = sync_file_in(&mut state, folder, desired, Utc::now().timestamp())?;
+    if changed {
+        paths.save("state.json", &state)?;
+    }
+    Ok(changed)
+}
+
+fn sync_file_in(
+    state: &mut State,
+    folder: &str,
+    desired: Option<Vec<Schedule>>,
+    now: i64,
+) -> Result<bool> {
+    let desired = desired.unwrap_or_default();
+    for schedule in &desired {
+        validate(schedule)?;
+        ensure!(
+            schedule
+                .source
+                .as_ref()
+                .is_some_and(|source| source.folder == folder),
+            "A project file schedule belongs to its own folder"
+        );
+    }
+    let ours = |record: &Record| {
+        record
+            .schedule
+            .source
+            .as_ref()
+            .is_some_and(|source| source.folder == folder)
+    };
+    let wanted: std::collections::HashSet<&str> = desired.iter().map(|s| s.id.as_str()).collect();
+    let before = state.records.len();
+    state
+        .records
+        .retain(|record| !ours(record) || wanted.contains(record.schedule.id.as_str()));
+    let mut changed = state.records.len() != before;
+    // A schedule the file no longer has may come back as new.
+    state.retired.retain(|id| {
+        !id.starts_with(crate::project_file::SCHEDULE_PREFIX) || wanted.contains(id.as_str())
+    });
+    for mut schedule in desired {
+        if let Some(record) = state
+            .records
+            .iter_mut()
+            .find(|record| record.schedule.id == schedule.id)
+        {
+            ensure!(
+                record.schedule.source.is_some(),
+                "A project file schedule collides with another schedule"
+            );
+            let mut next = schedule.clone();
+            next.enabled = record.schedule.enabled;
+            // A one-off done at its old time runs at its new one.
+            if next.at != record.schedule.at
+                && record.last_claimed_at.is_some()
+                && record.last_claimed_at == record.schedule.at
+                && !record.recovery_needed
+            {
+                next.enabled = true;
+            }
+            if next != record.schedule {
+                let keep = next.reuse
+                    && record.schedule.reuse
+                    && next.provider == record.schedule.provider
+                    && next.cwd == record.schedule.cwd;
+                if !keep {
+                    record.conversation = None;
+                }
+                record.schedule = next;
+                changed = true;
+            }
+            continue;
+        }
+        if state.retired.contains(&schedule.id) {
+            continue;
+        }
+        ensure!(
+            state
+                .records
+                .iter()
+                .filter(|r| r.schedule.hub.is_none())
+                .count()
+                < MAX_SCHEDULES,
+            "Schedule limit reached"
+        );
+        // A one-off whose time passed before it was added never runs.
+        let past = schedule
+            .at
+            .as_deref()
+            .map(parse_at)
+            .transpose()?
+            .is_some_and(|at| at.timestamp() <= now);
+        if past {
+            schedule.enabled = false;
+        }
+        state.records.push(Record {
+            last_claimed_at: if past { schedule.at.clone() } else { None },
+            schedule,
+            created_minute: now.div_euclid(60),
+            last_claimed_minute: None,
+            last_outcome: None,
+            recovery_needed: false,
+            conversation: None,
+        });
+        changed = true;
+    }
+    Ok(changed)
+}
+
 /// Whether a one-time schedule is consumed and has nothing left to reconcile.
 fn prunable(record: &Record) -> bool {
     record.schedule.at.is_some()
@@ -1389,7 +1565,9 @@ fn prune_finished(state: &mut State, keep: usize) -> bool {
         .map(|(_, id)| id)
         .collect();
     for record in &state.records {
-        if record.schedule.hub.is_some() && removed.contains(&record.schedule.id) {
+        if (record.schedule.hub.is_some() || record.schedule.source.is_some())
+            && removed.contains(&record.schedule.id)
+        {
             state.retired.push(record.schedule.id.clone());
         }
     }
@@ -2390,6 +2568,7 @@ mod tests {
                 tmux_session: "project".into(),
                 prompt: "p".into(),
                 hub: None,
+                source: None,
             },
             created_minute: 0,
             last_claimed_minute: None,
@@ -2627,6 +2806,130 @@ mod tests {
             .div_euclid(60)
     }
 
+    fn file_schedule(id: &str, cron: Option<&str>, at: Option<&str>, prompt: &str) -> Schedule {
+        let cwd = fs::canonicalize("/tmp")
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        Schedule {
+            id: crate::project_file::schedule_id("/srv/shop", id),
+            cron: cron.map(str::to_owned),
+            at: at.map(str::to_owned),
+            timezone: None,
+            enabled: true,
+            provider: "omp".into(),
+            session_id: None,
+            session_file: None,
+            reuse: false,
+            cwd,
+            tmux_session: "shop".into(),
+            prompt: prompt.into(),
+            hub: None,
+            source: Some(Source {
+                kind: "file".into(),
+                folder: "/srv/shop".into(),
+                id: id.into(),
+                agent: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn file_schedules_follow_their_file_and_keep_the_owners_pause() {
+        let mut state = State::default();
+        let nightly = file_schedule("nightly", Some("0 3 * * *"), None, "Review");
+        let past = file_schedule("once", None, Some("2020-01-01T00:00:00Z"), "Old");
+        assert!(
+            sync_file_in(
+                &mut state,
+                "/srv/shop",
+                Some(vec![nightly.clone(), past]),
+                2_000_000_000
+            )
+            .unwrap()
+        );
+        assert_eq!(state.records.len(), 2);
+        let once = state
+            .records
+            .iter()
+            .find(|r| r.schedule.source.as_ref().unwrap().id == "once")
+            .unwrap();
+        assert!(
+            !once.schedule.enabled && once.last_claimed_at.is_some(),
+            "a past one-off never runs"
+        );
+        assert!(
+            !sync_file_in(
+                &mut state,
+                "/srv/shop",
+                Some(vec![
+                    nightly.clone(),
+                    file_schedule("once", None, Some("2020-01-01T00:00:00Z"), "Old")
+                ]),
+                2_000_000_000
+            )
+            .unwrap()
+        );
+        // The owner pauses it; a changed prompt keeps the pause.
+        state.records[0].schedule.enabled = false;
+        let changed = file_schedule("nightly", Some("0 3 * * *"), None, "Review twice");
+        assert!(sync_file_in(&mut state, "/srv/shop", Some(vec![changed]), 2_000_000_000).unwrap());
+        assert_eq!(state.records.len(), 1, "removed from the file");
+        assert_eq!(state.records[0].schedule.prompt, "Review twice");
+        assert!(!state.records[0].schedule.enabled);
+        // Another folder's are left alone; none removes them all.
+        assert!(!sync_file_in(&mut state, "/srv/other", None, 2_000_000_000).unwrap());
+        assert!(sync_file_in(&mut state, "/srv/shop", None, 2_000_000_000).unwrap());
+        assert!(state.records.is_empty());
+    }
+
+    #[test]
+    fn file_schedules_are_read_only_but_pause_and_run() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("tmux.sock");
+        let mut state = paths.state().unwrap();
+        let schedule = file_schedule("nightly", Some("0 3 * * *"), None, "Review");
+        let id = schedule.id.clone();
+        sync_file_in(&mut state, "/srv/shop", Some(vec![schedule]), 2_000_000_000).unwrap();
+        paths.save("state.json", &state).unwrap();
+        let error = request_at(&paths, &socket, Command::Remove { id: id.clone() }, None)
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").contains("read_only"), "{error:#}");
+        request_at(&paths, &socket, Command::Disable { id: id.clone() }, None).unwrap();
+        request_at(
+            &paths,
+            &socket,
+            Command::Enable {
+                id: id.clone(),
+                acknowledge_uncertain: false,
+            },
+            None,
+        )
+        .unwrap();
+        let add = Command::Add {
+            id,
+            cron: Some("* * * * *".into()),
+            at: None,
+            on_demand: false,
+            timezone: None,
+            provider: Some("omp".into()),
+            session_id: None,
+            new: true,
+            reuse: false,
+            reuse_from: None,
+            session_file: None,
+            cwd: "/tmp".into(),
+            tmux_session: "shop".into(),
+            prompt: "x".into(),
+        };
+        let error = request_at(&paths, &socket, add, None).err().unwrap();
+        assert!(
+            format!("{error:#}").contains("belong to project files"),
+            "{error:#}"
+        );
+    }
+
     fn setup() -> (tempfile::TempDir, Paths) {
         let root = crate::test_support::tempdir().unwrap();
         let paths = Paths::at(root.path().join("schedules")).unwrap();
@@ -2648,6 +2951,7 @@ mod tests {
             tmux_session: "placement".into(),
             prompt: "private prompt".into(),
             hub: None,
+            source: None,
         };
         paths
             .save(
@@ -3838,6 +4142,7 @@ mod tests {
             tmux_session: "dot".into(),
             prompt: "check".into(),
             hub: None,
+            source: None,
         };
         assert!(validate(&schedule("Europe/Athens")).is_ok());
         assert!(validate(&schedule("Mars/Olympus")).is_err());

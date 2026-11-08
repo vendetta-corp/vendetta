@@ -194,6 +194,8 @@ pub(crate) fn configured() -> Result<(bool, Arc<Policy>), String> {
 pub(crate) enum Reason {
     /// The owner keeps it.
     Kept,
+    /// Its project's `muxscope.toml` declares it.
+    Declared,
     /// Its conversation runs again.
     Live,
     Master,
@@ -217,6 +219,7 @@ impl Reason {
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::Kept => "kept",
+            Self::Declared => "declared",
             Self::Live => "live",
             Self::Master => "master",
             Self::Manager => "manager",
@@ -232,6 +235,7 @@ impl Reason {
     pub(crate) fn detail(&self) -> String {
         match self {
             Self::Kept => "Kept".into(),
+            Self::Declared => "Its project's muxscope.toml declares it".into(),
             Self::Live => "Its conversation is running again".into(),
             Self::Master => "The Master".into(),
             Self::Manager => "It manages a team that still has members".into(),
@@ -279,6 +283,7 @@ impl<'a> Candidate<'a> {
 pub(crate) struct Judge {
     pub policy: Arc<Policy>,
     kept: Result<Arc<crate::kept::Kept>, String>,
+    declared: Result<crate::project_file::Store, String>,
     teams: Result<Arc<crate::teams::Teams>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
@@ -315,6 +320,8 @@ impl Judge {
         Self {
             policy,
             kept: crate::kept::checked().map_err(|error| format!("Kept conversations: {error}")),
+            declared: crate::project_file::store()
+                .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
             requested: crate::lifecycle::list(&crate::lifecycle::directory())
@@ -359,6 +366,17 @@ impl Judge {
         }
         if crate::kept::is_kept(kept, candidate.conversation, candidate.process) {
             return Err(Reason::Kept);
+        }
+        let declared = self
+            .declared
+            .as_ref()
+            .map_err(|why| Reason::Unreadable(why.clone()))?;
+        if declared.agents.iter().any(|agent| {
+            agent.active()
+                && (agent.names(candidate.conversation)
+                    || (!candidate.process.is_empty() && agent.names(candidate.process)))
+        }) {
+            return Err(Reason::Declared);
         }
         if self.master.as_deref() == Some(candidate.project) {
             return Err(Reason::Master);
@@ -719,6 +737,7 @@ mod tests {
                 "kept-process".to_owned(),
             ]))),
             teams: Ok(Arc::new(teams)),
+            declared: Ok(crate::project_file::Store::default()),
             schedules: Ok(vec![("daily".into(), "omp".into(), "remembered".into())]),
             requested: Ok(HashSet::from(["blocked".to_owned()])),
             master: Some("master".into()),

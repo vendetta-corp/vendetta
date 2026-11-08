@@ -158,6 +158,7 @@ fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
         tmux_session: project.into(),
         prompt: String::new(),
         hub: None,
+        source: None,
     })
 }
 
@@ -352,6 +353,11 @@ pub(crate) fn reusable(
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
 pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
+    if let Some(source) = &schedule.source
+        && let Some(agent) = &source.agent
+    {
+        return dispatch_declared(host, schedule, &source.folder, agent);
+    }
     if let Some(machine) = machine_project(schedule) {
         return dispatch_machine(&machine, schedule);
     }
@@ -401,6 +407,43 @@ pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> R
             Err(error) => Err(error),
         },
     }
+}
+
+/// A project file schedule's run for a declared agent: a prompt to its
+/// conversation while it runs, else a certain failure. It never launches:
+/// starting declared agents is the worker's.
+fn dispatch_declared(
+    host: &Arc<crate::host::Hosts>,
+    schedule: &Schedule,
+    folder: &str,
+    id: &str,
+) -> Result<Value> {
+    validate_prompt(&schedule.prompt)?;
+    let declared = crate::project_file::store()?
+        .agents
+        .into_iter()
+        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
+        .with_context(|| format!("declared_not_running: {id} has not started yet"))?;
+    let session = declared
+        .session_id
+        .as_deref()
+        .filter(|_| declared.provider == schedule.provider)
+        .with_context(|| format!("declared_not_running: {id} has no conversation yet"))?;
+    let mut control = Control::new(host.clone());
+    let listed = agents(&mut control)?;
+    let agent = exact_match(&listed, &schedule.provider, session)?.with_context(|| {
+        format!(
+            "declared_not_running: {id} is {}",
+            if declared.paused {
+                "paused"
+            } else if declared.failed.is_some() {
+                "failed"
+            } else {
+                "not running"
+            }
+        )
+    })?;
+    submit(&mut control, schedule, agent, "live")
 }
 
 /// The machine a schedule's project runs in, if it is a machine project.
@@ -782,6 +825,7 @@ mod tests {
             tmux_session: "dot".into(),
             prompt: "check".into(),
             hub: None,
+            source: None,
         };
         let unidentified = [
             agent("claude", "", "p1", "%1"),
