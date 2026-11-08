@@ -749,11 +749,15 @@ impl Manager {
         let mut items = Vec::new();
         if let Some(record) = record {
             let hub = record.schedule.hub.is_some();
+            // A project file's schedule changes only with its file.
+            let file = record.schedule.source.is_some();
             if record.recovery_needed {
                 items.push(Item::new('a', "Acknowledge and enable", Act::Acknowledge));
             }
             if !hub {
-                items.push(Item::new('e', "Edit", Act::Edit));
+                if !file {
+                    items.push(Item::new('e', "Edit", Act::Edit));
+                }
                 if !record.recovery_needed {
                     items.push(Item::new('r', "Run now", Act::RunNow));
                 }
@@ -762,7 +766,9 @@ impl Manager {
                 } else if !record.recovery_needed && !completed(record) {
                     items.push(Item::new('p', "Enable", Act::Enable));
                 }
-                items.push(Item::new('d', "Delete", Act::Delete).danger());
+                if !file {
+                    items.push(Item::new('d', "Delete", Act::Delete).danger());
+                }
             }
         }
         items.push(Item::new('n', "New schedule", Act::New));
@@ -1070,6 +1076,12 @@ impl Manager {
                 Style::default().fg(MUTED),
             ));
         }
+        if let Some(source) = &schedule.source {
+            lines.push(Line::styled(
+                format!("{FILE_MARK} {}", file_note(source)),
+                Style::default().fg(MUTED),
+            ));
+        }
         if record.recovery_needed {
             let last = record.last_outcome.as_ref().map(|outcome| {
                 (
@@ -1229,8 +1241,17 @@ impl Manager {
                 Group::Off => ("○", MUTED),
                 Group::Finished => ("✓", MUTED),
             };
-            let name = dialog::head(&record.schedule.id, name_width);
-            let pad = name_width.saturating_sub(dialog::width(&name));
+            // A project file's schedule is marked: it changes only with its file.
+            let file = if record.schedule.source.is_some() {
+                format!(" {FILE_MARK}")
+            } else {
+                String::new()
+            };
+            let name = dialog::head(
+                &record.schedule.id,
+                name_width.saturating_sub(dialog::width(&file)),
+            );
+            let pad = name_width.saturating_sub(dialog::width(&name) + dialog::width(&file));
             let line = Line::from(vec![
                 Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE)),
                 Span::styled(format!("{mark} "), Style::default().fg(color)),
@@ -1238,6 +1259,7 @@ impl Manager {
                     name,
                     Style::default().fg(if *group == Group::Finished { MUTED } else { FG }),
                 ),
+                Span::styled(file, Style::default().fg(MUTED)),
                 Span::raw(" ".repeat(pad + 1)),
                 Span::styled(
                     dialog::head(&next, status_width),
@@ -1644,6 +1666,18 @@ pub(crate) fn finished(record: &Record, now: chrono::DateTime<chrono::Utc>) -> b
                     .is_some_and(|at| at <= now)))
 }
 
+/// Marks a schedule a project's `muxscope.toml` declares.
+pub(crate) const FILE_MARK: &str = "≡";
+
+/// Where a file schedule comes from, and how to change it.
+pub(crate) fn file_note(source: &scheduling::Source) -> String {
+    format!(
+        "From {}/muxscope.toml ({}): edit the file to change or remove it; pause and run now stay here.",
+        source.folder.trim_end_matches('/'),
+        source.id
+    )
+}
+
 pub(crate) fn row_label(record: &Record) -> String {
     let when = match (&record.schedule.at, &record.schedule.cron) {
         (Some(at), _) => format!("once {} · {at}", record.schedule.id),
@@ -1655,7 +1689,12 @@ pub(crate) fn row_label(record: &Record) -> String {
         ),
     };
     format!(
-        "{when} · {} · {}",
+        "{when}{} · {} · {}",
+        if record.schedule.source.is_some() {
+            format!(" {FILE_MARK}")
+        } else {
+            String::new()
+        },
         if record.recovery_needed {
             "RECOVERY"
         } else if completed(record) {
@@ -1841,6 +1880,18 @@ mod tests {
         assert_eq!(keys(&hub, false), "anw");
         hub.recovery_needed = false;
         assert_eq!(keys(&hub, false), "nw");
+        // A project file's schedule: pause and run now, never edit or delete.
+        let mut file = record("a");
+        file.schedule.source = Some(scheduling::Source {
+            kind: "file".into(),
+            folder: "/p".into(),
+            id: "nightly".into(),
+            agent: None,
+        });
+        assert_eq!(keys(&file, true), "rpnw");
+        file.recovery_needed = true;
+        file.schedule.enabled = false;
+        assert_eq!(keys(&file, true), "anw");
     }
 
     #[test]

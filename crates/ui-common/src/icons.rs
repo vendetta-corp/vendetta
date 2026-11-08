@@ -48,10 +48,28 @@ pub enum Icon {
     Stopped,
     /// A machine agent whose machine's link is down.
     Unreachable,
+    /// An agent a project's `muxscope.toml` declares.
+    Declared,
+    /// A declared agent the owner paused.
+    Paused,
+    /// A declared agent that failed and waits for the owner.
+    Failed,
+    /// A declared agent whose start may or may not have happened.
+    Uncertain,
+    /// A conversation its project file no longer manages.
+    Superseded,
+    /// Something a trusted project file added, waiting for the owner's approval.
+    Awaiting,
+    /// A project file waiting for the owner's trust.
+    Untrusted,
+    /// A project file that does not parse or check.
+    Invalid,
+    /// A trusted project file that is gone or empty.
+    Missing,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 30] = [
+const GLYPHS: [(&str, &str); 39] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -82,6 +100,15 @@ const GLYPHS: [(&str, &str); 30] = [
     ("\u{f308}", "▣"),        // nf-linux-docker
     ("\u{f04d}", "■"),        // nf-fa-stop
     ("\u{f127}", "⌁"),        // nf-fa-chain_broken
+    ("\u{f15c}", "≡"),        // nf-fa-file_text
+    ("\u{f28b}", "‖"),        // nf-fa-pause_circle
+    ("\u{f057}", "✗"),        // nf-fa-times_circle
+    ("\u{f071}", "⚠"),        // nf-fa-warning
+    ("\u{f05e}", "⊖"),        // nf-fa-ban
+    ("\u{f252}", "⧗"),        // nf-fa-hourglass_half
+    ("\u{f023}", "⚿"),        // nf-fa-lock
+    ("\u{f06a}", "‼"),        // nf-fa-exclamation_circle
+    ("\u{f016}", "∅"),        // nf-fa-file_o
 ];
 
 pub struct IconSet {
@@ -215,6 +242,8 @@ mod tests {
         assert_eq!(icons.get(Icon::Machine), "▣");
         assert_eq!(icons.get(Icon::Stopped), "■");
         assert_eq!(icons.get(Icon::Unreachable), "⌁");
+        assert_eq!(icons.get(Icon::Declared), "≡");
+        assert_eq!(icons.get(Icon::Missing), "∅");
         assert_eq!(icons.provider(Provider::OpenCode).0, "OpenCode");
         assert_eq!(icons.provider(Provider::parse("unrecognized")).0, "Agent");
     }
