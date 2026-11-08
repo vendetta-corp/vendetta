@@ -2,6 +2,7 @@
 // terminal chooser's projects view counts them.
 import { type ChatState, type Tree, type TreeRow, type TreeSection, subtrees, unread } from "./chatState";
 import type { AgentState } from "./models";
+import type { ProjectFile } from "./projectFiles";
 import type { HistoryEntry } from "./support";
 
 /** The states a project row counts, in the order it shows them: what needs the owner first. */
@@ -22,6 +23,19 @@ export interface ProjectSummary {
   unread: number;
   /** Agents waiting on the owner: a question or an approval. */
   attention: number;
+  /** What its muxscope.toml needs from the owner: trust, a fix, or approving what it added. */
+  fileNeed?: FileNeed;
+}
+
+export type FileNeed = "untrusted" | "invalid" | "approval";
+
+/** The most pressing need among a project's files: trust first, then a broken file, then approvals. */
+export function fileNeed(files: readonly ProjectFile[], project: string): FileNeed | undefined {
+  const mine = files.filter((f) => f.project === project);
+  if (mine.some((f) => f.state === "untrusted")) return "untrusted";
+  if (mine.some((f) => f.state === "invalid")) return "invalid";
+  if (mine.some((f) => f.state === "trusted" && f.pending.length)) return "approval";
+  return undefined;
 }
 
 /** A section's chats counted, with history's exited conversations for the same project that it does not list. */
@@ -50,7 +64,7 @@ export function summarize(state: ChatState, name: string, section: TreeSection |
  * then projects only history knows, with exited conversations, most recently
  * active first. `tree` should list exited chats, so their projects count them.
  */
-export function projectSummaries(state: ChatState, tree: Tree, history: readonly HistoryEntry[] = []): ProjectSummary[] {
+export function projectSummaries(state: ChatState, tree: Tree, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): ProjectSummary[] {
   const known = new Set(tree.sections.map((section) => section.title));
   const listed = tree.sections.map((section) => summarize(state, section.title, section, history));
   const latest = new Map<string, number>();
@@ -60,7 +74,13 @@ export function projectSummaries(state: ChatState, tree: Tree, history: readonly
     latest.set(entry.project, Math.max(latest.get(entry.project) ?? 0, entry.updatedMs));
   }
   const elsewhere = [...latest.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => summarize(state, name, undefined, history));
-  return [...listed, ...elsewhere];
+  // A project only its muxscope.toml names, such as one waiting for trust, comes last.
+  const shown = new Set([...known, ...latest.keys()]);
+  const declaredOnly = [...new Set(files.map((f) => f.project))].filter((name) => !shown.has(name)).map((name) => summarize(state, name, undefined, history));
+  return [...listed, ...elsewhere, ...declaredOnly].map((p) => {
+    const need = fileNeed(files, p.name);
+    return need ? { ...p, fileNeed: need } : p;
+  });
 }
 
 /** Projects whose name has the query in it, any case. */

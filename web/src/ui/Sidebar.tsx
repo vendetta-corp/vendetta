@@ -10,7 +10,7 @@ import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, s
 import { groupingQuestions } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
-import { type ProjectSummary, COUNTED_STATES, countsLabel, matchingProjects, projectSummaries } from "../kit/projects";
+import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn } from "../kit/tasks";
 import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, teamSize } from "../kit/teams";
 import { relative } from "../kit/time";
@@ -591,6 +591,13 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
 }
 
 /** A project in the projects view: its agents by state; it opens to list them. */
+const FILE_NEED: Record<FileNeed, string> = { untrusted: "trust?", invalid: "toml invalid", approval: "approve?" };
+const FILE_NEED_TITLE: Record<FileNeed, string> = {
+  untrusted: "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+  invalid: "Its muxscope.toml does not check; nothing changed from it",
+  approval: "Its muxscope.toml added agents or schedules that wait for your approval",
+};
+
 function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: ProjectSummary; pinned: boolean; onEnter: (project: string) => void; onNewAgent: (project: string) => void }) {
   const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent);
   const machine = summary.section?.topics.find((t) => t.machine)?.machine;
@@ -604,6 +611,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
           <span className="row__top">
             <span className="row__title">{summary.name}</span>
             {machine && <MachineMark machine={machine} named={false} className="row__machine" />}
+            {summary.fileNeed && <span className={cx("team-tag", "file-need", summary.fileNeed === "invalid" && "is-alarm")} title={FILE_NEED_TITLE[summary.fileNeed]}>{FILE_NEED[summary.fileNeed]}</span>}
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           </span>
           <span className="row__bottom">
@@ -760,7 +768,8 @@ function useSummaries() {
     if (online && !store.history && !store.historyLoading) store.refreshHistory();
   }, [online]);
   const all = useMemo(() => arrange(chat.tree(state, "", true), pins), [state, pins]);
-  const summaries = useMemo(() => projectSummaries(state, all, history ?? []), [state, all, history]);
+  const files = useApp((s) => s.projectFiles);
+  const summaries = useMemo(() => projectSummaries(state, all, history ?? [], files), [state, all, history, files]);
   return { all, summaries };
 }
 
