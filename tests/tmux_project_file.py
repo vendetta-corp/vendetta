@@ -191,7 +191,7 @@ def main():
             text = screen()
             assert 'Lead (lead) · omp · ⚑ manages a team' in text, text
             assert "Helper (helper) · omp · in Lead's team, muted" in text, text
-            assert 'nightly · cron 0 3 * * * Europe/Athens · prompts lead' in text, text
+            assert 'nightly · cron 0 3 * * * Europe/Athens · prompts Lead' in text, text
             show('trust confirmation')
             key('Enter')
             wait_for(lambda: (file := ours()) and file['state'] == 'trusted'

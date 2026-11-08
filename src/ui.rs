@@ -127,6 +127,8 @@ struct Teams {
     declared: HashMap<String, crate::project_file_ui::Mark>,
     /// Every project file and its declared agents, as `project_files` lists them.
     files: Vec<crate::project_file_ui::File>,
+    /// Why the last `project_files` did not read back.
+    files_error: Option<String>,
 }
 
 impl Teams {
@@ -3177,11 +3179,11 @@ impl App {
                         agent.reason.as_deref().unwrap_or_default()
                     )
                     .to_lowercase();
-                    let provider = file.read_agent(&agent.id).map(|read| read.provider);
+                    let provider = agent.provider_kind();
                     if !provider.map_or(self.agent_filter == View::All, |provider| {
                         self.agent_filter.matches_provider(provider)
                     }) || (self.attention_only
-                        && !matches!(agent.state.as_str(), "failed" | "awaiting_approval"))
+                        && !matches!(agent.state, "failed" | "awaiting_approval"))
                         || !passes(&file.project, &searchable)
                     {
                         continue;
@@ -3196,7 +3198,7 @@ impl App {
                     }
                     // Beneath its declared manager's row: one not running
                     // yet, else the manager's own conversation.
-                    let manager = file.manager_of(agent).and_then(|manager| {
+                    let manager = agent.manager.clone().and_then(|manager| {
                         let key = crate::project_file_ui::row_key(&file.folder, &manager);
                         let conversation = file
                             .agents
@@ -4051,7 +4053,7 @@ impl App {
     ) -> impl Iterator<Item = &'a crate::project_file_ui::Agent> {
         file.agents
             .iter()
-            .filter(|agent| !matches!(agent.state.as_str(), "running" | "superseded"))
+            .filter(|agent| !matches!(agent.state, "running" | "superseded"))
     }
 
     /// A project row's mark for its file, while it needs the owner.
@@ -4105,7 +4107,7 @@ impl App {
             Some(crate::project_file_ui::Mark {
                 folder: file.folder.clone(),
                 id: agent.id.clone(),
-                state: agent.state.clone(),
+                state: agent.state.to_owned(),
                 reason: agent.reason.clone(),
             })
         })
@@ -4139,7 +4141,7 @@ impl App {
         }
         let (file, agent) = self.placeholder(row)?;
         let mut lines = vec![
-            crate::project_file_ui::agent_line(file, agent, &self.icons),
+            crate::project_file_ui::agent_line(agent, &self.icons),
             Line::raw(""),
             Line::styled(
                 format!(
@@ -4151,13 +4153,13 @@ impl App {
                 Style::default().fg(MUTED),
             ),
         ];
-        if let Some(manager) = file.manager_of(agent) {
+        if let Some(manager) = &agent.manager {
             lines.push(Line::styled(
-                format!("In {}'s team", file.name_of(&manager)),
+                format!("In {}'s team", file.name_of(manager)),
                 Style::default().fg(MUTED),
             ));
         }
-        let next = match agent.state.as_str() {
+        let next = match agent.state {
             "paused" | "failed" => format!(
                 "{} starts it again.",
                 self.config.keys.label(Action::Confirm)
@@ -4211,7 +4213,7 @@ impl App {
             None if row.kind == Kind::Session => self.row_file(row)?,
             None => return None,
         };
-        Some(match file.state.as_str() {
+        Some(match file.state {
             "untrusted" => "trust project file",
             "invalid" => return None,
             _ if !file.pending.is_empty() => "approve",
@@ -4223,6 +4225,11 @@ impl App {
     /// added (or the selected declared agent alone), or stopping trusting it,
     /// once confirmed.
     fn project_file_mode(&mut self) {
+        // What the dialog would list did not read back: decide nothing on it.
+        if let Some(error) = &self.teams.files_error {
+            self.error = error.clone();
+            return;
+        }
         let Some(row) = self.rows.get(self.selected) else {
             return;
         };
@@ -4264,8 +4271,8 @@ impl App {
         else {
             return false;
         };
-        if !crate::project_file_ui::startable(&agent.state) {
-            self.error = match agent.state.as_str() {
+        if !crate::project_file_ui::startable(agent.state) {
+            self.error = match agent.state {
                 "awaiting_approval" => format!(
                     "{} waits for your approval: {} approves it.",
                     agent.shown_name(),
@@ -5405,7 +5412,7 @@ impl App {
                         .rows
                         .get(self.selected)
                         .and_then(|row| self.placeholder(row))
-                        .is_some_and(|(_, agent)| crate::project_file_ui::startable(&agent.state))
+                        .is_some_and(|(_, agent)| crate::project_file_ui::startable(agent.state))
                     {
                         "start"
                     } else {
@@ -5813,11 +5820,10 @@ impl App {
                 );
                 continue;
             }
-            if let Some((file, agent)) = self.placeholder(row) {
-                let provider = file.read_agent(&agent.id).map(|read| read.provider);
-                let (glyph, provider_color) = self.icons.provider(provider);
-                let mut badges = self.declared_badges(&agent.state, agent.reason.as_deref());
-                if file.read_agent(&agent.id).is_some_and(|read| read.manager) {
+            if let Some((_, agent)) = self.placeholder(row) {
+                let (glyph, provider_color) = self.icons.provider(agent.provider_kind());
+                let mut badges = self.declared_badges(agent.state, agent.reason.as_deref());
+                if agent.manages {
                     badges.push_str(self.icons.get(Icon::Manager));
                     badges.push(' ');
                 }
@@ -6916,7 +6922,6 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let waker = std::task::Waker::from(std::sync::Arc::new(UiWake(wake_sender.clone())));
     let worker_hosts = hosts.clone();
     let history_config = config.history.clone();
-    let master_project = config.master.project.clone();
     std::thread::spawn(move || {
         // tmux gives the pane tree for navigation; the worker gives the agents
         // in it and their history, reread when it reports a change.
@@ -6925,6 +6930,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         let mut history = Vec::new();
         let mut teams = Teams::default();
         let mut files: Vec<crate::project_file_ui::File> = Vec::new();
+        let mut files_error: Option<String> = None;
         let mut read_at: Option<Instant> = None;
         loop {
             let worker = (|| -> Result<()> {
@@ -6959,13 +6965,17 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     teams.machines = machines;
                     // A worker without project files lists none.
                     if let Ok(listing) = connection.call("project_files", serde_json::json!({})) {
-                        files = crate::project_file_ui::parse(
-                            &listing,
-                            &files,
-                            Some(master_project.as_str()).filter(|master| !master.is_empty()),
-                        );
+                        // One that does not read back keeps the last, and says so.
+                        match crate::project_file_ui::parse(listing) {
+                            Ok(listed) => {
+                                files = listed;
+                                files_error = None;
+                            }
+                            Err(error) => files_error = Some(error),
+                        }
                     }
                     teams.files = files.clone();
+                    teams.files_error = files_error.clone();
                     history = machine_entries_exited(&recorded, &listed)
                         .filter_map(|(value, exited)| {
                             let mut entry: crate::history::Entry =
@@ -9573,19 +9583,8 @@ mod tests {
 
     #[test]
     fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = std::fs::canonicalize(dir.path()).unwrap();
-        let folder = folder.to_str().unwrap().to_owned();
-        let text = "[agents.lead]\nname = \"Lead\"\nprovider = \"claude\"\nmanager = true\n\n\
-            [agents.backend]\nname = \"Backend\"\nprovider = \"codex\"\nmanager = \"lead\"\n\n\
-            [agents.web]\nprovider = \"omp\"\n\n\
-            [schedules.nightly]\ncron = \"0 3 * * *\"\nagent = \"lead\"\nprompt = \"Review.\"\n";
-        std::fs::write(format!("{folder}/muxscope.toml"), text).unwrap();
-        let hash = crate::project_file::content_hash(Some(text));
-        let listing = |state: &str, agents: serde_json::Value| {
-            serde_json::json!({"files": [{"folder": folder, "project": "shop", "hash": hash,
-                "state": state, "agents": agents, "schedules": ["nightly"], "pending": []}]})
-        };
+        use crate::project_file_ui::tests::listing;
+        let folder = "/p/shop".to_owned();
         let mut app = App::new(Config {
             view: View::All,
             sort: Sort::Name,
@@ -9593,17 +9592,8 @@ mod tests {
             ..tree()
         });
         app.panes = tracked_panes();
-        app.teams.files = crate::project_file_ui::parse(
-            &listing(
-                "untrusted",
-                serde_json::json!([
-                    {"id": "lead", "name": "Lead", "state": "untrusted"},
-                    {"id": "backend", "name": "Backend", "state": "untrusted", "manager": "lead"},
-                    {"id": "web", "state": "untrusted"}]),
-            ),
-            &[],
-            None,
-        );
+        app.teams.files =
+            crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
         app.rebuild();
         // The project shows though nothing of it runs, its agents beneath it
         // and the member beneath its manager.
@@ -9640,14 +9630,14 @@ mod tests {
         assert!(app.named_in_file().unwrap().contains("[agents.backend]"));
         app.kill_mode(false);
         assert!(matches!(app.mode, Mode::Normal) && app.error.contains("not running"));
-        // The trust key confirms with what it starts and the hash shown.
+        // The trust key confirms with what the listing says it starts.
         app.selected = shop;
         app.project_file_mode();
         let Mode::ProjectFile(confirm) = &app.mode else {
             panic!("no confirmation: {}", app.error);
         };
         assert_eq!(confirm.decision, crate::project_file_ui::Decision::Trust);
-        assert_eq!(confirm.hash, hash);
+        assert_eq!(confirm.hash, "h1");
         let screen = rendered(&mut app, 200, 50);
         assert!(screen.contains("Trust shop's muxscope.toml?"), "{screen}");
         assert!(
@@ -9655,24 +9645,25 @@ mod tests {
             "{screen}"
         );
         assert!(
-            screen.contains("nightly · cron 0 3 * * * UTC · prompts lead"),
+            screen.contains("nightly · cron 0 3 * * * Europe/Athens · prompts Lead"),
             "{screen}"
         );
         app.mode = Mode::Normal;
-        // Trusted: a paused or failed agent shows its state, one awaiting
-        // approval is approved alone, and running ones leave no row.
-        app.teams.files = crate::project_file_ui::parse(
-            &listing(
-                "trusted",
-                serde_json::json!([
-                    {"id": "lead", "name": "Lead", "state": "running"},
-                    {"id": "backend", "name": "Backend", "state": "paused", "manager": "lead"},
-                    {"id": "web", "state": "awaiting_approval"}]),
-            ),
-            &app.teams.files,
-            None,
-        );
-        app.teams.files[0].pending = vec![("agent".into(), "web".into())];
+        // A listing that did not read back decides nothing.
+        app.teams.files_error = Some("did not read back".into());
+        app.project_file_mode();
+        assert!(matches!(app.mode, Mode::Normal) && app.error == "did not read back");
+        app.teams.files_error = None;
+        // Trusted: a paused agent shows its state, one awaiting approval is
+        // approved alone, and running ones leave no row.
+        app.teams.files = crate::project_file_ui::parse(listing(
+            &folder,
+            "trusted",
+            ["running", "paused", "awaiting_approval"],
+        ))
+        .unwrap();
+        let web = app.teams.files[0].agents[2].clone();
+        app.teams.files[0].pending = vec![crate::project_file::Pending::agent(web)];
         app.rebuild();
         assert!(app.rows.iter().all(|row| row.label != "Lead"));
         app.selected = row_of(&app, "Backend");
