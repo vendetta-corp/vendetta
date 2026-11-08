@@ -160,7 +160,7 @@ chat of that conversation when there is one, and `anchor` the reply it names.
 owner did not send, live and history copies alike, says who sent it in their
 place: `kind` `agent` (another agent's `muxscope agent send`), `worker`
 (Muxscope itself: a manager's brief and its team's updates), `schedule`, or
-`dictation`, or `person` (another person a share lets prompt, `name` their display
+`dictation`, or `person` (another person a project share lets prompt, `name` their display
 name, `via` `{kind,name?}` what of theirs sent it: `app`, `chooser`, `agent` with its
 title, `dictation`, or `schedule`); `name` what to call the sender ("Team update", the
 sending agent's title, the schedule's ID); `topic` the sending agent's chat when it
@@ -705,7 +705,7 @@ replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversa
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (`create_agent`; an optional
 `model` and `effort` from `options` start it on them; `group`, a received shared
-project's group, starts it there, at its sharer's, for a Collaborator of a project share), `resume`
+project's group, starts it there, at its sharer's), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.

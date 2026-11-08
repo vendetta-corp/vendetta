@@ -12,13 +12,14 @@ inside it.
 
 Checks: the admin flag on georgi's device only; people for the share sheet, and
 admin requests refused on ana's; a project share from georgi's device; ana's
-chat in a group of its own with the sharer and the role, georgi's with who sees
-it; a viewer's prompt refused with the worker's reason; a collaborator's prompt
+chat in a group of its own with the sharer, georgi's with who sees it; no chat
+shares or roles; ana's prompt
 answered in ana's chat and a person card with her name in georgi's; georgi's own
 prompt a person card in ana's; a shared reply's image and page at ana, the page
 kept as PERSON--MACHINE--PAGE; a push on ana's stand-in push service for a
 shared chat's finished turn; the share ended from georgi's device takes ana's
-chat away; a chat share ana leaves. Everything it creates is removed by exact
+chat away; the sharer's actions refused to ana; the project shared again, which
+ana leaves. Everything it creates is removed by exact
 name; nothing is pruned.
 """
 import argparse
@@ -207,21 +208,21 @@ json.dump(data, open(path, "w"))
         mine = georgi.until(lambda: next((t for t in georgi.topics.values()
                                           if (t.get('machine') or {}).get('name') == name), None),
                             'georgi\'s machine chat', timeout=120)
-        refused = request(georgi, 'shares', 'share', {'kind': 'project', 'project': 'nope', 'person': 'ana',
-                                                      'role': 'viewer'})
+        refused = request(georgi, 'shares', 'share', {'project': 'nope', 'person': 'ana'})
         assert not refused['ok'] and refused['reason'] == 'not_container', refused
-        shared = request(georgi, 'shares', 'share', {'kind': 'project', 'project': name, 'person': 'ana',
-                                                     'role': 'viewer'})
-        assert shared['ok'], shared
+        # A whole container project, with one level of access.
+        shared = request(georgi, 'shares', 'share', {'project': name, 'person': 'ana'})
+        assert shared['ok'] and shared['value']['share']['project'] == name, shared
         share_id = shared['value']['share']['id']
         georgi.until(lambda: [s['name'] for s in georgi.topics[mine['id']].get('shares', [])] == ['Ana'],
                      'georgi\'s chat lists Ana', timeout=60)
         event = georgi.until(lambda: next((f for f in reversed(georgi.frames) if f['type'] == 'shares'
                                            and f['given']), None), 'the shares event', timeout=60)
-        assert event['given'][0]['id'] == share_id and event['given'][0]['kind'] == 'project', event
+        assert event['given'][0]['id'] == share_id and event['given'][0]['project'] == name, event
+        assert georgi.topics[mine['id']]['shares'] == [{'id': share_id, 'name': 'Ana'}], georgi.topics[mine['id']]
         theirs = ana.until(lambda: next((t for t in ana.topics.values() if t.get('shared')), None),
                            'ana\'s shared chat', timeout=120)
-        assert theirs['shared'] == {'by': 'Georgi', 'role': 'viewer', 'kind': 'project', 'state': 'linked'}, theirs
+        assert theirs['shared'] == {'by': 'Georgi', 'state': 'linked'}, theirs
         assert theirs['machine']['name'] == name, theirs
         group = ana.until(lambda: next((f['group'] for f in reversed(ana.frames) if f['type'] == 'group'
                                         and f['group']['id'] == theirs['group']
@@ -233,16 +234,12 @@ json.dump(data, open(path, "w"))
         topic = theirs['id']
         print('PASS a project share from the app: ana\'s chat in a group of its own, georgi\'s lists her')
 
-        since = ana.send(topic, 'hello as a viewer')
-        notice = ana.until(lambda: next((m for m in ana.messages[since:] if m.get('topic') == topic
-                                         and m['from'] == 'agent' and 'view' in m['text'].lower()), None),
-                           'the viewer\'s refusal', timeout=60)
-        assert 'share_role' not in notice['text'], notice
-        print(f'PASS a viewer\'s prompt is refused with the worker\'s sentence: {notice["text"]!r}')
-
-        changed = request(georgi, 'shares', 'set_role', {'id': share_id, 'role': 'collaborator'})
-        assert changed['ok'], changed
-        ana.until(lambda: ana.topics[topic]['shared']['role'] == 'collaborator', 'collaborator at ana', timeout=60)
+        assert not request(georgi, 'shares', 'set_role', {'id': share_id, 'role': 'viewer'})['ok']
+        # The sharer alone stops, renames, and deletes.
+        for action, args in (('stop', {'topic': theirs['id']}), ('rename', {'topic': theirs['id'], 'name': 'x'})):
+            refused = request(ana, 'agents', action, args)
+            assert not refused['ok'] and not refused.get('uncertain'), (action, refused)
+        print('PASS the sharer\'s own actions are refused to ana, sending nothing uncertain')
 
         def reply(device, chat, text, what, check=lambda m: True):
             since = device.send(chat, text)
@@ -313,20 +310,20 @@ json.dump(data, open(path, "w"))
                   'ana\'s chat to go', timeout=90)
         print('PASS a share ended from the sharer\'s device takes the receiver\'s chat away')
 
-        chat = request(georgi, 'shares', 'share', {'kind': 'chat', 'topic': mine['id'], 'person': 'ana',
-                                                   'role': 'viewer'})
-        assert chat['ok'] and chat['value']['share']['kind'] == 'chat', chat
-        again = ana.until(lambda: next((t for t in ana.topics.values() if t.get('shared')
-                                        and t['shared']['kind'] == 'chat' and t['id'] != topic), None),
-                          'the shared chat at ana', timeout=120)
-        received = request(ana, 'shares', 'list')['value']['received']
-        assert received and received[0]['topic'] == again['id'], received
-        left = request(ana, 'shares', 'leave', {'id': chat['value']['share']['id']})
+        # Shared again: a new chat, which ana leaves.
+        again = request(georgi, 'shares', 'share', {'project': name, 'person': 'ana'})
+        assert again['ok'], again
+        back = ana.until(lambda: next((t for t in ana.topics.values() if t.get('shared') and t['id'] != topic
+                                       and t['id'] not in {f['topic'] for f in ana.frames
+                                                           if f['type'] == 'topic_deleted'}), None),
+                         'the chat back at ana', timeout=120)
+        reply(ana, back['id'], 'hello again', 'the reply after sharing again', lambda m: 'SYNTHETIC REPLY' in m['text'])
+        left = request(ana, 'shares', 'leave', {'id': again['value']['share']['id']})
         assert left['ok'], left
         wait(lambda: not owner.call('shares')['given'], 'the share gone at georgi', timeout=60)
-        ana.until(lambda: any(f['type'] == 'topic_deleted' and f['topic'] == again['id'] for f in ana.frames),
+        ana.until(lambda: any(f['type'] == 'topic_deleted' and f['topic'] == back['id'] for f in ana.frames),
                   'the left chat to go', timeout=90)
-        print('PASS a chat share from the app, which ana leaves')
+        print('PASS shared again, the chat comes back and takes prompts; ana leaves the share')
         for device in devices.values():
             device.client.close()
         print('sharing app test passed')

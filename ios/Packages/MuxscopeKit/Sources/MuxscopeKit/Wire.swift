@@ -1948,6 +1948,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case unreachable = "machine_unreachable"
 	case unavailable = "machine_unavailable"
 	case unsupported = "machine_unsupported"
+	/// Too many calls into the machine at once: nothing reached it.
+	case busy = "machine_busy"
 	/// The project is not shared with this person.
 	case shareNone = "share_none"
 	/// Only the sharer does this: stop, delete, and the machine's own.

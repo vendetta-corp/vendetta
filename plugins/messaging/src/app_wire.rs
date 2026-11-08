@@ -1243,6 +1243,9 @@ pub enum Refusal {
     Unavailable,
     #[serde(rename = "machine_unsupported")]
     Unsupported,
+    /// Too many calls into the machine at once: nothing reached it.
+    #[serde(rename = "machine_busy")]
+    Busy,
     /// The project is not shared with this person.
     #[serde(rename = "share_none")]
     ShareNone,
@@ -1281,6 +1284,7 @@ impl Refusal {
             "machine_unreachable" => Self::Unreachable,
             "machine_unavailable" => Self::Unavailable,
             "machine_unsupported" => Self::Unsupported,
+            "machine_busy" => Self::Busy,
             "share_none" => Self::ShareNone,
             "sharer_only" => Self::SharerOnly,
             "share_revoked" => Self::ShareRevoked,
@@ -1310,6 +1314,7 @@ impl Refusal {
             Self::Unreachable => "This agent's machine cannot be reached right now.",
             Self::Unavailable => "The container runtime for this machine cannot be used.",
             Self::Unsupported => "Project machines do not support this.",
+            Self::Busy => "This machine is busy; nothing was sent. Try again shortly.",
             Self::ShareNone => "This is not shared with you.",
             Self::SharerOnly => "Only the person who shares it can do this.",
             Self::ShareRevoked => "This is no longer shared with you.",
@@ -2316,6 +2321,7 @@ mod tests {
         assert_eq!(off.plugin, ProxyPlugin::Unavailable);
         for (code, reason) in [
             ("sharer_only", Refusal::SharerOnly),
+            ("machine_busy", Refusal::Busy),
             ("not_git", Refusal::NotGit),
             ("sudo_password", Refusal::SudoPassword),
         ] {

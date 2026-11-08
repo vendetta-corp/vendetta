@@ -24,19 +24,14 @@ pub(super) struct Shared {
     next: Option<Instant>,
 }
 
-/// Whether a received share covers this chat: its conversation by a chat
-/// share, or its project, the router's [`crate::shared_project`], by a
-/// project share.
-fn covered(received: &[Value], person: &str, key: &str, project: &str) -> bool {
+/// Whether a received share covers this chat: a share of its project, the
+/// router's [`crate::shared_project`]. Only whole projects are shared.
+fn covered(received: &[Value], person: &str, project: &str) -> bool {
     received.iter().any(|share| {
         share["person"] == person
-            && match share["kind"].as_str() {
-                Some("chat") => share["conversation_key"] == key,
-                Some("project") => share["project"]
-                    .as_str()
-                    .is_some_and(|name| crate::shared_project(person, name) == project),
-                _ => false,
-            }
+            && share["project"]
+                .as_str()
+                .is_some_and(|name| crate::shared_project(person, name) == project)
     })
 }
 
@@ -96,7 +91,7 @@ impl Router {
                 || topic.destination.is_none()
                 || topic.pending.is_some()
                 || !linked(person)
-                || covered(&received, person, &topic.conversation_key, &topic.project)
+                || covered(&received, person, &topic.project)
             {
                 continue;
             }
@@ -129,26 +124,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_chat_is_covered_by_its_chat_share_or_its_project_share() {
-        let key = muxscope_protocol::peer_key(
-            "ana",
-            &muxscope_protocol::machine_key("recipes", "muxscope:conversation:v1/6:claude/2:c1")
-                .unwrap(),
-        )
-        .unwrap();
+    fn a_chat_is_covered_by_a_share_of_its_project() {
         let project = crate::shared_project("ana", "recipes");
-        let chat = json!({"person": "ana", "kind": "chat", "conversation_key": key});
-        let whole = json!({"person": "ana", "kind": "project", "project": "recipes"});
-        let other = json!({"person": "carol", "kind": "project", "project": "recipes"});
-        assert!(covered(&[chat], "ana", &key, &project));
-        assert!(covered(&[whole], "ana", &key, &project));
-        assert!(!covered(&[other], "ana", &key, &project));
-        assert!(!covered(&[], "ana", &key, &project));
+        let whole = json!({"person": "ana", "project": "recipes"});
+        let other = json!({"person": "carol", "project": "recipes"});
+        assert!(covered(&[whole], "ana", &project));
+        assert!(!covered(&[other], "ana", &project));
+        assert!(!covered(&[], "ana", &project));
         // A project of the same name of this person's own is another group.
         assert!(!covered(
-            &[json!({"person": "ana", "kind": "project", "project": "recipes"})],
+            &[json!({"person": "ana", "project": "recipes"})],
             "ana",
-            &key,
             "recipes"
         ));
     }

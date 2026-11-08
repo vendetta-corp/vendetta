@@ -1959,7 +1959,7 @@ function handle(ws: any, frame: J) {
       // `/fail?request=send` refuses sends, as the server does an attachment it cannot take.
       if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message, ...(failures.send.reason && { reason: failures.send.reason }) }));
       // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
-      const refused = sharing.refusal(topic, "collaborator") ?? machineRefusal(topic ?? undefined);
+      const refused = sharing.refusal(topic, "shared") ?? machineRefusal(topic ?? undefined);
       if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
       if (marks.send(ws, frame)) return;
       const atts = frame.attachments ?? [];
