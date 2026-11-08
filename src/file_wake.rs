@@ -243,10 +243,16 @@ mod tests {
         wake.watch(&HashSet::from([dir.path().to_path_buf()]));
         std::fs::write(dir.path().join("other.txt"), "x").unwrap();
         let now = Instant::now();
-        assert!(!wake.sleep(now, now + Duration::from_millis(300)), "another file counted");
+        assert!(
+            !wake.sleep(now, now + Duration::from_millis(300)),
+            "another file counted"
+        );
         std::fs::write(dir.path().join("muxscope.toml"), "x").unwrap();
         let now = Instant::now();
-        assert!(wake.sleep(now, now + Duration::from_secs(5)), "its file did not count");
+        assert!(
+            wake.sleep(now, now + Duration::from_secs(5)),
+            "its file did not count"
+        );
     }
 
     #[test]

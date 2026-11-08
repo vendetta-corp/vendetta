@@ -568,6 +568,14 @@ impl Reconciler {
     ) -> Result<()> {
         let key = (declared.folder.clone(), declared.id.clone());
         let (folder, id) = key.clone();
+        // Its folder is checked at every launch, not only when the file changes.
+        if let Err(error) = project_file::still_inside(&declared.folder, &declared.cwd) {
+            let run = self.runs.entry(key).or_default();
+            run.note = Some(format!("{error:#}"));
+            run.quick += 1;
+            run.next = Some(Instant::now() + backoff(run.quick));
+            return Ok(());
+        }
         // The fence, set only while it is as this pass saw it: an owner who
         // paused or deleted it since wins. Until it clears, its outcome is unknown.
         let Some(declared) = project_file::update(|store| {
