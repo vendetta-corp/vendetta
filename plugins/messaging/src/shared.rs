@@ -1,5 +1,5 @@
 //! Chats another person shares with this one (docs/protocol.md, "Shares"):
-//! a share that ends takes its chats away. Only a share the worker no longer
+//! a share that ends takes its chats away, and shared again they come back. Only a share the worker no longer
 //! lists for a person it is linked to ends one, seen so twice, apart: a link
 //! that just came up, or one out of reach, ends nothing.
 
@@ -113,8 +113,12 @@ impl Router {
             }
         }
         self.shared.uncovered = uncovered;
-        for index in ended {
+        // Its record goes with it, leaving no tombstone: a share given again
+        // brings a new chat.
+        for index in ended.into_iter().rev() {
             self.delete_bound_topic(index, 0)?;
+            self.state.topics.remove(index);
+            self.save()?;
         }
         Ok(())
     }
