@@ -3,6 +3,7 @@
 import { PanelRightClose, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Topic, machineDown, stateLabel } from "../kit/models";
+import { SharedMark } from "./Sharing";
 import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
@@ -93,6 +94,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   // The chat's topic events are newer than the overview read.
   const machine = useApp((s) => (agent.topic && s.state.topics[agent.topic] ? s.state.topics[agent.topic].machine : agent.machine));
   const declared = useApp((s) => (agent.topic && s.state.topics[agent.topic] ? s.state.topics[agent.topic].declared : agent.declared));
+  const shared = useApp((s) => (agent.topic && s.state.topics[agent.topic] ? s.state.topics[agent.topic].shared : agent.shared));
   // Keeping comes from its chat, else from history once read.
   const kept = useApp((s) => keptOf(s, agent).kept);
   const deletesMs = useApp((s) => (state === "exited" ? keptOf(s, agent).deletesMs : undefined));
@@ -110,13 +112,14 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   );
   const body = (
     <>
-      <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited" || machineDown(machine)} />
+      <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited" || machineDown(machine) || (!!shared && shared.state !== "linked")} />
       <span className="overview__text">
         <strong>
           {agent.title}
           {muted && <MutedMark />}
           {kept && <KeptMark />}
           <DeclaredMark declared={declared} />
+          <SharedMark shared={shared} role={false} />
         </strong>
         <span className="muted small">
           <TeamTags topic={agent.topic} className="line-tag" />

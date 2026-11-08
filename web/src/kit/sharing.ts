@@ -442,3 +442,30 @@ export function until(ms: number, now = Date.now()): string {
   if (hours < 48) return `in ${hours} h`;
   return `in ${Math.round(hours / 24)} days`;
 }
+
+/** A received share that went: whose, and what it covered, for the toast that says so. */
+export interface EndedShare {
+  id: string;
+  by: string;
+  /** The project's name, or the chat's title when it was known. */
+  what: string;
+}
+
+/**
+ * The received shares in `before` that `after` no longer lists, but for those
+ * this person left. `titles` names a chat share's chat, read while it was there.
+ */
+export function endedShares(before: ReceivedShare[] | undefined, after: ReceivedShare[], left: ReadonlySet<string>, titles: Readonly<Record<string, string>> = {}): EndedShare[] {
+  const still = new Set(after.map((s) => s.id));
+  return (before ?? [])
+    .filter((s) => !still.has(s.id) && !left.has(s.id))
+    .map((s) => ({ id: s.id, by: s.by, what: s.kind === "project" ? s.project : (titles[s.id] ?? "a chat") }));
+}
+
+/** What the toast says. */
+export const endedText = (ended: { by: string; what: string }): string => `${ended.by} stopped sharing ${ended.what} with you.`;
+
+/** Whether Muxscope's own toast says what one of these already said: a share of theirs ended. */
+export function repeatsEnded(text: string, recent: { by: string }[]): boolean {
+  return recent.some((r) => text.startsWith(`${r.by} stopped sharing `));
+}

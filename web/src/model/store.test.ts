@@ -621,3 +621,77 @@ describe("network changes", () => {
     expect(calls).toEqual(["reconnect", "reconnect", "probe"]);
   });
 });
+
+describe("a received share that ends", () => {
+  const trip = { id: "r-boris-trip", kind: "chat", project: "trip", topic: "ts3", group: "g-trip", by: "Boris", role: "viewer", state: "linked" };
+  const recipes = { id: "r-ana", kind: "project", project: "recipes", group: "g-recipes", by: "Ana", role: "collaborator", state: "linked" };
+  const setup = () => {
+    vi.useFakeTimers();
+    const { store, receive } = connected();
+    const toasts: string[] = [];
+    const show = store.showToast.bind(store);
+    store.showToast = (text: string, error = false) => (toasts.push(text), show(text, error));
+    receive({ type: "topic", seq: 1, topic: { id: "ts3", title: "Trip notes", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, shared: { by: "Boris", role: "viewer", kind: "chat", state: "linked" } } });
+    receive({ type: "shares", seq: 2, given: [], received: [trip, recipes] });
+    return { store, receive, toasts };
+  };
+
+  it("says so once, named by its chat, whichever comes first: its chat's end, the list, or Muxscope's toast", () => {
+    for (const order of [["deleted", "shares", "toast"], ["toast", "deleted", "shares"], ["deleted", "toast", "shares"]]) {
+      const { receive, toasts } = setup();
+      let seq = 3;
+      for (const step of order) {
+        if (step === "deleted") receive({ type: "topic_deleted", seq: seq++, topic: "ts3" });
+        if (step === "shares") receive({ type: "shares", seq: seq++, given: [], received: [recipes] });
+        if (step === "toast") receive({ type: "toast", text: "Boris stopped sharing a chat with you." });
+      }
+      vi.advanceTimersByTime(5000);
+      expect(toasts.filter((t) => t.includes("stopped sharing"))).toEqual(["Boris stopped sharing Trip notes with you."]);
+      vi.useRealTimers();
+    }
+  });
+
+  it("says so itself when Muxscope sends no toast, and the chat's end alone suffices", () => {
+    const { receive, toasts } = setup();
+    receive({ type: "topic_deleted", seq: 3, topic: "ts3" });
+    vi.advanceTimersByTime(5000);
+    expect(toasts).toEqual(["Boris stopped sharing Trip notes with you."]);
+    vi.useRealTimers();
+  });
+
+  it("leaving is no stopped sharing", async () => {
+    const { store, receive, toasts } = setup();
+    void store.changeShare("leave", { id: "r-ana" });
+    receive({ type: "shares", seq: 3, given: [], received: [trip] });
+    receive({ type: "toast", text: "Ana stopped sharing recipes with you." });
+    vi.advanceTimersByTime(5000);
+    expect(toasts.filter((t) => t.includes("stopped sharing"))).toEqual([]);
+    vi.useRealTimers();
+  });
+
+  it("a list reply asked for before a shares event never brings back what the event removed", async () => {
+    vi.useRealTimers();
+    const { store, sent, receive } = connected();
+    const listed = store.refreshShares();
+    const request = sent.at(-1)!.request;
+    receive({ type: "shares", seq: 1, given: [], received: [recipes] });
+    receive({ type: "shares_result", request, action: "list", ok: true, value: { given: [], received: [trip, recipes] } });
+    await listed;
+    expect(store.state.shares?.received.map((r) => r.id)).toEqual(["r-ana"]);
+  });
+
+  it("with no list yet, the chat's end still says so, before Muxscope's held toast", () => {
+    vi.useFakeTimers();
+    const { store, receive } = connected();
+    const toasts: string[] = [];
+    const show = store.showToast.bind(store);
+    store.showToast = (text: string, error = false) => (toasts.push(text), show(text, error));
+    receive({ type: "topic", seq: 1, topic: { id: "ts3", title: "Trip notes", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, shared: { by: "Boris", role: "viewer", kind: "chat", state: "linked" } } });
+    receive({ type: "topic_deleted", seq: 2, topic: "ts3" });
+    receive({ type: "shares", seq: 3, given: [], received: [] });
+    receive({ type: "toast", text: "Boris stopped sharing a chat with you." });
+    vi.advanceTimersByTime(5000);
+    expect(toasts).toEqual(["Boris stopped sharing Trip notes with you."]);
+    vi.useRealTimers();
+  });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
 import { fromWireTopic, originLabel, parseRefusal } from "./models";
+import { parseOverview } from "./overview";
 import {
   allows,
   canShare,
@@ -26,6 +27,9 @@ import {
   until,
   targetName,
   tokens,
+  endedShares,
+  endedText,
+  repeatsEnded,
 } from "./sharing";
 import type * as Wire from "./wire";
 
@@ -240,5 +244,41 @@ describe("parsers", () => {
     expect(validDisplayName("")).toBe(false);
     expect(cloneName("https://git.example.com/me/Shop-List.git")).toBe("shop-list");
     expect(cloneName("git@host:me/notes/")).toBe("notes");
+  });
+});
+
+describe("a share that ends", () => {
+  const recipes = { id: "r1", kind: "project", project: "recipes", by: "Ana", role: "collaborator", state: "linked" } as const;
+  const trip = { id: "r2", kind: "chat", project: "trip", topic: "ts3", by: "Boris", role: "viewer", state: "unreachable" } as const;
+  test("says whose share went and what it covered, never one this person left", () => {
+    expect(endedShares([recipes, trip], [trip], new Set())).toEqual([{ id: "r1", by: "Ana", what: "recipes" }]);
+    expect(endedShares([recipes, trip], [], new Set(["r1"]), { r2: "Trip notes" })).toEqual([{ id: "r2", by: "Boris", what: "Trip notes" }]);
+    expect(endedShares(undefined, [], new Set())).toEqual([]);
+    expect(endedText({ by: "Ana", what: "recipes" })).toBe("Ana stopped sharing recipes with you.");
+  });
+
+  test("Muxscope's own toast for the same share is a repeat", () => {
+    expect(repeatsEnded("Ana stopped sharing recipes with you.", [{ by: "Ana" }])).toBe(true);
+    expect(repeatsEnded("Ana stopped sharing a chat with you.", [{ by: "Ana" }])).toBe(true);
+    expect(repeatsEnded("Boris stopped sharing trip with you.", [{ by: "Ana" }])).toBe(false);
+    expect(repeatsEnded("Up to date", [{ by: "Ana" }])).toBe(false);
+  });
+});
+
+describe("overview agents", () => {
+  test("carry their share as chats do", () => {
+    const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "Meal plan", provider: "claude", project: "recipes", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ...fields });
+    const overview = parseOverview({
+      attention: [],
+      running: [agent({ shared: { by: "Ana", role: "collaborator", kind: "project", state: "linked" } }), agent({ conversation_key: "k2" })],
+      ready: [],
+      ended: [agent({ state: "exited", shared: { by: "Ana", role: "owner", kind: "chat", state: "linked" } as unknown as Wire.SharedFrom })],
+      projects: [],
+      schedules: [],
+      tasks: { available: false, items: [] },
+    });
+    expect(overview?.running.map((a) => a.shared?.by)).toEqual(["Ana", undefined]);
+    expect("shared" in overview!.running[1]).toBe(false);
+    expect(overview?.ended[0].shared).toBeUndefined();
   });
 });

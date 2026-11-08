@@ -860,7 +860,10 @@ export function ShareSheet({ project, topic, title, shareable: can, onClose }: {
 /** Leaves a share someone gave this person: the chat or project goes from their apps. */
 export function useLeave(): (id: string, what: string, by: string) => Promise<void> {
   return async (id, what, by) => {
-    const outcome = await store.changeShare("leave", { id }, `Left ${by}’s ${what}`);
+    // Named as the share is: its project, or the chat.
+    const share = store.state.shares?.received.find((r) => r.id === id);
+    const named = share?.kind === "project" ? share.project : what;
+    const outcome = await store.changeShare("leave", { id }, `Left ${by}’s ${named}`);
     if (outcome.kind === "done" && store.route.kind !== "home") store.show({ kind: "home" });
   };
 }
