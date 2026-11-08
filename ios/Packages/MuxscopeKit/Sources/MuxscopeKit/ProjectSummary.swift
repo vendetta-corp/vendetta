@@ -62,13 +62,15 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
     }
 
     /// Every project, in the tree's order (pinned first, then most recent
-    /// activity), then projects only history knows, newest first; with a
-    /// `query`, only those whose name holds it. `tree` should list exited
+    /// activity), then projects only history knows, newest first, then those
+    /// only a muxscope.toml in `files` names, such as one waiting for trust;
+    /// with a `query`, only those whose name holds it. `tree` should list exited
     /// chats, so they count. Each counts the chats `topics` gives for it, by
     /// default its tree section's; the projects view gives what entering the
     /// project shows, its members away from their manager included.
     public static func list(
-        tree: Tree, history: [HistoryEntry], query: String = "", topics: ((String) -> [Topic])? = nil
+        tree: Tree, history: [HistoryEntry], query: String = "", topics: ((String) -> [Topic])? = nil,
+        files: ProjectFiles = ProjectFiles()
     ) -> [ProjectSummary] {
         var summaries = tree.sections.map {
             ProjectSummary(name: $0.title, topics: topics?($0.title) ?? $0.topics, history: history)
@@ -77,6 +79,9 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
         for entry in history.sorted(by: { $0.updated > $1.updated }) where entry.exited && !entry.project.isEmpty {
             guard known.insert(entry.project).inserted else { continue }
             summaries.append(ProjectSummary(name: entry.project, topics: [], history: history))
+        }
+        for file in files.files where known.insert(file.project).inserted {
+            summaries.append(ProjectSummary(name: file.project, topics: [], history: history))
         }
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return summaries }

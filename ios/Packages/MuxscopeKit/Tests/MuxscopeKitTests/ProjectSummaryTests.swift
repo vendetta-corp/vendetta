@@ -116,6 +116,19 @@ final class ProjectSummaryTests: XCTestCase {
         XCTAssertEqual(entered.first { $0.name == "shop" }?.attention, .approval)
         XCTAssertEqual(entered.first { $0.name == "muxscope" }?.attention, .approval)
     }
+
+    /// A project only its muxscope.toml names comes last, once.
+    func testProjectsOnlyAFileNamesComeLast() {
+        let files = ProjectFiles(json: ["files": [
+            ["folder": "/src/blog", "project": "blog", "state": "untrusted", "trusted": false],
+            ["folder": "/src/blog/docs", "project": "blog", "state": "untrusted", "trusted": false],
+            ["folder": "/src/shop", "project": "shop", "state": "trusted", "trusted": true],
+        ]])
+        let list = ProjectSummary.list(tree: tree(), history: [], files: files)
+        XCTAssertEqual(list.map(\.name), ProjectSummary.list(tree: tree(), history: []).map(\.name) + ["blog"])
+        XCTAssertEqual(list.last?.counts, [])
+        XCTAssertEqual(ProjectSummary.list(tree: tree(), history: [], query: "blo", files: files).map(\.name), ["blog"])
+    }
 }
 
 final class UnreadTotalTests: XCTestCase {
