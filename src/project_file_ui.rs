@@ -1,8 +1,10 @@
-//! The chooser's view of project files: what the worker's `project_files`
-//! lists, the declared agents not running yet, and the owner's decisions
-//! (trust, approve, stop trusting, start), each confirmed with what it will
-//! run and sent with the file's hash as the worker showed it.
+//! The chooser's view of project files: the worker's `project_files`, read
+//! back strictly into the core's own types, the declared agents not running
+//! yet, and the owner's decisions (trust, approve, stop trusting, start),
+//! each confirmed with what the listing says it runs and sent with the hash
+//! the listing named.
 use crate::icons::{Icon, IconSet};
+use crate::project_file::{AgentStatus, FileStatus, Pending, ScheduleStatus};
 use muxscope_protocol::Provider;
 use ratatui::prelude::*;
 use serde_json::{Value, json};
@@ -11,57 +13,9 @@ const FG: Color = Color::Rgb(205, 214, 244);
 const MUTED: Color = Color::Rgb(127, 132, 156);
 
 /// A project's `muxscope.toml`, as `project_files` lists it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct File {
-    pub folder: String,
-    pub project: String,
-    pub hash: String,
-    /// `untrusted`, `invalid`, `missing`, or `trusted`.
-    pub state: String,
-    pub error: Option<String>,
-    pub agents: Vec<Agent>,
-    pub schedules: Vec<String>,
-    /// `(kind, id)` of what a trusted file added that waits for approval.
-    pub pending: Vec<(String, String)>,
-    /// The file as the chooser read it, only while its hash is the one the
-    /// worker showed: what a decision lists.
-    pub read: Option<Read>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Agent {
-    pub id: String,
-    pub name: Option<String>,
-    pub state: String,
-    pub reason: Option<String>,
-    pub conversation_key: Option<String>,
-    /// Its declared manager's id in the same file.
-    pub manager: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Read {
-    pub agents: Vec<ReadAgent>,
-    pub schedules: Vec<ReadSchedule>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ReadAgent {
-    pub id: String,
-    pub name: Option<String>,
-    pub provider: Provider,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub manager: bool,
-    pub managed_by: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ReadSchedule {
-    pub id: String,
-    pub timing: String,
-    pub target: String,
-}
+pub(crate) type File = FileStatus;
+/// One agent it declares.
+pub(crate) type Agent = AgentStatus;
 
 /// A listed agent's or conversation's `declared`: its file, id, and state
 /// (`running`, `paused`, `failed`, or `superseded`) with the failure's reason.
@@ -101,29 +55,17 @@ pub(crate) fn row_key(folder: &str, id: &str) -> String {
 
 pub(crate) const ROW_PREFIX: &str = "declared:";
 
-impl Agent {
+impl AgentStatus {
     pub(crate) fn shown_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.id)
     }
+
+    pub(crate) fn provider_kind(&self) -> Option<Provider> {
+        Provider::parse(&self.provider)
+    }
 }
 
-impl File {
-    pub(crate) fn read_agent(&self, id: &str) -> Option<&ReadAgent> {
-        self.read
-            .as_ref()?
-            .agents
-            .iter()
-            .find(|agent| agent.id == id)
-    }
-
-    /// An agent's declared manager: the worker's, else the file's as read here.
-    pub(crate) fn manager_of(&self, agent: &Agent) -> Option<String> {
-        agent
-            .manager
-            .clone()
-            .or_else(|| self.read_agent(&agent.id)?.managed_by.clone())
-    }
-
+impl FileStatus {
     /// The agent's name as the file declares it, else its id.
     pub(crate) fn name_of(&self, id: &str) -> String {
         self.agents
@@ -135,7 +77,7 @@ impl File {
 
     /// The file's mark beside its project, when it needs the owner.
     pub(crate) fn icon(&self) -> Option<Icon> {
-        match self.state.as_str() {
+        match self.state {
             "untrusted" => Some(Icon::Untrusted),
             "invalid" => Some(Icon::Invalid),
             "missing" => Some(Icon::Missing),
@@ -166,115 +108,85 @@ pub(crate) fn startable(state: &str) -> bool {
     matches!(state, "paused" | "failed")
 }
 
-/// The files in a `project_files` listing, keeping what `previous` read of a
-/// file whose hash is unchanged.
-pub(crate) fn parse(listing: &Value, previous: &[File], master: Option<&str>) -> Vec<File> {
-    let text = |value: &Value| value.as_str().map(str::to_owned);
-    let mut files = Vec::new();
-    for value in listing["files"].as_array().into_iter().flatten() {
-        let mut file = File {
-            folder: text(&value["folder"]).unwrap_or_default(),
-            project: text(&value["project"]).unwrap_or_default(),
-            hash: text(&value["hash"]).unwrap_or_default(),
-            state: text(&value["state"]).unwrap_or_default(),
-            error: text(&value["error"]),
-            agents: value["agents"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|agent| Agent {
-                    id: text(&agent["id"]).unwrap_or_default(),
-                    name: text(&agent["name"]),
-                    state: text(&agent["state"]).unwrap_or_default(),
-                    reason: text(&agent["reason"]),
-                    conversation_key: text(&agent["conversation_key"]),
-                    manager: text(&agent["manager"]),
-                })
-                .collect(),
-            schedules: value["schedules"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|schedule| text(&schedule["id"]))
-                .collect(),
-            pending: value["pending"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| Some((text(&item["kind"])?, text(&item["id"])?)))
-                .collect(),
-            read: None,
-        };
-        if file.folder.is_empty() {
-            continue;
-        }
-        file.read = match previous
-            .iter()
-            .find(|old| old.folder == file.folder && old.hash == file.hash)
-        {
-            Some(old) => old.read.clone(),
-            None => read(&file.folder, &file.hash, master),
-        };
-        files.push(file);
-    }
-    files
+/// A `project_files` reply, read back into the core's types: anything they
+/// do not name is an error, never guessed at.
+pub(crate) fn parse(listing: Value) -> Result<Vec<File>, String> {
+    serde_json::from_value::<crate::project_file::Listing>(listing)
+        .map(|listing| listing.files)
+        .map_err(|error| format!("The worker's project_files did not read back: {error}"))
 }
 
-/// The file in `folder` as the chooser reads and checks it, only when its
-/// content is the one the worker showed as `hash`.
-fn read(folder: &str, hash: &str, master: Option<&str>) -> Option<Read> {
-    let path = std::path::Path::new(folder);
-    let text = crate::project_file::read(path).ok()??;
-    if hash.is_empty() || crate::project_file::content_hash(Some(&text)) != hash {
-        return None;
+/// When a schedule runs.
+fn timing(schedule: &ScheduleStatus) -> String {
+    match (&schedule.cron, &schedule.at) {
+        (Some(cron), _) => format!(
+            "cron {cron} {}",
+            schedule.timezone.as_deref().unwrap_or("UTC")
+        ),
+        (None, Some(at)) => format!("once at {at}"),
+        (None, None) => "run now only".into(),
     }
-    let checked = crate::project_file::check(path, &text, master).ok()?;
-    Some(Read {
-        agents: checked
-            .agents
-            .iter()
-            .map(|agent| ReadAgent {
-                id: agent.id.clone(),
-                name: agent.name.clone(),
-                provider: agent.provider,
-                model: agent.model.clone(),
-                effort: agent.effort.clone(),
-                manager: agent.manager,
-                managed_by: agent.managed_by.clone(),
-            })
-            .collect(),
-        schedules: checked
-            .schedules
-            .iter()
-            .filter_map(|schedule| {
-                let source = schedule.source.as_ref()?;
-                let timing = match (&schedule.cron, &schedule.at) {
-                    (Some(cron), _) => format!(
-                        "cron {cron} {}",
-                        schedule.timezone.as_deref().unwrap_or("UTC")
-                    ),
-                    (None, Some(at)) => format!("once at {at}"),
-                    (None, None) => "run now only".into(),
-                };
-                let target = match &source.agent {
-                    Some(agent) => format!("prompts {agent}"),
-                    None => format!(
-                        "{} {} agent",
-                        if schedule.reuse { "the same" } else { "a new" },
-                        Provider::parse(&schedule.provider).map_or_else(
-                            || schedule.provider.clone(),
-                            |provider| crate::dialog::provider_name(provider).to_owned()
-                        )
-                    ),
-                };
-                Some(ReadSchedule {
-                    id: source.id.clone(),
-                    timing,
-                    target,
-                })
-            })
-            .collect(),
-    })
+}
+
+/// What a schedule prompts or starts.
+fn target(file: &File, schedule: &ScheduleStatus) -> String {
+    match &schedule.agent {
+        Some(agent) => format!("prompts {}", file.name_of(agent)),
+        None => {
+            let provider = Provider::parse(&schedule.provider).map_or_else(
+                || schedule.provider.clone(),
+                |provider| crate::dialog::provider_name(provider).to_owned(),
+            );
+            let which = if schedule.reuse { "the same" } else { "a new" };
+            match &schedule.cwd {
+                Some(cwd) => format!("{which} {provider} agent in {cwd}"),
+                None => format!("{which} {provider} agent"),
+            }
+        }
+    }
+}
+
+/// What a decision lists of an agent: provider, model, effort, and team.
+fn agent_row(file: &File, agent: &AgentStatus, icons: &IconSet) -> Line<'static> {
+    let muted = Style::default().fg(MUTED);
+    let (glyph, color) = icons.provider(agent.provider_kind());
+    let mut about = vec![
+        agent
+            .provider_kind()
+            .map_or(agent.provider.clone(), |provider| {
+                crate::dialog::provider_name(provider).to_owned()
+            }),
+    ];
+    about.extend(agent.model.clone());
+    about.extend(agent.effort.clone());
+    if agent.manages {
+        about.push(format!("{} manages a team", icons.get(Icon::Manager)));
+    }
+    if let Some(manager) = &agent.manager {
+        about.push(format!("in {}'s team, muted", file.name_of(manager)));
+    }
+    Line::from(vec![
+        Span::styled(format!("  {glyph} "), Style::default().fg(color)),
+        Span::styled(
+            agent.shown_name().to_owned(),
+            Style::default().fg(FG).bold(),
+        ),
+        Span::styled(format!(" ({})", agent.id), muted),
+        Span::styled(format!(" · {}", about.join(" · ")), muted),
+    ])
+}
+
+fn schedule_row(file: &File, schedule: &ScheduleStatus) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("  {} ", schedule.id),
+            Style::default().fg(FG).bold(),
+        ),
+        Span::styled(
+            format!("· {} · {}", timing(schedule), target(file, schedule)),
+            Style::default().fg(MUTED),
+        ),
+    ])
 }
 
 /// What the owner decides about a file.
@@ -298,64 +210,81 @@ pub(crate) struct Confirm {
 }
 
 /// The decision the trust key makes on `file`: trusting it, approving what
-/// it added (or only `only`), or stopping trusting it. Refused, with why,
-/// when the chooser cannot list exactly what the file as shown would run.
+/// it added (or only the item `only` names), or stopping trusting it, listing
+/// what the listing says the file as hashed runs.
 pub(crate) fn decide(
     file: &File,
     only: Option<(&str, &str)>,
     icons: &IconSet,
 ) -> Result<Confirm, String> {
     let file_name = format!("{}/muxscope.toml", file.folder.trim_end_matches('/'));
-    let pending: Vec<(String, String)> = match only {
-        Some((kind, id)) => vec![(kind.to_owned(), id.to_owned())],
-        None => file.pending.clone(),
-    };
-    let decision = match file.state.as_str() {
-        "untrusted" => Decision::Trust,
-        "invalid" if !pending.is_empty() || file.error.is_some() => {
-            return Err(format!(
-                "{file_name} does not check, so nothing in it can be trusted or approved: {}",
-                file.error.as_deref().unwrap_or("fix it first")
-            ));
-        }
-        _ if !pending.is_empty() => Decision::Approve(pending),
-        _ => Decision::Untrust,
-    };
-    if decision == Decision::Untrust {
-        return Ok(Confirm {
-            folder: file.folder.clone(),
-            hash: file.hash.clone(),
-            decision,
-            title: format!("Stop trusting {}'s muxscope.toml?", file.project),
-            lines: vec![Line::styled(file_name, Style::default().fg(MUTED))],
-            note: "Its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.".into(),
-        });
-    }
-    let read = file.read.as_ref().ok_or_else(|| {
-        format!(
-            "{file_name} changed since the worker read it, or cannot be read here; try again in a moment."
-        )
-    })?;
-    let wanted = |kind: &str, id: &str| match &decision {
-        Decision::Approve(items) => items.iter().any(|(k, i)| k == kind && i == id),
-        _ => true,
-    };
     let muted = Style::default().fg(MUTED);
-    let mut lines = vec![Line::styled(file_name.clone(), muted)];
-    let agents: Vec<&ReadAgent> = read
-        .agents
+    let pending: Vec<&Pending> = file
+        .pending
         .iter()
-        .filter(|agent| wanted("agent", &agent.id))
+        .filter(|item| only.is_none_or(|(kind, id)| item.kind == kind && item.id == id))
         .collect();
-    let schedules: Vec<&ReadSchedule> = read
-        .schedules
-        .iter()
-        .filter(|schedule| wanted("schedule", &schedule.id))
-        .collect();
-    if agents.is_empty() && schedules.is_empty() {
+    if file.state == "invalid" {
         return Err(format!(
-            "{file_name} changed since the worker read it; try again in a moment."
+            "{file_name} does not check, so nothing in it can be trusted or approved: {}",
+            file.error.as_deref().unwrap_or("fix it first")
         ));
+    }
+    if only.is_some() && pending.is_empty() {
+        return Err("That item no longer waits for approval.".into());
+    }
+    let mut lines = vec![Line::styled(file_name.clone(), muted)];
+    let (decision, agents, schedules): (Decision, Vec<&AgentStatus>, Vec<&ScheduleStatus>) =
+        match file.state {
+            "untrusted" => (
+                Decision::Trust,
+                // Old bindings the file dropped are not what it starts.
+                file.agents
+                    .iter()
+                    .filter(|agent| agent.state != "superseded")
+                    .collect(),
+                file.schedules.iter().collect(),
+            ),
+            _ if !pending.is_empty() => {
+                let mut agents = Vec::new();
+                let mut schedules = Vec::new();
+                for item in &pending {
+                    match (item.kind, &item.agent, &item.schedule) {
+                        ("agent", Some(agent), None) => agents.push(agent),
+                        ("schedule", None, Some(schedule)) => schedules.push(schedule),
+                        _ => {
+                            return Err(format!(
+                                "The worker listed {} {} without what it starts; try again in a moment.",
+                                item.kind, item.id
+                            ));
+                        }
+                    }
+                }
+                (
+                    Decision::Approve(
+                        pending
+                            .iter()
+                            .map(|item| (item.kind.to_owned(), item.id.clone()))
+                            .collect(),
+                    ),
+                    agents,
+                    schedules,
+                )
+            }
+            _ => {
+                return Ok(Confirm {
+                    folder: file.folder.clone(),
+                    hash: file.hash.clone(),
+                    decision: Decision::Untrust,
+                    title: format!("Stop trusting {}'s muxscope.toml?", file.project),
+                    lines,
+                    note: "Its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.".into(),
+                });
+            }
+        };
+    if agents.is_empty() && schedules.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled("It declares nothing yet.", muted));
     }
     if !agents.is_empty() {
         lines.push(Line::raw(""));
@@ -363,44 +292,16 @@ pub(crate) fn decide(
             "Starts and keeps running:",
             Style::default().fg(FG),
         ));
-        for agent in &agents {
-            let (glyph, color) = icons.provider(agent.provider);
-            let mut spans = vec![
-                Span::styled(format!("  {glyph} "), Style::default().fg(color)),
-                Span::styled(
-                    agent.name.clone().unwrap_or_else(|| agent.id.clone()),
-                    Style::default().fg(FG).bold(),
-                ),
-                Span::styled(format!(" ({})", agent.id), muted),
-            ];
-            let mut about = vec![crate::dialog::provider_name(agent.provider).to_owned()];
-            about.extend(agent.model.clone());
-            about.extend(agent.effort.clone());
-            if agent.manager {
-                about.push(format!("{} manages a team", icons.get(Icon::Manager)));
-            }
-            if let Some(manager) = &agent.managed_by {
-                about.push(format!("in {}'s team, muted", file.name_of(manager)));
-            }
-            spans.push(Span::styled(format!(" · {}", about.join(" · ")), muted));
-            lines.push(Line::from(spans));
-        }
+        lines.extend(agents.iter().map(|agent| agent_row(file, agent, icons)));
     }
     if !schedules.is_empty() {
         lines.push(Line::raw(""));
         lines.push(Line::styled("Schedules:", Style::default().fg(FG)));
-        for schedule in &schedules {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("  {} ", schedule.id),
-                    Style::default().fg(FG).bold(),
-                ),
-                Span::styled(
-                    format!("· {} · {}", schedule.timing, schedule.target),
-                    muted,
-                ),
-            ]));
-        }
+        lines.extend(
+            schedules
+                .iter()
+                .map(|schedule| schedule_row(file, schedule)),
+        );
     }
     let (title, note) = match &decision {
         Decision::Trust => (
@@ -485,13 +386,13 @@ pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<
         ),
         Style::default().fg(FG).bold(),
     )];
-    let state = match file.state.as_str() {
+    let state = match file.state {
         "untrusted" => format!(
             "{} Waiting for your trust: nothing in it runs. {trust_key} lists what it starts and trusts it.",
             icons.get(Icon::Untrusted)
         ),
         "invalid" => format!(
-            "{} Invalid: {}. Nothing changes until it checks.",
+            "{} Invalid: {}. Nothing changes until it checks; below is what runs now.",
             icons.get(Icon::Invalid),
             file.error.as_deref().unwrap_or("it does not check")
         ),
@@ -512,42 +413,38 @@ pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<
     if !file.agents.is_empty() {
         lines.push(Line::raw(""));
         for agent in &file.agents {
-            lines.push(agent_line(file, agent, icons));
+            lines.push(agent_line(agent, icons));
         }
     }
     if !file.schedules.is_empty() {
         lines.push(Line::raw(""));
-        for id in &file.schedules {
-            let timing = file
-                .read
-                .as_ref()
-                .and_then(|read| read.schedules.iter().find(|s| &s.id == id))
-                .map(|s| format!(" · {}", s.timing))
-                .unwrap_or_default();
+        for schedule in &file.schedules {
             let waiting = if file
                 .pending
                 .iter()
-                .any(|(kind, pending)| kind == "schedule" && pending == id)
+                .any(|item| item.kind == "schedule" && item.id == schedule.id)
             {
                 format!(" {}", icons.get(Icon::Awaiting))
             } else {
                 String::new()
             };
-            lines.push(Line::styled(format!("{id}{timing}{waiting}"), muted));
+            lines.push(Line::styled(
+                format!("{} · {}{waiting}", schedule.id, timing(schedule)),
+                muted,
+            ));
         }
     }
     lines
 }
 
 /// One declared agent: its provider, state mark, name, and reason.
-pub(crate) fn agent_line(file: &File, agent: &Agent, icons: &IconSet) -> Line<'static> {
-    let provider = file.read_agent(&agent.id).map(|read| read.provider);
-    let (glyph, color) = icons.provider(provider);
+pub(crate) fn agent_line(agent: &Agent, icons: &IconSet) -> Line<'static> {
+    let (glyph, color) = icons.provider(agent.provider_kind());
     let mut spans = vec![Span::styled(
         format!("{glyph} "),
         Style::default().fg(color),
     )];
-    if let Some(icon) = agent_icon(&agent.state, agent.reason.as_deref()) {
+    if let Some(icon) = agent_icon(agent.state, agent.reason.as_deref()) {
         spans.push(Span::styled(
             format!("{} ", icons.get(icon)),
             Style::default().fg(MUTED),
@@ -567,122 +464,143 @@ pub(crate) fn agent_line(file: &File, agent: &Agent, icons: &IconSet) -> Line<'s
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::icons::Icons;
 
-    fn listing(folder: &str, hash: &str, state: &str) -> Value {
-        json!({"files": [{"folder": folder, "project": "shop", "hash": hash, "state": state,
+    /// A `project_files` listing as the worker writes it: lead manages a
+    /// team that backend is in; web failed uncertainly; one schedule.
+    pub(crate) fn listing(folder: &str, state: &str, agents: [&str; 3]) -> Value {
+        json!({"files": [{"folder": folder, "project": "shop", "hash": "h1", "state": state,
             "agents": [
-                {"id": "lead", "name": "Lead", "state": "untrusted"},
-                {"id": "backend", "state": "paused", "manager": "lead"},
-                {"id": "web", "state": "failed", "reason": "start_uncertain: never showed"}],
-            "schedules": [{"id": "nightly", "provider": "omp", "reuse": false}], "pending": []}]})
+                {"id": "lead", "name": "Lead", "state": agents[0], "provider": "claude",
+                 "model": "opus", "manages": true},
+                {"id": "backend", "name": "Backend", "state": agents[1], "manager": "lead",
+                 "provider": "codex", "manages": false},
+                {"id": "web", "state": agents[2], "reason": "start_uncertain: never showed",
+                 "provider": "omp", "manages": false}],
+            "schedules": [{"id": "nightly", "cron": "0 3 * * *", "timezone": "Europe/Athens",
+                "agent": "lead", "provider": "claude", "reuse": false}],
+            "pending": []}]})
     }
 
-    const TEXT: &str = r#"
-[agents.lead]
-name = "Lead"
-provider = "claude"
-model = "opus"
-manager = true
-brief = "Lead."
-
-[agents.backend]
-provider = "codex"
-manager = "lead"
-
-[agents.web]
-provider = "omp"
-
-[schedules.nightly]
-cron = "0 3 * * *"
-timezone = "Europe/Athens"
-agent = "lead"
-prompt = "Review."
-"#;
-
-    #[test]
-    fn a_listing_reads_states_marks_and_the_file_only_as_shown() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = std::fs::canonicalize(dir.path()).unwrap();
-        let folder = folder.to_str().unwrap();
-        std::fs::write(format!("{folder}/muxscope.toml"), TEXT).unwrap();
-        let hash = crate::project_file::content_hash(Some(TEXT));
-        let files = parse(&listing(folder, &hash, "untrusted"), &[], None);
-        let file = &files[0];
-        assert_eq!(
-            file.icon().map(|icon| icon as usize),
-            Some(Icon::Untrusted as usize)
-        );
-        assert_eq!(file.manager_of(&file.agents[1]).as_deref(), Some("lead"));
-        assert_eq!(
-            agent_icon(&file.agents[2].state, file.agents[2].reason.as_deref()).map(|i| i as usize),
-            Some(Icon::Uncertain as usize)
-        );
-        assert!(startable("paused") && startable("failed") && !startable("running"));
-        let read = file.read.as_ref().expect("read as shown");
-        assert_eq!(read.agents.len(), 3);
-        assert_eq!(read.schedules[0].timing, "cron 0 3 * * * Europe/Athens");
-        assert_eq!(read.schedules[0].target, "prompts lead");
-        // The trust dialog lists every agent with provider and team, and the schedule.
-        let icons = IconSet::detect(Icons::Text);
-        let confirm = decide(file, None, &icons).unwrap();
-        assert_eq!(confirm.decision, Decision::Trust);
-        assert_eq!(confirm.hash, hash);
-        let text: Vec<String> = confirm
+    fn text(confirm: &Confirm) -> String {
+        confirm
             .lines
             .iter()
             .map(|line| {
                 line.spans
                     .iter()
                     .map(|span| span.content.as_ref())
-                    .collect()
+                    .collect::<String>()
             })
-            .collect();
-        let text = text.join("\n");
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn decisions_list_what_the_listing_says_the_hashed_file_runs() {
+        let icons = IconSet::detect(Icons::Text);
+        let files = parse(listing("/p", "untrusted", ["untrusted"; 3])).unwrap();
+        let file = &files[0];
+        assert_eq!(
+            file.icon().map(|icon| icon as usize),
+            Some(Icon::Untrusted as usize)
+        );
+        assert_eq!(
+            agent_icon("failed", file.agents[2].reason.as_deref()).map(|i| i as usize),
+            Some(Icon::Uncertain as usize)
+        );
+        assert!(startable("paused") && startable("failed") && !startable("running"));
+        let confirm = decide(file, None, &icons).unwrap();
+        assert_eq!(confirm.decision, Decision::Trust);
+        assert_eq!(confirm.hash, "h1");
+        let shown = text(&confirm);
         assert!(
-            text.contains("Lead (lead) · Claude Code · opus · ⚑ manages a team"),
-            "{text}"
+            shown.contains("Lead (lead) · Claude Code · opus · ⚑ manages a team"),
+            "{shown}"
         );
         assert!(
-            text.contains("backend (backend) · Codex · in Lead's team, muted"),
-            "{text}"
+            shown.contains("Backend (backend) · Codex · in Lead's team, muted"),
+            "{shown}"
         );
         assert!(
-            text.contains("nightly · cron 0 3 * * * Europe/Athens · prompts lead"),
-            "{text}"
+            shown.contains("nightly · cron 0 3 * * * Europe/Athens · prompts Lead"),
+            "{shown}"
         );
-        // A file other than the one shown lists nothing and is refused.
-        let files = parse(&listing(folder, "0000", "untrusted"), &[], None);
-        assert!(files[0].read.is_none());
-        assert!(
-            decide(&files[0], None, &icons)
-                .unwrap_err()
-                .contains("changed")
-        );
-        // Pending items are approved alone; a trusted file with none is untrusted.
+        // Pending items list their own detail, alone when one is chosen.
         let mut trusted = file.clone();
-        trusted.state = "trusted".into();
-        trusted.pending = vec![("schedule".into(), "nightly".into())];
+        trusted.state = "trusted";
+        trusted.pending = vec![
+            Pending::agent(file.agents[2].clone()),
+            Pending::schedule(ScheduleStatus {
+                id: "deps".into(),
+                cron: None,
+                at: None,
+                timezone: None,
+                agent: None,
+                provider: "codex".into(),
+                reuse: true,
+                cwd: Some("/p/backend".into()),
+            }),
+        ];
         let confirm = decide(&trusted, None, &icons).unwrap();
         assert_eq!(
             confirm.decision,
-            Decision::Approve(vec![("schedule".into(), "nightly".into())])
+            Decision::Approve(vec![
+                ("agent".into(), "web".into()),
+                ("schedule".into(), "deps".into())
+            ])
         );
-        assert_eq!(confirm.lines.len(), 4, "{:?}", confirm.lines);
+        let shown = text(&confirm);
+        assert!(shown.contains("web (web) · omp"), "{shown}");
+        assert!(
+            shown.contains("deps · run now only · the same Codex agent in /p/backend"),
+            "{shown}"
+        );
+        assert!(!shown.contains("Lead (lead)"), "{shown}");
+        let confirm = decide(&trusted, Some(("schedule", "deps")), &icons).unwrap();
+        assert_eq!(
+            confirm.decision,
+            Decision::Approve(vec![("schedule".into(), "deps".into())])
+        );
+        // A pending item without its detail is refused, not guessed at.
+        trusted.pending[0].agent = None;
+        assert!(
+            decide(&trusted, None, &icons)
+                .unwrap_err()
+                .contains("without what it starts")
+        );
         trusted.pending.clear();
         assert_eq!(
             decide(&trusted, None, &icons).unwrap().decision,
             Decision::Untrust
         );
         let mut invalid = file.clone();
-        invalid.state = "invalid".into();
+        invalid.state = "invalid";
         invalid.error = Some("unknown key".into());
         assert!(
             decide(&invalid, None, &icons)
                 .unwrap_err()
                 .contains("unknown key")
         );
+    }
+
+    #[test]
+    fn a_listing_reads_back_strictly() {
+        let good = listing("/p", "trusted", ["running", "paused", "failed"]);
+        assert!(parse(good.clone()).is_ok());
+        let mut unknown = good.clone();
+        unknown["files"][0]["agents"][0]["colour"] = json!("red");
+        assert!(parse(unknown).unwrap_err().contains("colour"));
+        let mut state = good.clone();
+        state["files"][0]["agents"][1]["state"] = json!("sleeping");
+        assert!(parse(state).unwrap_err().contains("sleeping"));
+        let mut missing = good;
+        missing["files"][0]["agents"][2]
+            .as_object_mut()
+            .unwrap()
+            .remove("provider");
+        assert!(parse(missing).unwrap_err().contains("provider"));
     }
 }

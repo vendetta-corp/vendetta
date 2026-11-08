@@ -1050,12 +1050,14 @@ pub(crate) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()
 // ------------------------------------------------------------- the status
 
 /// What the reconciler last saw of each project file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FileStatus {
     pub folder: String,
     pub project: String,
     /// `untrusted`, `invalid`, `missing`, or `trusted`.
-    pub state: &'static str,
+    #[serde(deserialize_with = "file_state")]
+    pub state: Known,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// The file's content hash, which trusting and approving take back.
@@ -1067,10 +1069,12 @@ pub(crate) struct FileStatus {
     pub pending: Vec<Pending>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Pending {
     /// `agent` or `schedule`.
-    pub kind: &'static str,
+    #[serde(deserialize_with = "item_kind")]
+    pub kind: Known,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentStatus>,
@@ -1100,7 +1104,8 @@ impl Pending {
 
 /// A file schedule as the owner decides on it: when and what it starts, but
 /// not its prompt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ScheduleStatus {
     /// Its id in the file.
     pub id: String,
@@ -1136,14 +1141,16 @@ impl ScheduleStatus {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct AgentStatus {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`,
     /// `awaiting_approval`, or `untrusted`.
-    pub state: &'static str,
+    #[serde(deserialize_with = "agent_state")]
+    pub state: Known,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1180,6 +1187,65 @@ impl AgentStatus {
             manages: agent.manager,
         }
     }
+}
+
+/// A value from a fixed set, which a client reads back as one of them.
+pub(crate) type Known = &'static str;
+
+/// One of `known`, as the listing names it: a client reads back exactly
+/// the values the worker writes, and refuses any other.
+fn one_of<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    known: &[&'static str],
+) -> std::result::Result<&'static str, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    known
+        .iter()
+        .find(|known| **known == value)
+        .copied()
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!("unknown {value:?}, expected one of {known:?}"))
+        })
+}
+
+fn file_state<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<&'static str, D::Error> {
+    one_of(
+        deserializer,
+        &["untrusted", "invalid", "missing", "trusted"],
+    )
+}
+
+fn agent_state<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<&'static str, D::Error> {
+    one_of(
+        deserializer,
+        &[
+            "running",
+            "starting",
+            "waiting",
+            "paused",
+            "failed",
+            "superseded",
+            "awaiting_approval",
+            "untrusted",
+        ],
+    )
+}
+
+fn item_kind<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<&'static str, D::Error> {
+    one_of(deserializer, &["agent", "schedule"])
+}
+
+/// A `project_files` reply, as a client reads it back.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Listing {
+    pub files: Vec<FileStatus>,
 }
 
 static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());
