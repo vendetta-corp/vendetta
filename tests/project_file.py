@@ -55,6 +55,8 @@ with open(temp / "starts.jsonl", "a") as starts:
 if "--resume" in args and (temp / "crash").exists():
     time.sleep(2.5)
     sys.exit(1)
+if "--resume" not in args and (temp / "vanish").exists():
+    sys.exit(1)
 def commands():
     trigger = temp / ("run-" + str(pid))
     while True:
@@ -386,7 +388,7 @@ def run(temp, env, shop, sessions):
     os.kill(again['pid'], signal.SIGKILL)
     wait_for(lambda: agent_states()['helper']['state'] == 'failed',
              lambda: f'A crash loop did not fail it: {agent_states()}', timeout=120)
-    assert agent_states()['helper']['reason'] == 'crash_loop'
+    assert agent_states()['helper']['reason'].startswith('crash_loop'), agent_states()['helper']
     # The kill was the first quick exit; four quick resumes make five.
     assert len(starts()) - count == 4, starts()[count:]
     alerts = owner.call('alerts')['alerts']
@@ -397,6 +399,21 @@ def run(temp, env, shop, sessions):
     assert len(starts()) - count == 4, 'A failed agent was started again'
     (temp / 'crash').unlink()
     print('PASS quick exits back off and a crash loop fails the agent and tells the owner')
+
+    # A fresh start that may have launched is never repeated on its own.
+    (temp / 'vanish').write_text('')
+    count = len(starts())
+    current_file = (shop / 'muxscope.toml').read_text()
+    (shop / 'muxscope.toml').write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
+    wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'failed',
+             lambda: f'An uncertain start did not fail: {agent_states()}', timeout=150)
+    reason = agent_states()['flaky']['reason']
+    assert reason.startswith('start_uncertain') and 'may have started' in reason, reason
+    time.sleep(5)
+    assert len([s for s in starts()[count:] if '--resume' not in s['args']]) == 1, starts()[count:]
+    (temp / 'vanish').unlink()
+    (shop / 'muxscope.toml').write_text(current_file)
+    print('PASS a start that may have launched fails as uncertain and is never repeated')
 
     # Deleting its conversation pauses it; its next start is fresh.
     owner.call('start_declared', {'folder': folder, 'id': 'helper'})

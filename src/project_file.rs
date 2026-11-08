@@ -607,6 +607,27 @@ pub(crate) struct Declared {
 pub(crate) struct Failure {
     pub reason: String,
     pub at_ms: i64,
+    /// What happened, for the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl Failure {
+    pub(crate) fn new(reason: &str, detail: Option<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            at_ms: chrono::Utc::now().timestamp_millis(),
+            detail: detail.map(|detail| detail.chars().take(300).collect()),
+        }
+    }
+
+    /// The reason, with what happened.
+    pub(crate) fn shown(&self) -> String {
+        match &self.detail {
+            Some(detail) => format!("{}: {detail}", self.reason),
+            None => self.reason.clone(),
+        }
+    }
 }
 
 /// What the last checked file said, but its brief.
