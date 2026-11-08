@@ -5332,3 +5332,152 @@ test("a clock ahead of the server's asks for an audio URL again no sooner than a
   await page.waitForTimeout(2000);
   expect(frames.filter((f) => f.type === "media").length).toBe(1);
 });
+
+// MARK: Project files
+
+/** A project's muxscope.toml on its page, by its folder. */
+const fileCard = (page: Page, folder: string) => page.getByRole("region", { name: `muxscope.toml in ${folder}` });
+/** A declared agent's row in its file's card, by its id in the file. */
+const declaredRow = (card: ReturnType<typeof fileCard>, id: string) => card.locator(`.declared-row[data-declared="${id}"]`);
+
+test("shows a project's declared team with each agent's state, nested by its declared manager, and approves and starts them", async ({ page }) => {
+  const approved = agentsSent(page, "approve_project_item");
+  const started = agentsSent(page, "start_declared");
+  await open(page, "#/project/billing");
+  const card = fileCard(page, "~/billing");
+  await expect(card.locator(".project-file__state")).toHaveText("Trusted");
+  // The lead, then its team beneath it in the file's order, the one awaiting approval with no chat yet included.
+  const rows = await card.locator(".declared-row").evaluateAll((rs) => rs.map((r) => `${(r as HTMLElement).dataset.depth ?? 0}${(r as HTMLElement).dataset.declared}`));
+  expect(rows).toEqual(["0lead", "1backend", "1tests", "1docs"]);
+  await expect(declaredRow(card, "lead")).toContainText("Running");
+  await expect(declaredRow(card, "backend")).toContainText("Paused");
+  await expect(declaredRow(card, "tests")).toContainText("Failed: kept exiting soon after starting");
+  // Failure alone takes colour.
+  await expect(declaredRow(card, "tests").locator(".declared-mark")).toHaveClass(/is-failed/);
+  await expect(declaredRow(card, "backend").locator(".declared-mark")).not.toHaveClass(/is-failed/);
+  // A running one opens its chat; Start where paused or failed; Approve where it waits.
+  await expect(declaredRow(card, "lead").locator('a[href="#/topic/t16"]')).toBeVisible();
+  await expect(declaredRow(card, "lead").getByRole("button")).toHaveCount(0);
+  await expect(declaredRow(card, "tests").getByRole("button", { name: "Start" })).toBeVisible();
+  await declaredRow(card, "docs").getByRole("button", { name: "Approve" }).click();
+  await expect(page.locator(".toast")).toContainText("Approved docs");
+  expect(approved).toEqual([{ folder: "/home/demo/billing", kind: "agent", id: "docs", hash: "billing-1" }]);
+  await expect(declaredRow(card, "docs")).toContainText("Running");
+  await expect(declaredRow(card, "docs").getByRole("button")).toHaveCount(0);
+  // A schedule the file added waits too.
+  await card.locator(".project-file__pending", { hasText: "weekly-deps" }).getByRole("button", { name: "Approve" }).click();
+  await expect(card.locator(".project-file__pending")).toHaveCount(0);
+  expect(approved.at(-1)).toEqual({ folder: "/home/demo/billing", kind: "schedule", id: "weekly-deps", hash: "billing-1" });
+  // The paused member's chat is listed with the exited ones until Start runs it again.
+  const main = page.getByRole("main", { name: "billing" });
+  await expect(main.getByRole("region", { name: "Exited" }).locator(".row", { hasText: "Invoice API" }).locator(".declared-mark")).toContainText("paused");
+  await declaredRow(card, "backend").getByRole("button", { name: "Start" }).click();
+  await expect(page.locator(".toast")).toContainText("Starting Invoice API");
+  expect(started).toEqual([{ folder: "/home/demo/billing", id: "backend" }]);
+  await expect(main.getByRole("region", { name: "Agents" }).locator(".row", { hasText: "Invoice API" })).toBeVisible();
+  await expect(declaredRow(card, "backend")).toContainText("Running");
+});
+
+test("trusts a project's file with the hash it showed, and rereads it when the file changed since", async ({ page }) => {
+  const trusts = agentsSent(page, "trust_project");
+  await open(page, "#/project/peak-coach");
+  const card = fileCard(page, "~/peak-coach");
+  await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
+  await expect(card).toContainText("Nothing in it runs until you trust this folder.");
+  // Its agents show nested by their declared manager before it is trusted.
+  await expect(declaredRow(card, "meals")).toHaveAttribute("data-depth", "1");
+  await expect(declaredRow(card, "coach")).toContainText("Untrusted");
+  // The file changes after the page showed it.
+  await fetch(`${MOCK}/project-file?folder=/home/demo/peak-coach&hash=coach-2`);
+  await card.getByRole("button", { name: "Trust" }).click();
+  const dialog = page.getByRole("dialog", { name: "Trust ~/peak-coach?" });
+  await expect(dialog).toContainText("Agent Coach");
+  await expect(dialog).toContainText("Agent Meal planner");
+  await expect(dialog).toContainText("Schedule morning-plan");
+  await dialog.getByRole("button", { name: "Trust folder" }).click();
+  await expect(page.locator(".toast")).toContainText("The file changed since it was shown. Look at it again.");
+  await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
+  // Reread, so a second press carries the file as it is now.
+  await expect.poll(() => trusts.length).toBe(1);
+  await card.getByRole("button", { name: "Trust" }).click();
+  await page.getByRole("dialog", { name: "Trust ~/peak-coach?" }).getByRole("button", { name: "Trust folder" }).click();
+  await expect(card.locator(".project-file__state")).toHaveText("Trusted");
+  expect(trusts.map((t) => t.hash)).toEqual(["coach-1", "coach-2"]);
+  expect(trusts[1]).toEqual({ folder: "/home/demo/peak-coach", trusted: true, hash: "coach-2" });
+  await expect(declaredRow(card, "coach")).toContainText("Running");
+  // Untrusting asks first, and says what stays.
+  await card.getByRole("button", { name: "Untrust" }).click();
+  await expect(page.getByRole("dialog", { name: "Stop trusting ~/peak-coach?" })).toContainText("its agents keep running as ordinary agents");
+});
+
+test("says which projects' files need the owner, in the projects view and the overview, and shows why a file is invalid", async ({ page }) => {
+  await open(page);
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
+  await expect(projectRow(page, "peak-coach").locator(".file-need")).toHaveText("trust?");
+  await expect(projectRow(page, "billing").locator(".file-need")).toHaveText("approve?");
+  await expect(projectRow(page, "recipes").locator(".file-need")).toHaveText("toml invalid");
+  await expect(projectRow(page, "recipes").locator(".file-need")).toHaveClass(/is-alarm/);
+  await expect(projectRow(page, "muxscope").locator(".file-need")).toHaveCount(0);
+  await open(page, "#/project/recipes");
+  const card = fileCard(page, "~/recipes");
+  await expect(card.locator(".project-file__state")).toHaveText("Invalid");
+  await expect(card.locator(".project-file__error")).toHaveText("agents.cook: unknown key `nmae`");
+  await expect(card).toContainText("Nothing changed from it");
+  await open(page, "#/overview");
+  const files = page.getByRole("region", { name: "Project files" });
+  await expect(files.locator(".overview__item")).toHaveCount(3);
+  await expect(files.locator(".overview__item", { hasText: "peak-coach" })).toContainText("waits for you to trust its folder");
+  await expect(files.locator(".overview__item", { hasText: "billing" })).toContainText("2 added to muxscope.toml wait for your approval");
+  await files.locator(".overview__item", { hasText: "recipes" }).click();
+  await expect(page.getByRole("main", { name: "recipes" })).toBeVisible();
+});
+
+test("a declared agent's menu offers no rename or leaving its team, pauses instead of stopping, and starts it again", async ({ page }) => {
+  await open(page);
+  const lead = row(page, "Billing lead");
+  await expect(lead.locator(".declared-mark")).toHaveText("declared");
+  await lead.getByRole("button", { name: "Actions for Billing lead" }).click();
+  await expect(page.getByRole("menuitem", { name: "Pause agent" })).toBeVisible();
+  for (const name of ["Rename", "Stop agent", "Stop Managing", "Start agent"]) await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const failed = row(page, "Ledger tests");
+  await expect(failed.locator(".declared-mark")).toContainText("failed");
+  await failed.getByRole("button", { name: "Actions for Ledger tests" }).click();
+  await expect(page.getByRole("menuitem", { name: "Start agent" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Remove from Manager" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Pausing says what a stop does to a declared agent.
+  await lead.getByRole("button", { name: "Actions for Billing lead" }).click();
+  await page.getByRole("menuitem", { name: "Pause agent" }).click();
+  const dialog = page.getByRole("dialog", { name: "Pause Billing lead?" });
+  await expect(dialog).toContainText("it stays stopped until you start it again");
+  await dialog.getByRole("button", { name: "Pause agent" }).click();
+  await expect(lead.locator(".declared-mark")).toContainText("paused");
+  // Its chat offers Start in its header.
+  await lead.locator(".row__link").first().click();
+  const head = page.locator(".chat__head");
+  await expect(head.locator(".declared-mark")).toContainText("paused");
+  const started = agentsSent(page, "start_declared");
+  await head.getByRole("button", { name: "Start" }).click();
+  await expect(page.locator(".toast")).toContainText("Starting Billing lead");
+  expect(started).toEqual([{ folder: "/home/demo/billing", id: "lead" }]);
+  await expect(head.locator(".declared-mark")).toHaveText("declared");
+  await expect(head.getByRole("button", { name: "Start" })).toHaveCount(0);
+});
+
+test("a schedule from a project's file is marked and read-only: pause and run now, never edit or delete", async ({ page }) => {
+  await open(page, "#/schedules/billing");
+  const listed = page.locator(".schedule-row", { hasText: "nightly-review" });
+  await expect(listed.locator(".declared-mark")).toHaveText("muxscope.toml");
+  await listed.click();
+  const detail = page.locator(".schedule-detail");
+  await expect(detail.locator("h2")).toHaveText("nightly-review");
+  await expect(detail).toContainText("Declared in ~/billing/muxscope.toml");
+  await expect(detail).toContainText("Declared agent lead, while it runs");
+  await expect(detail.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await detail.getByRole("switch", { name: "Enabled" }).click();
+  await expect(page.locator(".toast")).toContainText("Disabled");
+  await detail.getByRole("button", { name: "Run now" }).click();
+  await expect(page.getByRole("dialog", { name: "Run nightly-review now?" })).toContainText("only while that agent runs");
+});
