@@ -564,7 +564,14 @@ impl Reconciler {
             }
             Err(Failed::Uncertain(error)) => {
                 eprintln!("Project files: {folder} {id}: start uncertain: {error:#}");
-                fail_keys(&folder, &id, "start_uncertain")?;
+                fail_keys(
+                    &folder,
+                    &id,
+                    "start_uncertain",
+                    Some(format!(
+                        "the launch may have started it ({error:#}); check, then start it again"
+                    )),
+                )?;
                 (self.alert)(
                     "Muxscope",
                     &format!(
@@ -585,7 +592,7 @@ impl Reconciler {
                     Ok(())
                 })?;
                 if run.quick >= CRASH_LOOP {
-                    fail_keys(&folder, &id, "crash_loop")?;
+                    fail_keys(&folder, &id, "crash_loop", run.note.clone())?;
                     (self.alert)(
                         "Muxscope",
                         &format!(
@@ -606,8 +613,11 @@ impl Reconciler {
         choice: &crate::harnesses::Choice,
         manager: Option<&str>,
     ) -> std::result::Result<Started, Failed> {
+        // What would fail before the host is asked to launch, checked first:
+        // any error after that may have started it.
+        crate::providers::provider_executable(spec.provider, Path::new(&spec.cwd))
+            .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
-        let before = listed_keys(control);
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
         // Claude takes its name at launch; the names store names the rest.
         if let Some(name) = spec
@@ -634,23 +644,7 @@ impl Reconciler {
             Some(manager) => control.create_for(manager, args),
             None => control.call("create_agent", args),
         };
-        let receipt = match created {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                // Anything new in its folder may be this start.
-                let appeared = listed(control).iter().any(|agent| {
-                    agent["cwd"] == spec.cwd.as_str()
-                        && agent["process_key"]
-                            .as_str()
-                            .is_some_and(|key| !before.contains(key))
-                });
-                return Err(if appeared {
-                    Failed::Uncertain(error)
-                } else {
-                    Failed::Certain(error)
-                });
-            }
-        };
+        let receipt = created.map_err(Failed::Uncertain)?;
         let found =
             await_agent(control, &receipt, spec.provider, false).map_err(Failed::Uncertain)?;
         let mut note = None;
@@ -702,15 +696,20 @@ impl Reconciler {
             choice,
             session,
         )
-        .map_err(Failed::Certain)?;
+        .map_err(|error| {
+            if error.is::<crate::schedule_dispatch::DispatchUncertain>() {
+                Failed::Uncertain(error)
+            } else {
+                Failed::Certain(error)
+            }
+        })?;
         let target = receipt.target.clone();
         let (_, rest) = target.split_once(':').unwrap_or_default();
         let (_, pane) = rest.split_once('.').unwrap_or_default();
         let receipt = json!({"pane": pane, "server_key": receipt.server_key});
-        // The resume fence keeps a conversation from running twice: one that
-        // never showed is a failed start.
+        // Launched, it never showed: whether it runs is unknown.
         let found =
-            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Certain)?;
+            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Uncertain)?;
         Ok(Started {
             process_key: found.process_key,
             conversation_key: found.conversation_key,
@@ -854,7 +853,7 @@ impl Reconciler {
                     _ if !trusted => ("untrusted", None),
                     Some(binding) if binding.failed.is_some() => (
                         "failed",
-                        binding.failed.as_ref().map(|failed| failed.reason.clone()),
+                        binding.failed.as_ref().map(project_file::Failure::shown),
                     ),
                     Some(binding) if binding.paused => ("paused", None),
                     Some(binding) if binding.starting.is_some() => ("starting", None),
@@ -941,13 +940,6 @@ fn listed(control: &mut Control) -> Vec<Value> {
         .ok()
         .and_then(|mut listing| listing["agents"].take().as_array().cloned())
         .unwrap_or_default()
-}
-
-fn listed_keys(control: &mut Control) -> HashSet<String> {
-    listed(control)
-        .iter()
-        .filter_map(|agent| agent["process_key"].as_str().map(str::to_owned))
-        .collect()
 }
 
 /// The agent a launch started, by its pane; with `ready`, once it names its
@@ -1072,17 +1064,19 @@ fn find<'a>(
 }
 
 fn fail(declared: &Declared, reason: &str) -> Result<()> {
-    fail_keys(&declared.folder, &declared.id, reason)
+    fail_keys(
+        &declared.folder,
+        &declared.id,
+        reason,
+        Some("it exited soon after starting, five times in a row".into()),
+    )
 }
 
-fn fail_keys(folder: &str, id: &str, reason: &str) -> Result<()> {
+fn fail_keys(folder: &str, id: &str, reason: &str, detail: Option<String>) -> Result<()> {
     project_file::update(|store| {
         if let Some(agent) = find(store, folder, id) {
             agent.starting = None;
-            agent.failed = Some(project_file::Failure {
-                reason: reason.into(),
-                at_ms: chrono::Utc::now().timestamp_millis(),
-            });
+            agent.failed = Some(project_file::Failure::new(reason, detail.clone()));
         }
         Ok(())
     })
@@ -1093,10 +1087,10 @@ fn settle_uncertain_starts() -> Result<()> {
     project_file::update(|store| {
         for agent in &mut store.agents {
             if agent.starting.take().is_some() && agent.failed.is_none() {
-                agent.failed = Some(project_file::Failure {
-                    reason: "start_uncertain".into(),
-                    at_ms: chrono::Utc::now().timestamp_millis(),
-                });
+                agent.failed = Some(project_file::Failure::new(
+                    "start_uncertain",
+                    Some("the worker stopped while starting it; check, then start it again".into()),
+                ));
             }
         }
         Ok(())
