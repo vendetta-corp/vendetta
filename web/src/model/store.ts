@@ -51,6 +51,7 @@ import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
+import { type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
 
 const FETCH_PREFIX = "fetch:";
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
@@ -146,7 +147,7 @@ export interface PageOrigin {
 /** A narration's piece of audio, base64, with the server's estimate of the whole reading's seconds. */
 type NarrationPart = { index: number; mime: string; data: string; length?: number };
 
-export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string } | { kind: "uncertain"; message: string };
+export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string; reason?: Wire.Refusal } | { kind: "uncertain"; message: string };
 
 export interface Toast {
   id: number;
@@ -356,6 +357,17 @@ export class AppStore {
   focus?: Focus;
   private openingLink = false;
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
+  /** Every person's instance, as the admin's People screen last read them. */
+  instances?: Instance[];
+  instancesError?: string;
+  /** Container projects by person (`""` for this one's own), as last listed. */
+  containers: Readonly<Record<string, ContainerProject[]>> = {};
+  containersError?: string;
+  /** The Claude login's status, as Settings last read it. */
+  claudeLogin?: ClaudeLogin;
+  claudeLoginError?: string;
+  /** Sharing and people requests waiting on Muxscope, by a key naming what they act on. */
+  sharingBusy: ReadonlySet<string> = new Set();
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
   commands: ReadonlyMap<string, ChatCommands> = new Map();
   /** Bumped on every change so `useApp` selectors re-run. */
@@ -766,6 +778,9 @@ export class AppStore {
       if (this.state.personalHub || this.tasks) this.refreshTasks();
       // The server's config may have changed: launch options read before are read again.
       if (this.launchOptions) void this.refreshLaunchOptions();
+      void this.refreshPeople();
+      void this.refreshShares();
+      if (this.state.admin && this.instances) void this.refreshInstances();
     }
     if (state.kind === "refused") {
       if (state.code === "pairing" || !this.hasCredentials) {
@@ -891,6 +906,10 @@ export class AppStore {
         case "narrationPart":
           this.requests.get(effect.request)?.part?.(effect);
           break;
+        case "shareEnded":
+          this.showToast(`${effect.by} stopped sharing ${effect.title} with you.`);
+          if (this.route.kind === "topic" && this.route.topic && !this.state.topics[this.route.topic]) this.show({ kind: "home" });
+          break;
         case "result": {
           const r = effect.result;
           if (r.request.startsWith(FETCH_PREFIX)) {
@@ -898,8 +917,8 @@ export class AppStore {
             this.failFetch(r.request.slice(FETCH_PREFIX.length));
             break;
           }
-          const message = r.message ?? "Request failed";
-          this.settle(r.request, r.ok ? { kind: "done", value: r.value } : r.uncertain ? { kind: "uncertain", message } : { kind: "failed", message });
+          const message = r.message ?? (r.reason && REFUSAL_TEXT[r.reason]) ?? "Request failed";
+          this.settle(r.request, r.ok ? { kind: "done", value: r.value } : r.uncertain ? { kind: "uncertain", message } : { kind: "failed", message, ...(r.reason ? { reason: r.reason } : {}) });
           break;
         }
         default:
@@ -1780,6 +1799,124 @@ export class AppStore {
 
   startDeclared(folder: string, id: string, name = id): Promise<RequestOutcome> {
     return this.fileAction(`${folder} agent:${id}`, "start_declared", { folder, id }, `Starting ${name}`);
+  }
+
+  // MARK: People, shares, and container projects
+
+  /**
+   * One sharing or people request. A refusal says why and changed nothing; an
+   * uncertain one is never sent again, and says to look before trying. `busy`
+   * names what it acts on, so its button waits.
+   */
+  async sharing(kind: "people" | "projects" | "shares", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45): Promise<RequestOutcome> {
+    this.sharingBusy = new Set(this.sharingBusy).add(busy);
+    this.changed();
+    const outcome = await this.call(kind, action, args, timeout);
+    const left = new Set(this.sharingBusy);
+    left.delete(busy);
+    this.sharingBusy = left;
+    if (outcome.kind === "done") {
+      if (success) this.showToast(success);
+      this.trackJob(outcome.value);
+    } else if (outcome.kind === "failed") {
+      // `not_git` is a question for the person, asked where they started it.
+      if (outcome.reason !== "not_git") this.showToast(outcome.message, true);
+    } else {
+      this.showToast(`${outcome.message} It may or may not have happened; look before trying again.`, true);
+    }
+    this.changed();
+    return outcome;
+  }
+
+  /** A started job's first state, until its `jobs` events arrive. */
+  private trackJob(value: unknown) {
+    const job = obj(value).job;
+    if (!job || typeof job !== "object") return;
+    const [parsed] = parseJobs({ jobs: [job] });
+    if (!parsed) return;
+    const others = (this.state.jobs ?? []).filter((j) => j.id !== parsed.id);
+    this.state = { ...this.state, jobs: [parsed, ...others] };
+  }
+
+  /** The job a request started, by the id its value names. */
+  jobOf(value: unknown): Job | undefined {
+    const job = obj(value).job;
+    const id = typeof job === "string" ? job : str(obj(job).id);
+    return id ? this.state.jobs?.find((j) => j.id === id) : undefined;
+  }
+
+  async refreshPeople(): Promise<void> {
+    const outcome = await this.call("people", "list", undefined, 20);
+    if (outcome.kind !== "done") return;
+    this.state = { ...this.state, people: parsePeople(outcome.value) };
+    this.changed();
+  }
+
+  async refreshShares(): Promise<void> {
+    const outcome = await this.call("shares", "list", undefined, 20);
+    if (outcome.kind !== "done") return;
+    this.state = { ...this.state, shares: parseShares(outcome.value) };
+    this.changed();
+  }
+
+  async refreshInstances(): Promise<void> {
+    const outcome = await this.call("people", "instances", undefined, 30);
+    if (outcome.kind === "done") {
+      this.instances = parseInstances(outcome.value);
+      this.instancesError = undefined;
+    } else {
+      this.instancesError = outcome.message;
+    }
+    this.changed();
+  }
+
+  async refreshContainers(instance?: string): Promise<void> {
+    const outcome = await this.call("projects", "list", instance ? { instance } : undefined, 30);
+    if (outcome.kind === "done") {
+      this.containers = { ...this.containers, [instance ?? ""]: parseContainerProjects(outcome.value) };
+      this.containersError = undefined;
+    } else {
+      this.containersError = outcome.message;
+    }
+    this.changed();
+  }
+
+  /** This person's own container project of that name, as last listed. */
+  container(project: string, instance?: string): ContainerProject | undefined {
+    return this.containers[instance ?? ""]?.find((p) => p.name === project);
+  }
+
+  async refreshClaudeLogin(): Promise<void> {
+    const outcome = await this.request({ type: "claude_login" }, 20);
+    if (outcome.kind === "done") {
+      this.claudeLogin = parseClaudeLogin(outcome.value);
+      this.claudeLoginError = this.claudeLogin ? undefined : "Muxscope sent a status this app cannot read.";
+    } else {
+      this.claudeLoginError = outcome.message;
+    }
+    this.changed();
+  }
+
+  /** A person's new pairing code, to hand over. */
+  async pairPerson(name: string): Promise<Pairing | undefined> {
+    const outcome = await this.sharing("people", "pair", { name }, `pair:${name}`);
+    return outcome.kind === "done" ? parsePairing(outcome.value) : undefined;
+  }
+
+  /** A removal's plan, shown before anything goes. */
+  async removalPlan(kind: "people" | "projects", args: Record<string, unknown>, busy: string): Promise<RemovalPlan | undefined> {
+    const outcome = await this.sharing(kind, "remove_plan", args, busy);
+    if (outcome.kind !== "done") return undefined;
+    const plan = parsePlan(outcome.value);
+    if (!plan) this.showToast("Muxscope sent a plan this app cannot read. Nothing was removed.", true);
+    return plan;
+  }
+
+  /** A share change; the lists are reread after, whatever happened. */
+  async changeShare(action: "share" | "set_role" | "unshare" | "leave", args: Record<string, unknown>, success?: string): Promise<RequestOutcome> {
+    const outcome = await this.sharing("shares", action, args, `share:${action}:${String(args.id ?? args.topic ?? args.project ?? "")}`, success);
+    void this.refreshShares();
+    return outcome;
   }
 
   // MARK: Queue

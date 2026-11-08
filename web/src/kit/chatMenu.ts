@@ -23,6 +23,8 @@ export type ChatAction =
   | "stop"
   | "delete";
 
+import { type ChatAction as ChatActionOfShare, type SharedFrom, allows } from "./sharing";
+
 /** A rule between groups of actions. */
 export const RULE = "-";
 
@@ -50,12 +52,49 @@ export interface ChatMenuOptions {
   declared?: boolean;
   /** A declared agent paused or failed, which Start starts again. */
   startable?: boolean;
+  /** Another person shares it: only what the role allows, and nothing of the sharer's own. */
+  shared?: SharedFrom;
 }
+
+/** What a shared chat's menu keeps: reading it, this person's own pin and mute, and what a Collaborator may do. */
+const SHARED: Record<ChatAction, ChatActionOfShare | "always" | "never"> = {
+  open: "always",
+  voice: "send",
+  interrupt: "interrupt",
+  pin: "always",
+  mute: "always",
+  keep: "never",
+  read: "always",
+  status: "always",
+  usage: "always",
+  terminal: "always",
+  voiceMode: "send",
+  rename: "never",
+  picture: "never",
+  removeFromManager: "never",
+  teamChoices: "never",
+  stopManaging: "never",
+  start: "never",
+  stop: "never",
+  delete: "never",
+};
 
 /** The chat's actions in its menu's order, with rules between their groups; each action once. */
 export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[] {
-  const actions = menuActions(options);
-  return options.voice === false ? actions.filter((action) => action !== "voice" && action !== "voiceMode") : actions;
+  let actions = menuActions(options);
+  if (options.voice === false) actions = actions.filter((action) => action !== "voice" && action !== "voiceMode");
+  const shared = options.shared;
+  if (shared) {
+    actions = actions.filter((action) => {
+      if (action === RULE) return true;
+      const need = SHARED[action];
+      return need === "always" || (need !== "never" && allows(shared, need));
+    });
+    // Rules only between what is left.
+    actions = actions.filter((action, i) => action !== RULE || (i > 0 && actions[i - 1] !== RULE && i < actions.length - 1));
+    while (actions.at(-1) === RULE) actions.pop();
+  }
+  return actions;
 }
 
 function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false, declared = false, startable = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
