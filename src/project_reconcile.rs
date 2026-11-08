@@ -76,6 +76,13 @@ pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> s
             loop {
                 heartbeat.beat();
                 if reconciler.declares() {
+                    // A new watcher hears only of changes: start from a listing.
+                    if listings.is_none() {
+                        reconciler.live = reconciler
+                            .control()
+                            .ok()
+                            .map(|(control, _)| Arc::new(listed(control)));
+                    }
                     let listings = listings.get_or_insert_with(|| watcher());
                     let mut latest = None;
                     while let Ok(listing) = listings.try_recv() {
