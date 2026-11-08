@@ -14,6 +14,7 @@ import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
 import { Pairing, Settings } from "./ui/Settings";
+import { People } from "./ui/Sharing";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
@@ -103,6 +104,9 @@ export function App() {
       break;
     case "settings":
       screen = <Settings />;
+      break;
+    case "people":
+      screen = <People />;
       break;
     default:
       screen = <Home narrow={narrow} />;

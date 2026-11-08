@@ -24,6 +24,8 @@ import { MessageRow } from "./MessageRow";
 import { ChoicePicker, TeamChoicesDialog, teamDefaults } from "./TeamChoices";
 import { type SwipeAction, usePullToRefresh, useReorder, useSwipeActions } from "./touch";
 import { UsageDialog } from "./Usage";
+import { ContainerDialog, SharedMark, SharesMark } from "./Sharing";
+import { allows } from "../kit/sharing";
 
 type Tab = "chats" | "history";
 /** How the chat list shows projects: every agent in one tree, or a list of projects to open. */
@@ -238,13 +240,13 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
-      ...(!topic.master ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => onConfirm(deleteConfirmation(topic)) }] : []),
-      ...(topic.state !== "exited" ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => onConfirm(deleteConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" && !topic.shared ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
       { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) },
-      ...(voiceOn ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
+      ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared) }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared }).map((action) => (action === RULE ? separator : item(action)));
   return {
     swipes,
     onContextMenu: menu.fromContext,
@@ -354,6 +356,8 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__top">
           <span className="row__title">{highlight(title, query)}</span>
           <MachineMark machine={topic.machine} className="row__machine" />
+          <SharedMark shared={topic.shared} role={false} className="row__shared" />
+          <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && <KeptMark className="row__kept" />}
           <DeclaredMark declared={topic.declared} />
@@ -582,7 +586,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         <StateCounts summary={summary} className="project__counts" fit />
       </a>
       <ProjectLinks project={section.title} />
-      <NewHere project={section.title} onNewAgent={onNewAgent} />
+      {!section.group?.sharedBy && <NewHere project={section.title} onNewAgent={onNewAgent} />}
       <button type="button" className="icon-button project__more" onClick={menu.fromButton} aria-label={`Actions for ${section.title}`} aria-haspopup="menu">
         <MoreHorizontal size={15} />
       </button>
@@ -610,7 +614,8 @@ function FileNeedTag({ need }: { need: FileNeed }) {
 
 function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: ProjectSummary; pinned: boolean; onEnter: (project: string) => void; onNewAgent: (project: string) => void }) {
   const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent);
-  const machine = summary.section?.topics.find((t) => t.machine)?.machine;
+  const group = summary.section?.group;
+  const machine = group?.machine ?? summary.section?.topics.find((t) => t.machine)?.machine;
   return (
     <div className={cx("row", "project-row", summary.attention > 0 && "needs-you", summary.unread > 0 && "is-unread")} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
       <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}${summary.fileNeed ? `. ${FILE_NEED_TITLE[summary.fileNeed]}` : ""}`}>
@@ -631,7 +636,8 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
         </span>
         <ChevronRight size={16} className="project-row__enter" aria-hidden />
       </button>
-      <NewHere project={summary.name} onNewAgent={onNewAgent} className="project-row__new" />
+      {/* A shared project's agents start from its own screen, where its role is checked. */}
+      {!group?.sharedBy && <NewHere project={summary.name} onNewAgent={onNewAgent} className="project-row__new" />}
       {layer}
     </div>
   );
@@ -698,6 +704,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
+            <SharedMark shared={entry.shared} role={false} className="row__shared" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
@@ -1517,6 +1524,7 @@ export function Sidebar() {
     list.current?.scrollTo({ top: 0 });
   };
   const [newAgent, setNewAgent] = useState<{ project?: string; members?: string[]; manager?: boolean } | null>(null);
+  const [newContainer, setNewContainer] = useState(false);
   const [addingTo, setAddingTo] = useState<string[] | null>(null);
   const [pins, setPins] = useState(false);
   const selection = useApp((s) => s.selection);
@@ -1594,6 +1602,7 @@ export function Sidebar() {
             items={[
               { label: "Show exited agents", icon: <Eye size={15} />, checked: showExited, onSelect: () => store.setShowExited(!showExited) },
               { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
+              { label: "New container project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
               separator,
               { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
             ]}
@@ -1704,6 +1713,7 @@ export function Sidebar() {
       </div>
       {selecting && <SelectionBar chosen={selection} onNewManager={(members) => setNewAgent({ members, manager: true })} onAddTo={setAddingTo} onConfirm={setConfirm} />}
       {newAgent && <NewAgentDialog project={newAgent.project} members={newAgent.members} manager={newAgent.manager} onClose={() => setNewAgent(null)} />}
+      {newContainer && <ContainerDialog onClose={() => setNewContainer(false)} />}
       {addingTo && <AddToManagerDialog members={addingTo} onClose={() => setAddingTo(null)} />}
       {pins && <PinsDialog onClose={() => setPins(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}

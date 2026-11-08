@@ -1,0 +1,1001 @@
+// People, container projects, and shares: the admin's People screen, the
+// machine panel, new container projects with their jobs, the share sheet, the
+// Claude login, and the marks shared chats carry (docs/app-protocol.md).
+import { ArrowLeftRight, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, KeyRound, LogOut, Play, Plus, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
+import qrcode from "qrcode-generator";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import type { AgentMachine } from "../kit/models";
+import {
+  type ContainerProject,
+  type Job,
+  type Pairing,
+  type Person,
+  type RemovalPlan,
+  type ShareKind,
+  type ShareRole,
+  type SharedFrom,
+  type ShareTo,
+  ONLY_CONTAINERS,
+  ROLE_LABEL,
+  cloneName,
+  inputBlocked,
+  jobSteps,
+  removalWarning,
+  shareable,
+  sharedWith,
+  stepLabel,
+  until,
+  validDisplayName,
+  validPersonName,
+  validProjectName,
+} from "../kit/sharing";
+import { relative } from "../kit/time";
+import { type RequestOutcome, store, useApp } from "../model/store";
+import { Button, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
+
+// MARK: Marks
+
+/** A chat or project another person shares: "⇄ Georgi" with the role, dimmed while their Muxscope is out of reach. */
+export function SharedMark({ shared, className, role = true }: { shared?: SharedFrom; className?: string; role?: boolean }) {
+  if (!shared) return null;
+  const down = shared.state !== "linked";
+  const title = `Shared by ${shared.by} · ${ROLE_LABEL[shared.role]}${down ? ` · ${shared.by}’s Muxscope is not reachable` : ""}`;
+  return (
+    <span className={cx("shared-mark", down && "is-down", className)} title={title} aria-label={title} role="img">
+      <ArrowLeftRight size={11} aria-hidden />
+      <span className="shared-mark__by">{shared.by}</span>
+      {role && <span className="shared-mark__role">{ROLE_LABEL[shared.role]}</span>}
+    </span>
+  );
+}
+
+/** A chat this person shares: a share glyph with how many see it. */
+export function SharesMark({ shares, className }: { shares?: ShareTo[]; className?: string }) {
+  const line = sharedWith(shares);
+  if (!line) return null;
+  const count = new Set(shares!.map((s) => s.name)).size;
+  return (
+    <span className={cx("shared-mark", className)} title={line} aria-label={line} role="img">
+      <Share2 size={11} aria-hidden />
+      <span className="shared-mark__by">{count}</span>
+    </span>
+  );
+}
+
+/** In place of the composer, why a shared chat takes no input. */
+export function SharedInputLine({ shared }: { shared: SharedFrom }) {
+  const why = inputBlocked(shared);
+  if (!why) return null;
+  return (
+    <div className={cx("shared-line", shared.state !== "linked" && "is-down")} role="status">
+      <ArrowLeftRight size={14} aria-hidden />
+      <span>{why}</span>
+    </div>
+  );
+}
+
+// MARK: Jobs
+
+/** No people yet: one array, so a selector that finds none returns the same one. */
+const NOBODY: readonly Person[] = [];
+
+const STEP_GLYPH = {
+  done: <Check size={13} aria-hidden />,
+  running: <Spinner size={13} label="Working" />,
+  failed: <X size={13} aria-hidden />,
+  waiting: <span className="job__dot" aria-hidden />,
+};
+
+/** A job's steps as they go, the failing one's output, and Retry. */
+export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: () => void; retrying?: boolean }) {
+  return (
+    <div className={cx("job", `is-${job.state}`)} aria-label={`${stepLabel(job.step)}: ${job.state}`}>
+      <ol className="job__steps">
+        {jobSteps(job).map(({ step, state }) => (
+          <li key={step} className={cx("job__step", `is-${state}`)}>
+            <span className="job__glyph">{STEP_GLYPH[state]}</span>
+            <span>{stepLabel(step)}</span>
+          </li>
+        ))}
+      </ol>
+      {job.state === "failed" && (
+        <>
+          {job.error && <pre className="job__error">{job.error}</pre>}
+          {onRetry && (
+            <Button size="sm" icon={<RotateCw size={14} />} busy={retrying} onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The job a request started, live from `jobs` events; `undefined` before any. */
+function useJob(id?: string): Job | undefined {
+  return useApp((s) => (id ? s.state.jobs?.find((j) => j.id === id) : undefined));
+}
+
+const jobId = (outcome: RequestOutcome): string | undefined => (outcome.kind === "done" ? store.jobOf(outcome.value)?.id ?? jobRef(outcome.value) : undefined);
+function jobRef(value: unknown): string | undefined {
+  const job = (value as { job?: unknown } | null)?.job;
+  if (typeof job === "string") return job;
+  const id = (job as { id?: unknown } | null)?.id;
+  return typeof id === "string" ? id : undefined;
+}
+
+// MARK: Pairing
+
+/** A QR code of `text`, drawn as one SVG path in the ink colour. */
+export function QrCode({ text, size = 176 }: { text: string; size?: number }) {
+  const path = useMemo(() => {
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    const count = qr.getModuleCount();
+    let d = "";
+    for (let y = 0; y < count; y++) for (let x = 0; x < count; x++) if (qr.isDark(y, x)) d += `M${x + 2} ${y + 2}h1v1h-1z`;
+    return { d, count: count + 4 };
+  }, [text]);
+  return (
+    <svg className="qr" width={size} height={size} viewBox={`0 0 ${path.count} ${path.count}`} role="img" aria-label="Pairing QR code" shapeRendering="crispEdges">
+      <rect width={path.count} height={path.count} className="qr__paper" />
+      <path d={path.d} className="qr__ink" />
+    </svg>
+  );
+}
+
+/** What the admin hands a new person: the code, its QR, the address, and the tailnet reminder. */
+export function PairingHandover({ pairing, person }: { pairing: Pairing; person: string }) {
+  const copy = (text: string, what: string) => void navigator.clipboard?.writeText(text).then(() => store.showToast(`${what} copied`));
+  return (
+    <div className="handover">
+      <QrCode text={pairing.qr || pairing.code} />
+      <div className="handover__text">
+        <span className="field__label">Pairing code for {person}</span>
+        <div className="handover__code">
+          <code className="mono">{pairing.code}</code>
+          <Button size="sm" variant="ghost" label="Copy code" icon={<Copy size={14} />} onClick={() => copy(pairing.code, "Code")} />
+        </div>
+        {pairing.web_url && (
+          <>
+            <span className="field__label">Web address</span>
+            <div className="handover__code">
+              <code className="mono">{pairing.web_url}</code>
+              <Button size="sm" variant="ghost" label="Copy address" icon={<Copy size={14} />} onClick={() => copy(pairing.web_url, "Address")} />
+            </div>
+          </>
+        )}
+        {pairing.expires_ms > 0 && <span className="small muted">Expires {until(pairing.expires_ms)}.</span>}
+        <p className="small muted">Their phone or computer needs access to this tailnet to reach that address.</p>
+      </div>
+    </div>
+  );
+}
+
+// MARK: People
+
+/** The admin's People screen: each person's Muxscope, their projects' machines, and what the admin does for them. */
+export function People() {
+  const admin = useApp((s) => s.state.admin);
+  const instances = useApp((s) => s.instances);
+  const error = useApp((s) => s.instancesError);
+  const online = useApp((s) => s.link.kind === "online");
+  const busy = useApp((s) => s.sharingBusy);
+  const [adding, setAdding] = useState(false);
+  const [pairing, setPairing] = useState<{ person: string; pairing: Pairing }>();
+  const [removing, setRemoving] = useState<{ name: string; display: string; plan: RemovalPlan }>();
+  const [renaming, setRenaming] = useState<{ name: string; display: string }>();
+  const [machine, setMachine] = useState<{ instance: string; display: string; project: string }>();
+  const [updateJob, setUpdateJob] = useState<string>();
+  const job = useJob(updateJob);
+  useEffect(() => {
+    if (online && admin) void store.refreshInstances();
+  }, [online, admin]);
+  // A finished update shows the versions it brought.
+  useEffect(() => {
+    if (job?.state === "done") void store.refreshInstances();
+  }, [job?.state]);
+  if (!admin) {
+    return (
+      <main className="screen" aria-label="People">
+        <header className="screen__head">
+          <h1>People</h1>
+        </header>
+        <div className="screen__body">
+          <Empty icon={<UsersRound size={22} />} title="Only the admin manages people" />
+        </div>
+      </main>
+    );
+  }
+  const behind = (instances ?? []).filter((i) => !i.current).length;
+  const update = async (name?: string) => {
+    const outcome = await store.sharing("people", "update", name ? { name } : {}, name ? `update:${name}` : "update", undefined, 60);
+    setUpdateJob(jobId(outcome));
+  };
+  const pair = async (name: string, display: string) => {
+    const result = await store.pairPerson(name);
+    if (result) setPairing({ person: display, pairing: result });
+  };
+  return (
+    <main className="screen screen--people" aria-label="People">
+      <header className="screen__head">
+        <h1>People</h1>
+        <span className="screen__spacer" />
+        {behind > 0 && (
+          <Button size="sm" icon={<Download size={14} />} busy={busy.has("update")} onClick={() => void update()}>
+            Update all
+          </Button>
+        )}
+        <Button size="sm" variant="primary" icon={<UserRoundPlus size={14} />} onClick={() => setAdding(true)}>
+          Add person
+        </Button>
+      </header>
+      <div className="screen__body">
+        <div className="people">
+          {job && (
+            <section className="panel">
+              <h2>Updating {job.target === "all" ? "everyone" : job.target}</h2>
+              <JobProgress job={job} onRetry={() => void update(job.target === "all" ? undefined : job.target)} />
+            </section>
+          )}
+          {!instances && !error && <SkeletonRows count={3} label="Loading people" />}
+          {error && !instances && <Empty icon={<CircleAlert size={22} />} title="Couldn’t list people">{error}</Empty>}
+          {instances && !instances.length && (
+            <Empty icon={<UsersRound size={22} />} title="Nobody else yet" action={<Button icon={<UserRoundPlus size={14} />} onClick={() => setAdding(true)}>Add person</Button>}>
+              Each person gets their own Muxscope under their own Linux user, with their own chats.
+            </Empty>
+          )}
+          {instances?.map((i) => (
+            <section key={i.name} className="panel person" aria-label={i.display_name}>
+              <div className="person__head">
+                <UserRound size={18} aria-hidden />
+                <div className="setting__text">
+                  <strong>{i.display_name}</strong>
+                  <span className="small muted mono">{i.name}</span>
+                </div>
+                <span className={cx("person__state small", i.worker_running && i.link === "linked" ? "tone-live-text" : "tone-alarm-text")}>{i.worker_running && i.link === "linked" ? "Up" : i.worker_running ? "Not linked" : "Down"}</span>
+                <span className={cx("small", i.current ? "muted" : "tone-ask-text")}>{i.current ? "Current" : "Behind"}</span>
+              </div>
+              {i.state && i.state !== "ready" && <p className="small tone-alarm-text">{i.state}</p>}
+              <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
+                {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
+                {i.projects.map((p) =>
+                  p.machine ? (
+                    <li key={p.name}>
+                      <button type="button" className="person__project" onClick={() => setMachine({ instance: i.name, display: i.display_name, project: p.name })} aria-label={`${p.name} machine`}>
+                        <span className="mono">{p.name}</span>
+                        <MachineMark machine={p.machine} named={false} />
+                      </button>
+                    </li>
+                  ) : (
+                    <li key={p.name} className="person__project is-plain">
+                      <span className="mono">{p.name}</span>
+                    </li>
+                  ),
+                )}
+              </ul>
+              <div className="person__actions">
+                <Button size="sm" icon={<QrIcon size={14} />} busy={busy.has(`pair:${i.name}`)} onClick={() => void pair(i.name, i.display_name)}>
+                  New pairing code
+                </Button>
+                {!i.current && (
+                  <Button size="sm" icon={<Download size={14} />} busy={busy.has(`update:${i.name}`)} onClick={() => void update(i.name)}>
+                    Update
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onClick={() => setRenaming({ name: i.name, display: i.display_name })}>
+                  Rename
+                </Button>
+                <span className="screen__spacer" />
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon={<Trash2 size={14} />}
+                  busy={busy.has(`remove:${i.name}`)}
+                  onClick={async () => {
+                    const plan = await store.removalPlan("people", { name: i.name }, `remove:${i.name}`);
+                    if (plan) setRemoving({ name: i.name, display: i.display_name, plan });
+                  }}
+                >
+                  Remove
+                </Button>
+              </div>
+            </section>
+          ))}
+          <p className="small muted">A paired admin device can add and remove people, which runs sudo on this computer. Revoke a lost one at once.</p>
+        </div>
+      </div>
+      {adding && <AddPersonDialog onClose={() => setAdding(false)} />}
+      {pairing && (
+        <Dialog title={`Pair ${pairing.person}`} onClose={() => setPairing(undefined)} footer={<Button onClick={() => setPairing(undefined)}>Done</Button>}>
+          <PairingHandover pairing={pairing.pairing} person={pairing.person} />
+        </Dialog>
+      )}
+      {removing && <RemovePersonDialog {...removing} onClose={() => setRemoving(undefined)} />}
+      {renaming && <RenamePersonDialog {...renaming} onClose={() => setRenaming(undefined)} />}
+      {machine && <MachinePanel project={machine.project} instance={machine.instance} owner={machine.display} onClose={() => setMachine(undefined)} />}
+    </main>
+  );
+}
+
+function AddPersonDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [display, setDisplay] = useState("");
+  const [id, setId] = useState<string>();
+  const [pairing, setPairing] = useState<Pairing>();
+  const job = useJob(id);
+  const busy = useApp((s) => s.sharingBusy.has("add") || s.sharingBusy.has(`pair:${name}`));
+  const shownName = display.trim() || name;
+  const nameOk = validPersonName(name);
+  const displayOk = !display.trim() || validDisplayName(display.trim());
+  const start = async () => {
+    const outcome = await store.sharing("people", "add", { name, ...(display.trim() ? { display_name: display.trim() } : {}) }, "add", undefined, 60);
+    setId(jobId(outcome));
+  };
+  // Once their Muxscope is up, the code to hand over.
+  useEffect(() => {
+    if (job?.state !== "done" || pairing) return;
+    void store.refreshInstances();
+    void store.pairPerson(name).then((p) => p && setPairing(p));
+  }, [job?.state]);
+  return (
+    <Dialog
+      title={pairing ? `Pair ${shownName}` : "Add person"}
+      onClose={onClose}
+      footer={
+        job ? (
+          <Button variant={job.state === "done" ? "primary" : "secondary"} onClick={onClose}>
+            {job.state === "running" ? "Close, it keeps going" : "Done"}
+          </Button>
+        ) : (
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="primary" busy={busy} disabled={!nameOk || !displayOk} onClick={() => void start()}>
+              Add
+            </Button>
+          </>
+        )
+      }
+    >
+      {!job && (
+        <>
+          <label className="field">
+            <span className="field__label">Name</span>
+            <input value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="ana" autoFocus spellCheck={false} autoComplete="off" />
+            <span className={cx("field__help", name && !nameOk && "is-error")}>{name && !nameOk ? "A Linux user name: lowercase letters, digits, dashes, and underscores." : "Their Linux user’s name. Their home and their own Muxscope go under it."}</span>
+          </label>
+          <label className="field">
+            <span className="field__label">Display name</span>
+            <input value={display} onChange={(e) => setDisplay(e.target.value)} placeholder={name || "Ana"} spellCheck={false} autoComplete="off" />
+            <span className={cx("field__help", !displayOk && "is-error")}>{displayOk ? "What others see when they share with them." : "1–40 characters, no quotes."}</span>
+          </label>
+        </>
+      )}
+      {job && !pairing && <JobProgress job={job} onRetry={() => void start()} retrying={busy} />}
+      {pairing && <PairingHandover pairing={pairing} person={shownName} />}
+    </Dialog>
+  );
+}
+
+function RenamePersonDialog({ name, display, onClose }: { name: string; display: string; onClose: () => void }) {
+  const [value, setValue] = useState(display);
+  const busy = useApp((s) => s.sharingBusy.has(`rename:${name}`));
+  const ok = validDisplayName(value.trim());
+  const save = async () => {
+    const outcome = await store.sharing("people", "rename", { name, display_name: value.trim() }, `rename:${name}`, `${name} is now ${value.trim()}`);
+    if (outcome.kind === "done") {
+      void store.refreshInstances();
+      onClose();
+    }
+  };
+  return (
+    <Dialog
+      title={`Rename ${display}`}
+      onClose={onClose}
+      className="dialog--confirm"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" busy={busy} disabled={!ok || value.trim() === display} onClick={() => void save()}>
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <label className="field">
+        <span className="field__label">Display name</span>
+        <input value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ok && void save()} autoFocus spellCheck={false} autoComplete="off" />
+        {!ok && <span className="field__help is-error">1–40 characters, no quotes.</span>}
+      </label>
+    </Dialog>
+  );
+}
+
+function RemovePersonDialog({ name, display, plan, onClose }: { name: string; display: string; plan: RemovalPlan; onClose: () => void }) {
+  const [typed, setTyped] = useState("");
+  const [id, setId] = useState<string>();
+  const job = useJob(id);
+  const busy = useApp((s) => s.sharingBusy.has(`remove:${name}`));
+  const remove = async () => {
+    const outcome = await store.sharing("people", "remove", { plan: plan.plan }, `remove:${name}`, undefined, 60);
+    setId(jobId(outcome));
+  };
+  useEffect(() => {
+    if (job?.state === "done") void store.refreshInstances();
+  }, [job?.state]);
+  return (
+    <Dialog
+      title={`Remove ${display}?`}
+      onClose={onClose}
+      footer={
+        job ? (
+          <Button onClick={onClose}>{job.state === "running" ? "Close, it keeps going" : "Done"}</Button>
+        ) : (
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="danger" busy={busy} disabled={typed !== name} onClick={() => void remove()}>
+              Remove {display}
+            </Button>
+          </>
+        )
+      }
+    >
+      {job ? (
+        <JobProgress job={job} />
+      ) : (
+        <>
+          <p className="remove__warning">{removalWarning(display)}</p>
+          {plan.lines.length > 0 && (
+            <ul className="confirm__items">
+              {plan.lines.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          )}
+          <label className="field">
+            <span className="field__label">Type {name} to remove them</span>
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus spellCheck={false} autoComplete="off" aria-label={`Type ${name} to confirm`} />
+          </label>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+// MARK: Machine panel
+
+const CONTAINER_STATE: Record<ContainerProject["state"], string> = {
+  running: "Running",
+  stopped: "Stopped",
+  unreachable: "Out of reach",
+  unavailable: "Runtime unavailable",
+  absent: "No machine",
+};
+
+/** A container project's machine: its state and what can be done to it. Another person's opens from People, never their chats. */
+export function MachinePanel({ project, instance, owner, onClose }: { project: string; instance?: string; owner?: string; onClose: () => void }) {
+  const list = useApp((s) => s.containers[instance ?? ""]);
+  const error = useApp((s) => s.containersError);
+  const busy = useApp((s) => s.sharingBusy);
+  const p = list?.find((x) => x.name === project);
+  const [id, setId] = useState<string>();
+  const [removing, setRemoving] = useState(false);
+  const job = useJob(id);
+  useEffect(() => {
+    void store.refreshContainers(instance);
+  }, [instance]);
+  useEffect(() => {
+    if (job && job.state !== "running") void store.refreshContainers(instance);
+  }, [job?.state]);
+  const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { instance } : {}), ...extra });
+  const act = async (action: string, done?: string) => {
+    const outcome = await store.sharing("projects", action, args(), `machine:${action}:${project}`, done, action === "recreate" || action === "update" ? 60 : 45);
+    const started = jobId(outcome);
+    if (started) setId(started);
+    void store.refreshContainers(instance);
+  };
+  const running = p?.state === "running";
+  return (
+    <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
+      {!list && !error && <SkeletonRows count={2} label="Loading the machine" />}
+      {error && !list && <p className="tone-alarm-text small">{error}</p>}
+      {list && !p && <p className="muted">{project} isn’t a container project.</p>}
+      {p && (
+        <>
+          <dl className="facts">
+            <div>
+              <dt>Machine</dt>
+              <dd className={cx(running ? "tone-live-text" : p.state === "stopped" ? "muted" : "tone-alarm-text")}>{CONTAINER_STATE[p.state]}</dd>
+            </div>
+            <div>
+              <dt>Repository</dt>
+              <dd className="mono small">{p.repo}</dd>
+            </div>
+            <div>
+              <dt>Began as</dt>
+              <dd>{p.origin === "clone" ? "A clone" : p.origin === "new" ? "A new repository" : "An existing project"}</dd>
+            </div>
+            <div>
+              <dt>Agents</dt>
+              <dd className="num">{p.agents}</dd>
+            </div>
+            {p.memory && (
+              <div>
+                <dt>Memory</dt>
+                <dd className="mono">{p.memory}</dd>
+              </div>
+            )}
+          </dl>
+          {!p.image_current && <p className="small tone-ask-text">Muxscope was updated: recreate the machine to run its new image.</p>}
+          {p.unfetched?.length ? (
+            <p className="small muted">
+              <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
+            </p>
+          ) : null}
+          {p.error && <p className="small tone-alarm-text">{p.error}</p>}
+          {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : "update")} />}
+          <div className="machine-panel__actions">
+            {running ? (
+              <Button size="sm" icon={<Square size={14} />} busy={busy.has(`machine:stop:${project}`)} onClick={() => void act("stop", `Stopped ${project}`)}>
+                Stop
+              </Button>
+            ) : (
+              <Button size="sm" icon={<Play size={14} />} busy={busy.has(`machine:start:${project}`)} onClick={() => void act("start", `Started ${project}`)}>
+                Start
+              </Button>
+            )}
+            <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch", `Fetched ${project}’s branches`)}>
+              Fetch
+            </Button>
+            <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => void act("recreate")}>
+              Recreate
+            </Button>
+            <span className="screen__spacer" />
+            <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setRemoving(true)}>
+              Remove
+            </Button>
+          </div>
+        </>
+      )}
+      {removing && p && <RemoveContainerDialog project={p} instance={instance} onClose={() => setRemoving(false)} onRemoved={onClose} />}
+    </Dialog>
+  );
+}
+
+function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { project: ContainerProject; instance?: string; onClose: () => void; onRemoved: () => void }) {
+  const [purge, setPurge] = useState(false);
+  const [plan, setPlan] = useState<RemovalPlan>();
+  const [id, setId] = useState<string>();
+  const job = useJob(id);
+  const key = `remove:${instance ?? ""}:${project.name}`;
+  const busy = useApp((s) => s.sharingBusy.has(key));
+  const force = purge && !!project.unfetched?.length;
+  useEffect(() => {
+    setPlan(undefined);
+    void store.removalPlan("projects", { name: project.name, purge, ...(instance ? { instance } : {}) }, key).then(setPlan);
+  }, [purge]);
+  useEffect(() => {
+    if (job?.state !== "done") return;
+    void store.refreshContainers(instance);
+    void store.refreshShares();
+  }, [job?.state]);
+  const remove = async () => {
+    if (!plan) return;
+    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(force ? { force: true } : {}), ...(instance ? { instance } : {}) }, key, undefined, 60);
+    setId(jobId(outcome));
+  };
+  return (
+    <Dialog
+      title={`Remove ${project.name}’s machine?`}
+      onClose={job?.state === "done" ? onRemoved : onClose}
+      footer={
+        job ? (
+          <Button onClick={job.state === "done" ? onRemoved : onClose}>{job.state === "running" ? "Close, it keeps going" : "Done"}</Button>
+        ) : (
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="danger" busy={busy} disabled={!plan} onClick={() => void remove()}>
+              {force ? "Remove and drop branches" : "Remove"}
+            </Button>
+          </>
+        )
+      }
+    >
+      {job ? (
+        <JobProgress job={job} />
+      ) : (
+        <>
+          <div className="setting">
+            <div className="setting__text">
+              <strong>Purge</strong>
+              <span className="small muted">Also remove its volumes and its clone. The project’s own folder always stays.</span>
+            </div>
+            <Switch checked={purge} label="Purge" onChange={setPurge} />
+          </div>
+          {!plan && <SkeletonRows count={2} label="Planning" />}
+          {plan && (
+            <ul className="confirm__items">
+              {plan.lines.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {force && <p className="small tone-alarm-text">Branches not fetched yet are dropped: {project.unfetched!.join(", ")}.</p>}
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+// MARK: New container project
+
+export type ContainerFrom = "existing" | "new" | "clone";
+
+/**
+ * Makes a container project: an existing project run in a container, or a new
+ * or cloned repository; the admin also picks whose. Its job shows each step,
+ * and a folder that is not a git repository is asked about, never made one unasked.
+ */
+export function ContainerDialog({ existing, folder, onClose }: { existing?: string; folder?: string; onClose: () => void }) {
+  const admin = useApp((s) => s.state.admin);
+  const people = useApp((s) => s.state.people ?? NOBODY);
+  const instances = useApp((s) => s.instances);
+  const [from, setFrom] = useState<ContainerFrom>(existing ? "existing" : "new");
+  const [instance, setInstance] = useState("");
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [path, setPath] = useState(folder ?? existing ?? "");
+  const [askGit, setAskGit] = useState<string>();
+  const [id, setId] = useState<string>();
+  const job = useJob(id);
+  const busy = useApp((s) => s.sharingBusy.has("create"));
+  useEffect(() => {
+    if (admin && !instances) void store.refreshInstances();
+  }, [admin]);
+  const others = admin ? (instances ?? []).map((i) => ({ name: i.name, display: i.display_name })) : [];
+  const me = people.find((p) => p.me);
+  const cloneAs = name.trim() || cloneName(url);
+  const target = from === "new" ? name.trim() : from === "clone" ? cloneAs : path.trim();
+  const ready = from === "existing" ? !!path.trim() : from === "new" ? validProjectName(name.trim()) : !!url.trim() && validProjectName(cloneAs);
+  const request = (makeGit = false) => ({
+    ...(instance ? { instance } : {}),
+    from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
+    ...(makeGit ? { make_git: true } : {}),
+  });
+  const create = async (makeGit = false) => {
+    setAskGit(undefined);
+    const outcome = await store.sharing("projects", "create", request(makeGit), "create", undefined, 60);
+    if (outcome.kind === "failed" && outcome.reason === "not_git") return setAskGit(outcome.message);
+    setId(jobId(outcome));
+  };
+  useEffect(() => {
+    if (job?.state !== "done") return;
+    void store.refreshContainers(instance || undefined);
+    if (instance) void store.refreshInstances();
+    store.showToast(`${job.target} runs in its machine`);
+  }, [job?.state]);
+  return (
+    <Dialog
+      title={existing ? `Run ${existing} in a container` : "New container project"}
+      onClose={onClose}
+      footer={
+        job ? (
+          <Button variant={job.state === "done" ? "primary" : "secondary"} onClick={onClose}>
+            {job.state === "running" ? "Close, it keeps going" : "Done"}
+          </Button>
+        ) : askGit ? (
+          <>
+            <Button onClick={() => setAskGit(undefined)}>Cancel</Button>
+            <Button variant="primary" busy={busy} icon={<FolderGit2 size={14} />} onClick={() => void create(true)}>
+              Make it a git repository
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="primary" busy={busy} disabled={!ready} onClick={() => void create()}>
+              {existing ? "Run in a container" : "Create"}
+            </Button>
+          </>
+        )
+      }
+    >
+      {job ? (
+        <>
+          <p className="small muted">
+            <span className="mono">{job.target || target}</span>
+            {job.instance && instance ? ` for ${others.find((o) => o.name === instance)?.display ?? instance}` : ""}
+          </p>
+          <JobProgress job={job} onRetry={() => void create()} retrying={busy} />
+        </>
+      ) : askGit ? (
+        <div className="ask-git">
+          <p>{askGit}</p>
+          <p className="small muted">Making it one runs git init and commits what is there, once. Nothing else changes in the folder.</p>
+        </div>
+      ) : (
+        <>
+          {/* One's own project runs in one's own machine; the admin picks whose for a new one. */}
+          {admin && !existing && others.length > 0 && (
+            <label className="field">
+              <span className="field__label">Whose</span>
+              <select className="setting__select" value={instance} onChange={(e) => setInstance(e.target.value)} aria-label="Whose project">
+                <option value="">{me ? `${me.display_name} (you)` : "Yours"}</option>
+                {others.map((o) => (
+                  <option key={o.name} value={o.name}>
+                    {o.display}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!existing && (
+            <Segmented
+              label="Start from"
+              value={from}
+              onChange={setFrom}
+              options={[
+                { value: "new", label: "Empty" },
+                { value: "clone", label: "Clone URL" },
+                { value: "existing", label: "Existing folder" },
+              ]}
+            />
+          )}
+          {from === "existing" && (
+            <label className="field">
+              <span className="field__label">Folder</span>
+              <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/projects/notes" spellCheck={false} autoComplete="off" autoFocus={!existing} className="mono" />
+              <span className="field__help">A git repository. Its host conversations stay on the computer; new agents start in the machine.</span>
+            </label>
+          )}
+          {from === "clone" && (
+            <label className="field">
+              <span className="field__label">Repository URL</span>
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://git.example.com/me/shop.git" spellCheck={false} autoComplete="off" autoFocus className="mono" />
+              <span className="field__help">Cloned with {instance ? "their" : "your"} git credentials.</span>
+            </label>
+          )}
+          {from !== "existing" && (
+            <label className="field">
+              <span className="field__label">Name</span>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder={from === "clone" ? cloneName(url) || "shop" : "groceries"} spellCheck={false} autoComplete="off" autoFocus={from === "new"} className="mono" />
+              <span className={cx("field__help", name.trim() && !validProjectName(name.trim()) && "is-error")}>
+                {name.trim() && !validProjectName(name.trim()) ? "Lowercase letters, digits, dots, dashes, and underscores." : `In ~/projects/${target || "NAME"}, which must not exist yet.`}
+              </span>
+            </label>
+          )}
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+// MARK: Share sheet
+
+/** Shares one container project, or one chat in one: person, role, Share; then who sees it, each with a role and Remove. */
+export function ShareSheet({ project, topic, title, shareable: can, onClose }: { project: string; topic?: string; title: string; shareable: boolean; onClose: () => void }) {
+  const everyone = useApp((s) => s.state.people ?? NOBODY);
+  const people = useMemo(() => shareable([...everyone]), [everyone]);
+  const given = useApp((s) => s.state.shares?.given);
+  const busy = useApp((s) => s.sharingBusy);
+  const kind: ShareKind = topic ? "chat" : "project";
+  const [person, setPerson] = useState("");
+  const [role, setRole] = useState<ShareRole>("viewer");
+  useEffect(() => {
+    void store.refreshPeople();
+    void store.refreshShares();
+  }, []);
+  useEffect(() => {
+    if (!person && people[0]) setPerson(people[0].name);
+  }, [people.length]);
+  // A chat is seen through its own shares and its project's.
+  const current = (given ?? []).filter((s) => (topic ? s.topic === topic || (s.kind === "project" && s.project === project) : s.kind === "project" && s.project === project));
+  const share = async () => {
+    const name = people.find((p) => p.name === person)?.display_name ?? person;
+    await store.changeShare("share", { kind, ...(topic ? { topic } : { project }), person, role }, `Shared with ${name}`);
+  };
+  return (
+    <Dialog title={<span className="machine-title"><Share2 size={16} aria-hidden /> Share {title}</span>} onClose={onClose} className="share-sheet">
+      {!can ? (
+        <p className="muted">{ONLY_CONTAINERS}</p>
+      ) : (
+        <>
+          {people.length === 0 ? (
+            <p className="muted small">Nobody else is on this computer yet.</p>
+          ) : (
+            <div className="share-sheet__new">
+              <label className="field">
+                <span className="field__label">Person</span>
+                <select className="setting__select" value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person">
+                  {people.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.display_name}
+                      {p.state !== "linked" ? " (not reachable)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="field">
+                <span className="field__label">Role</span>
+                <Segmented label="Role" value={role} onChange={setRole} options={[{ value: "viewer", label: "Viewer", title: "Reads the chats" }, { value: "collaborator", label: "Collaborator", title: "Also sends, answers, and starts agents" }]} />
+              </div>
+              <Button variant="primary" icon={<Share2 size={14} />} busy={busy.has(`share:share:${topic ?? project}`)} disabled={!person} onClick={() => void share()}>
+                Share
+              </Button>
+            </div>
+          )}
+          <p className="small muted">{role === "viewer" ? "A Viewer reads the chats and their replies." : `A Collaborator also sends prompts, answers questions, and interrupts${kind === "project" ? ", and starts agents in the project" : ""}.`} Stopping, deleting, and approvals stay yours.</p>
+          <h3 className="share-sheet__heading">Shared with</h3>
+          {current.length === 0 ? (
+            <p className="small muted">Nobody yet.</p>
+          ) : (
+            <ul className="share-sheet__list" aria-label="Shared with">
+              {current.map((s) => (
+                <li key={s.id} className="share-sheet__row">
+                  <UserRound size={15} aria-hidden />
+                  <span className="share-sheet__name">{s.name}</span>
+                  {topic && s.kind === "project" && <span className="small muted">the whole project</span>}
+                  <span className="screen__spacer" />
+                  <select className="setting__select" value={s.role} aria-label={`${s.name}’s role`} onChange={(e) => void store.changeShare("set_role", { id: s.id, role: e.target.value }, `${s.name} is now a ${ROLE_LABEL[e.target.value as ShareRole]}`)}>
+                    <option value="viewer">Viewer</option>
+                    <option value="collaborator">Collaborator</option>
+                  </select>
+                  <Button size="sm" variant="ghost" label={`Stop sharing with ${s.name}`} icon={<X size={14} />} busy={busy.has(`share:unshare:${s.id}`)} onClick={() => void store.changeShare("unshare", { id: s.id }, `No longer shared with ${s.name}`)} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+/** Leaves a share someone gave this person: the chat or project goes from their apps. */
+export function useLeave(): (id: string, what: string, by: string) => Promise<void> {
+  return async (id, what, by) => {
+    const outcome = await store.changeShare("leave", { id }, `Left ${by}’s ${what}`);
+    if (outcome.kind === "done" && store.route.kind !== "home") store.show({ kind: "home" });
+  };
+}
+
+/** The received share that covers a chat or a project group. */
+export function useReceived(topic?: string, group?: string) {
+  return useApp((s) => s.state.shares?.received.find((r) => (topic && r.topic === topic) || (group && r.group === group && (r.kind === "project" || !topic))));
+}
+
+export function LeaveButton({ id, what, by, compact }: { id: string; what: string; by: string; compact?: boolean }) {
+  const leave = useLeave();
+  const busy = useApp((s) => s.sharingBusy.has(`share:leave:${id}`));
+  return (
+    <Button size="sm" variant="ghost" icon={<LogOut size={14} />} label={compact ? `Leave ${by}’s ${what}` : undefined} busy={busy} onClick={() => void leave(id, what, by)}>
+      {compact ? undefined : "Leave"}
+    </Button>
+  );
+}
+
+// MARK: Settings rows
+
+/** Settings' People row (admin): the screen of everyone's Muxscope. */
+export function PeopleRow() {
+  const people = useApp((s) => s.state.people ?? NOBODY);
+  const others = people.filter((p) => !p.me);
+  return (
+    <div className="setting">
+      <UsersRound size={18} aria-hidden />
+      <div className="setting__text">
+        <strong>People</strong>
+        <span className="small muted">{others.length ? `${others.map((p) => p.display_name).join(", ")}: their Muxscope, projects, and pairing codes.` : "Give someone their own Muxscope on this computer."}</span>
+      </div>
+      <Button size="sm" onClick={() => store.show({ kind: "people" })}>
+        Open
+      </Button>
+    </div>
+  );
+}
+
+const LOGIN_TONE: Record<string, string> = { working: "tone-live-text", pending: "muted", failing: "tone-alarm-text", unreachable: "tone-alarm-text", own: "muted" };
+const LOGIN_LABEL: Record<string, string> = { working: "Working", pending: "Pending", failing: "Failing", unreachable: "Out of reach", own: "Its own login" };
+
+/** Settings' Claude login (admin): whether the login is there, when it expires, and each target's state; never a token. */
+export function ClaudeLoginPanel() {
+  const login = useApp((s) => s.claudeLogin);
+  const error = useApp((s) => s.claudeLoginError);
+  const online = useApp((s) => s.link.kind === "online");
+  useEffect(() => {
+    if (online) void store.refreshClaudeLogin();
+  }, [online]);
+  return (
+    <section className="panel" aria-label="Claude login">
+      <h2>Claude login</h2>
+      <div className="setting">
+        <KeyRound size={18} aria-hidden />
+        <div className="setting__text">
+          <strong>Your Claude login</strong>
+          <span className={cx("small", !login ? "muted" : !login.present ? "tone-alarm-text" : "muted")}>
+            {!login
+              ? error ?? "Reading…"
+              : !login.enabled
+                ? "Not shared: people’s and machines’ Claude keep their own logins."
+                : !login.present
+                  ? "Missing on this computer: sign in to Claude here."
+                  : login.expires_ms
+                    ? `Present; its access expires ${until(login.expires_ms)}. Your own Claude refreshes it.`
+                    : "Present."}
+          </span>
+        </div>
+        <Button size="sm" variant="ghost" label="Refresh" icon={<RotateCw size={14} />} onClick={() => void store.refreshClaudeLogin()} />
+      </div>
+      {login?.enabled && login.targets.length > 0 && (
+        <ul className="login-targets" aria-label="Claude login targets">
+          {login.targets.map((t) => (
+            <li key={t.target}>
+              {t.target.includes("/") ? <Box size={14} aria-hidden /> : <UserRound size={14} aria-hidden />}
+              <span className="mono">{t.target}</span>
+              <span className="screen__spacer" />
+              {t.as_of_ms && <span className="small muted">{relative(t.as_of_ms)}</span>}
+              <span className={cx("small", LOGIN_TONE[t.state])} title={t.detail}>
+                {LOGIN_LABEL[t.state]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="small muted">Machines and people use it through a proxy here; the tokens never leave this computer.</p>
+    </section>
+  );
+}
+
+// MARK: Project actions
+
+/** The project screen's container and share buttons: Share and Machine for one's own container project, Run in a container otherwise; a shared one's sharer and Leave. */
+export function ProjectSharing({ project, folder, group, machine, sharedBy }: { project: string; folder?: string; group?: string; machine?: AgentMachine; sharedBy?: string }) {
+  const [panel, setPanel] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  const [container, setContainer] = useState(false);
+  const received = useReceived(undefined, group);
+  if (sharedBy) {
+    return (
+      <>
+        {received && <SharedMark shared={{ by: received.by, role: received.role, kind: received.kind, state: received.state }} />}
+        {received && <LeaveButton id={received.id} what={project} by={received.by} />}
+      </>
+    );
+  }
+  return (
+    <>
+      {machine ? (
+        <>
+          <Button variant="ghost" icon={<Container size={16} />} onClick={() => setPanel(true)}>
+            Machine
+          </Button>
+          <Button variant="ghost" icon={<Share2 size={16} />} onClick={() => setSheet(true)}>
+            Share
+          </Button>
+        </>
+      ) : (
+        <Button variant="ghost" icon={<Container size={16} />} onClick={() => setContainer(true)}>
+          Run in a container
+        </Button>
+      )}
+      {panel && <MachinePanel project={project} onClose={() => setPanel(false)} />}
+      {sheet && <ShareSheet project={project} title={project} shareable onClose={() => setSheet(false)} />}
+      {container && <ContainerDialog existing={project} folder={folder} onClose={() => setContainer(false)} />}
+    </>
+  );
+}
+
+/** The chat list's "New container project" button. */
+export function NewContainerButton({ compact = false }: { compact?: boolean }): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="ghost" icon={<Plus size={14} />} label={compact ? "New container project" : undefined} onClick={() => setOpen(true)}>
+        {compact ? undefined : "New container project"}
+      </Button>
+      {open && <ContainerDialog onClose={() => setOpen(false)} />}
+    </>
+  );
+}

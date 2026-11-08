@@ -66,7 +66,8 @@ export type Route =
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "overview" }
   | { kind: "history" }
-  | { kind: "settings" };
+  | { kind: "settings" }
+  | { kind: "people" };
 
 /** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
 export function applyAccent(choice: string, custom: string) {
@@ -121,6 +122,7 @@ export function parseRoute(hash: string): Route {
     case "overview":
     case "history":
     case "settings":
+    case "people":
       return { kind: head };
     case "schedule":
       return tail ? { kind: "schedule", id: tail } : { kind: "schedules" };
@@ -2219,9 +2221,11 @@ export class AppStore {
    * owner's request; Muxscope answers once it has its brief, which can take
    * minutes, so its row shows starting from the start.
    */
-  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice> }): Promise<RequestOutcome> {
+  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string }): Promise<RequestOutcome> {
     if (args.manager) return this.createManager(args);
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
+    // A project another person shares is named by its group: it starts in their machine.
+    if (args.group) payload.group = args.group;
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;

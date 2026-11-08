@@ -1,6 +1,7 @@
 // Pairing links, reconnect timing, and the agents tools' results.
 import { type AgentMachine, type AgentState, arr, obj, parseMachine, str } from "./models";
 import type * as Wire from "./wire";
+import { type SharedFrom, parseShared } from "./sharing";
 import { type ChatState, type Tree, type TreeRow, subtrees, withRows } from "./chatState";
 
 export interface PairingLink {
@@ -92,12 +93,15 @@ export interface HistoryEntry {
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */
   machine?: AgentMachine;
+  /** Another person shares this conversation. */
+  shared?: SharedFrom;
 }
 
 /** History as the server orders it: live first, running before the rest, then by recent activity. */
 export function parseHistory(value: unknown): HistoryEntry[] {
   return ((value as { entries?: Wire.HistoryEntry[] }).entries ?? []).map((entry) => {
     const machine = parseMachine(entry.machine);
+    const shared = parseShared(entry.shared);
     return {
       id: entry.id,
       provider: entry.provider,
@@ -111,6 +115,7 @@ export function parseHistory(value: unknown): HistoryEntry[] {
       kept: entry.kept === true,
       ...(entry.state === "exited" && !entry.kept && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
       ...(machine ? { machine } : {}),
+      ...(shared ? { shared } : {}),
     };
   });
 }
