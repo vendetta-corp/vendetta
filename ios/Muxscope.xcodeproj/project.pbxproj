@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		8969041123A628A6097BF28D /* MockSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F44BF6501E58FDBDCF1FAF /* MockSharing.swift */; };
+		1627FD03576296D5A9F165AA /* PeopleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49FD37C5483FC4887BFC2511 /* PeopleViews.swift */; };
+		4B7F90AE2C78BDC5C7ED1DD6 /* SharingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F7705FD0BA38604B7A1052D /* SharingViews.swift */; };
+		7913D3A88BA70C596FD7C4F1 /* SharingModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A412D5B8206BAD8E9008F261 /* SharingModel.swift */; };
 		0117E4957035ABA7C473CBAE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 804387DE2E6BC41C101A4BE8 /* Assets.xcassets */; };
 		057561B7B339A8EB8D857AD0 /* MarkedReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = 993C5C83323B796E4C3EC3E0 /* MarkedReply.swift */; };
 		0803BA1E806B56FBE6809C3D /* alert-alarm.wav in Resources */ = {isa = PBXBuildFile; fileRef = 3D5DF3563588B5D537C7F104 /* alert-alarm.wav */; };
@@ -74,6 +78,10 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		E5F44BF6501E58FDBDCF1FAF /* MockSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockSharing.swift; sourceTree = "<group>"; };
+		49FD37C5483FC4887BFC2511 /* PeopleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleViews.swift; sourceTree = "<group>"; };
+		4F7705FD0BA38604B7A1052D /* SharingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingViews.swift; sourceTree = "<group>"; };
+		A412D5B8206BAD8E9008F261 /* SharingModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingModel.swift; sourceTree = "<group>"; };
 		02CFA339E40E1728C4414280 /* Muxscope.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Muxscope.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		07DA5A796A5398430F004D60 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestScenario.swift; sourceTree = "<group>"; };
@@ -198,6 +206,8 @@
 				B18BDE941713A45EFF480E3B /* PairingView.swift */,
 				46EE59086ED1CC3104401589 /* PinnedPages.swift */,
 				B296681346AA7BA5A7560838 /* ProjectView.swift */,
+				49FD37C5483FC4887BFC2511 /* PeopleViews.swift */,
+				4F7705FD0BA38604B7A1052D /* SharingViews.swift */,
 				A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */,
 				8896837EDC557B6434599A82 /* RootView.swift */,
 				8BB234EE78110DE86A8B0099 /* SchedulesView.swift */,
@@ -254,6 +264,7 @@
 			children = (
 				231F503B2F117D0674FD1697 /* Alerts.swift */,
 				501EA88741B3CE4CC419D329 /* AppModel.swift */,
+				A412D5B8206BAD8E9008F261 /* SharingModel.swift */,
 				46AFF7C462168BABA2843C9E /* Media.swift */,
 				FC0397985142518243B94E0C /* Pages.swift */,
 				8E3762A656E51478697BC4D6 /* Rasters.swift */,
@@ -261,6 +272,7 @@
 				A22EA8D1B019467094777513 /* Speech.swift */,
 				1B25F514E3E9B7F424CBCC9D /* Storage.swift */,
 				10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */,
+				E5F44BF6501E58FDBDCF1FAF /* MockSharing.swift */,
 				E2CA04BAF4C2CCE96C803FB1 /* Video.swift */,
 			);
 			path = Model;
@@ -398,6 +410,7 @@
 				55DCD2CA5399BA28E8698BEB /* AlertViews.swift in Sources */,
 				733DB3AD85050742B81A0681 /* Alerts.swift in Sources */,
 				143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */,
+				7913D3A88BA70C596FD7C4F1 /* SharingModel.swift in Sources */,
 				3A863B6E7B24BE3AD805A291 /* BackSwipe.swift in Sources */,
 				CF2558F5D34FA961CA7ADE9C /* CanvasViews.swift in Sources */,
 				296A855FD57D4640C591C3CD /* ChatView.swift in Sources */,
@@ -418,6 +431,8 @@
 				E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */,
 				459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */,
 				3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */,
+				1627FD03576296D5A9F165AA /* PeopleViews.swift in Sources */,
+				4B7F90AE2C78BDC5C7ED1DD6 /* SharingViews.swift in Sources */,
 				C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */,
 				4EE376C704F3FBAC2AB23258 /* Rasters.swift in Sources */,
 				9387C8E7F340C89774B3D035 /* RootView.swift in Sources */,
@@ -431,6 +446,7 @@
 				A853073AAF4E4E09B5EBF7B4 /* TimerViews.swift in Sources */,
 				4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */,
 				FD1F685640EDF9FCD20E89F4 /* UITestScenario.swift in Sources */,
+				8969041123A628A6097BF28D /* MockSharing.swift in Sources */,
 				1AA93E662730EE60A7BA3BAE /* Video.swift in Sources */,
 				FE658B6D09613C06E270342A /* VideoViews.swift in Sources */,
 			);

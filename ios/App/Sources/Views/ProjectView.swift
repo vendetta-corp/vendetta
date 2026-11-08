@@ -10,6 +10,10 @@ struct ProjectView: View {
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
     @State private var newAgent = false
+    @State private var sharing = false
+    @State private var machinePanel = false
+    @State private var containing = false
+    @State private var leaving = false
     /// Filters the project's agents by name.
     @State private var query = ""
     /// Managers whose teams are folded, as the chat list keeps them.
@@ -36,6 +40,14 @@ struct ProjectView: View {
         }
         let pinned = model.pins.pinned(project: project)
         List {
+            if let line = sharedLine {
+                Section {
+                    Label(line, systemImage: "person.2")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("project-shared-line")
+                }
+            }
             Section {
                 shortcuts
             }
@@ -72,7 +84,7 @@ struct ProjectView: View {
                 } description: {
                     Text("Nothing is running in \(project) right now.")
                 } actions: {
-                    Button("New Agent") { newAgent = true }.buttonStyle(.borderedProminent)
+                    if creates { Button("New Agent") { newAgent = true }.buttonStyle(.borderedProminent) }
                 }
                 .listRowBackground(Color.clear)
             }
@@ -90,8 +102,42 @@ struct ProjectView: View {
                 .accessibilityLabel(pinned ? "Unpin Project" : "Pin Project")
                 .accessibilityIdentifier("project-pin")
             }
+            if !isMaster {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        if group?.sharedBy != nil {
+                            Button("Leave \(project)…", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                                leaving = true
+                            }
+                            .accessibilityIdentifier("project-leave")
+                        } else if group?.machine != nil {
+                            Button("Share…", systemImage: "person.badge.plus") { sharing = true }
+                                .accessibilityIdentifier("project-share")
+                            Button("Machine…", systemImage: "shippingbox") { machinePanel = true }
+                                .accessibilityIdentifier("project-machine")
+                        } else {
+                            Button("Run in a Container…", systemImage: "shippingbox") { containing = true }
+                                .accessibilityIdentifier("project-run-in-container")
+                            Button("Share…", systemImage: "person.badge.plus") { sharing = true }
+                                .accessibilityIdentifier("project-share")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Project Actions")
+                    .accessibilityIdentifier("project-actions")
+                }
+            }
         }
         .sheet(isPresented: $newAgent) { NewAgentSheet(project: project, here: true) }
+        .sheet(isPresented: $sharing) { ShareSheet(target: .project(project)).environment(model) }
+        .sheet(isPresented: $machinePanel) { MachinePanel(project: project).environment(model) }
+        .sheet(isPresented: $containing) {
+            NewContainerProjectSheet(folder: model.projects.first { $0.name == project }?.shortPath ?? "~/projects/\(project)")
+                .environment(model)
+        }
+        .modifier(LeaveShareDialog(share: receivedProjectShare, name: project, isPresented: $leaving))
+        .task { if group?.machine == nil { await model.refreshProjects() } }
         .confirmationDialog(
             "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
@@ -137,6 +183,31 @@ struct ProjectView: View {
         }
     }
 
+    private var group: ProjectGroup? { model.listing.groups.values.first { $0.name == project } }
+    private var isMaster: Bool { model.listing.topics.values.contains { $0.master && model.listing.projectName($0) == project } }
+    private var receivedProjectShare: WireReceivedShare? {
+        group.flatMap { group in model.state.shares?.received.first { $0.kind == .project && $0.group == group.id } }
+    }
+    /// Agents start here for the owner, and for a Collaborator of a project share while its sharer answers.
+    private var creates: Bool {
+        guard group?.sharedBy != nil else { return true }
+        guard let share = receivedProjectShare else { return false }
+        return share.role == .collaborator && share.state == .linked
+    }
+
+    /// Who shares this project with this person, or whom this person shares it with.
+    private var sharedLine: String? {
+        if let by = group?.sharedBy {
+            let share = receivedProjectShare
+            var line = "Shared by \(by)"
+            if let share { line += " · \(share.role.label)" }
+            if share?.state == .unreachable { line += " · \(by)'s Muxscope is not reachable" }
+            return line
+        }
+        let shares = model.state.shares?.given(project: project).filter { $0.kind == .project } ?? []
+        return sharedWith(shares.map { WireShareTo(id: $0.id, name: $0.name, role: $0.role, kind: $0.kind) })
+    }
+
     /// Tasks, schedules, and a new agent for this project, one tap away.
     private var shortcuts: some View {
         let tasks = model.tasks?.count(in: project) ?? 0
@@ -145,8 +216,11 @@ struct ProjectView: View {
             if model.listing.personalHub {
                 shortcut("Tasks", count: tasks, symbol: "checklist") { model.show(.projectTasks(project)) }
             }
-            shortcut("Schedules", count: schedules, symbol: "calendar.badge.clock") { model.show(.projectSchedules(project)) }
-            shortcut("New Agent", count: nil, symbol: "plus.bubble") { newAgent = true }
+            // Schedules stay with their owner.
+            if group?.sharedBy == nil {
+                shortcut("Schedules", count: schedules, symbol: "calendar.badge.clock") { model.show(.projectSchedules(project)) }
+            }
+            if creates { shortcut("New Agent", count: nil, symbol: "plus.bubble") { newAgent = true } }
         }
     }
 

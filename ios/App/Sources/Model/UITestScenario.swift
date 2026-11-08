@@ -208,6 +208,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
 
     private func handle(_ frame: JSON) {
+        if MockSharing.shared.handle(frame, self) { return }
         switch frame["type"].string {
         case "hello":
             if Self.resumes, frame["token"].string == MockServer.token, frame["epoch"] == "mock",
@@ -224,6 +225,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             if frame["token"].string == MockServer.token {
                 push(snapshot())
                 ringLater()
+                MockSharing.shared.scheduleLaunchEvents(self)
             } else {
                 push(["type": "error", "code": "unauthorized", "message": "This device is not paired"])
             }
@@ -241,6 +243,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             if let chat = topic.string, Self.machines[chat]?["state"] == "stopped" {
                 // Refused before anything reached the machine.
                 push(["type": "send_failed", "client_id": client, "reason": "machine_stopped", "message": .string(Self.machineStopped)])
+                return
+            }
+            if let refused = MockSharing.shared.refusal(topic.string, need: .collaborator) {
+                // The sharer's worker refused it: nothing reached the agent.
+                push(["type": "send_failed", "client_id": client, "reason": .string(refused.reason), "message": .string(refused.message)])
                 return
             }
             if let chat = topic.string, let text = frame["text"].string, !text.isEmpty { Self.prompts[chat] = text }
@@ -492,6 +499,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "schedule":
             push(MockPlanner.shared.schedule(frame))
         case "agents":
+            if let refused = MockSharing.shared.agentsRefusal(frame) {
+                push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                      "reason": .string(refused.reason), "message": .string(refused.message)])
+                return
+            }
             // Whole milliseconds, as the server sends them.
             let now = (Date().timeIntervalSince1970 * 1000).rounded()
             let value: JSON
@@ -961,13 +973,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let ran = [args["model"].string, args["effort"].string].compactMap { $0 }
             let named = ran.isEmpty ? "New agent" : "New agent (\(ran.joined(separator: ", ")))"
             if !manager && !members.isEmpty { return refuse("Only a manager starts with a team") }
-            let group = groups[project] ?? Self.newGroups[project] ?? "g-\(project)"
+            // A received shared project's group, for a Collaborator of its share.
+            let group = args["group"].string ?? groups[project] ?? Self.newGroups[project] ?? "g-\(project)"
+            let shared = args["group"].string != nil
             let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
             let briefed = !(args["task"].string ?? "").contains("nobrief")
             let delay = Double(ProcessInfo.processInfo.environment["MUX_SLOW"] ?? "") ?? 1.5
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                if groups[project] == nil && Self.newGroups[project] == nil {
+                if shared {
+                    MockSharing.shared.adopt(id, title: named, group: group)
+                } else if groups[project] == nil && Self.newGroups[project] == nil {
                     Self.newGroups[project] = group
                     self.event(["type": "group", "group": ["id": .string(group), "name": .string(project)]])
                 }
@@ -1063,14 +1079,30 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         return String(UInt64(Date().timeIntervalSince1970 * 1000) * 1000 + nextId % 1000)
     }
 
-    private func event(_ frame: JSON) {
+    /// A chat's topic as the snapshot has it now, for its topic event.
+    func topicJSON(_ id: String) -> JSON? {
+        snapshot()["topics"].array?.first { $0["id"].string == id }
+    }
+
+    /// A new live message in a chat, as the router sends it.
+    func emitMessage(topic: String, from: String, text: String, extra: [String: JSON] = [:]) {
+        let ts = (Date().timeIntervalSince1970 * 1000).rounded()
+        var message: [String: JSON] = [
+            "id": .string(next()), "topic": .string(topic), "from": .string(from), "ts": .number(ts), "kind": "text",
+            "format": "plain", "text": .string(text),
+        ]
+        for (key, value) in extra { message[key] = value }
+        event(["type": "message", "message": .object(message)])
+    }
+
+    func event(_ frame: JSON) {
         guard case .object(var object) = frame else { return }
         seq += 1
         object["seq"] = .number(Double(seq))
         push(.object(object))
     }
 
-    private func push(_ frame: JSON) {
+    func push(_ frame: JSON) {
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
             if let waiter {
                 self.waiter = nil
@@ -1198,6 +1230,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
         topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false] }
+        for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
         return withKeep(.object(topic))
     }
 
@@ -1468,9 +1501,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
         })
         snapshot["seq"] = .number(Double(seq))
-        snapshot["groups"] = .array(groups)
-        snapshot["topics"] = .array(topics)
-        snapshot["messages"] = .array(messages)
+        if MockSharing.on, case .object(var features) = snapshot["features"] {
+            features["admin"] = .bool(MockSharing.shared.admin)
+            snapshot["features"] = .object(features)
+        }
+        let sharing = MockSharing.shared
+        snapshot["groups"] = .array(groups.map { group in
+            guard case .object(var object) = group, let machine = sharing.groupMachine(group["id"].string ?? "") else { return group }
+            object["machine"] = machine
+            return .object(object)
+        } + sharing.groups)
+        snapshot["topics"] = .array(topics + sharing.topics { Self.topic($0, $1, $2, group: $3) })
+        snapshot["messages"] = .array(messages + sharing.messages(message))
         snapshot["root_read"] = "0"
         return .object(snapshot)
     }

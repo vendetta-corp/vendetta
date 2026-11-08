@@ -46,6 +46,9 @@ struct ChatView: View {
     @State private var pinsOpen = false
     /// The reply a reference link opened, highlighted for a moment.
     @State private var highlighted: String?
+    /// Sharing this chat, or leaving one another person shares.
+    @State private var sharing = false
+    @State private var leaving = false
     static let foldKey = "foldResponses"
     static let thinkingKey = "showThinking"
     static let toolsKey = "showTools"
@@ -76,6 +79,8 @@ struct ChatView: View {
                     DeclaredMark(declared: info.declared, state: false)
                     // Its state, if not running, shows beside the chat's below.
                     MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
+                    // Beside the name only at accessibility sizes, which have no line below.
+                    if typeSize.isAccessibilitySize { SharedMark(shared: info.shared, role: true) }
                 }
                 if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
                     : model.interrupting.contains(topic) ? "Interrupting"
@@ -121,6 +126,15 @@ struct ChatView: View {
             if let machine = info.machine, machine.dimmed {
                 Text("·")
                 MachineMark(machine: machine, name: false)
+            }
+            if let shared = info.shared {
+                Text("·")
+                Text("\(shared.by) · \(shared.stateNote == nil ? shared.role.label : "not reachable")")
+                    .accessibilityLabel(shared.accessibilityLabel)
+                    .accessibilityIdentifier("chat-shared-by")
+            } else if let line = sharedWith(info.shares) {
+                Text("·")
+                Text(line).accessibilityIdentifier("chat-shared-with")
             }
             // A stopped chat auto-delete will remove says when.
             if state == .exited, info.deletesMs != nil {
@@ -353,6 +367,9 @@ struct ChatView: View {
                     if let voice = model.voiceMode, voice.topic == topic {
                         VoiceModeBar(voice: voice)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let note = info?.access.composerNote {
+                        // A Viewer, or a sharer who cannot be reached: nothing to send.
+                        SharedComposerNote(note: note)
                     } else {
                         Composer(topic: topic, replyTo: $replyTo, queueMode: $queueMode, showsModes: !running)
                     }
@@ -402,14 +419,15 @@ struct ChatView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    let access = info?.access ?? ChatAccess(nil)
                     // Always first in an agent's chat, so it never moves; only a running turn can end.
-                    if let topic {
+                    if let topic, access.drives {
                         Button { Task { await model.interrupt(topic: topic) } } label: {
                             Label("Interrupt", systemImage: "hand.raised")
                         }
                         .disabled(!running || model.interrupting.contains(topic))
                     }
-                    if model.listing.transcription {
+                    if model.listing.transcription && access.drives {
                         Button { model.startVoiceMode(topic: topic) } label: {
                             Label("Voice Mode", systemImage: "waveform")
                         }
@@ -435,6 +453,18 @@ struct ChatView: View {
                         }
                         .disabled(model.muting.contains(topic))
                         .accessibilityIdentifier(muted ? "chat-unmute" : "chat-mute")
+                        if let info, info.shareable {
+                            Button { sharing = true } label: { Label("Share…", systemImage: "person.badge.plus") }
+                                .accessibilityIdentifier("chat-share")
+                        }
+                        if info?.shared != nil {
+                            Button(role: .destructive) { leaving = true } label: {
+                                Label("Leave…", systemImage: "rectangle.portrait.and.arrow.right")
+                            }
+                            .accessibilityIdentifier("chat-leave")
+                        }
+                    }
+                    if let topic, access.manages {
                         // Auto-delete never removes the Master, so it is never kept.
                         if let info, !info.master {
                             Button { Task { await model.setKept(topic: topic, !info.kept) } } label: {
@@ -488,6 +518,12 @@ struct ChatView: View {
         .sheet(isPresented: $choosingTeam) {
             if let topic { TeamChoicesSheet(topic: topic).environment(model) }
         }
+        .sheet(isPresented: $sharing) {
+            if let topic { ShareSheet(target: .chat(topic: topic, project: info.map { model.listing.projectName($0) })).environment(model) }
+        }
+        .modifier(
+            LeaveShareDialog(
+                share: info.flatMap { model.receivedShare(topic: $0) }, name: "“\(title)”", isPresented: $leaving))
         .confirmationDialog(
             info?.declared != nil ? "Pause this agent?" : "Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible
         ) {

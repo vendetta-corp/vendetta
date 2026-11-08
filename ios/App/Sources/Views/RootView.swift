@@ -113,6 +113,9 @@ struct RouteDestination: View {
         case .projectSchedules(let project): SchedulesView(project: project)
         case .schedule(let id): ScheduleDetailView(id: id)
         case .settings: SettingsView()
+        case .people: PeopleView()
+        case .sharing: SharesView()
+        case .claudeLogin: ClaudeLoginView()
         case .overview: CanvasScreen()
         }
     }

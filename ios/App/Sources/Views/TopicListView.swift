@@ -15,6 +15,8 @@ struct TopicListView: View {
     /// The chats as a tree or as a list of projects, remembered on this device.
     @AppStorage(ChatsLayout.storageKey) private var layout = ChatsLayout.tree
     @State private var newAgent: NewAgentTarget?
+    /// Making a container project: an empty repository or a clone.
+    @State private var newContainer = false
     @State private var editingPins = false
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
@@ -102,6 +104,7 @@ struct TopicListView: View {
                 if target.manager && !target.members.isEmpty { withAnimation(.snappy) { selecting = false } }
             }
         }
+        .sheet(isPresented: $newContainer) { NewContainerProjectSheet().environment(model) }
         .sheet(isPresented: $choosingManager) {
             ManagerPicker(members: chosen.map(\.id)) { withAnimation(.snappy) { selecting = false } }
         }
@@ -347,6 +350,20 @@ struct TopicListView: View {
             .buttonStyle(.plain)
             .listRowSeparator(.hidden)
             .accessibilityIdentifier("toggle-exited")
+        }
+        if titles && !searching && (!tree.sections.isEmpty || tree.master != nil) {
+            Button {
+                Haptics.select()
+                newContainer = true
+            } label: {
+                Label("New Container Project", systemImage: "shippingbox")
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+            .listRowSeparator(.hidden)
+            .accessibilityIdentifier("new-container-project")
         }
         if searching {
             // Exited conversations are found here too, ready to resume.
@@ -795,6 +812,8 @@ extension ChatAction {
         case .stopManaging: "Stop Managing…"
         case .start: "Start"
         case .pause: "Pause Agent"
+        case .share: "Share…"
+        case .leave: "Leave…"
         case .stop: "Stop Agent"
         case .delete: "Delete Agent…"
         }
@@ -820,6 +839,8 @@ extension ChatAction {
         case .stopManaging: "person.2.slash"
         case .start: "play.circle"
         case .pause: "pause.circle"
+        case .share: "person.badge.plus"
+        case .leave: "rectangle.portrait.and.arrow.right"
         case .stop: "stop.circle"
         case .delete: "trash"
         }
@@ -875,6 +896,9 @@ struct ChatActions: ViewModifier {
     @State private var dissolving = false
     /// A manager's team model and effort, open.
     @State private var choosingTeam = false
+    /// Sharing this chat, or leaving one another person shares.
+    @State private var sharing = false
+    @State private var leaving = false
 
     func body(content: Content) -> some View {
         Group {
@@ -916,6 +940,10 @@ struct ChatActions: ViewModifier {
         .sheet(isPresented: $choosingTeam) {
             TeamChoicesSheet(topic: topic.id).environment(model)
         }
+        .sheet(isPresented: $sharing) {
+            ShareSheet(target: .chat(topic: topic.id, project: model.listing.projectName(topic))).environment(model)
+        }
+        .modifier(LeaveShareDialog(share: model.receivedShare(topic: topic), name: "“\(title)”", isPresented: $leaving))
     }
 
     private func row(_ content: Content) -> some View {
@@ -932,11 +960,15 @@ struct ChatActions: ViewModifier {
                 }
             }
             .swipeActions(edge: .trailing) {
-                if !topic.master {
+                if topic.shared != nil {
+                    Button { leaving = true } label: { Label("Leave", systemImage: "rectangle.portrait.and.arrow.right") }
+                        .tint(.red)
+                }
+                if !topic.master && topic.access.manages {
                     Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
                         .tint(.red)
                 }
-                if topic.state != .exited {
+                if topic.state != .exited && topic.access.manages {
                     Button { stop(topic) } label: {
                         topic.declared != nil ? Label("Pause", systemImage: "pause.circle") : Label("Stop", systemImage: "stop.circle")
                     }
@@ -949,13 +981,15 @@ struct ChatActions: ViewModifier {
                     pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
                 }
                 .tint(.orange)
-                Button {
-                    Haptics.select()
-                    recording = true
-                } label: {
-                    Label("Voice Note", systemImage: "mic.fill")
+                if topic.access.drives {
+                    Button {
+                        Haptics.select()
+                        recording = true
+                    } label: {
+                        Label("Voice Note", systemImage: "mic.fill")
+                    }
+                    .tint(.app)
                 }
-                .tint(.app)
             }
             .contextMenu {
                 items
@@ -1000,6 +1034,8 @@ struct ChatActions: ViewModifier {
         case .start:
             if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
         case .stop, .pause: stop(topic)
+        case .share: sharing = true
+        case .leave: leaving = true
         case .delete: deleting = true
         }
     }
@@ -1258,6 +1294,7 @@ struct ProjectHeader: View {
                 .layoutPriority(1)
                 .textCase(nil)
             if let need { FileNeedTag(need: need) }
+            GroupMark(project: section.title)
             if let summary {
                 // Narrow, the states that need the owner stay; the others go first.
                 ViewThatFits(in: .horizontal) {
@@ -1311,7 +1348,7 @@ struct TopicRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 32)
-                        .opacity(topic.machine?.dimmed == true ? 0.55 : 1)
+                        .opacity(topic.machine?.dimmed == true || !topic.access.reachable ? 0.55 : 1)
                     UnreadBadge(count: unread, muted: topic.muted)
                 }
                 HStack(spacing: 6) {
@@ -1320,6 +1357,8 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
+                    SharedMark(shared: topic.shared, role: true)
+                    SharesMark(shares: topic.shares)
                 }
                 HStack(spacing: 6) { TeamTagMark(topic: topic, nested: nested) }
                 DeletesIn(deletesMs: topic.deletesMs)
@@ -1347,7 +1386,7 @@ struct TopicRow: View {
     func compact(latest: Message?, unread: Int) -> some View {
         HStack(spacing: 12) {
             AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: nested ? 42 : 52)
-                .opacity(topic.machine?.dimmed == true ? 0.55 : 1)
+                .opacity(topic.machine?.dimmed == true || !topic.access.reachable ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)
@@ -1357,6 +1396,8 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
+                    SharedMark(shared: topic.shared, name: false)
+                    SharesMark(shares: topic.shares)
                     if let busy = model.renaming.contains(topic.id) ? "Renaming"
                         : model.muting.contains(topic.id) ? "Muting"
                         : model.keeping.contains(topic.id) ? (topic.kept ? "No longer keeping" : "Keeping") : nil
@@ -2051,6 +2092,7 @@ struct ProjectRow: View {
                                 .foregroundStyle(summary.live > 0 ? Color.primary : Color.secondary)
                                 .lineLimit(1)
                             if let need = model.projectFiles.need(project: summary.name) { FileNeedTag(need: need) }
+                            GroupMark(project: summary.name)
                         }
                         if summary.counts.isEmpty && summary.exited == 0 {
                             Text("No agents").font(.caption).foregroundStyle(.secondary)
