@@ -283,6 +283,7 @@ There is no App Store build of the iPhone app yet;
 | [Panels and tabs](docs/hud.md) | Desktop HUD, Kitty HUD, tmux tab labels, [custom sections](docs/hud-sections.md) |
 | [Notifications](docs/notifications.md) | HUD, desktop, and ntfy alerts, running the worker |
 | [Scheduling](docs/scheduling.md) | Cron and one-time prompts, targets, failures |
+| [Project file](docs/project-file.md) | `muxscope.toml`: always-running agents, teams, and schedules per project |
 | [Webhooks](docs/webhooks.md) | URLs that run a schedule, their secrets, exposing them |
 | [Master and agent control](docs/master.md) | `muxscope agent` and running a Master |
 | [Transcription and dictation](docs/voice.md) | Speech providers and desktop dictation |

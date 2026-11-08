@@ -4,7 +4,8 @@
 
 Muxscope can send a prompt on a cron schedule, once at a set time, or on demand, when
 you run it or a [webhook](webhooks.md) does, without crontab or systemd timers. Each occurrence starts **a new agent**, goes to **the
-same agent** each time, or targets **an existing conversation**.
+same agent** each time, or targets **an existing conversation**. A project's
+[`muxscope.toml`](project-file.md) can declare schedules too; those follow the file.
 
 ```sh
 # Weekdays 09:30 Berlin time, new Claude agent each time.
