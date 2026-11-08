@@ -601,17 +601,30 @@ pub(crate) fn content_hash(text: Option<&str>) -> String {
 }
 
 /// Refuses, with `changed`, a decision about a file that is no longer what
-/// the owner was shown; returns its text.
-fn as_shown(folder: &str, shown: &str) -> Result<Option<String>> {
+/// the owner was shown, and one about a file that does not check, whose
+/// listing could not show what it runs; returns its text.
+fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<String>> {
     let text = read(Path::new(folder))?;
     ensure!(
         content_hash(text.as_deref()) == shown,
         "changed: {folder}'s muxscope.toml changed since it was shown; look at it again"
     );
+    if let Some(text) = text.as_deref().filter(|text| !text.trim().is_empty()) {
+        check(Path::new(folder), text, master).map_err(|error| {
+            anyhow::anyhow!(
+                "{folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: {error:#}"
+            )
+        })?;
+    }
     Ok(text)
 }
 
-pub(crate) fn set_trust(folder: &str, trusted: bool, shown: Option<&str>) -> Result<Value> {
+pub(crate) fn set_trust(
+    folder: &str,
+    trusted: bool,
+    shown: Option<&str>,
+    master: Option<&str>,
+) -> Result<Value> {
     if !trusted {
         let stored = Path::new(folder).is_absolute().then(|| folder.to_owned());
         let folder = match canonical(folder) {
@@ -630,7 +643,7 @@ pub(crate) fn set_trust(folder: &str, trusted: bool, shown: Option<&str>) -> Res
     let meta = fs::metadata(&folder)?;
     // What trusting approves is the file the owner was shown.
     let shown = shown.context("Trusting a folder takes the hash of the file you were shown")?;
-    let approved = as_shown(&folder, shown)?
+    let approved = as_shown(&folder, shown, master)?
         .map(|text| items_in(&text))
         .unwrap_or_default();
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
@@ -658,14 +671,20 @@ pub(crate) fn set_trust(folder: &str, trusted: bool, shown: Option<&str>) -> Res
 }
 
 /// The owner approves an agent or schedule added to a trusted folder's file.
-pub(crate) fn approve(folder: &str, kind: &str, id: &str, shown: &str) -> Result<Value> {
+pub(crate) fn approve(
+    folder: &str,
+    kind: &str,
+    id: &str,
+    shown: &str,
+    master: Option<&str>,
+) -> Result<Value> {
     ensure!(
         matches!(kind, "agent" | "schedule"),
         "Approve an agent or a schedule"
     );
     check_id(if kind == "agent" { "Agent" } else { "Schedule" }, id)?;
     let folder = canonical(folder)?;
-    let text = as_shown(&folder, shown)?.unwrap_or_default();
+    let text = as_shown(&folder, shown, master)?.unwrap_or_default();
     ensure!(
         items_in(&text).contains(&item(kind, id)),
         "{folder}'s muxscope.toml has no {kind} {id}"
@@ -1042,7 +1061,7 @@ pub(crate) struct FileStatus {
     /// The file's content hash, which trusting and approving take back.
     pub hash: String,
     pub agents: Vec<AgentStatus>,
-    pub schedules: Vec<String>,
+    pub schedules: Vec<ScheduleStatus>,
     /// Agents and schedules added to a trusted file that wait for the
     /// owner's approval.
     pub pending: Vec<Pending>,
@@ -1053,6 +1072,68 @@ pub(crate) struct Pending {
     /// `agent` or `schedule`.
     pub kind: &'static str,
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<ScheduleStatus>,
+}
+
+impl Pending {
+    pub(crate) fn agent(agent: AgentStatus) -> Self {
+        Self {
+            kind: "agent",
+            id: agent.id.clone(),
+            agent: Some(agent),
+            schedule: None,
+        }
+    }
+
+    pub(crate) fn schedule(schedule: ScheduleStatus) -> Self {
+        Self {
+            kind: "schedule",
+            id: schedule.id.clone(),
+            agent: None,
+            schedule: Some(schedule),
+        }
+    }
+}
+
+/// A file schedule as the owner decides on it: when and what it starts, but
+/// not its prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ScheduleStatus {
+    /// Its id in the file.
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    /// The declared agent it prompts; else it starts `provider`, new each run
+    /// or reusing its first run's conversation, in `cwd`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    pub provider: String,
+    pub reuse: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+}
+
+impl ScheduleStatus {
+    pub(crate) fn of(schedule: &crate::scheduling::Schedule) -> Option<Self> {
+        let source = schedule.source.as_ref()?;
+        Some(Self {
+            id: source.id.clone(),
+            cron: schedule.cron.clone(),
+            at: schedule.at.clone(),
+            timezone: schedule.timezone.clone(),
+            agent: source.agent.clone(),
+            provider: schedule.provider.clone(),
+            reuse: schedule.reuse,
+            cwd: source.agent.is_none().then(|| schedule.cwd.clone()),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1070,6 +1151,35 @@ pub(crate) struct AgentStatus {
     /// The id of its declared manager in the same file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manager: Option<String>,
+    pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// It leads a team.
+    pub manages: bool,
+}
+
+impl AgentStatus {
+    pub(crate) fn of(
+        agent: &Agent,
+        state: &'static str,
+        reason: Option<String>,
+        conversation_key: Option<String>,
+    ) -> Self {
+        Self {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+            state,
+            reason,
+            conversation_key,
+            manager: agent.managed_by.clone(),
+            provider: agent.provider.as_str().to_owned(),
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            manages: agent.manager,
+        }
+    }
 }
 
 static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());

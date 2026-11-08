@@ -1541,14 +1541,23 @@ function change(next: J): J {
 const projectFiles: J[] = [
   {
     folder: "/home/demo/shop", project: "shop", hash: "shop-1", state: "untrusted",
-    agents: [{ id: "lead", name: "Lead", state: "untrusted" }, { id: "backend", name: "Backend", state: "untrusted", manager: "lead" }],
-    schedules: ["nightly-review"],
+    agents: [
+      { id: "lead", name: "Lead", state: "untrusted", provider: "claude", model: "opus", effort: "medium", manages: true },
+      { id: "backend", name: "Backend", state: "untrusted", manager: "lead", provider: "codex", manages: false },
+    ],
+    schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }],
   },
   {
     folder: "/home/demo/api", project: "api", hash: "api-1", state: "trusted",
-    agents: [{ id: "lead", name: "Lead", state: "running" }, { id: "docs", name: "Docs", state: "awaiting_approval", manager: "lead" }],
-    schedules: [],
-    pending: [{ kind: "agent", id: "docs" }],
+    agents: [
+      { id: "lead", name: "Lead", state: "running", provider: "claude", manages: true },
+      { id: "docs", name: "Docs", state: "awaiting_approval", manager: "lead", provider: "omp", manages: false },
+    ],
+    schedules: [{ id: "weekly-deps", cron: "0 9 * * 1", provider: "codex", reuse: true, cwd: "/home/demo/api" }],
+    pending: [
+      { kind: "agent", id: "docs", agent: { id: "docs", name: "Docs", state: "awaiting_approval", manager: "lead", provider: "omp", manages: false } },
+      { kind: "schedule", id: "weekly-deps", schedule: { id: "weekly-deps", cron: "0 9 * * 1", provider: "codex", reuse: true, cwd: "/home/demo/api" } },
+    ],
   },
 ];
 

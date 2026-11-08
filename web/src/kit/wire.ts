@@ -410,6 +410,31 @@ export interface DeclaredAgent {
 	conversation_key?: string;
 	/** The id of its declared manager in the same file; absent at the top. */
 	manager?: string;
+	provider: string;
+	model?: string;
+	effort?: string;
+	/** It leads a team. */
+	manages?: boolean;
+}
+
+/**
+ * A schedule a project file declares: when it runs and what it starts,
+ * never its prompt.
+ */
+export interface FileSchedule {
+	/** Its id in the file. */
+	id: string;
+	cron?: string;
+	at?: string;
+	timezone?: string;
+	/**
+	 * The declared agent it prompts; absent when it starts `provider` in
+	 * `cwd`, new each run or, with `reuse`, its first run's conversation.
+	 */
+	agent?: string;
+	provider: string;
+	reuse?: boolean;
+	cwd?: string;
 }
 
 /** An agent or schedule a trusted project file added, waiting for approval. */
@@ -417,6 +442,9 @@ export interface PendingItem {
 	/** `agent` or `schedule`. */
 	kind: string;
 	id: string;
+	/** What approving it starts: the agent, or the schedule. */
+	agent?: DeclaredAgent;
+	schedule?: FileSchedule;
 }
 
 /** A project's `muxscope.toml`, as `project_files` lists it. */
@@ -433,8 +461,11 @@ export interface ProjectFile {
 	error?: string;
 	/** Its agents; the overview leaves them out. */
 	agents?: DeclaredAgent[];
-	/** Its schedules' ids in the file. */
-	schedules?: string[];
+	/**
+	 * Its schedules: the file's as `hash` names it when it checks, else
+	 * those in effect.
+	 */
+	schedules?: FileSchedule[];
 	/**
 	 * Agents and schedules added to the trusted file since it was trusted:
 	 * none runs until the owner approves it (`approve_project_item`).
