@@ -4,7 +4,7 @@
 An owned worker on an owned tmux server supervises the real
 `muxscope-claude-proxy`, whose config names a synthetic credentials file, a
 stand-in `claude` that rewrites it as a refresh would, and a loopback stand-in
-upstream. A fixture machine in the config is its one target. Checks: the
+upstream. A fixture container project is its one target. Checks: the
 socket and `claude_login`; the local hello, a refused path that never reaches
 the upstream, and the token swap with the OAuth beta; real Claude in its
 socket mode with the Mod on the owned tmux server, in a network namespace of
@@ -211,15 +211,13 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
         machine = f'''
 [machines]
 prefix = "muxscope-test-proxy-"
-
-[machines.projects.fixture]
-repo = "{repo}"
 '''
         config.write_text(base + machine)
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), MUXSCOPE_CONFIG=str(config),
                    DISABLE_AUTOUPDATER='1')
+        owned_worker.container_projects(env, {'fixture': repo})
         target = state / 'muxscope/machines/fixture/claude'
         socket = target / 'claude.sock'
         log = root / 'worker.log'
@@ -337,7 +335,7 @@ repo = "{repo}"
             open_connection.connect(str(socket))
             open_connection.sendall(b'HEAD /api/hello HTTP/1.1\r\nhost: x\r\n\r\n')
             assert open_connection.recv(1024).startswith(b'HTTP/1.1 200')
-            config.write_text(base)
+            owned_worker.container_projects(env, {})
             wait(lambda: not socket.exists(), 'The removed target\'s socket stayed', timeout=30)
             open_connection.settimeout(10)
             assert open_connection.recv(1024) == b'', 'The open connection stayed'

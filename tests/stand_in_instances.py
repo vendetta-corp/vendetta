@@ -5,7 +5,8 @@ Linked as `sudo` and `tailscale` in the test's MUXSCOPE_INSTANCE_BIN. Every
 call is logged; each acts on the fake root MUXSCOPE_INSTANCE_ROOT, never on
 the machine: system paths (/home, /etc, /tmp, /var, /run) map into the root.
 Commands run "as" a user run as the test's own user, with no HOME. A `fail`
-file beside the root makes the first call containing its text exit 1.
+file beside the root makes the first call containing its text exit 1; a `hang`
+file makes each call containing its text wait five minutes.
 """
 import json
 import os
@@ -256,6 +257,11 @@ def main():
     if fail.exists() and fail.read_text() in ' '.join([program, *args]):
         fail.unlink()
         print(f'stand-in {program}: injected failure', file=sys.stderr)
+        return 1
+    hang = BASE / 'hang'
+    if hang.exists() and hang.read_text() in ' '.join([program, *args]):
+        import time
+        time.sleep(300)
         return 1
     return sudo(args) if program == 'sudo' else tailscale(args)
 

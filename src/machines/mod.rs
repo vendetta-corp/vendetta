@@ -10,6 +10,7 @@ pub mod inside;
 pub mod link;
 pub mod projects;
 pub mod proxy_check;
+pub mod remote;
 pub mod report;
 pub mod route;
 pub mod runtime;

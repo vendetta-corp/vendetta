@@ -298,6 +298,30 @@ def wait_job(control, job, timeout=90):
         time.sleep(0.05)
 
 
+def job_processes(name):
+    """Muxscope processes running `instance add ... NAME` for a job."""
+    found = []
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            argv = (entry / 'cmdline').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if b'instance' in argv and b'add' in argv and name.encode() in argv \
+                and not any(b'stand_in' in word for word in argv):
+            found.append(int(entry.name))
+    return found
+
+
+def alive(pid):
+    try:
+        state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != 'Z'
+
+
 def worker_scenario(fixture):
     """The apps' methods on the admin's worker, and pairing over the link."""
     base = fixture.base
@@ -412,10 +436,38 @@ def worker_scenario(fixture):
         check(ended['state'] == 'done', ended)
         check('sudo userdel --remove ana' in fixture.actions(), 'not removed')
         check(json.loads(registry.read_text())['instances'] == [], 'registry entry left')
+        # The admin's machine commands in her Muxscope, through his worker.
+        listed = subprocess.run(
+            [str(fixture.binary), 'machine', 'project', 'list', '--instance', 'ana'],
+            env=envs['georgi'], capture_output=True, text=True, timeout=60)
+        check(listed.returncode == 0 and json.loads(listed.stdout) == {'projects': []},
+              listed.stdout + listed.stderr)
+        refused = subprocess.run(
+            [str(fixture.binary), 'machine', 'project', 'list', '--instance', 'georgi'],
+            env=envs['ana'], capture_output=True, text=True, timeout=60)
+        check(refused.returncode != 0 and 'admin_only' in refused.stderr, refused.stderr)
+
+        # A job's process ends with its worker.
+        (base / 'hang').write_text('enable-linger zed')
+        job = georgi.call('instance_add', {'name': 'zed', 'port': free_port()})['job']
+        deadline = time.monotonic() + 60
+        while next(j for j in georgi.call('jobs')['jobs'] if j['id'] == job['id'])['step'] != 'linger':
+            check(time.monotonic() < deadline, 'the job never reached linger')
+            time.sleep(0.1)
         georgi.close()
         ana.close()
+        running = job_processes('zed')
+        check(running, 'no process runs the job')
+        stack.close()
+        deadline = time.monotonic() + 15
+        while any(alive(pid) for pid in running):
+            check(time.monotonic() < deadline, f'the job outlived its worker: {running}')
+            time.sleep(0.1)
     finally:
         stack.close()
+        (base / 'hang').unlink(missing_ok=True)
+        subprocess.run(['pkill', '-f', f'{base}/bin/sudo .*enable-linger zed'],
+                       check=False)
         shutil.rmtree(runtime, ignore_errors=True)
 
 

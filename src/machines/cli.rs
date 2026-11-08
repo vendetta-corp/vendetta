@@ -30,15 +30,28 @@ pub enum Command {
     /// Clone the project, create its volumes, and start its container.
     Create { name: String },
     /// Start a stopped machine.
-    Start { name: String },
+    Start {
+        name: String,
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
+    },
     /// Stop a machine; its agents end and resume later.
-    Stop { name: String },
+    Stop {
+        name: String,
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
+    },
     /// Move a stopped machine onto the current image, keeping its volumes and clone.
     Recreate {
         name: String,
         /// Stop it first if it runs.
         #[arg(long)]
         stop: bool,
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
     },
     /// Remove a machine's container.
     Remove {
@@ -59,12 +72,20 @@ pub enum Command {
     /// Run claude inside, to /login with your subscription.
     Login { name: String },
     /// Bring the machine's branches into your repo as refs/remotes/machine/*.
-    Fetch { name: String },
+    Fetch {
+        name: String,
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
+    },
     /// Send a branch of your repo into the machine as refs/remotes/owner/*.
     Update {
         name: String,
         /// The branch; your current one by default.
         reference: Option<String>,
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
     },
     /// A shell in the machine's clone.
     Shell { name: String },
@@ -101,6 +122,9 @@ pub enum ProjectCommand {
         /// The admin acts in this Muxscope: an existing folder must be in this home.
         #[arg(long, hide = true)]
         remote: bool,
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
     },
     /// Stop running a project in a container. Your checkout stays.
     Remove {
@@ -120,9 +144,16 @@ pub enum ProjectCommand {
         /// Confirm without a terminal, as typing NAME would.
         #[arg(long, value_name = "NAME")]
         confirm: Option<String>,
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
     },
     /// The container projects, as JSON.
-    List,
+    List {
+        /// In this person's Muxscope (the admin only), done there by their worker.
+        #[arg(long, value_name = "PERSON")]
+        instance: Option<String>,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -218,6 +249,9 @@ impl Machines {
 }
 
 pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+    if let Some(done) = super::remote::command(&command) {
+        return done;
+    }
     if let Command::Project { command } = command {
         return project(config, command);
     }
@@ -227,13 +261,13 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             command: ImageCommand::Build { claude },
         } => build(&context, claude.as_deref()),
         Command::Create { name } => create(&context, &context.machine(&name)?),
-        Command::Start { name } => {
+        Command::Start { name, .. } => {
             let machine = context.machine(&name)?;
             start(&context, &machine)?;
             println!("Started {name}");
             Ok(())
         }
-        Command::Stop { name } => {
+        Command::Stop { name, .. } => {
             let machine = context.machine(&name)?;
             context.owned(&machine)?.context("No such machine")?;
             context
@@ -242,7 +276,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             println!("Stopped {name}");
             Ok(())
         }
-        Command::Recreate { name, stop } => recreate(&context, &context.machine(&name)?, stop),
+        Command::Recreate { name, stop, .. } => recreate(&context, &context.machine(&name)?, stop),
         Command::Remove { name, purge, force } => {
             remove(&context, &context.machine(&name)?, purge, force)
         }
@@ -255,13 +289,15 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             let machine = running(&context, &name)?;
             interactive(&context, &machine, &[super::runtime::BASH])
         }
-        Command::Fetch { name } => {
+        Command::Fetch { name, .. } => {
             let machine = context.machine(&name)?;
             let fetched = fetch(&machine)?;
             println!("Fetched {fetched} branches into refs/remotes/machine/");
             Ok(())
         }
-        Command::Update { name, reference } => {
+        Command::Update {
+            name, reference, ..
+        } => {
             let machine = running(&context, &name)?;
             let branch = update(&context, &machine, reference.as_deref())?;
             println!("Sent {branch} to {name} as refs/remotes/owner/{branch}");
@@ -282,6 +318,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             make_git,
             memory,
             remote,
+            ..
         } => {
             let source = match (existing, new, clone) {
                 (Some(folder), _, _) => Source::Existing(folder),
@@ -312,6 +349,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             plan,
             expect,
             confirm,
+            ..
         } => {
             let removal = container::removal(config.clone(), &name, purge)?;
             if plan {
@@ -344,7 +382,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             }
             container::remove(config, expect.as_deref().unwrap_or(&removal.plan), force)
         }
-        ProjectCommand::List => {
+        ProjectCommand::List { .. } => {
             let context = Machines::load(config)?;
             let machines = status_entries(&context, None)?;
             println!(
@@ -549,13 +587,23 @@ pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
     result
 }
 
-/// A folder of machines' files, private to this user, as the state is.
+/// A folder of machines' files, private to this user, as the state is: one
+/// made open before is closed.
 fn private_directory(path: &Path) -> Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(path)?;
+    let meta = std::fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_dir() && meta.uid() == muxscope_protocol::process::uid(),
+        "{} is not this user's own folder",
+        path.display()
+    );
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
     Ok(())
 }
 
@@ -655,10 +703,12 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
 /// The machine's Claude proxy folder, made before the container mounts it,
 /// and the proxy's socket waited for briefly. A socket that has not come is
 /// said, not fatal: Claude retries.
-fn claude_ready(machine: &Machine) -> Result<()> {
+pub fn claude_ready(machine: &Machine) -> Result<()> {
     let Some(dir) = &machine.claude_dir else {
         return Ok(());
     };
+    // Its parent, the machine's own folder, is private before anything is made in it.
+    private_directory(&machine.directory)?;
     let admin = std::env::var_os("HOME")
         .is_none_or(|home| !crate::claude_proxy::is_instance(std::path::Path::new(&home)));
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
@@ -697,6 +747,7 @@ fn claude_ready(machine: &Machine) -> Result<()> {
 pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
     if let Some(container) = context.owned(machine)? {
         if container.status != Status::Running {
+            claude_ready(machine)?;
             context
                 .runtime
                 .checked(&strings(&["start", &machine.container]), "Starting")?;
@@ -752,6 +803,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
             }
         }
     }
+    claude_ready(machine)?;
     context.run(machine)
 }
 
