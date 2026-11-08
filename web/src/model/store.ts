@@ -905,11 +905,14 @@ export class AppStore {
             this.showToast(effect.message, true);
           }
           break;
+        case "claudeLogin":
+          if (this.claudeLogin || this.claudeLoginError) void this.refreshClaudeLogin();
+          break;
         case "narrationPart":
           this.requests.get(effect.request)?.part?.(effect);
           break;
         case "shareEnded":
-          this.showToast(`${effect.by} stopped sharing ${effect.title} with you.`);
+          // Muxscope's own toast says whose share ended; the chat it showed is gone.
           if (this.route.kind === "topic" && this.route.topic && !this.state.topics[this.route.topic]) this.show({ kind: "home" });
           break;
         case "result": {

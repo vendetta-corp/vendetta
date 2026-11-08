@@ -1,7 +1,7 @@
 // People, shares, container projects, jobs, and the Claude login: what the
 // app wire says of them, parsed so a value this client cannot read is left out
 // rather than guessed (docs/app-protocol.md, People through Claude login).
-import { type AgentMachine, arr, bool, num, obj, parseMachine, str } from "./models";
+import { type AgentMachine, arr, num, obj, parseMachine, str } from "./models";
 import type * as Wire from "./wire";
 
 export type ShareRole = Wire.ShareRole;
@@ -17,8 +17,6 @@ export type Job = Wire.Job;
 export type Instance = Wire.Instance;
 export type Pairing = Wire.Pairing;
 export type ContainerProject = Wire.ContainerProject;
-export type ClaudeLogin = Wire.ClaudeLogin;
-export type LoginTarget = Wire.LoginTarget;
 
 const ROLES: ShareRole[] = ["viewer", "collaborator"];
 const KINDS: ShareKind[] = ["chat", "project"];
@@ -261,28 +259,93 @@ export function parsePlan(value: unknown): RemovalPlan | undefined {
   return { plan: f.plan, lines: arr(f.lines).filter((l): l is string => typeof l === "string") };
 }
 
-const LOGIN_STATES: Wire.LoginTargetState[] = ["working", "pending", "failing", "unreachable", "own"];
+/** The Claude proxy's source: the owner's own login, never a token. */
+export interface LoginSource {
+  present: boolean;
+  expires_ms?: number;
+  refreshed_ms?: number;
+  refresh: "ok" | "running" | "failed" | null;
+}
 
-/** The Claude login's status; a token, were one ever sent, is never read. */
+export type LoginTargetState = "waiting" | "ready" | "active" | "refused" | "error";
+
+/** One instance or machine whose Claude goes through the proxy. */
+export interface LoginTarget {
+  id: string;
+  kind: "instance" | "machine";
+  /** The person, or none for the admin's own machines. */
+  instance?: string;
+  machine?: string;
+  state: LoginTargetState;
+  last_used_ms?: number;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  error?: string;
+}
+
+/** The proxy's latest report (`claude_login`); `source` none while it is unavailable. */
+export interface ClaudeLogin {
+  source?: LoginSource;
+  targets: LoginTarget[];
+  unavailable: boolean;
+}
+
+const LOGIN_STATES: LoginTargetState[] = ["waiting", "ready", "active", "refused", "error"];
+const REFRESH = ["ok", "running", "failed"] as const;
+
+/** The Claude login's report; a token, were one ever sent, is never read. */
 export function parseClaudeLogin(value: unknown): ClaudeLogin | undefined {
   const f = obj(value);
-  const enabled = bool(f.enabled);
-  if (enabled === undefined) return undefined;
-  const expires = num(f.expires_ms);
-  return {
-    enabled,
-    present: f.present === true,
-    ...(expires !== undefined ? { expires_ms: expires } : {}),
-    targets: arr(f.targets).flatMap((item): LoginTarget[] => {
-      const t = obj(item);
-      const target = str(t.target);
-      if (!target) return [];
-      const state = LOGIN_STATES.includes(t.state as Wire.LoginTargetState) ? (t.state as Wire.LoginTargetState) : "unreachable";
-      const asOf = num(t.as_of_ms);
-      const detail = str(t.detail);
-      return [{ target, state, ...(asOf !== undefined ? { as_of_ms: asOf } : {}), ...(detail ? { detail } : {}) }];
-    }),
-  };
+  if (!("source" in f) && !("targets" in f)) return undefined;
+  const src = f.source === null || f.source === undefined ? undefined : obj(f.source);
+  const source: LoginSource | undefined = src
+    ? {
+        present: src.present === true,
+        ...(num(src.expires_ms) !== undefined ? { expires_ms: num(src.expires_ms) } : {}),
+        ...(num(src.refreshed_ms) !== undefined ? { refreshed_ms: num(src.refreshed_ms) } : {}),
+        refresh: (REFRESH as readonly unknown[]).includes(src.refresh) ? (src.refresh as LoginSource["refresh"]) : null,
+      }
+    : undefined;
+  const targets = arr(f.targets).flatMap((item): LoginTarget[] => {
+    const t = obj(item);
+    const id = str(t.id);
+    if (!id) return [];
+    const state = LOGIN_STATES.includes(t.state as LoginTargetState) ? (t.state as LoginTargetState) : "error";
+    const instance = str(t.instance);
+    const machine = str(t.machine);
+    const used = num(t.last_used_ms);
+    const error = str(t.error);
+    return [
+      {
+        id,
+        kind: t.kind === "instance" ? "instance" : "machine",
+        ...(instance ? { instance } : {}),
+        ...(machine ? { machine } : {}),
+        state,
+        ...(used !== undefined ? { last_used_ms: used } : {}),
+        requests: num(t.requests) ?? 0,
+        input_tokens: num(t.input_tokens) ?? 0,
+        output_tokens: num(t.output_tokens) ?? 0,
+        ...(error ? { error } : {}),
+      },
+    ];
+  });
+  return { ...(source ? { source } : {}), targets, unavailable: !source && f.plugin === "unavailable" };
+}
+
+/** A target's name for people: "Ana", "groceries", "Ana / recipes". */
+export function targetName(target: LoginTarget, displayOf: (name: string) => string = (n) => n): string {
+  const person = target.instance ? displayOf(target.instance) : undefined;
+  if (target.kind === "instance") return person ?? target.id;
+  return person ? `${person} / ${target.machine ?? target.id}` : target.machine ?? target.id;
+}
+
+/** Token counts as people read them: 950, 31k, 1.2M. */
+export function tokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
 // MARK: What a share allows

@@ -130,7 +130,9 @@ export type Effect =
   /** A `progress` event did not apply to the held copy: ask for the message (`get_message`). */
   | { type: "getMessage"; topic?: string; id: string }
   /** A shared chat went because its share ended. */
-  | { type: "shareEnded"; title: string; by: string };
+  | { type: "shareEnded"; title: string; by: string }
+  /** The Claude login's report changed: ask again. */
+  | { type: "claudeLogin" };
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
@@ -387,6 +389,8 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       return [{ ...state, shares: parseShares(f) }, []];
     case "jobs":
       return [{ ...state, jobs: parseJobs(f) }, []];
+    case "claude_login":
+      return [state, [{ type: "claudeLogin" }]];
     case "topic": {
       const topic = fromWireTopic(f.topic as unknown as Wire.Topic);
       topic.read = Math.max(topic.read, state.topics[topic.id]?.read ?? 0);

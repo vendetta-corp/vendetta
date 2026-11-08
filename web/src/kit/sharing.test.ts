@@ -24,6 +24,8 @@ import {
   validPersonName,
   validProjectName,
   until,
+  targetName,
+  tokens,
 } from "./sharing";
 import type * as Wire from "./wire";
 
@@ -202,11 +204,23 @@ describe("parsers", () => {
     expect(parsePlan({ lines: [] })).toBeUndefined();
   });
 
-  test("the Claude login is status only", () => {
-    const login = parseClaudeLogin({ enabled: true, present: true, expires_ms: 99, access_token: "sk-secret", targets: [{ target: "ana", state: "working", as_of_ms: 5 }, { target: "ana/garden", state: "weird", detail: "?" }] });
-    expect(login).toEqual({ enabled: true, present: true, expires_ms: 99, targets: [{ target: "ana", state: "working", as_of_ms: 5 }, { target: "ana/garden", state: "unreachable", detail: "?" }] });
+  test("the Claude login is the proxy's report, never a token", () => {
+    const login = parseClaudeLogin({
+      source: { present: true, expires_ms: 99, refreshed_ms: 5, refresh: "ok", access_token: "sk-secret" },
+      targets: [
+        { id: "machine:groceries", kind: "machine", instance: null, machine: "groceries", state: "active", last_used_ms: 7, requests: 42, input_tokens: 120000, output_tokens: 8000, error: null },
+        { id: "instance:ana/machine:recipes", kind: "machine", instance: "ana", machine: "recipes", state: "odd", requests: 1, input_tokens: 0, output_tokens: 0 },
+      ],
+    });
+    expect(login?.source).toEqual({ present: true, expires_ms: 99, refreshed_ms: 5, refresh: "ok" });
+    expect(login?.targets[0]).toEqual({ id: "machine:groceries", kind: "machine", machine: "groceries", state: "active", last_used_ms: 7, requests: 42, input_tokens: 120000, output_tokens: 8000 });
+    expect(login?.targets[1].state).toBe("error");
     expect(JSON.stringify(login)).not.toContain("sk-secret");
+    expect(targetName(login!.targets[0])).toBe("groceries");
+    expect(targetName(login!.targets[1], (n) => (n === "ana" ? "Ana" : n))).toBe("Ana / recipes");
+    expect(parseClaudeLogin({ source: null, targets: [], plugin: "unavailable" })).toEqual({ targets: [], unavailable: true });
     expect(parseClaudeLogin({})).toBeUndefined();
+    expect([tokens(950), tokens(31000), tokens(1_200_000)]).toEqual(["950", "31k", "1.2M"]);
   });
 
   test("a time ahead", () => {

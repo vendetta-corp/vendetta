@@ -28,6 +28,9 @@ import {
   validDisplayName,
   validPersonName,
   validProjectName,
+  targetName,
+  tokens,
+  type LoginTarget,
 } from "../kit/sharing";
 import { relative } from "../kit/time";
 import { type RequestOutcome, store, useApp } from "../model/store";
@@ -896,17 +899,21 @@ export function PeopleRow() {
   );
 }
 
-const LOGIN_TONE: Record<string, string> = { working: "tone-live-text", pending: "muted", failing: "tone-alarm-text", unreachable: "tone-alarm-text", own: "muted" };
-const LOGIN_LABEL: Record<string, string> = { working: "Working", pending: "Pending", failing: "Failing", unreachable: "Out of reach", own: "Its own login" };
+const LOGIN_TONE: Record<LoginTarget["state"], string> = { waiting: "muted", ready: "muted", active: "tone-live-text", refused: "tone-alarm-text", error: "tone-alarm-text" };
+const LOGIN_LABEL: Record<LoginTarget["state"], string> = { waiting: "Waiting", ready: "Ready", active: "Active", refused: "Refused a caller", error: "Error" };
+const REFRESH_LABEL: Record<string, string> = { ok: "last refresh worked", running: "refreshing now", failed: "the last refresh failed" };
 
-/** Settings' Claude login (admin): whether the login is there, when it expires, and each target's state; never a token. */
+/** Settings' Claude login (admin): the source's expiry and refresh, and each target's state and use; never a token. */
 export function ClaudeLoginPanel() {
   const login = useApp((s) => s.claudeLogin);
   const error = useApp((s) => s.claudeLoginError);
+  const people = useApp((s) => s.state.people ?? NOBODY);
   const online = useApp((s) => s.link.kind === "online");
   useEffect(() => {
     if (online) void store.refreshClaudeLogin();
   }, [online]);
+  const displayOf = (name: string) => people.find((p) => p.name === name)?.display_name ?? name;
+  const source = login?.source;
   return (
     <section className="panel" aria-label="Claude login">
       <h2>Claude login</h2>
@@ -914,29 +921,32 @@ export function ClaudeLoginPanel() {
         <KeyRound size={18} aria-hidden />
         <div className="setting__text">
           <strong>Your Claude login</strong>
-          <span className={cx("small", !login ? "muted" : !login.present ? "tone-alarm-text" : "muted")}>
+          <span className={cx("small", source && (!source.present || source.refresh === "failed") ? "tone-alarm-text" : "muted")}>
             {!login
               ? error ?? "Reading…"
-              : !login.enabled
-                ? "Not shared: people’s and machines’ Claude keep their own logins."
-                : !login.present
+              : login.unavailable || !source
+                ? "The Claude proxy isn’t running: people and machines keep their own logins."
+                : !source.present
                   ? "Missing on this computer: sign in to Claude here."
-                  : login.expires_ms
-                    ? `Present; its access expires ${until(login.expires_ms)}. Your own Claude refreshes it.`
-                    : "Present."}
+                  : `Access expires ${source.expires_ms ? until(source.expires_ms) : "at an unknown time"}${source.refresh ? `; ${REFRESH_LABEL[source.refresh]}` : ""}${source.refreshed_ms ? `, ${relative(source.refreshed_ms)} ago` : ""}. Your own Claude refreshes it.`}
           </span>
         </div>
         <Button size="sm" variant="ghost" label="Refresh" icon={<RotateCw size={14} />} onClick={() => void store.refreshClaudeLogin()} />
       </div>
-      {login?.enabled && login.targets.length > 0 && (
+      {login && login.targets.length > 0 && (
         <ul className="login-targets" aria-label="Claude login targets">
           {login.targets.map((t) => (
-            <li key={t.target}>
-              {t.target.includes("/") ? <Box size={14} aria-hidden /> : <UserRound size={14} aria-hidden />}
-              <span className="mono">{t.target}</span>
+            <li key={t.id}>
+              {t.kind === "machine" ? <Box size={14} aria-hidden /> : <UserRound size={14} aria-hidden />}
+              <span className="mono">{targetName(t, displayOf)}</span>
               <span className="screen__spacer" />
-              {t.as_of_ms && <span className="small muted">{relative(t.as_of_ms)}</span>}
-              <span className={cx("small", LOGIN_TONE[t.state])} title={t.detail}>
+              {t.requests > 0 && (
+                <span className="small muted mono" title={`${t.input_tokens} tokens in, ${t.output_tokens} out`}>
+                  {t.requests} req · {tokens(t.input_tokens)}/{tokens(t.output_tokens)}
+                </span>
+              )}
+              {t.last_used_ms !== undefined && <span className="small muted">{relative(t.last_used_ms)}</span>}
+              <span className={cx("small", LOGIN_TONE[t.state])} title={t.error}>
                 {LOGIN_LABEL[t.state]}
               </span>
             </li>
