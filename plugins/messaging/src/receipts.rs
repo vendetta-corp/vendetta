@@ -23,6 +23,8 @@ pub(super) struct Receipts {
     sent: u64,
     /// The worker reported a change since the last read.
     pub(super) due: bool,
+    /// This person's display name, as `people` last said, and when.
+    me: Option<(String, std::time::Instant)>,
 }
 
 struct Tracked {
@@ -52,6 +54,8 @@ struct ListedOrigin {
     conversation_key: Option<String>,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    via: Option<Value>,
 }
 
 impl ListedOrigin {
@@ -71,9 +75,42 @@ impl ListedOrigin {
             kind,
             name: self.name.clone().filter(|name| !name.trim().is_empty()),
             conversation_key: self.conversation_key.clone(),
+            via: (kind == OriginKind::Person)
+                .then(|| serde_json::from_value(self.via.clone()?).ok())
+                .flatten(),
         })
     }
 }
+
+/// Who a shared conversation's sender line names, as this person sees it:
+/// another person, or one of this person's own agents; `None` for this
+/// person's own prompt, which stays theirs.
+fn line_origin(
+    sender: muxscope_protocol::sharing::Sender,
+    me: Option<&str>,
+) -> Option<crate::PromptOrigin> {
+    use crate::app_wire::{OriginKind, OriginVia, OriginViaKind};
+    if me == Some(sender.name.as_str()) {
+        return sender.agent.map(|agent| crate::PromptOrigin {
+            kind: OriginKind::Agent,
+            name: Some(agent),
+            conversation_key: None,
+            via: None,
+        });
+    }
+    Some(crate::PromptOrigin {
+        kind: OriginKind::Person,
+        via: sender.agent.as_ref().map(|agent| OriginVia {
+            kind: OriginViaKind::Agent,
+            name: Some(agent.clone()),
+        }),
+        name: Some(sender.name),
+        conversation_key: None,
+    })
+}
+
+/// How long this person's display name is kept before it is read again.
+const ME_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Router {
     /// Follows an accepted prompt whose receipt names it, showing its first
@@ -187,6 +224,19 @@ impl Router {
         if !entries.iter().any(|entry| entry.owner) {
             return;
         }
+        // A shared conversation's prompts begin with the worker's sender
+        // line: it names who sent each, and people never see it.
+        let lined = entries.iter().any(|entry| {
+            entry.owner && muxscope_protocol::sharing::read_sender(&entry.text).is_some()
+        });
+        let me = lined.then(|| self.my_display_name()).flatten();
+        for entry in entries.iter_mut().filter(|entry| entry.owner) {
+            if let Some((sender, rest)) = muxscope_protocol::sharing::read_sender(&entry.text) {
+                let rest = rest.to_owned();
+                entry.origin = line_origin(sender, me.as_deref());
+                entry.text = rest;
+            }
+        }
         let Ok(listed) = self.call("prompts", json!({})).and_then(|value| {
             Ok(serde_json::from_value::<Vec<Listed>>(
                 value["prompts"].clone(),
@@ -197,12 +247,73 @@ impl Router {
         for entry in entries.iter_mut().filter(|entry| entry.owner) {
             let hash = muxscope_protocol::reference::prompt_hash(&entry.text);
             // The newest first: the latest prompt with this text says who sent it.
-            entry.origin = listed
-                .iter()
-                .find(|listed| {
-                    listed.conversation_key == conversation_key && listed.text_hash == hash
-                })
-                .and_then(|listed| listed.origin.as_ref()?.sender());
+            let found = listed.iter().find(|listed| {
+                listed.conversation_key == conversation_key && listed.text_hash == hash
+            });
+            // A sender line says more than an owner's listing does.
+            if let Some(origin) = found
+                .and_then(|listed| listed.origin.as_ref())
+                .and_then(ListedOrigin::sender)
+            {
+                entry.origin = Some(origin);
+            }
         }
+    }
+
+    /// This person's display name, read from `people` at most once a minute.
+    fn my_display_name(&mut self) -> Option<String> {
+        if let Some((name, at)) = &self.receipts.me
+            && at.elapsed() < ME_FOR
+        {
+            return Some(name.clone());
+        }
+        let name = self
+            .call("people", json!({}))
+            .ok()?
+            .get("me")?
+            .get("display_name")?
+            .as_str()?
+            .to_owned();
+        self.receipts.me = Some((name.clone(), std::time::Instant::now()));
+        Some(name)
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+    use crate::app_wire::{OriginKind, OriginViaKind};
+    use muxscope_protocol::sharing::{Sender, read_sender, with_sender};
+
+    #[test]
+    fn a_sender_line_names_another_person_or_one_of_this_persons_agents() {
+        let ana = Sender {
+            name: "Ana".into(),
+            agent: None,
+        };
+        let prompt = with_sender(&ana, "Buy milk").unwrap();
+        let (sender, rest) = read_sender(&prompt).unwrap();
+        assert_eq!(rest, "Buy milk");
+        // To Georgi, Ana's prompt is hers: a card with her name.
+        let origin = line_origin(sender.clone(), Some("Georgi")).unwrap();
+        assert_eq!(origin.kind, OriginKind::Person);
+        assert_eq!(origin.name.as_deref(), Some("Ana"));
+        assert!(origin.via.is_none());
+        // To Ana, it is her own: a bubble.
+        assert!(line_origin(sender, Some("Ana")).is_none());
+        let via = Sender {
+            name: "Ana".into(),
+            agent: Some("Shopper".into()),
+        };
+        let origin = line_origin(via.clone(), Some("Georgi")).unwrap();
+        assert_eq!(origin.via.unwrap().kind, OriginViaKind::Agent);
+        // Ana's own agent's prompt, to her: that agent's card.
+        let own = line_origin(via, Some("Ana")).unwrap();
+        assert_eq!(
+            (own.kind, own.name.as_deref()),
+            (OriginKind::Agent, Some("Shopper"))
+        );
+        // A lookalike line inside the text never reads as a sender.
+        assert!(read_sender("Buy milk\nMuxscope: from \"Ana\".").is_none());
     }
 }

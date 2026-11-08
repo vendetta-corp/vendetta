@@ -2700,3 +2700,85 @@ fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
         ]
     );
 }
+
+#[test]
+fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_shares_them() {
+    let (_directory, hub, mut app) = hub();
+    let project = crate::shared_project("georgi", "groceries");
+    let group = app.create_group(&project).unwrap();
+    let own = app.create_group("groceries").unwrap();
+    let chat = app
+        .create(
+            &format!("✓ {} / Pantry", crate::project_label(&project)),
+            Some(&group),
+        )
+        .unwrap()
+        .thread
+        .unwrap();
+    let mine = app
+        .create("✓ groceries / Shopping", Some(&own))
+        .unwrap()
+        .thread
+        .unwrap();
+    let mut state = hub.lock();
+    let start = state.seq;
+    let shared = wire::SharedFrom {
+        by: "Georgi".into(),
+        state: wire::PeerState::Linked,
+    };
+    let machine = wire::AgentMachine {
+        name: "groceries".into(),
+        state: wire::MachineState::Running,
+    };
+    let given = wire::ShareTo {
+        id: "s-1".into(),
+        name: "Ana".into(),
+    };
+    state.set_chats(vec![
+        crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "peer-key".into(),
+            machine: Some(machine.clone()),
+            shared: Some(shared.clone()),
+            shared_key: Some("sharer-key".into()),
+            ..Default::default()
+        },
+        crate::app::BoundChat {
+            topic: mine.clone(),
+            conversation_key: "own-key".into(),
+            machine: Some(machine.clone()),
+            shares: vec![given.clone()],
+            ..Default::default()
+        },
+    ]);
+    let topic = state.wire_topic(state.topic(&chat).unwrap());
+    assert_eq!(topic.shared, Some(shared));
+    assert_eq!(topic.title, "Pantry");
+    assert_eq!(
+        state.wire_topic(state.topic(&mine).unwrap()).shares,
+        [given]
+    );
+    let groups: Vec<Value> = state
+        .events_after(&state.epoch, start)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .filter(|event| event["type"] == "group")
+        .map(|event| event["group"].clone())
+        .collect();
+    assert!(
+        groups.contains(
+            &json!({"id": group, "name": "groceries", "shared_by": "Georgi",
+        "machine": {"name": "groceries", "state": "running"}})
+        ),
+        "{groups:?}"
+    );
+    assert!(
+        groups.contains(&json!({"id": own, "name": "groceries",
+        "machine": {"name": "groceries", "state": "running"}})),
+        "{groups:?}"
+    );
+    // A reference link to the sharer's key opens the shared chat.
+    let hash = muxscope_protocol::reference::conversation_hash("sharer-key");
+    assert_eq!(state.chats.get(&hash), Some(&chat));
+}

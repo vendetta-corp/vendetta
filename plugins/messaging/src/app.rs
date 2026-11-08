@@ -257,6 +257,10 @@ pub(crate) struct State {
     /// The project machine of each chat whose agent runs in one.
     machines: HashMap<String, wire::AgentMachine>,
     declared: HashMap<String, wire::Declared>,
+    /// Each chat another person shares with this one.
+    shared: HashMap<String, wire::SharedFrom>,
+    /// Who sees each chat this person shares.
+    shares: HashMap<String, Vec<wire::ShareTo>>,
     /// The anchor of the final reply each chat is being sent, until the next
     /// running turn or owner message: its photos and videos follow its text.
     pub reply_anchor: HashMap<Option<String>, String>,
@@ -272,6 +276,10 @@ pub(crate) struct BoundChat {
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
     pub declared: Option<wire::Declared>,
+    pub shared: Option<wire::SharedFrom>,
+    /// The sharer's own conversation key: their reference links name it.
+    pub shared_key: Option<String>,
+    pub shares: Vec<wire::ShareTo>,
 }
 
 /// A chat's place in a team.
@@ -354,6 +362,8 @@ impl Hub {
                 kept: HashSet::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
+                shared: HashMap::new(),
+                shares: HashMap::new(),
                 declared: HashMap::new(),
                 reply_anchor: HashMap::new(),
             }),
@@ -758,10 +768,11 @@ impl State {
         let project = topic
             .group
             .as_ref()
-            .and_then(|group| self.persisted.groups.get(group));
+            .and_then(|group| self.persisted.groups.get(group))
+            .map(|project| crate::project_label(project));
         wire::Topic {
             id: topic.id.clone(),
-            title: wire::clean_title(name, project.map(String::as_str)),
+            title: wire::clean_title(name, project.as_deref()),
             state,
             group: topic.group.clone(),
             master: name == "Master",
@@ -785,9 +796,49 @@ impl State {
             deletes_ms: self.deletes.get(&topic.id).copied(),
             machine: self.machines.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
-            shared: None,
-            shares: Vec::new(),
+            shared: self.shared.get(&topic.id).cloned(),
+            shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
         }
+    }
+
+    /// A project group as clients get it: a received shared project is its
+    /// own group, named by its project, with its sharer's display name, and
+    /// a container project carries its machine, as its chats report them.
+    pub(crate) fn wire_group(&self, id: &str, project: &str) -> wire::Group {
+        let shared = crate::split_shared_project(project);
+        let chats: Vec<&String> = self
+            .persisted
+            .topics
+            .values()
+            .filter(|topic| !topic.deleted && topic.group.as_deref() == Some(id))
+            .map(|topic| &topic.id)
+            .collect();
+        let shared_by = shared.and_then(|_| {
+            chats
+                .iter()
+                .find_map(|topic| self.shared.get(*topic))
+                .map(|shared| shared.by.clone())
+        });
+        let name = shared.map_or(project, |(name, _)| name);
+        let machine = chats
+            .iter()
+            .filter_map(|topic| self.machines.get(*topic))
+            .find(|machine| machine.name == name)
+            .cloned();
+        wire::Group {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            shared_by,
+            machine,
+        }
+    }
+
+    fn wire_groups(&self) -> Vec<wire::Group> {
+        self.persisted
+            .groups
+            .iter()
+            .map(|(id, project)| self.wire_group(id, project))
+            .collect()
     }
 
     /// The router's bound chats: references resolve to them, and every
@@ -800,11 +851,20 @@ impl State {
         let mut deletes = HashMap::new();
         let mut machines = HashMap::new();
         let mut declared = HashMap::new();
+        let mut shared = HashMap::new();
+        let mut shares = HashMap::new();
+        let groups_before = self.wire_groups();
         for chat in chats {
             self.chats.insert(
                 muxscope_protocol::reference::conversation_hash(&chat.conversation_key),
                 chat.topic.clone(),
             );
+            if let Some(key) = chat.shared_key.as_ref().filter(|key| !key.is_empty()) {
+                self.chats.insert(
+                    muxscope_protocol::reference::conversation_hash(key),
+                    chat.topic.clone(),
+                );
+            }
             if chat.muted {
                 muted.insert(chat.topic.clone());
             }
@@ -816,6 +876,12 @@ impl State {
             }
             if let Some(file) = chat.declared {
                 declared.insert(chat.topic.clone(), file);
+            }
+            if let Some(from) = chat.shared {
+                shared.insert(chat.topic.clone(), from);
+            }
+            if !chat.shares.is_empty() {
+                shares.insert(chat.topic.clone(), chat.shares);
             }
             if let Some(at) = chat.deletes_ms {
                 deletes.insert(chat.topic, at);
@@ -851,8 +917,30 @@ impl State {
         self.muted = muted;
         self.kept = kept;
         self.deletes = deletes;
+        changed.extend(
+            self.shared
+                .keys()
+                .chain(shared.keys())
+                .filter(|topic| self.shared.get(*topic) != shared.get(*topic))
+                .cloned(),
+        );
+        changed.extend(
+            self.shares
+                .keys()
+                .chain(shares.keys())
+                .filter(|topic| self.shares.get(*topic) != shares.get(*topic))
+                .cloned(),
+        );
         self.machines = machines;
         self.declared = declared;
+        self.shared = shared;
+        self.shares = shares;
+        // A group's sharer or machine follows its chats.
+        for group in self.wire_groups() {
+            if !groups_before.contains(&group) {
+                self.emit(json!({"type": "group", "group": group}));
+            }
+        }
         let mut changed: Vec<String> = changed.into_iter().collect();
         changed.sort();
         for topic in changed {
@@ -877,7 +965,7 @@ impl State {
                     .get(&muxscope_protocol::reference::conversation_hash(key))
                     .cloned()
             }),
-            via: None,
+            via: origin.via.clone(),
         }
     }
 
@@ -1211,17 +1299,7 @@ impl State {
             seq: self.seq,
             device: device.to_owned(),
             features,
-            groups: self
-                .persisted
-                .groups
-                .iter()
-                .map(|(id, name)| wire::Group {
-                    id: id.clone(),
-                    name: name.clone(),
-                    shared_by: None,
-                    machine: None,
-                })
-                .collect(),
+            groups: self.wire_groups(),
             topics: self
                 .persisted
                 .topics
@@ -1451,6 +1529,15 @@ impl State {
 
     fn topic_key_of(&self, update: &crate::Incoming) -> Option<Option<String>> {
         Some(update.destination.thread.clone())
+    }
+
+    /// The group of a router project, when there is one.
+    pub(crate) fn group_of(&self, project: &str) -> Option<String> {
+        self.persisted
+            .groups
+            .iter()
+            .find(|(_, name)| name.as_str() == project)
+            .map(|(id, _)| id.clone())
     }
 
     pub(crate) fn group(&self, id: &str) -> Option<&str> {
@@ -2719,7 +2806,8 @@ impl Transport for App {
         let id = format!("g{}", state.next_id());
         state.persisted.groups.insert(id.clone(), project.into());
         state.save()?;
-        state.emit(json!({"type": "group", "group": {"id": id, "name": project}}));
+        let group = state.wire_group(&id, project);
+        state.emit(json!({"type": "group", "group": group}));
         drop(state);
         self.hub.changed.notify_all();
         Ok(id)
@@ -2887,6 +2975,9 @@ impl Transport for App {
                     deletes_ms: chat.deletes_ms,
                     machine: chat.machine.clone(),
                     declared: chat.declared.clone(),
+                    shared: chat.shared.clone(),
+                    shared_key: chat.shared_key.clone(),
+                    shares: chat.shares.clone(),
                 })
             })
             .collect();

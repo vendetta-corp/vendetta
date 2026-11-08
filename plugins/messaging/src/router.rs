@@ -67,6 +67,8 @@ mod machines;
 pub mod recovery;
 #[path = "session_wizard.rs"]
 mod session_wizard;
+#[path = "shared.rs"]
+mod shared;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -199,6 +201,21 @@ struct Agent {
     /// The project file that declares it.
     #[serde(default, deserialize_with = "declared")]
     declared: Option<crate::app_wire::Declared>,
+    /// Another person shares it with this one: its `project` is then the
+    /// router's [`crate::shared_project`], a group of its own.
+    #[serde(default, deserialize_with = "lenient")]
+    shared: Option<muxscope_protocol::Shared>,
+    /// Who this person shares it with.
+    #[serde(default, deserialize_with = "lenient")]
+    shares: Vec<muxscope_protocol::ShareGiven>,
+}
+
+/// A listing's field this plugin cannot read is left out.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(
+    deserializer: D,
+) -> std::result::Result<T, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 fn unknown_is_managed() -> bool {
@@ -1415,6 +1432,8 @@ pub(crate) struct Router {
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
     receipts: receipts::Receipts,
+    /// Chats other people share with this one, and shares that ended.
+    shared: shared::Shared,
     /// While the worker holds agents' alerts until this transport shows their
     /// chat, the newest listing of each conversation reported shown.
     shown: Option<HashMap<String, i64>>,
@@ -1534,6 +1553,7 @@ impl Router {
             held_prompts: HashMap::new(),
             alerts: alerts::Alerts::default(),
             receipts: receipts::Receipts::default(),
+            shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
             web_url: None,
@@ -1905,8 +1925,19 @@ impl Router {
             {
                 continue;
             }
-            let agent: Agent = serde_json::from_value(value.clone())
+            let mut agent: Agent = serde_json::from_value(value.clone())
                 .map_err(|_| anyhow::anyhow!("Invalid agent discovery metadata"))?;
+            // Another person's agent: listed only with its sharer, in a
+            // group of their own; one that names no valid person is skipped.
+            if let Some(shared) = &agent.shared {
+                if !muxscope_protocol::valid_person_name(&shared.person)
+                    || muxscope_protocol::peer_identity(&agent.process_key)
+                        .is_none_or(|(person, _)| person != shared.person)
+                {
+                    continue;
+                }
+                agent.project = crate::shared_project(&shared.person, &agent.project);
+            }
             ensure!(
                 bounded(&agent.id, 512)
                     && bounded(&agent.conversation_key, 8192)
@@ -3396,6 +3427,7 @@ impl Router {
             Err(_) => true,
         };
         self.consume_local_deletions()?;
+        self.end_shares()?;
         let media_failed = if Instant::now() >= self.next_media_cleanup {
             self.next_media_cleanup = Instant::now() + Duration::from_secs(60);
             self.media.cleanup().is_err()
@@ -8182,9 +8214,9 @@ fn stable_topic_name(agent: &Agent, master: bool) -> String {
     bounded_topic_name(&format!(
         "{} / {}",
         if agent.project.is_empty() {
-            &agent.provider
+            agent.provider.as_str().into()
         } else {
-            &agent.project
+            crate::project_label(&agent.project)
         },
         if agent.title.is_empty() {
             &agent.provider
@@ -8213,9 +8245,9 @@ fn topic_name(agent: &Agent, master: bool) -> String {
     let name = format!(
         "{symbol} {} / {}",
         if agent.project.is_empty() {
-            &agent.provider
+            agent.provider.as_str().into()
         } else {
-            &agent.project
+            crate::project_label(&agent.project)
         },
         if agent.title.is_empty() {
             &agent.provider

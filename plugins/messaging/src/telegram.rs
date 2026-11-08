@@ -2346,6 +2346,9 @@ mod tests {
             deletes_ms: None,
             machine: None,
             declared: None,
+            shared: None,
+            shared_key: None,
+            shares: Vec::new(),
         }]);
         bot.send(&destination(), &text).unwrap();
         bot.request_reply(&destination(), "Which one?").unwrap();
