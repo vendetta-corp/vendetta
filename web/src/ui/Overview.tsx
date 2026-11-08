@@ -26,6 +26,7 @@ function Section({ title, count, children }: { title: string; count?: number; ch
 /** What a project file the overview lists needs from the owner. */
 function fileLine(file: Wire.ProjectFile): string {
   const pending = file.pending?.length ?? 0;
+  if (file.state === "untrusted" && file.error) return `muxscope.toml does not check; fix it before trusting its folder: ${file.error}`;
   if (file.state === "untrusted") return "muxscope.toml waits for you to trust its folder";
   if (file.state === "invalid") return `muxscope.toml is invalid${file.error ? `: ${file.error}` : ""}`;
   if (file.state === "missing") return "muxscope.toml is missing; what it declared runs on";
@@ -296,7 +297,7 @@ export function OverviewPanel({ onClose }: { onClose?: () => void }) {
                 <a className="overview__item" href={`#/project/${encodeURIComponent(file.project)}`}>
                   <span className="overview__text">
                     <strong>{file.project}</strong>
-                    <span className={cx("small", file.state === "invalid" ? "tone-alarm-text" : "muted")}>{fileLine(file)}</span>
+                    <span className={cx("small", file.error ? "tone-alarm-text" : "muted")}>{fileLine(file)}</span>
                   </span>
                 </a>
               </li>

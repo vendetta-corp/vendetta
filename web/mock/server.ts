@@ -1594,6 +1594,8 @@ const INITIAL_PROJECT_FILES: J[] = [
     schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }, BILLING_DEPS],
     pending: [{ kind: "agent", id: "docs", agent: BILLING_DOCS }, { kind: "schedule", id: "weekly-deps", schedule: BILLING_DEPS }],
   },
+  // An untrusted folder whose file does not check: nobody trusts it until it does.
+  { folder: "/home/demo/garden", project: "garden", hash: "garden-1", state: "untrusted", trusted: false, error: "schedules.water: cron needs five fields", agents: [], schedules: [] },
   { folder: "/home/demo/recipes", project: "recipes", hash: "recipes-1", state: "invalid", trusted: true, error: "agents.cook: unknown key `nmae`", agents: [], schedules: [] },
 ];
 const projectFiles: J[] = structuredClone(INITIAL_PROJECT_FILES);
@@ -2358,7 +2360,7 @@ function handle(ws: any, frame: J) {
           // As the server: the owner trusts a folder once; its agents start.
           const file = projectFiles.find((f) => f.folder === frame.args?.folder);
           if (!file || typeof frame.args?.trusted !== "boolean") return fail("Unknown project folder");
-          if (frame.args.trusted && file.state === "invalid") return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
+          if (frame.args.trusted && file.error) return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
           if (frame.args.trusted && frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
           file.state = frame.args.trusted ? "trusted" : "untrusted";
           file.trusted = Boolean(frame.args.trusted);

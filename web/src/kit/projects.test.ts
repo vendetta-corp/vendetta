@@ -87,12 +87,15 @@ describe("the projects view", () => {
       { folder: "/p/api", project: "api", hash: "b", state: "untrusted", trusted: false },
       { folder: "/p/api-wt", project: "api", hash: "c", state: "invalid", trusted: true, error: "bad" },
       { folder: "/p/muxscope", project: "muxscope", hash: "d", state: "trusted", trusted: true },
+      { folder: "/p/garden", project: "garden", hash: "e", state: "untrusted", trusted: false, error: "bad" },
     ]);
     const summaries = projectSummaries(state, chat.tree(state), history, files);
     expect(summaries.at(-1)).toMatchObject({ name: "api", fileNeed: "untrusted", counts: {}, exited: 0 });
     expect(summaries.filter((p) => p.name === "api")).toHaveLength(1);
     expect(summaries.find((p) => p.name === "shop")?.fileNeed).toBe("approval");
     expect(summaries.find((p) => p.name === "muxscope")?.fileNeed).toBeUndefined();
+    // An untrusted file that does not check is one to fix, not to trust.
+    expect(summaries.find((p) => p.name === "garden")?.fileNeed).toBe("invalid");
   });
 
   it("counts unread messages of chats that are not muted, as Muxscope's own badge does", () => {

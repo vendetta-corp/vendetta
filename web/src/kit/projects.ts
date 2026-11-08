@@ -32,8 +32,9 @@ export type FileNeed = "untrusted" | "invalid" | "approval";
 /** The most pressing need among a project's files: trust first, then a broken file, then approvals. */
 export function fileNeed(files: readonly ProjectFile[], project: string): FileNeed | undefined {
   const mine = files.filter((f) => f.project === project);
-  if (mine.some((f) => f.state === "untrusted")) return "untrusted";
-  if (mine.some((f) => f.state === "invalid")) return "invalid";
+  // A file that does not check needs fixing before anything else, trusted or not.
+  if (mine.some((f) => f.state === "untrusted" && !f.error)) return "untrusted";
+  if (mine.some((f) => f.error)) return "invalid";
   if (mine.some((f) => f.state === "trusted" && f.pending.length)) return "approval";
   return undefined;
 }

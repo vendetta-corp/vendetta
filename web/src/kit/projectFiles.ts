@@ -41,6 +41,9 @@ export function reasonText(reason?: string): string | undefined {
   return reason;
 }
 
+/** Trust is offered only for an untrusted folder whose file checks; Untrust only for a trusted one (`trusted`). */
+export const canTrust = (file: ProjectFile): boolean => file.trusted !== true && !file.error;
+
 /** Start is offered while a declared agent is paused or failed. */
 export const canStart = (agent: DeclaredAgent): boolean => agent.state === "paused" || agent.state === "failed";
 

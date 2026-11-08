@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseDeclared, startable } from "./models";
-import { agentLine, changedRefusal, declaredTree, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine } from "./projectFiles";
+import { agentLine, canTrust, changedRefusal, declaredTree, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine } from "./projectFiles";
 import { parseSchedule } from "./schedules";
 
 describe("project files", () => {
@@ -60,6 +60,16 @@ describe("project files", () => {
       { id: "c", state: "running", manager: "gone", provider: "claude" },
     ]);
     expect(loop.map((r) => `${r.depth}${r.agent.id}`)).toEqual(["0a", "0b", "0c"]);
+  });
+
+  it("offers Trust only for an untrusted folder whose file checks", () => {
+    const trustable = parseProjectFiles([
+      { folder: "/a", project: "a", state: "untrusted", trusted: false },
+      { folder: "/b", project: "b", state: "untrusted", trusted: false, error: "bad" },
+      { folder: "/c", project: "c", state: "invalid", trusted: true, error: "bad" },
+      { folder: "/d", project: "d", state: "missing", trusted: true },
+    ]).map(canTrust);
+    expect(trustable).toEqual([true, false, false, false]);
   });
 
   it("says why an agent failed, and knows a changed file's refusal", () => {

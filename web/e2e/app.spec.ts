@@ -5437,8 +5437,8 @@ test("says which projects' files need the owner, in the projects view and the ov
   await expect(card).toContainText("Nothing changed from it");
   await open(page, "#/overview");
   const files = page.getByRole("region", { name: "Project files" });
-  // shop's and peak-coach's wait for trust, api's and billing's have items to approve, recipes' is invalid.
-  await expect(files.locator(".overview__item")).toHaveCount(5);
+  // shop's and peak-coach's wait for trust, api's and billing's have items to approve, garden's and recipes' do not check.
+  await expect(files.locator(".overview__item")).toHaveCount(6);
   await expect(files.locator(".overview__item", { hasText: "api" })).toContainText("2 added to muxscope.toml wait for your approval");
   await expect(files.locator(".overview__item", { hasText: "peak-coach" })).toContainText("waits for you to trust its folder");
   await expect(files.locator(".overview__item", { hasText: "billing" })).toContainText("2 added to muxscope.toml wait for your approval");
@@ -5496,4 +5496,31 @@ test("a schedule from a project's file is marked and read-only: pause and run no
   await expect(page.locator(".toast")).toContainText("Disabled");
   await detail.getByRole("button", { name: "Run now" }).click();
   await expect(page.getByRole("dialog", { name: "Run nightly-review now?" })).toContainText("only while that agent runs");
+});
+
+test("offers Trust only for an untrusted folder whose file checks, and Untrust only for a trusted folder", async ({ page }) => {
+  // Untrusted and not checking: its error, what to do, and neither action.
+  await open(page, "#/project/garden");
+  const garden = fileCard(page, "~/garden");
+  await expect(garden.locator(".project-file__state")).toHaveText("Untrusted, invalid");
+  await expect(garden.locator(".project-file__state")).toHaveClass(/is-alarm/);
+  await expect(garden.locator(".project-file__error")).toHaveText("schedules.water: cron needs five fields");
+  await expect(garden).toContainText("Fix the file first: only then can you trust this folder.");
+  await expect(garden.getByRole("button", { name: "Trust" })).toHaveCount(0);
+  await expect(garden.getByRole("button", { name: "Untrust" })).toHaveCount(0);
+  // Trusted and not checking: Untrust only.
+  await open(page, "#/project/recipes");
+  const recipes = fileCard(page, "~/recipes");
+  await expect(recipes.getByRole("button", { name: "Untrust" })).toBeVisible();
+  await expect(recipes.getByRole("button", { name: "Trust", exact: true })).toHaveCount(0);
+  // Untrusted and checking: Trust only.
+  await open(page, "#/project/peak-coach");
+  const coach = fileCard(page, "~/peak-coach");
+  await expect(coach.getByRole("button", { name: "Trust", exact: true })).toBeVisible();
+  await expect(coach.getByRole("button", { name: "Untrust" })).toHaveCount(0);
+  // A file that does not check reads as one to fix, trusted or not.
+  await open(page);
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
+  await expect(projectRow(page, "garden").locator(".file-need")).toHaveText("toml invalid");
+  await expect(projectRow(page, "peak-coach").locator(".file-need")).toHaveText("trust?");
 });
