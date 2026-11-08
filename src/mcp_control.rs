@@ -1467,17 +1467,22 @@ impl Control {
         let mut everyone = vec![manager.to_owned()];
         everyone.extend(members.iter().cloned());
         self.check_team_call(&everyone)?;
-        let listed = self.listed(&everyone)?;
+        let mut listed = self.listed(&everyone)?;
         let change = crate::teams::update(|teams| teams.assign(manager, members))?;
+        let lead = listed.remove(0);
         let joined: Vec<crate::teams::Listed> = listed
             .into_iter()
-            .skip(1)
             .filter(|member| change.joined.iter().any(|(key, _)| *key == member.key))
             .collect();
         let mut result = json!({
             "manager": manager,
             "members": joined.iter().map(|member| &member.key).collect::<Vec<_>>(),
             "notified": false,
+        });
+        // A briefed manager that joined is told who leads it now.
+        let keys: Vec<String> = joined.iter().map(|member| member.key.clone()).collect();
+        self.tell_members(&mut result, &keys, caller, |muted| {
+            crate::teams::joined(&lead, muted)
         });
         if caller == Some(manager) || joined.is_empty() {
             return Ok(result);
@@ -1516,6 +1521,37 @@ impl Control {
         Ok(result)
     }
 
+    /// Tells each of `keys` that manages a team and took its brief, but the
+    /// caller, of its own team change: `text` given whether it is muted.
+    /// Once each, through `send_message`'s guards; a refusal is reported in
+    /// `result`, never retried, and never undoes the change.
+    fn tell_members(
+        &mut self,
+        result: &mut Value,
+        keys: &[String],
+        caller: Option<&str>,
+        text: impl Fn(bool) -> String,
+    ) {
+        let teams = crate::teams::current();
+        let mutes = crate::mutes::current();
+        let mut told = Vec::new();
+        let mut errors = Vec::new();
+        for key in keys {
+            let briefed = teams.managers.get(key).is_some_and(|team| team.briefed);
+            if !briefed || caller == Some(key.as_str()) {
+                continue;
+            }
+            match self.tell_manager(key, &text(mutes.contains(key))) {
+                None => told.push(key.clone()),
+                Some(reason) => errors.push(format!("{key}: {reason}")),
+            }
+        }
+        result["members_notified"] = json!(told);
+        if !errors.is_empty() {
+            result["member_notice_error"] = json!(errors.join("; "));
+        }
+    }
+
     /// Takes agents out of their teams and dismisses managers among them,
     /// telling each manager that did not ask itself.
     fn release(&mut self, keys: &[String], caller: Option<&str>) -> Result<Value> {
@@ -1530,6 +1566,37 @@ impl Control {
             "dismissed": change.dismissed,
             "notified": false,
         });
+        // A briefed manager that left a team is told it reports to the owner again.
+        let teams = crate::teams::current();
+        let mut formers: HashMap<String, crate::teams::Listed> = HashMap::new();
+        for (key, former) in &change.left {
+            if !teams.managers.get(key).is_some_and(|team| team.briefed) {
+                continue;
+            }
+            if !formers.contains_key(former) {
+                let listed = self.known(std::slice::from_ref(former)).remove(0);
+                formers.insert(former.clone(), listed);
+            }
+            let former = formers[former].clone();
+            let mut told = json!({});
+            self.tell_members(&mut told, std::slice::from_ref(key), caller, |muted| {
+                crate::teams::left(&former, muted)
+            });
+            for field in ["members_notified", "member_notice_error"] {
+                match (&mut result[field], told[field].take()) {
+                    (_, Value::Null) => {}
+                    (Value::Array(all), Value::Array(more)) => all.extend(more),
+                    (Value::String(all), Value::String(more)) => {
+                        all.push_str("; ");
+                        all.push_str(&more);
+                    }
+                    (slot, value) => *slot = value,
+                }
+            }
+        }
+        if result["members_notified"].is_null() {
+            result["members_notified"] = json!([]);
+        }
         let mut managers: Vec<&str> = change
             .left
             .iter()

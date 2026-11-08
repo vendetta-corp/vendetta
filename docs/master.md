@@ -90,7 +90,9 @@ cycle, and every client nests each team beneath its manager. Agents a manager cr
 join its team, muted, and so does a manager it creates with `--manager`: that
 sub-manager leads its own agents and reports to the manager above it, whose brief
 names it. Releasing a sub-manager takes it out of its manager's team and it keeps its
-own; releasing a manager in no team dissolves its team. Teams and mutes stay with
+own; releasing a manager in no team dissolves its team. A briefed manager that joins
+or leaves a team is told once, naming its new manager and where its replies go, or that it
+reports to you again; its mute stays as you set it. Teams and mutes stay with
 their conversations across restarts and resumes.
 
 Agents a manager creates run on its team's model and effort, which you set when you
