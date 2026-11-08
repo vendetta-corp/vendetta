@@ -576,7 +576,10 @@ The line is the sender's durable record: history reads it back from the first li
 only, in exactly this form, and clients show the text below it. In every prompt to a
 machine agent, shared or not, any line of the text that starts, after spaces, with
 `Muxscope: from` in any case is sent as a quote, `> ` before it, so no text passes for
-the worker's line. A slash command goes as typed, with no line. Display names are 1 to
+the worker's line. A slash command's first line goes as typed, with no line, and the
+lines after it are escaped the same way. Across a share a collaborator sends only
+`/compact`, `/context`, `/cost`, and `/usage`; any other slash command, `/clear`, `/new`,
+and `/resume` among them, is refused (`share_role`). Display names are 1 to
 40 characters with no quote, newline, or control character. `muxscope-protocol::sharing` has the line, its parsing, and the
 escaping.
 

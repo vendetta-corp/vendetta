@@ -73,6 +73,26 @@ const COLLABORATOR_BY_ID: [&str; 7] = [
     "resume_agent",
 ];
 
+/// The slash commands a collaborator may send: ones that change nothing of
+/// the conversation's but its context. `/clear`, `/resume`, skills, and the
+/// rest stay with its owner.
+const SHARED_COMMANDS: [&str; 4] = ["/compact", "/context", "/cost", "/usage"];
+
+/// Whether a prompt may go across a share: not a slash command, or one of
+/// [`SHARED_COMMANDS`].
+pub fn prompt_allowed(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('/') {
+        return true;
+    }
+    let command = trimmed
+        .split(char::is_whitespace)
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    SHARED_COMMANDS.contains(&command.as_str())
+}
+
 /// Whether `role` may call `method` on a shared agent; `None` for a method
 /// no peer may call on one.
 pub fn allowed(method: &str, role: ShareRole) -> Option<bool> {
@@ -605,6 +625,10 @@ impl Session {
                 !crate::mcp_control::quits(text),
                 "share_role: only its owner stops an agent"
             );
+            ensure!(
+                prompt_allowed(text),
+                "share_role: across a share, only /compact, /context, /cost, and /usage are sent; other slash commands are its owner's"
+            );
             let origin = crate::prompts::Origin {
                 kind: crate::prompts::OriginKind::Person,
                 conversation_key: None,
@@ -791,6 +815,28 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
         assert!(!held.is_empty(), "{refused:#}");
         assert!(connect_within("muxscope-test-peer-nobody", IO_TIMEOUT).is_err());
+    }
+
+    #[test]
+    fn only_a_few_slash_commands_cross_a_share() {
+        for text in [
+            "Buy milk",
+            "  a /clear inside",
+            "/compact keep the list",
+            "/COST",
+        ] {
+            assert!(prompt_allowed(text), "{text}");
+        }
+        for text in [
+            "/clear",
+            " /new",
+            "/resume abc",
+            "/model opus",
+            "/groceries-skill x",
+            "/",
+        ] {
+            assert!(!prompt_allowed(text), "{text}");
+        }
     }
 
     #[test]
