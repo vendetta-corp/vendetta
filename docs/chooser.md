@@ -50,6 +50,23 @@ stops keeping it.
 Titles come from the terminal title, so Codex conversation names and omp titles
 stay live and searchable. `?` shows the legend.
 
+### Shared projects
+
+What another person shares with you (see [instances](instances.md)) is listed under
+its own project row, the project and the sharer (`groceries ⇄ Georgi`), with your
+role: viewer or collaborator. Its agents show `nf-md-swap_horizontal` (fallback ⇄).
+Your own shared agents and projects show `nf-fa-share_alt` (fallback ⇉) with how
+many people see them; the preview names them.
+
+The preview shows a shared agent's screen; its chat opens in the apps. A collaborator
+resumes its ended conversations with Enter and starts agents in a shared project with
+**n**. Stopping, deleting, renaming, keeping, teams, and schedules stay with the
+sharer; the chooser says so and sends nothing. When the sharer's Muxscope cannot be
+reached, its agents are dimmed and refuse input. Sharing and leaving a share are in
+the apps and `muxscope share`.
+
+In the overview, a shared conversation's prompts are labeled with who sent them.
+
 ### Managers
 
 A [manager](master.md#managers) shows `[Manager]` before its name, and the
