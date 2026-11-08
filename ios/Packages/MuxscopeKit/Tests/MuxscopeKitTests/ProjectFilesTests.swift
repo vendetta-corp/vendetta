@@ -38,6 +38,8 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertEqual(shop.agents.filter(\.startable).map(\.id), ["api", "web"])
         XCTAssertEqual(shop.pending.map(\.label), ["Agent docs", "Schedule weekly"])
         XCTAssertTrue(shop.needsOwner)
+        XCTAssertEqual(shop.label(shop.pending[0]), "Agent docs")
+        XCTAssertEqual(shop.label(ProjectFile.Pending(kind: "agent", id: "api")), "Agent API")
         XCTAssertEqual(files.files[2].note, "line 3: unknown key `nmae`")
         XCTAssertEqual(files.files[2].hash, "")
         XCTAssertEqual(files.files(in: "blog").map(\.state), [.untrusted])

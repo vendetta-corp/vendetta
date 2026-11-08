@@ -137,6 +137,12 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
         }
     }
 
+    /// A pending item by its agent's name where the file gives one.
+    public func label(_ item: Pending) -> String {
+        guard item.kind == "agent", let agent = agents.first(where: { $0.id == item.id }) else { return item.label }
+        return "Agent \(agent.title)"
+    }
+
     /// Needs the owner: waiting for trust, invalid, missing, or with items to approve.
     public var needsOwner: Bool { state != .trusted || !pending.isEmpty }
 

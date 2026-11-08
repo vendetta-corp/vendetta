@@ -1379,7 +1379,7 @@ struct TopicRow: View {
                         // Paused or failed: its file waits for the owner to start it.
                         Text(label)
                             .font(.subheadline)
-                            .foregroundStyle(declared.failed != nil ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                            .foregroundStyle(declared.failed != nil ? Color.red : Color.secondary)
                             .lineLimit(1)
                     } else if let draft = model.drafts[topic.id] {
                         DraftPreview(text: draft)

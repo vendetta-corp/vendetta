@@ -182,7 +182,7 @@ struct DeclaredMark: View {
             let label = state ? declared.stateLabel : nil
             Text(label.map { "declared · \($0)" } ?? "declared")
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(declared.failed != nil && state ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                .foregroundStyle(declared.failed != nil && state ? Color.red : Color.secondary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 0.5))
@@ -216,7 +216,7 @@ struct DeclaredAgentRow: View {
                 }
                 Text(agent?.detail ?? topic.state.label)
                     .font(.subheadline)
-                    .foregroundStyle(agent?.state == .failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(agent?.state == .failed ? Color.red : Color.secondary)
                     .lineLimit(2)
             }
             Spacer(minLength: 4)
@@ -269,17 +269,17 @@ struct ProjectFileSection: View {
                         Text("muxscope.toml").font(.body.weight(.medium).monospaced())
                         Text(file.state.label)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(file.state == .invalid ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                            .foregroundStyle(file.state == .invalid ? Color.red : Color.secondary)
                     }
                     Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.head)
+                    if file.state == .untrusted || file.state == .trusted {
+                        Text(counts).font(.caption).foregroundStyle(.secondary)
+                    }
                     Text(file.note)
                         .font(file.state == .invalid ? .caption.monospaced() : .caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if file.state == .untrusted || file.state == .trusted {
-                        Text(counts).font(.caption).foregroundStyle(.secondary)
-                    }
                 }
                 Spacer(minLength: 4)
                 if file.state == .untrusted {
@@ -297,7 +297,7 @@ struct ProjectFileSection: View {
             }
             ForEach(file.pending, id: \.self) { item in
                 HStack {
-                    Text(item.label).font(.subheadline)
+                    Text(file.label(item)).font(.subheadline)
                     Spacer()
                     ApproveButton(file: file, item: item)
                 }
