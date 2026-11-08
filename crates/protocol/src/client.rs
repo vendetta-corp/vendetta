@@ -70,6 +70,15 @@ impl Client {
     /// Speak the protocol over a connected stream, such as another person's
     /// worker's link socket, whose peer the caller has already checked.
     pub fn over(stream: UnixStream, plugin: &str) -> Result<Self> {
+        Self::over_within(stream, plugin, None)
+    }
+
+    /// As [`Client::over`], with the hello answered within `timeout`.
+    pub fn over_timeout(stream: UnixStream, plugin: &str, timeout: Duration) -> Result<Self> {
+        Self::over_within(stream, plugin, Some(timeout))
+    }
+
+    fn over_within(stream: UnixStream, plugin: &str, timeout: Option<Duration>) -> Result<Self> {
         let reader_stream = stream.try_clone()?;
         let shared = Arc::new(Shared {
             writer: Mutex::new(stream),
@@ -92,12 +101,13 @@ impl Client {
                 tmux_socket: PathBuf::new(),
             },
         };
-        let welcome = client.call(
+        let welcome = client.call_inner(
             "hello",
             serde_json::to_value(Hello {
                 plugin: plugin.into(),
                 protocol: PROTOCOL,
             })?,
+            timeout,
         )?;
         client.welcome = serde_json::from_value(welcome).context("Invalid hello reply")?;
         anyhow::ensure!(
