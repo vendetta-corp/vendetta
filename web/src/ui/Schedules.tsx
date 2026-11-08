@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, Octa
 import { useCallback, useEffect, useState } from "react";
 import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, target } from "../kit/schedules";
 import { formatMoment, localZone, stamp } from "../kit/time";
+import { shortPath } from "../kit/launch";
 import { routePath, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
 import { usePullToRefresh } from "./touch";
@@ -55,13 +56,26 @@ function OutcomeLabel({ status, at }: { status: RunStatus; at?: Date }) {
   );
 }
 
+/** A file schedule goes by its id in the file; the scheduler's own id carries the folder's hash. */
+const scheduleName = (schedule: Schedule): string => schedule.file?.id ?? schedule.id;
+
+/** A schedule from a project's muxscope.toml: read-only here but for pause and run now. */
+function FileTag() {
+  return (
+    <span className="team-tag declared-mark" title="From the project’s muxscope.toml: edit the file to change it; you can pause it and run it now">
+      muxscope.toml
+    </span>
+  );
+}
+
 function ScheduleRow({ schedule, selected, project }: { schedule: Schedule; selected: boolean; project?: string }) {
   const next = schedule.nextRun;
   return (
     <a className={cx("schedule-row", selected && "is-selected")} href={`#/${routePath({ kind: "schedule", id: schedule.id, project })}`} aria-current={selected ? "page" : undefined}>
       <span className="schedule-row__title">
         {schedule.recoveryNeeded && <AlertTriangle size={14} className="tone-ask-text" aria-label="Needs attention" />}
-        {schedule.id}
+        {scheduleName(schedule)}
+        {schedule.file && <FileTag />}
       </span>
       <span className="schedule-row__timing">{timing(schedule)}</span>
       <span className="schedule-row__details">
@@ -182,11 +196,20 @@ function Detail({ id, project }: { id: string; project?: string }) {
   return (
     <div className="schedule-detail">
       <header className="schedule-detail__head">
-        <h2>{schedule.id}</h2>
-        <Button size="sm" icon={<Pencil size={14} />} onClick={() => setEditing(true)} disabled={!!busy}>
-          Edit
-        </Button>
+        <h2>{scheduleName(schedule)}</h2>
+        {schedule.file ? (
+          <FileTag />
+        ) : (
+          <Button size="sm" icon={<Pencil size={14} />} onClick={() => setEditing(true)} disabled={!!busy}>
+            Edit
+          </Button>
+        )}
       </header>
+      {schedule.file && (
+        <p className="muted small schedule-detail__file">
+          Declared in <span className="mono">{shortPath(schedule.file.folder)}/muxscope.toml</span>. Edit the file to change or remove it; here you can pause it and run it now.
+        </p>
+      )}
       {schedule.recoveryNeeded && (
         <div className="notice notice--warning">
           <strong>
@@ -247,10 +270,19 @@ function Detail({ id, project }: { id: string; project?: string }) {
       <section className="panel panel--half">
         <h3>Agent</h3>
         <dl className="facts">
-          <div>
-            <dt>Conversation</dt>
-            <dd>{TARGETS[target(schedule)]}</dd>
-          </div>
+          {schedule.file?.agent ? (
+            <div>
+              <dt>Prompts</dt>
+              <dd>
+                Declared agent <span className="mono">{schedule.file.agent}</span>, while it runs
+              </dd>
+            </div>
+          ) : (
+            <div>
+              <dt>Conversation</dt>
+              <dd>{TARGETS[target(schedule)]}</dd>
+            </div>
+          )}
           {schedule.reuse && (
             <div>
               <dt>Current agent</dt>
@@ -288,8 +320,8 @@ function Detail({ id, project }: { id: string; project?: string }) {
           disabled={!!busy || schedule.recoveryNeeded}
           onClick={() =>
             setConfirm({
-              title: `Run ${id} now?`,
-              message: "Starts or resumes the agent and sends the prompt once now, even if the schedule is off. A sent prompt means the agent received it, not that the work is done.",
+              title: `Run ${scheduleName(schedule)} now?`,
+              message: schedule.file?.agent ? "Sends the prompt once now to its declared agent, only while that agent runs, even if the schedule is off. A sent prompt means the agent received it, not that the work is done." : "Starts or resumes the agent and sends the prompt once now, even if the schedule is off. A sent prompt means the agent received it, not that the work is done.",
               confirm: "Run now",
               onConfirm: () => perform("run", { id }, "Prompt sent"),
             })
@@ -297,6 +329,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
         >
           Run now
         </Button>
+        {!schedule.file && (
         <Button
           variant="danger"
           icon={<Trash2 size={15} />}
@@ -314,6 +347,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
         >
           Delete
         </Button>
+        )}
       </div>
       {schedule.recoveryNeeded && <p className="muted small">Runs are blocked until the last one is acknowledged.</p>}
       <section className="panel">
