@@ -997,8 +997,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(added)
         let joined = await wait { model.state.topics["t-question"]?.managedBy == "t-lead" }
         XCTAssertTrue(joined)
-        // A manager cannot join a team: refused, and nothing changes.
-        let refused = await model.assign(["t-lead"], to: "t-coach")
+        // A manager cannot join a team beneath it: refused, and nothing changes.
+        let refused = await model.assign(["t-lead"], to: "t-running")
         XCTAssertFalse(refused)
         XCTAssertEqual(model.toast?.isError, true)
         XCTAssertNil(model.state.topics["t-lead"]?.managedBy)
@@ -1026,6 +1026,34 @@ final class AppModelTests: XCTestCase {
         let manager = try XCTUnwrap(model.state.topics.values.first { $0.manager && $0.id.hasPrefix("t-new-") })
         XCTAssertEqual(model.state.topics["t-thinking"]?.managedBy, manager.id)
         XCTAssertTrue(model.startingAgents(in: "shop").isEmpty, "its chat replaced the placeholder")
+    }
+
+    func testThreeLevelTeamsNestAndASubManagerLeavesKeepingItsOwn() async throws {
+        let seeded = MockSocket.teams
+        defer { MockSocket.teams = seeded }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline }
+        // Storefront lead > Checkout lead > Payment retries and Tax rules.
+        let shop = try XCTUnwrap(model.state.tree().sections.first { $0.title == "shop" })
+        let store = try XCTUnwrap(shop.rows.first { $0.id == "t-store" })
+        XCTAssertEqual(store.team.map(\.id), ["t-checkout", "t-banner"])
+        XCTAssertEqual(Set(store.team[0].team.map(\.id)), ["t-payments", "t-tax"])
+        XCTAssertEqual(store.lines(folded: FoldedTeams(), searching: false).map(\.depth), [0, 1, 2, 2, 1])
+        XCTAssertEqual(store.lines(folded: FoldedTeams("t-checkout"), searching: false).map(\.id), ["t-store", "t-checkout", "t-banner"])
+        // A sub-manager released leaves its team and keeps its own.
+        let left = await model.release(["t-checkout"])
+        XCTAssertTrue(left)
+        let moved = await wait {
+            model.state.topics["t-checkout"]?.managedBy == nil && model.state.topics["t-checkout"]?.manager == true
+        }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(model.state.topics["t-tax"]?.managedBy, "t-checkout")
+        // And joins again: a manager may be another's member.
+        let joined = await model.assign(["t-checkout"], to: "t-store")
+        XCTAssertTrue(joined)
+        let back = await wait { model.state.topics["t-checkout"]?.managedBy == "t-store" }
+        XCTAssertTrue(back)
     }
 
     func testANewManagersTeamModelAndEffortGoWithItsCreateOnlyWhenChosen() async throws {

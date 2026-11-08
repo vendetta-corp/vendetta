@@ -122,10 +122,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         "t-lead": ["t-running", "t-approval", "t-checklist"],
         // A manager with a long name, as the owner's, whose team is muted.
         "t-boss": ["t-notes", "t-audit"],
+        // Three levels in shop: Storefront lead > Checkout lead > its two.
+        "t-store": ["t-checkout", "t-banner"],
+        "t-checkout": ["t-payments", "t-tax"],
     ]
     /// Muted chats, as the worker keeps them: Release lead started Fix flaky
     /// tests, so it started muted.
-    nonisolated(unsafe) static var muted: Set<String> = ["t-running", "t-checklist", "t-notes", "t-audit"]
+    nonisolated(unsafe) static var muted: Set<String> = [
+        "t-running", "t-checklist", "t-notes", "t-audit", "t-checkout", "t-banner", "t-payments", "t-tax",
+    ]
     /// The projects new agents start in, most recently used first.
     static let sessions: [(name: String, cwd: String)] = [
         ("muxscope", "/home/me/projects/muxscope"), ("shop", "/home/me/projects/shop"),
@@ -909,10 +914,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         }
         func key(_ id: String) -> JSON { .string("conv-\(id)") }
         let members = (args["members"].array ?? []).compactMap(\.string)
-        if let manager = members.first(where: { Self.teams[$0] != nil }) {
-            let title = (snapshot()["topics"].array ?? []).first { $0["id"].string == manager }?["title"].string ?? manager
-            return refuse("\(title) manages a team, so it cannot join one")
-        }
+        if members.contains("t-master") { return refuse("The Master never joins a team") }
         switch action {
         case "create":
             let project = args["project"].string ?? ""
@@ -955,10 +957,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "assign":
             let manager = args["manager"].string ?? ""
             if manager == "t-master" { return refuse("The Master is never a manager") }
-            if Self.teams.values.contains(where: { $0.contains(manager) }) {
-                return refuse("A member of a team cannot manage one")
-            }
             if members.contains(manager) { return refuse("An agent cannot manage itself") }
+            // The worker refuses a cycle: a member may not be above its new manager.
+            var above = manager
+            var seen: Set<String> = []
+            while let lead = Self.teams.first(where: { $0.value.contains(above) })?.key, seen.insert(lead).inserted {
+                if members.contains(lead) { return refuse("That would make a team that manages itself") }
+                above = lead
+            }
             let before = Self.teams.filter { $0.value.contains(where: members.contains) }.map(\.key)
             for (lead, team) in Self.teams { Self.teams[lead] = team.filter { !members.contains($0) } }
             Self.teams[manager, default: []] += members
@@ -970,14 +976,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "release":
             let chats = (args["topics"].array ?? []).compactMap(\.string)
             var released: [String] = [], dismissed: [String] = [], changed: [String] = []
+            // As the worker: a member leaves its team, a sub-manager keeping its
+            // own; a manager in no team is dismissed.
             for chat in chats {
-                if let team = Self.teams.removeValue(forKey: chat) {
-                    dismissed.append(chat)
-                    changed += [chat] + team
-                } else if let lead = Self.teams.first(where: { $0.value.contains(chat) })?.key {
+                if let lead = Self.teams.first(where: { $0.value.contains(chat) })?.key {
                     Self.teams[lead]?.removeAll { $0 == chat }
                     released.append(chat)
                     changed += [chat, lead]
+                } else if let team = Self.teams.removeValue(forKey: chat) {
+                    dismissed.append(chat)
+                    changed += [chat] + team
                 }
             }
             answer([
@@ -1208,6 +1216,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topics.append(Self.topic("t-boss", "Review team agents and await requests", "running", group: "g-mux"))
         topics.append(Self.topic("t-notes", "Wire the release notes into the docs site", "running", group: "g-mux"))
         topics.append(Self.topic("t-audit", "Audit the voice limit across every client", "idle", group: "g-mux"))
+        topics.append(Self.topic("t-store", "Storefront lead", "idle", group: "g-shop"))
+        topics.append(Self.topic("t-checkout", "Checkout lead", "running", group: "g-shop"))
+        topics.append(Self.topic("t-banner", "Holiday banner", "idle", group: "g-shop"))
+        topics.append(Self.topic("t-payments", "Payment retries", "running", group: "g-shop"))
+        topics.append(Self.topic("t-tax", "Tax rules", "idle", group: "g-shop"))
         topics.append(Self.topic("t-grocery", "Grocery list", "idle", group: "g-groceries"))
         topics.append(Self.topic("t-pantry", "Pantry check", "exited", group: "g-groceries"))
         // A project whose only conversation ended.
@@ -1810,7 +1823,9 @@ extension MockSocket {
     /// `exited`, every recent ended one.
     func canvasWindows(exited: Bool = false) -> [JSON] {
         let now = (Date().timeIntervalSince1970 * 1000).rounded()
-        let topics = (snapshot()["topics"].array ?? []).filter { $0["state"] != "exited" }
+        // The three-level team stays off the board, whose tests place the rest.
+        let offBoard: Set<String> = ["t-store", "t-checkout", "t-banner", "t-payments", "t-tax"]
+        let topics = (snapshot()["topics"].array ?? []).filter { $0["state"] != "exited" && !offBoard.contains($0["id"].string ?? "") }
         var windows: [JSON] = topics.map { topic in
             let id = topic["id"].string ?? ""
             let master = topic["master"] == true
