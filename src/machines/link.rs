@@ -212,10 +212,12 @@ impl Conn {
                     None => {
                         let c = self.next_channel.fetch_add(1, Ordering::Relaxed);
                         if c >= MAX_CHANNELS {
-                            // Every channel is busy or stuck: start over.
-                            self.close();
+                            // Every channel is busy: each call holds one for at
+                            // most its deadline, so this one waits for none of
+                            // them, and the calls in flight go on.
+                            self.next_channel.fetch_sub(1, Ordering::Relaxed);
                             bail!(
-                                "machine_unreachable: the machine's link ran out of channels; relinking"
+                                "machine_busy: every channel of the machine's link is in use; try again"
                             );
                         }
                         c
@@ -1142,15 +1144,14 @@ mod tests {
     }
 
     #[test]
-    fn a_link_out_of_channels_closes_to_relink() {
+    fn a_link_out_of_channels_refuses_and_keeps_its_calls() {
         let conn = deaf();
         conn.next_channel.store(MAX_CHANNELS, Ordering::Relaxed);
         let error = conn.lease().err().unwrap();
-        assert!(
-            error.to_string().starts_with("machine_unreachable"),
-            "{error}"
-        );
-        assert!(conn.closed.load(Ordering::Acquire));
+        assert!(error.to_string().starts_with("machine_busy"), "{error}");
+        assert!(!conn.closed.load(Ordering::Acquire));
+        assert_eq!(conn.next_channel.load(Ordering::Relaxed), MAX_CHANNELS);
+        conn.close();
         // Numbers the reporter closed are opened again before new ones.
         let conn = deaf();
         conn.closed_channel(5);

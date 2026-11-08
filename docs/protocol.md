@@ -557,6 +557,11 @@ project. Each person's worker derives alerts for the shared agents it lists, as 
 own; an agent's `alert` and `timer` reach the sharer only. The sharer's auto-delete and
 deletions apply, and a deleted conversation leaves every receiver.
 
+A person makes at most 4 calls into one of the sharer's machines at once, and all
+people together 8, so the owner keeps the rest of its link; more are refused
+(`machine_busy`), as is a call while every channel of the link is busy, which leaves the
+calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds.
+
 ### Who sent a prompt
 
 A prompt over a link is recorded with `origin {kind: "person", name, via?}`: `name` the
