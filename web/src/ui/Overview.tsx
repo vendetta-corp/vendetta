@@ -4,6 +4,7 @@ import { PanelRightClose, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Topic, machineDown, stateLabel } from "../kit/models";
 import { SharedMark } from "./Sharing";
+import { groupTitle } from "../kit/sharing";
 import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
@@ -210,16 +211,20 @@ function Projects({ projects }: { projects: OverviewProject[] }) {
   if (!projects.length) return <Nothing>No agents are running.</Nothing>;
   return (
     <ul className="overview__list">
-      {projects.map((project) => (
-        <li key={project.name}>
-          <a className="overview__item overview__project" href={`#/project/${encodeURIComponent(project.name)}`}>
+      {projects.map((project) => {
+        // Another person's project is its own, named with them as the chat list names it.
+        const title = groupTitle({ name: project.name, ...(project.shared_by ? { sharedBy: project.shared_by } : {}) });
+        return (
+        <li key={title}>
+          <a className="overview__item overview__project" href={`#/project/${encodeURIComponent(title)}`}>
             <span className="overview__text">
-              <strong>{project.name}</strong>
+              <strong>{title}</strong>
             </span>
             <ProjectCounts project={project} />
           </a>
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }

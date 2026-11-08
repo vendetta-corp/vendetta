@@ -6,6 +6,7 @@ import { type Message, arr, bool, displayed, groupingImages, isBlank, isStatus, 
 import { groupingQuestions } from "./question";
 import { contrast } from "./screen";
 import type * as Wire from "./wire";
+import { groupTitle, parseShared } from "./sharing";
 
 export type Canvas = Wire.Canvas;
 export type CanvasWindow = Wire.CanvasWindow;
@@ -54,11 +55,13 @@ function parseWindow(value: unknown): CanvasWindow | undefined {
     return text ? [{ owner: bool(message.owner) === true, response: bool(message.response) === true, text, ts_ms: num(message.ts_ms) ?? 0 }] : [];
   });
   const machine = parseMachine(v.machine);
+  const shared = parseShared(v.shared);
   return {
     key,
     title: str(v.title) ?? "",
     provider: str(v.provider) ?? "",
-    project: str(v.project) ?? "",
+    // A shared agent's project is its sharer's: named with them, so it is its own frame.
+    project: groupTitle({ name: str(v.project) ?? "", ...(shared ? { sharedBy: shared.by } : {}) }),
     state,
     detail: str(v.detail) ?? "",
     updated_ms: num(v.updated_ms) ?? 0,
@@ -74,6 +77,7 @@ function parseWindow(value: unknown): CanvasWindow | undefined {
     kept: bool(v.kept) === true,
     deletes_ms: num(v.deletes_ms),
     ...(machine && { machine }),
+    ...(shared && { shared }),
     peek: peek.length ? peek : undefined,
   };
 }
@@ -85,8 +89,12 @@ function parseFrame(value: unknown): CanvasFrame | undefined {
   if (project === undefined || x === undefined || y === undefined || w === undefined || h === undefined) return undefined;
   const color = num(v.color);
   const parent = str(v.parent);
+  const person = str(v.person);
+  const sharedBy = str(v.shared_by);
   return {
-    project,
+    // Another person's project is its own frame, named with them as the chat list names it.
+    project: person && sharedBy ? groupTitle({ name: project, sharedBy }) : project,
+    ...(person && sharedBy ? { person, shared_by: sharedBy } : {}),
     state: FRAME_STATES.includes(v.state as FrameState) ? (v.state as FrameState) : "unknown",
     color: color !== undefined && Number.isInteger(color) ? ((color % PROJECT_COLORS) + PROJECT_COLORS) % PROJECT_COLORS : 0,
     ...(parent !== undefined && { parent }),
@@ -667,4 +675,11 @@ export function mapScale(area: Rect, size: Size, margin = 8): MapScale {
 /** The board point under a minimap point. */
 export function fromMap(map: MapScale, at: Point): Point {
   return { x: (at.x - map.x) / map.scale, y: (at.y - map.y) / map.scale };
+}
+
+/** What `canvas_color` names for a frame: its project, and for a shared one its person. */
+export function colorTarget(frame: CanvasFrame): { project: string; person?: string } {
+  if (!frame.person || !frame.shared_by) return { project: frame.project };
+  const suffix = ` · ${frame.shared_by}`;
+  return { project: frame.project.endsWith(suffix) ? frame.project.slice(0, -suffix.length) : frame.project, person: frame.person };
 }

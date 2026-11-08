@@ -27,6 +27,7 @@ import {
   cellDelta,
   centreOn,
   change,
+  colorTarget,
   contentBounds,
   dotSpacing,
   edgeRoute,
@@ -54,6 +55,7 @@ import {
   withMoves,
   zoomAt,
 } from "../kit/canvas";
+import { SharedMark } from "./Sharing";
 import { type Glide, MIN_SPEED, type Sample, glide, glideOffset, glideSpeed, keep, velocity } from "../kit/inertia";
 import { type AgentMachine, type Message, type Topic, inFlight, machineDown, stateLabel } from "../kit/models";
 import { belowButton, menuKey } from "../kit/press";
@@ -734,7 +736,7 @@ function Board({ canvas }: { canvas: Canvas }) {
       {shows && <UsageMeter topic={selectedWindow?.topic ?? masterTopic} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
       {noteMenu && <Menu items={[{ label: "Open schedule", icon: <CalendarClock size={15} />, onSelect: () => openSchedule(noteMenu.id) }]} at={noteMenu.at} onClose={closeNoteMenu} />}
-      {colors && <ColorMenu project={colors.project} color={canvas.frames.find((f) => f.project === colors.project)?.color} at={colors.at} dark={dark} onClose={closeColors} />}
+      {colors && <ColorMenu frame={canvas.frames.find((f) => f.project === colors.project)} at={colors.at} dark={dark} onClose={closeColors} />}
     </div>
   );
 }
@@ -895,7 +897,8 @@ const Notes = memo(function Notes({
 });
 
 /** The 12 project colors as swatches, the project's own chosen; picking one gives it that color. */
-function ColorMenu({ project, color, at, dark, onClose }: { project: string; color?: number; at: Point; dark: boolean; onClose: () => void }) {
+function ColorMenu({ frame, at, dark, onClose }: { frame?: CanvasFrame; at: Point; dark: boolean; onClose: () => void }) {
+  const color = frame?.color;
   const items: MenuItem[] = PROJECT_COLOR_NAMES.map((name, index) => ({
     label: name,
     icon: (
@@ -905,7 +908,10 @@ function ColorMenu({ project, color, at, dark, onClose }: { project: string; col
     ),
     selected: index === color,
     onSelect: () => {
-      if (index !== color) void store.setProjectColor(project, index);
+      if (!frame || index === color) return;
+      // A shared project's frame is named with its person; the worker takes its own name and the person.
+      const target = colorTarget(frame);
+      void store.setProjectColor(target.project, index, target.person);
     },
   }));
   return <Menu items={items} at={at} onClose={onClose} />;
@@ -1051,6 +1057,7 @@ function WindowFrame({
         <span className="canvas-window__title">{title}</span>
         <TeamTags topic={w.topic} className="canvas-window__tag" />
         <MachineMark machine={machine} className="canvas-window__machine" />
+        <SharedMark shared={w.shared} className="canvas-window__machine" />
         {topic?.muted && <MutedMark className="canvas-window__muted" />}
         {kept && <KeptMark className="canvas-window__kept" />}
         {ended && <span className="canvas-window__ended">Ended</span>}

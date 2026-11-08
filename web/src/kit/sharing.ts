@@ -6,54 +6,17 @@ import type * as Wire from "./wire";
 
 export type PeerState = Wire.PeerState;
 
-/**
- * A chat or project another person shares with this one. Only whole container
- * projects are shared, and in full: there is no role or kind to read, and any
- * the wire still carries is ignored.
- */
-export interface SharedFrom {
-  /** The sharer's display name. */
-  by: string;
-  state: PeerState;
-}
-
-/** Someone this person shares a chat's project with. */
-export interface ShareTo {
-  id: string;
-  /** Their display name. */
-  name: string;
-}
-
-/** A share this person gave: one container project to one person. */
-export interface Share {
-  id: string;
-  project: string;
-  /** The person's name and display name. */
-  person: string;
-  name: string;
-  created_ms: number;
-}
-
-/** A project another person shares with this one. */
-export interface ReceivedShare {
-  id: string;
-  project: string;
-  /** Its group here. */
-  group?: string;
-  by: string;
-  state: PeerState;
-}
-
-export interface Shares {
-  given: Share[];
-  received: ReceivedShare[];
-}
+/** Only whole container projects are shared, in full: shares carry no role or kind. */
+export type SharedFrom = Wire.SharedFrom;
+export type ShareTo = Wire.ShareTo;
+export type Share = Wire.Share;
+export type ReceivedShare = Wire.ReceivedShare;
+export type Shares = Wire.Shares;
 export type Person = Wire.Person;
 export type Job = Wire.Job;
 export type Instance = Wire.Instance;
 export type Pairing = Wire.Pairing;
-/** A container project (`projects` `list`), with who it is shared with. */
-export type ContainerProject = Omit<Wire.ContainerProject, "shares"> & { shares?: ShareTo[] };
+export type ContainerProject = Wire.ContainerProject;
 
 const PEER_STATES: PeerState[] = ["linked", "unreachable", "squatted"];
 
@@ -413,7 +376,7 @@ export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
 /** A refusal reason's sentence when the worker's own message is missing. */
 export const REFUSAL_TEXT: Partial<Record<Wire.Refusal, string>> = {
   share_none: "This isn’t shared with you.",
-  share_role: "Only the person who shares this project can do that.",
+  sharer_only: "Only the person who shares this project can do that.",
   share_revoked: "This share ended.",
   peer_unreachable: "Their Muxscope is not reachable.",
   peer_unsupported: "That can’t be done across a share.",
