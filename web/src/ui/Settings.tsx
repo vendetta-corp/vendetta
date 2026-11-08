@@ -5,6 +5,7 @@ import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Logo, Segmented, Spinner, Switch, cx } from "./common";
+import { ClaudeLoginPanel, PeopleRow } from "./Sharing";
 
 function deviceName(): string {
   const ua = navigator.userAgent;
@@ -155,6 +156,7 @@ export function Settings() {
   const pushProblem = useApp((s) => s.pushProblem);
   const alertSounds = useApp((s) => s.alertSounds);
   const narration = useApp((s) => s.state.narration);
+  const admin = useApp((s) => s.state.admin);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
   const host = server ? new URL(server.replace(/^ws/, "http")).host : "Not paired";
@@ -191,6 +193,13 @@ export function Settings() {
               </div>
             )}
           </section>
+          {admin && (
+            <section className="panel">
+              <h2>People</h2>
+              <PeopleRow />
+            </section>
+          )}
+          {admin && <ClaudeLoginPanel />}
           <section className="panel">
             <h2>Appearance</h2>
             <div className="setting">

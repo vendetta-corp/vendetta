@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel } from "../kit/models";
@@ -20,6 +20,8 @@ import { renameConfirmation, stopConfirmation } from "./Sidebar";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
+import { type ChatAction as ShareAction, allows, canShare as shareableChat, inputBlocked, sharedWith } from "../kit/sharing";
+import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, useReceived } from "./Sharing";
 
 const PAGE = 60;
 
@@ -92,6 +94,13 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
+  // Another person's chat: only what the role allows; one's own in a container project can be shared.
+  const shared = info?.shared;
+  const can = (action: ShareAction) => allows(shared, action);
+  const blocked = inputBlocked(shared);
+  const received = useReceived(topic, info?.group);
+  const [sharing, setSharing] = useState(false);
+  const stoppedEntry = useApp((s) => (topic && shared && info?.machine?.state === "stopped" ? s.history?.find((e) => e.topic === topic && e.exited) : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
   const hasQueue = useApp((s) => !!topic && (!!s.state.queues[topic] || !!s.state.droppedQueues[topic]));
   const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
@@ -314,8 +323,9 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
 
   const menuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
-    ...(topic ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
-    ...(voiceOn ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
+    ...(topic && can("interrupt") ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
+    ...(topic && shareableChat(info) ? [{ label: "Share…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
+    ...(voiceOn && can("send") ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
     { label: "Photos and Videos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
     { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => void store.refreshAll().then((ok) => store.showToast(ok ? "Up to date" : "Couldn’t reach Muxscope", !ok)) },
@@ -326,18 +336,18 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
           { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic) },
           // A declared agent's file names it.
-          ...(info?.master || info?.declared ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
-          { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) },
+          ...(info?.master || info?.declared || shared ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
+          ...(shared ? [] : [{ label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) }]),
           // What the agents a manager starts run on.
-          ...(info?.manager && !info.master ? [{ label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) }] : []),
+          ...(info?.manager && !info.master && !shared ? [{ label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) }] : []),
           {
             label: info?.muted ? "Unmute" : "Mute",
             icon: info?.muted ? <Bell size={15} /> : <BellOff size={15} />,
             disabled: busy === "Muting" || busy === "Unmuting",
             onSelect: () => void store.muteAgent(topic, !info?.muted),
           },
-          // Auto-delete never removes the Master.
-          ...(info?.master
+          // Auto-delete never removes the Master; a shared chat's keeping is its sharer's.
+          ...(info?.master || shared
             ? []
             : [
                 {
@@ -347,6 +357,12 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                   onSelect: () => void store.keepAgent({ topic }, !info?.kept),
                 },
               ]),
+          // Stopping and deleting stay with the sharer; the person may only leave.
+          ...(shared
+            ? received
+              ? [separator, { label: `Leave ${received.by}’s ${received.kind === "project" ? "project" : "chat"}`, icon: <ArrowLeftRight size={15} />, danger: true, onSelect: () => void store.changeShare("leave", { id: received.id }, `Left ${received.by}’s ${received.kind === "project" ? received.project : name}`) }]
+              : []
+            : [
           separator,
           ...(info?.declared && startable(info.declared) ? [{ label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => void store.startDeclared(info.declared!.folder, info.declared!.id, name) }] : []),
           {
@@ -376,6 +392,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                 onConfirm: () => store.send("/delete", topic),
               }),
           },
+            ]),
         ]
       : [{ label: "Agents", icon: <Users size={15} />, onSelect: () => store.send("/agents") }]),
   ];
@@ -436,6 +453,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             <h1 ref={title}>{name}</h1>
             {!tagBelow && <TeamTags topic={topic} link className="chat__tag" />}
             <MachineMark machine={info?.machine} />
+            <SharedMark shared={shared} />
             {info?.muted && <MutedMark />}
             {info?.kept && <KeptMark />}
             <DeclaredMark declared={info?.declared} />
@@ -449,6 +467,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                 <span>{stateLabel[info.state]}</span>
                 <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />
                 {project && <span className="chat__project">{project}</span>}
+                {shared ? <span className="chat__shared">Shared by {shared.by}</span> : sharedWith(info.shares) && <span className="chat__shared">{sharedWith(info.shares)}</span>}
               </>
             ) : (
               <span>Muxscope commands</span>
@@ -461,7 +480,14 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               Start
             </Button>
           )}
-          {voiceOn && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
+          {stoppedEntry && can("resume") && (
+            <Button size="sm" icon={<Play size={14} />} onClick={() => void store.resumeAgent(stoppedEntry)}>
+              Start
+            </Button>
+          )}
+          {received && <LeaveButton id={received.id} what={received.kind === "project" ? "project" : "chat"} by={received.by} compact />}
+          {topic && shareableChat(info) && <Button variant="ghost" label="Share" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
+          {voiceOn && can("send") && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />
           {topic && !inspector && <Button variant="ghost" label="Check status" icon={<Info size={18} />} onClick={() => store.inspect("status", topic)} />}
           {topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect("terminal", topic)} />}
@@ -589,8 +615,10 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && <QueueBar topic={topic} />}
-        {running && <WorkingBar status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere ? <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} compact /> : undefined} />}
-        {voiceHere ? (
+        {running && <WorkingBar status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked ? <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} compact /> : undefined} />}
+        {shared && blocked ? (
+          <SharedInputLine shared={shared} />
+        ) : voiceHere ? (
           <VoicePanel />
         ) : (
           <Composer
@@ -613,6 +641,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+      {sharing && topic && project && <ShareSheet project={project} topic={topic} title={name} shareable={shareableChat(info)} onClose={() => setSharing(false)} />}
     </main>
   );
 }

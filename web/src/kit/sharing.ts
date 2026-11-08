@@ -369,3 +369,13 @@ export function validDisplayName(name: string): boolean {
   // biome-ignore lint: control characters are what is refused
   return name.length >= 1 && name.length <= 40 && !/["\u0000-\u001f\u007f]/.test(name);
 }
+
+/** How long until a time ahead: "in 5 h", "in 12 min", "in 2 days"; a time passed reads "now". */
+export function until(ms: number, now = Date.now()): string {
+  const minutes = Math.round((ms - now) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `in ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `in ${hours} h`;
+  return `in ${Math.round(hours / 24)} days`;
+}

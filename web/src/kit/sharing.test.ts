@@ -23,6 +23,7 @@ import {
   validDisplayName,
   validPersonName,
   validProjectName,
+  until,
 } from "./sharing";
 import type * as Wire from "./wire";
 
@@ -87,7 +88,11 @@ describe("shared chats", () => {
   });
 
   test("a person's prompt is a card labelled with their name", () => {
+    const [state] = chat.apply(chat.emptyState(), { type: "message", seq: 1, message: { id: "1", topic: "t1", from: "owner", ts: 1, kind: "text", text: "hi", format: "plain", origin: { kind: "person", name: "Ana", via: { kind: "agent", name: "Shopper" } } } });
+    expect(state.messages.t1[0].origin).toEqual({ kind: "person", name: "Ana", via: { kind: "agent", name: "Shopper" } });
     expect(originLabel({ kind: "person", name: "Ana" })).toEqual({ lead: "From", name: "Ana" });
+    expect(originLabel({ kind: "person", name: "Ana", via: { kind: "agent", name: "Shopper" } })).toEqual({ lead: "From", name: "Ana (agent “Shopper”)" });
+    expect(originLabel({ kind: "person", name: "Ana", via: { kind: "app" } })).toEqual({ lead: "From", name: "Ana" });
   });
 
   test("sharing's refusals are kept as reasons", () => {
@@ -202,6 +207,13 @@ describe("parsers", () => {
     expect(login).toEqual({ enabled: true, present: true, expires_ms: 99, targets: [{ target: "ana", state: "working", as_of_ms: 5 }, { target: "ana/garden", state: "unreachable", detail: "?" }] });
     expect(JSON.stringify(login)).not.toContain("sk-secret");
     expect(parseClaudeLogin({})).toBeUndefined();
+  });
+
+  test("a time ahead", () => {
+    expect(until(10 * 60_000, 0)).toBe("in 10 min");
+    expect(until(5 * 3_600_000, 0)).toBe("in 5 h");
+    expect(until(3 * 86_400_000, 0)).toBe("in 3 days");
+    expect(until(0, 5)).toBe("now");
   });
 
   test("names", () => {

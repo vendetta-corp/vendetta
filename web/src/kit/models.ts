@@ -493,9 +493,12 @@ export interface Origin {
   name?: string;
   /** The sending agent's chat, when it has one. */
   topic?: string;
+  /** For a person: what of theirs sent it, as their worker says; shown, never trusted. */
+  via?: Wire.OriginVia;
 }
 
-const ORIGIN_KINDS: readonly string[] = ["agent", "worker", "schedule", "dictation"] satisfies Wire.OriginKind[];
+const ORIGIN_KINDS: readonly string[] = ["agent", "worker", "schedule", "dictation", "person"] satisfies Wire.OriginKind[];
+const VIA_KINDS: readonly string[] = ["app", "chooser", "agent", "dictation", "schedule"] satisfies Wire.OriginViaKind[];
 
 function parseOrigin(value: unknown): Origin | undefined {
   const fields = obj(value);
@@ -503,7 +506,15 @@ function parseOrigin(value: unknown): Origin | undefined {
   if (!kind || !ORIGIN_KINDS.includes(kind)) return undefined;
   const name = str(fields.name)?.trim();
   const topic = str(fields.topic);
-  return { kind: kind as Wire.OriginKind, ...(name ? { name } : {}), ...(topic ? { topic } : {}) };
+  const via = obj(fields.via);
+  const viaKind = kind === "person" ? str(via.kind) : undefined;
+  const viaName = str(via.name)?.trim();
+  return {
+    kind: kind as Wire.OriginKind,
+    ...(name ? { name } : {}),
+    ...(topic ? { topic } : {}),
+    ...(viaKind && VIA_KINDS.includes(viaKind) ? { via: { kind: viaKind as Wire.OriginViaKind, ...(viaName ? { name: viaName } : {}) } } : {}),
+  };
 }
 
 /**
@@ -521,7 +532,9 @@ export function originLabel(origin: Origin): { lead: string; name?: string } {
     case "dictation":
       return { lead: "Dictation" };
     case "person":
-      return origin.name ? { lead: "From", name: origin.name } : { lead: "From someone else" };
+      // Their agent's name says which of theirs sent it; shown, never trusted.
+      if (!origin.name) return { lead: "From someone else" };
+      return origin.via?.kind === "agent" && origin.via.name ? { lead: "From", name: `${origin.name} (agent “${origin.via.name}”)` } : { lead: "From", name: origin.name };
   }
 }
 

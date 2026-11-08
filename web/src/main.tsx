@@ -20,6 +20,7 @@ import "./styles/push.css";
 import "./styles/media.css";
 import "./styles/home.css";
 import "./styles/marks.css";
+import "./styles/sharing.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

@@ -8,10 +8,12 @@ import { countIn } from "../kit/tasks";
 import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { filesOf } from "../kit/projectFiles";
+import { allows } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
 import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
 import { ProjectFileCard } from "./ProjectFiles";
+import { ProjectSharing, useReceived } from "./Sharing";
 import { usePullToRefresh } from "./touch";
 
 export function Project({ project }: { project: string }) {
@@ -40,7 +42,17 @@ export function Project({ project }: { project: string }) {
     if (online) store.refreshHistory();
   }, [online]);
   // As the chat list shows the project: members beneath their managers, wherever they run.
-  const all = useMemo(() => arrange(chat.tree(state), pins).sections.find((s) => s.title === project)?.rows ?? [], [state, pins, project]);
+  const section = useMemo(() => arrange(chat.tree(state), pins).sections.find((s) => s.title === project), [state, pins, project]);
+  const all = section?.rows ?? [];
+  // A project another person shares is listed with its sharer; its own name is the group's.
+  const group = section?.group ?? Object.values(state.groups).find((g) => g.name === project && !g.sharedBy);
+  const name = group?.name ?? project;
+  const sharedBy = group?.sharedBy;
+  const received = useReceived(undefined, group?.id);
+  const folder = useApp((s) => s.projects?.find((p) => p.name === name)?.cwd);
+  useEffect(() => {
+    if (online && !sharedBy && !store.projects) void store.refreshProjects();
+  }, [online, sharedBy]);
   const rows = useMemo(() => matchingRows(all, query), [all, query]);
   const searching = query.trim() !== "";
   const topics = rows.map((r) => r.topic);
@@ -48,7 +60,7 @@ export function Project({ project }: { project: string }) {
   const exited = chat.keepRows(rows, (t) => t.state === "exited");
   // Exited conversations without a chat here, ready to resume.
   const resumable = (history ?? [])
-    .filter((e) => e.exited && e.project === project && !(e.topic && all.some((r) => r.topic.id === e.topic)) && nameMatches(e.title, query))
+    .filter((e) => e.exited && e.project === name && (sharedBy ? e.shared?.by === sharedBy : !e.shared) && !(e.topic && all.some((r) => r.topic.id === e.topic)) && nameMatches(e.title, query))
     .map((e) => shownEntry(e, resuming, state.topics));
   // Earlier conversations come from history; nothing reads as missing before it loads.
   const loadingHistory = !history && !historyError;
@@ -77,6 +89,7 @@ export function Project({ project }: { project: string }) {
       <header className="screen__head">
         <h1>{project}</h1>
         <span className="screen__spacer" />
+        <ProjectSharing project={name} folder={folder} group={group?.id} machine={group?.machine} sharedBy={sharedBy} />
         <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
           {pinned ? "Unpin project" : "Pin project"}
         </Button>
@@ -97,16 +110,24 @@ export function Project({ project }: { project: string }) {
                 </span>
               </a>
             )}
-            <a className="shortcut" href={`#/schedules/${encodeURIComponent(project)}`}>
-              <CalendarClock size={18} aria-hidden />
-              <span>
-                Schedules <span className="num muted">{schedules}</span>
-              </span>
-            </a>
-            <button type="button" className="shortcut" onClick={() => setNewAgent(true)}>
-              <Plus size={18} aria-hidden />
-              <span>New agent</span>
-            </button>
+            {!sharedBy && (
+              <a className="shortcut" href={`#/schedules/${encodeURIComponent(project)}`}>
+                <CalendarClock size={18} aria-hidden />
+                <span>
+                  Schedules <span className="num muted">{schedules}</span>
+                </span>
+              </a>
+            )}
+            {(!sharedBy || (received && allows({ by: received.by, role: received.role, kind: received.kind, state: received.state }, "create"))) && (
+              <button
+                type="button"
+                className="shortcut"
+                onClick={() => (sharedBy && group ? void store.createAgent({ project: name, cwd: "", group: group.id }) : setNewAgent(true))}
+              >
+                <Plus size={18} aria-hidden />
+                <span>New agent</span>
+              </button>
+            )}
           </nav>
           {!searching && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
           {live.length + launches.length > 0 && (
