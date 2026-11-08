@@ -1,0 +1,231 @@
+# Project file
+
+A `muxscope.toml` at a project's root declares agents that always run and
+schedules for that project. Nothing in it runs until you trust the folder.
+
+```toml
+# muxscope.toml
+project = "shop"              # optional: the project (tmux session) its agents open in;
+                              # default: the folder's name
+
+[agents.lead]
+name = "Lead"
+provider = "claude"           # omp, codex, or claude; default: [harnesses] default
+model = "opus"
+effort = "medium"
+cwd = "."                     # inside this folder; default "."
+manager = true
+brief = """
+You lead the shop rewrite. ...
+"""
+
+[agents.backend]
+name = "Backend"
+manager = "lead"              # in lead's team
+brief = "You own the API ..."
+
+[schedules.nightly-review]
+cron = "0 3 * * *"            # or at = "2026-12-01T09:00:00+02:00", or neither: run now only
+timezone = "Europe/Athens"
+agent = "lead"                # prompt this declared agent
+prompt = "Review yesterday's merges."
+
+[schedules.weekly-deps]
+cron = "0 9 * * 1"
+provider = "codex"
+reuse = true                  # or new = true (the default)
+cwd = "backend"
+prompt = "Check for outdated dependencies."
+```
+
+## Trust
+
+```sh
+muxscope project status            # project files Muxscope found, trusted or not
+muxscope project trust ~/src/shop
+muxscope project untrust ~/src/shop
+```
+
+Muxscope finds `muxscope.toml` at the root of every project it knows: the git root
+of a folder an agent runs or ran in, or a tmux session's folder. An untrusted file
+shows as waiting for trust in the chooser, the apps, and `status`; nothing in it runs.
+
+Trust belongs to the folder: once trusted, edits to its file apply without asking.
+Only you trust a folder, from the chooser, the app, or a shell no agent runs;
+agents, the Master, schedules, Telegram, and Discord cannot. A git worktree is its
+own folder and needs its own trust. Moving or recreating a trusted folder ends its
+trust.
+
+Untrusting stops Muxscope managing the file: its agents keep running as ordinary
+agents and its schedules are removed. Trusting it again picks up the same
+conversations.
+
+## Agents
+
+Each `[agents.ID]` is always running. Muxscope starts it the first time, with its
+`brief` as its first prompt, and resumes the same conversation whenever it exits,
+crashes included. An agent that keeps exiting soon after starting is marked failed
+and you are told; it waits for you to start it again.
+
+- **Stopping** a declared agent from the chooser or the app pauses it: it is not
+  restarted until you start it again. Agents, managers, and idle timeouts cannot
+  stop one.
+- **Deleting** its conversation pauses it too; its next start is a fresh
+  conversation with its brief. Auto-delete never deletes one.
+- **`name`** is its name everywhere; rename it in the file.
+- **`model`** and **`effort`** apply from its next start or resume. A member without
+  them takes `[harnesses.PROVIDER] team`'s.
+- **`provider`** or **`cwd`** changed, or the agent removed from the file: the
+  running conversation is left as an ordinary agent, and a changed agent starts
+  fresh.
+- **`manager = true`** starts it as a manager, with `brief` as its request.
+  **`manager = "ID"`** puts it in that declared agent's team, muted, as agents a
+  manager starts are. Teams nest: a manager can be in another manager's team.
+
+## Schedules
+
+Each `[schedules.ID]` is a schedule like any other, kept in step with the file:
+added, changed, and removed as you edit it. The chooser and apps show them
+read-only; you can pause one, run it now, and acknowledge an uncertain run. A pause
+stays in Muxscope, not the file. To change one, edit the file.
+
+- Timing: `cron` (with `timezone`), `at`, or neither (run now and webhooks only).
+- `agent = "ID"` prompts that declared agent while it runs; a run while it is
+  paused, failed, or starting fails and is not retried.
+- Otherwise `provider`, `cwd`, and `new = true` (default) or `reuse = true`, as
+  `muxscope schedule add` takes them.
+
+## Errors
+
+A file that does not parse or check changes nothing: running agents and schedules
+stay as they were, and the chooser, apps, and `status` show why. Unknown keys are
+errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
+`cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
+agent, with no cycles. A file in the Master's project, or in a project machine's
+clone, is refused.
+
+## Wire and state
+
+For implementers and client authors; `docs/protocol.md` and `docs/app-protocol.md`
+carry the final contract.
+
+### Code
+
+`src/project_file.rs` (parse, check, discovery, trust, the declared store) and
+`src/project_reconcile.rs` (the worker's thread). Team calls go through one function,
+`project_reconcile::place_in_team(manager, member)`, which calls the worker's own
+`assign_agents` and `mute_agents`: today's one-level rule refuses a manager as a
+member, shown as that agent's error; once nested teams land, the same call works.
+
+### State files
+
+In the state directory, each 0600 with a `.lock`, written atomically, bounded:
+
+- `project-trust.json`: `{folders: {CANONICAL_PATH: {dev, ino, trusted_ms}}}`, at
+  most 256. A folder whose `(dev, ino)` differs is untrusted.
+- `project-agents.json`: `{agents: [Declared]}`, at most 1024, one per
+  `(folder, id)`:
+  `{folder, id, provider, cwd, process_key?, conversation_key?, session_id?,
+  session_file?, paused, failed?: {reason, at_ms}, starting?: {at_ms, target,
+  server_key}, spec: {name?, model?, effort?, manager}}`. `spec` is the last checked
+  file's, without the brief, so an invalid file or a worker restart keeps resuming
+  as before. No prompt or brief text is stored.
+
+Schedule state stays in `schedules/state.json`.
+
+### Identity
+
+A first start is the worker's `create_agent` (`manager: true` and `task: brief` for
+a manager; otherwise the brief by `send_message` once the agent takes input, as a
+schedule's prompt). The record takes the pane root's process key at once and the
+conversation key (`provider:session_id`) when discovery names it, as `teams.json`
+does. Later starts resume exactly that `session_id` through the launch journal's
+`ResumeGuard`, with the file's current model and effort. Nothing is ever adopted
+by name, cwd, or title. A start whose launch outcome is unknown (`starting` left
+over, or an uncertain launch error) is never repeated: the agent turns failed
+(`start_uncertain`) until the owner starts it.
+
+### Reconciler
+
+A watched thread in the worker, like auto-delete, active while any trusted file
+declares something.
+
+- **Files**: an inotify watch on each trusted folder (via `file_wake`), filtered to
+  `muxscope.toml`; untrusted candidate roots are stat'ed when the set of roots
+  changes and once a minute. A file must be a regular file owned by the user.
+- **Exits**: it takes the worker's agent listings (`Server::watch_agents`), never
+  scanning on its own. A declared agent has exited when no listed agent has its
+  conversation (or process) key and its recorded process is confirmed gone (boot
+  or start time differs), so a host restarting never reads as an exit.
+- **Pacing**: restarts wait 5 s, 30 s, 2 min, then 10 min after each quick exit
+  (a run under 5 minutes, a launch error, or no conversation within 2 minutes); a
+  run of 5 minutes resets it. The fifth quick exit in a row marks it `failed`
+  (`crash_loop`) and tells the owner (HUD notice and desktop/ntfy delivery). At most
+  one start in flight and four a minute across all files, so a login starts
+  declared agents a few at a time. Counters live in memory.
+- **Pause**: `close_agent` from the owner and the chooser's confirmed close set
+  `paused` before their signal (cleared again if the signal is refused). The owner's
+  deletion of the conversation sets `paused` and drops `session_id` and both keys.
+  `close_agent` from an agent, `close_idle_agent`, `delete_member`, and
+  `rename_agent` refuse a declared agent.
+- **Teams**: after each start it places members in their declared manager's team
+  and mutes them on joining. It releases a pairing the file dropped, and never
+  touches team links of undeclared agents.
+
+### File schedules
+
+`Schedule` gains `source: {kind: "file", folder, id, agent?}`. The record's id is
+`file-` + the first 12 hex digits of SHA-256(folder) + `-` + the file's id.
+`tmux_session` is the file's project; `cwd` the resolved folder. The worker syncs
+them under the scheduler's `state.lock`, like personal hub schedules: new ones are
+added enabled, changed ones replace configuration only (claims, pause, recovery,
+history, and a reusing schedule's conversation stay, as `update` keeps them), and
+ones no longer in a trusted, valid file are removed. `add` refuses the `file-`
+prefix; `update` and `remove` refuse file schedules; `enable`, `disable`, and
+`run_schedule` accept them. A run with `source.agent` resolves the declared agent's
+conversation at dispatch and only prompts it live (`declared_not_running`
+otherwise); it never launches.
+
+### Control socket
+
+| Method | Who | Notes |
+|---|---|---|
+| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed", reason?, conversation_key?}], schedules: [id]}]}` |
+| `trust_project {folder, trusted}` | owner | The chooser, supervised plugins, a caller no agent runs, as `keep_agents`. Messaging offers it only to app devices. |
+| `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
+
+Event `project_files`: a file appeared, changed, or was trusted, or a declared
+agent's state changed; `agents` and `history` follow.
+
+`list_agents` and `list_history` entries of a declared agent carry
+`declared: {folder, id, paused, failed?}`. Scheduler `list`/`status` records carry
+`source`. The overview adds `project_files`: the untrusted and invalid ones,
+`{folder, project, state, error?}`.
+
+### App wire (`app_wire.rs`)
+
+- `Declared {folder, id, paused, failed: Option<String>}`; `declared: Option<Declared>`
+  on `Topic` and `OverviewAgent`.
+- `ProjectFile {folder, project, state, error, agents: Vec<DeclaredAgent>}` and
+  `Overview.project_files`.
+- `OverviewSchedule.file: bool`. App `schedule list` passes `source` through.
+- App requests `trust_project` and `start_declared`; typeshare outputs regenerated.
+
+## Changes from the draft
+
+- **`enabled` in a file schedule is dropped.** One flag can't be both the file's and
+  the owner's pause; the pause lives in state, and removing the schedule from the
+  file turns it off.
+- **Providers**: declared agents need a provider Muxscope resumes (omp, Codex,
+  Claude Code). File schedules take no `session_id`: conversation IDs are local
+  to one machine.
+- **`/stop`** interrupts a turn in messaging today and leaves the process running,
+  so it does not pause. The app's and chooser's stop/close do.
+- **Typing `/exit` in the agent's terminal** looks like a crash and resumes it;
+  pause it from Muxscope instead.
+- **`project`** is new: the tmux session the Agents window opens in.
+- **Agents not running yet** (never started, paused before a conversation,
+  failed) are in no listing, so `project_files` carries each declared agent's
+  state, and clients draw Start from it.
+- **Nested teams** are accepted by the file check now; until they land, a
+  manager under a manager is that agent's error, not the file's.
