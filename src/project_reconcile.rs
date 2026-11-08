@@ -717,7 +717,7 @@ impl Reconciler {
         // to take input. Each step below beats the heartbeat.
         let briefing = (!spec.manager).then_some(spec.brief.as_ref()).flatten();
         let found = await_agent(control, &receipt, spec.provider, false, heartbeat)
-            .map_err(Failed::Uncertain)?;
+            .map_err(|error| never_showed(false, error))?;
         let mut note = None;
         if spec.manager {
             if receipt["briefed"] == false {
@@ -788,10 +788,9 @@ impl Reconciler {
         let (_, rest) = target.split_once(':').unwrap_or_default();
         let (_, pane) = rest.split_once('.').unwrap_or_default();
         let receipt = json!({"pane": pane, "server_key": receipt.server_key});
-        // Launched, it never showed: whether it runs is unknown.
         heartbeat.beat();
         let found = await_agent(control, &receipt, spec.provider, false, heartbeat)
-            .map_err(Failed::Uncertain)?;
+            .map_err(|error| never_showed(true, error))?;
         Ok(Started {
             process_key: found.process_key,
             conversation_key: found.conversation_key,
@@ -1046,6 +1045,19 @@ enum Failed {
     Certain(anyhow::Error),
     /// Something may have: never started again on its own.
     Uncertain(anyhow::Error),
+}
+
+/// A launched agent that never showed. A fresh start's outcome stays
+/// unknown, so it is never repeated. A resume goes back on the backoff: its
+/// next try runs through the resume journal, which refuses while anything
+/// runs that conversation or the last launch's pane root has not exited, so
+/// a conversation never runs twice.
+fn never_showed(resume: bool, error: anyhow::Error) -> Failed {
+    if resume {
+        Failed::Certain(error.context("the resumed agent never showed; trying again once the resume journal shows nothing runs it"))
+    } else {
+        Failed::Uncertain(error)
+    }
 }
 
 struct Found {
@@ -1465,6 +1477,18 @@ mod tests {
             assert!(claim_start(&mut store, &seen, 9).is_none());
             assert!(store.agents[0].starting.is_none());
         }
+    }
+
+    #[test]
+    fn a_resume_that_never_showed_is_retried_but_a_fresh_start_never_is() {
+        assert!(matches!(
+            never_showed(true, anyhow::anyhow!("late")),
+            Failed::Certain(_)
+        ));
+        assert!(matches!(
+            never_showed(false, anyhow::anyhow!("late")),
+            Failed::Uncertain(_)
+        ));
     }
 
     #[test]
