@@ -177,7 +177,49 @@ impl Teams {
                 teams.live.insert((provider, pid), key.to_owned());
             }
         }
+        // A team that loops, which the worker never makes, nests nowhere.
+        let looping: Vec<String> = teams
+            .managed_by
+            .keys()
+            .filter(|key| teams.loops(key))
+            .cloned()
+            .collect();
+        for key in looping {
+            teams.managed_by.remove(&key);
+        }
         teams
+    }
+
+    /// Whether following `key`'s managers comes back to it.
+    fn loops(&self, key: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut current = key;
+        while let Some(manager) = self.managed_by.get(current) {
+            if manager == key {
+                return true;
+            }
+            if !seen.insert(manager.as_str()) {
+                return false;
+            }
+            current = manager;
+        }
+        false
+    }
+
+    /// Whether the conversation `key` is in `manager`'s team at any depth.
+    fn under(&self, key: &str, manager: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut current = key;
+        while let Some(above) = self.managed_by.get(current) {
+            if above == manager {
+                return true;
+            }
+            if !seen.insert(above.as_str()) {
+                return false;
+            }
+            current = above;
+        }
+        false
     }
 
     /// A live agent's conversation.
@@ -2931,6 +2973,8 @@ impl App {
                         &hostless_projects[index],
                         &project_keys,
                         &hostless_projects,
+                        &nested,
+                        0,
                     ));
                 }
             }
@@ -3034,6 +3078,8 @@ impl App {
                                 self.panes[i].project(),
                                 &project_keys,
                                 &hostless_projects,
+                                &nested,
+                                0,
                             ));
                         }
                     }
@@ -3078,6 +3124,8 @@ impl App {
                             p.project(),
                             &project_keys,
                             &hostless_projects,
+                            &nested,
+                            0,
                         ));
                     }
                 }
@@ -3164,10 +3212,11 @@ impl App {
                             continue;
                         };
                         let alone = panes.iter().filter(|other| **other != i).all(|other| {
-                            self.panes[*other]
-                                .agents
-                                .iter()
-                                .all(|agent| self.teams.manager_of(agent) == Some(manager))
+                            self.panes[*other].agents.iter().all(|agent| {
+                                self.teams
+                                    .key(agent)
+                                    .is_some_and(|key| self.teams.under(key, manager))
+                            })
                         });
                         if expanded || alone {
                             anchors.entry(manager.to_owned()).or_insert(Anchor::Pane(i));
@@ -3189,6 +3238,43 @@ impl App {
         }
         if anchors.is_empty() {
             return (nested, moved, moved_hostless);
+        }
+        // A manager listed beneath its own manager is the row its members
+        // go beneath, at any depth.
+        loop {
+            let mut added = false;
+            let mut anchor = |key: Option<&str>, manager: Option<&str>, at: Anchor| {
+                if let (Some(key), Some(manager)) = (key, manager)
+                    && self.teams.managers.contains(key)
+                    && !anchors.contains_key(key)
+                    && anchors.contains_key(manager)
+                {
+                    anchors.insert(key.to_owned(), at);
+                    added = true;
+                }
+            };
+            for (session, members) in sessions {
+                for &i in members {
+                    for agent in &self.panes[i].agents {
+                        anchor(
+                            self.teams.key(agent),
+                            self.teams.manager_of(agent),
+                            Anchor::Pane(i),
+                        );
+                    }
+                }
+                for &index in hostless.get(session).into_iter().flatten() {
+                    let agent = &self.unplaced[index].agent;
+                    anchor(
+                        self.teams.key(agent),
+                        self.teams.manager_of(agent),
+                        Anchor::Hostless(index),
+                    );
+                }
+            }
+            if !added {
+                break;
+            }
         }
         let mut seen = HashSet::new();
         for (session, members) in sessions {
@@ -3217,6 +3303,7 @@ impl App {
                     .teams
                     .manager_of(&self.unplaced[index].agent)
                     .and_then(|manager| anchors.get(manager))
+                    .filter(|anchor| **anchor != Anchor::Hostless(index))
                 {
                     moved_hostless.insert(index);
                     nested.entry(anchor).or_default().1.push(index);
@@ -3227,7 +3314,9 @@ impl App {
     }
 
     /// The rows of a manager's members beneath its row `parent`, each
-    /// targeting its own pane, named with its project when not the manager's.
+    /// targeting its own pane, named with its project when not `project`, the
+    /// one they are listed in; a member that manages has its own beneath it.
+    #[allow(clippy::too_many_arguments)]
     fn member_rows(
         &self,
         (panes, hostless): &(Vec<usize>, Vec<usize>),
@@ -3235,7 +3324,26 @@ impl App {
         project: &str,
         project_keys: &HashMap<&str, String>,
         hostless_projects: &[String],
+        nested: &HashMap<Anchor, (Vec<usize>, Vec<usize>)>,
+        depth: usize,
     ) -> Vec<Row> {
+        // Deeper than any team the worker keeps loops; it stops here.
+        const DEEPEST: usize = 32;
+        let beneath = |anchor: Anchor, key: &str, rows: &mut Vec<Row>| {
+            if depth < DEEPEST
+                && let Some(team) = nested.get(&anchor)
+            {
+                rows.extend(self.member_rows(
+                    team,
+                    key,
+                    project,
+                    project_keys,
+                    hostless_projects,
+                    nested,
+                    depth + 1,
+                ));
+            }
+        };
         let named = |own: &str, title: String| {
             if own == project {
                 title
@@ -3253,15 +3361,16 @@ impl App {
                     |agent| crate::dialog::provider_name(agent.provider).to_owned(),
                 );
             }
+            // Its own pane row's key, so selection and tags follow it.
+            let key = format!(
+                "{}\x1f{:?}/{}.{}",
+                project_keys[p.project()],
+                p.server,
+                p.window,
+                p.id
+            );
             rows.push(Row {
-                // Its own pane row's key, so selection and tags follow it.
-                key: format!(
-                    "{}\x1f{:?}/{}.{}",
-                    project_keys[p.project()],
-                    p.server,
-                    p.window,
-                    p.id
-                ),
+                key: key.clone(),
                 parent: Some(parent.to_owned()),
                 kind: Kind::Pane,
                 pane: Some(i),
@@ -3270,11 +3379,13 @@ impl App {
                 agents: vec![],
                 label: named(p.project(), title),
             });
+            beneath(Anchor::Pane(i), &key, &mut rows);
         }
         for &index in hostless {
             let agent = &self.unplaced[index].agent;
+            let key = format!("hostless:{}:{}", agent.provider, agent.pid);
             rows.push(Row {
-                key: format!("hostless:{}:{}", agent.provider, agent.pid),
+                key: key.clone(),
                 parent: Some(parent.to_owned()),
                 kind: Kind::Window,
                 pane: None,
@@ -3290,6 +3401,7 @@ impl App {
                     },
                 ),
             });
+            beneath(Anchor::Hostless(index), &key, &mut rows);
         }
         rows
     }
@@ -3761,16 +3873,10 @@ impl App {
 
     /// Why these agents cannot be a new manager's team, if they cannot.
     fn team_refusal(&self, members: &[TeamAgent]) -> Option<String> {
-        if members.iter().any(|member| member.master) {
-            return Some("The Master never joins a team; untag it.".into());
-        }
-        members.iter().find(|member| member.manager).map(|member| {
-            format!(
-                "{} manages a team, so it cannot join another; untag it, or release its team with {}.",
-                member.name,
-                self.config.keys.label(Action::Release)
-            )
-        })
+        members
+            .iter()
+            .any(|member| member.master)
+            .then(|| "The Master never joins a team; untag it.".into())
     }
 
     /// Whether a row stands for one agent, a manager.
@@ -3943,11 +4049,13 @@ impl App {
         };
         let refusal = if manager.master {
             Some("The Master leads every agent already; it does not manage a team.".into())
-        } else if manager.managed_by.is_some() {
+        } else if let Some(above) = members
+            .iter()
+            .find(|member| self.teams.under(&manager.key, &member.key))
+        {
             Some(format!(
-                "{} is a member of a team; release it with {} before it manages one.",
-                manager.name,
-                keys.label(Action::Release)
+                "{} leads {}'s team, so it cannot join it; untag it.",
+                above.name, manager.name
             ))
         } else if members.iter().any(|member| member.key == manager.key) {
             Some(format!(
@@ -4166,7 +4274,11 @@ impl App {
                 "make manager",
             ),
             Mode::Release(agents) => {
-                let dissolving = agents.iter().filter(|agent| agent.manager).count();
+                // A manager in a team leaves it and keeps its own.
+                let dissolving = agents
+                    .iter()
+                    .filter(|agent| agent.manager && agent.managed_by.is_none())
+                    .count();
                 let leaving = agents.len() - dissolving;
                 (
                     match (leaving, dissolving) {
@@ -4217,6 +4329,9 @@ impl App {
                     )
                 }
                 (Some(manager), Some(other)) if manager == other => "already its member".into(),
+                (None, Some(other)) if agent.manager => {
+                    format!("leaves {}'s team and keeps its own", self.teams.name(other))
+                }
                 (_, Some(other)) => format!("leaves {}'s team", self.teams.name(other)),
                 (_, None) => String::new(),
             };
@@ -7823,6 +7938,145 @@ mod tests {
         );
     }
 
+    /// The team fixture with Fix A managing Deep, in another tab of the
+    /// other project: three levels.
+    fn nested_fixture() -> App {
+        let mut app = team_fixture();
+        let mut deep = app.panes[3].clone();
+        deep.window = "@6".into();
+        deep.id = "%10".into();
+        deep.pid = 301;
+        deep.window_index = 1;
+        deep.window_active = false;
+        deep.agents[0].pid = 204;
+        deep.agents[0].title = "Deep".into();
+        app.panes.push(deep);
+        let listed = |pid: u32, title: &str, manager: bool, managed_by: Option<&str>| {
+            serde_json::json!({"provider": "omp", "pid": pid, "title": title,
+                "conversation_key": format!("k-{pid}"), "manager": manager,
+                "managed_by": managed_by})
+        };
+        app.teams = Teams::listed(
+            &[
+                listed(200, "Lead", true, None),
+                listed(201, "Fix A", true, Some("k-200")),
+                listed(202, "Fix B", false, Some("k-200")),
+                listed(204, "Deep", false, Some("k-201")),
+            ],
+            &[],
+        );
+        app.rebuild();
+        app
+    }
+
+    #[test]
+    fn teams_nest_three_levels_beneath_their_managers() {
+        let mut app = nested_fixture();
+        let shown: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            shown,
+            [
+                "other",
+                "project",
+                "0: Lead *",
+                "other / Fix B",
+                "Fix A",
+                "other / Deep"
+            ]
+        );
+        let fix_a = row_of(&app, "Fix A");
+        let deep = row_of(&app, "Deep");
+        assert_eq!(app.rows[deep].parent, Some(app.rows[fix_a].key.clone()));
+        app.selected = deep;
+        assert_eq!(app.selected_target(), Some(app.panes[4].location()));
+        // The preview names the selected agent; select one no row matches.
+        app.selected = row_of(&app, "Fix B");
+        let screen = rendered(&mut app, 120, 30);
+        let line = |text: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains(text))
+                .unwrap_or_else(|| panic!("{text} not drawn:\n{screen}"))
+                .to_owned()
+        };
+        let indent = |line: String| {
+            line.chars()
+                .position(|c| matches!(c, '▸' | '└' | '▾' | '├'))
+                .unwrap_or_else(|| panic!("no branch in {line}"))
+        };
+        assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
+        assert_eq!(indent(line("Deep")), indent(line("Fix A")) + 2);
+        assert!(line("Fix A").contains("[Manager]"), "{}", line("Fix A"));
+        assert!(!line("Deep").contains('↳'), "{}", line("Deep"));
+        // The projects view lists the whole tree in the top manager's project.
+        app.config.layout = crate::chooser_layout::Layout::default();
+        app.rebuild();
+        app.selected = row_of(&app, "project");
+        assert_eq!(
+            labels(&app, app.agent_rows()),
+            ["0: Lead *", "other / Fix B", "Fix A", "other / Deep"]
+        );
+        // A sub-manager released leaves its manager and keeps its team.
+        app.config.layout = crate::chooser_layout::Layout::tree();
+        app.rebuild();
+        app.selected = row_of(&app, "Fix A");
+        app.release_mode();
+        let screen = rendered(&mut app, 120, 30);
+        assert!(
+            screen.contains("Release 1 agent from its manager?"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("leaves Lead's team and keeps its own"),
+            "{screen}"
+        );
+        app.mode = Mode::Normal;
+        app.teams.managed_by.remove("k-201");
+        app.rebuild();
+        let shown: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            shown,
+            [
+                "other",
+                "project",
+                "0: Lead *",
+                "other / Fix B",
+                "1: Fix A",
+                "other / Deep"
+            ]
+        );
+        assert_eq!(
+            app.rows[row_of(&app, "Deep")].parent,
+            Some(app.rows[row_of(&app, "1: Fix A")].key.clone())
+        );
+    }
+
+    #[test]
+    fn a_team_that_loops_nests_nowhere() {
+        let listed = |pid: u32, managed_by: &str| {
+            serde_json::json!({"provider": "omp", "pid": pid, "title": "A",
+                "conversation_key": format!("k-{pid}"), "manager": true,
+                "managed_by": managed_by})
+        };
+        let teams = Teams::listed(&[listed(1, "k-2"), listed(2, "k-1")], &[]);
+        assert!(teams.managed_by.is_empty());
+        let mut app = nested_fixture();
+        app.teams.managed_by.insert("k-200".into(), "k-204".into());
+        let looping = Teams::listed(
+            &app.teams
+                .managed_by
+                .iter()
+                .map(|(key, manager)| {
+                    serde_json::json!({"conversation_key": key,
+                    "manager": true, "managed_by": manager})
+                })
+                .collect::<Vec<_>>(),
+            &[],
+        );
+        assert!(!looping.managed_by.contains_key("k-200"));
+        assert!(!looping.under("k-204", "k-200"));
+    }
+
     #[test]
     fn the_projects_view_lists_members_beneath_their_manager_in_its_project() {
         let mut app = team_fixture();
@@ -8140,23 +8394,32 @@ mod tests {
         app.selected = lead;
         app.absorb_mode();
         assert!(app.error.starts_with("Tag the agents"), "{}", app.error);
-        // A member cannot manage, nor the Master; a manager cannot join.
+        // Teams nest: a member may manage, and a manager may join a team,
+        // but never one it leads at any depth.
         let fix_a = app.rows[row_of(&app, "Fix A")].key.clone();
         app.tags.insert(fix_a.clone());
         app.selected = row_of(&app, "Fix B");
         app.absorb_mode();
-        assert!(app.error.contains("is a member of a team"), "{}", app.error);
+        assert!(
+            matches!(&app.mode, Mode::Absorb { manager, .. } if manager.key == "k-202"),
+            "{}",
+            app.error
+        );
+        app.mode = Mode::Normal;
+        app.tags.clear();
         app.tags.insert(app.rows[lead].key.clone());
         app.selected = row_of(&app, "Fix A");
+        app.absorb_mode();
+        assert_eq!(
+            app.error,
+            "Lead leads Fix A's team, so it cannot join it; untag it."
+        );
         app.error.clear();
+        app.tags.insert(fix_a.clone());
         app.release_mode();
         assert!(matches!(&app.mode, Mode::Release(agents) if agents.len() == 2));
         app.mode = Mode::Normal;
-        assert!(
-            app.team_refusal(&app.tagged_team_agents())
-                .unwrap()
-                .contains("Lead manages a team")
-        );
+        assert_eq!(app.team_refusal(&app.tagged_team_agents()), None);
         // The selected manager takes the tagged agents.
         app.tags.clear();
         app.tags.insert(fix_a);
