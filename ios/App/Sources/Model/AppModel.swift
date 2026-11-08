@@ -21,6 +21,12 @@ enum Route: Hashable {
     case projectSchedules(String)
     case schedule(String)
     case settings
+    /// The admin's people: instances, their projects and machines.
+    case people
+    /// Every share this person gave and received.
+    case sharing
+    /// The admin's Claude login as machines and people use it.
+    case claudeLogin
     /// Every agent's terminal on the canvas, with what needs you, works,
     /// ended, and comes up, across every project.
     case overview
@@ -38,6 +44,9 @@ enum Route: Hashable {
         case .projectSchedules(let project): return "schedules/\(project)"
         case .schedule(let id): return "schedule/\(id)"
         case .settings: return "settings"
+        case .people: return "people"
+        case .sharing: return "sharing"
+        case .claudeLogin: return "claude-login"
         case .overview: return "overview"
         }
     }
@@ -55,6 +64,9 @@ enum Route: Hashable {
         case "schedules": self = .schedules
         case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
         case "settings": self = .settings
+        case "people": self = .people
+        case "sharing": self = .sharing
+        case "claude-login": self = .claudeLogin
         case "overview": self = .overview
         default: return nil
         }
@@ -222,6 +234,21 @@ final class AppModel {
     private(set) var projectFiles = ProjectFiles()
     /// Project files and declared agents with a trust, approval, or start on its way.
     private(set) var projectBusy: Set<String> = []
+    /// Every person's instance, as the admin's People screen last read them.
+    var instances: [WireInstance]?
+    var instancesError: String?
+    /// Container projects by person: "" for this person's own.
+    var containerProjects: [String: [WireContainerProject]] = [:]
+    var containerProjectsError: [String: String] = [:]
+    /// The Claude login's status, as the admin's Settings last read it.
+    var claudeLogin: ClaudeLogin?
+    var claudeLoginError: String?
+    /// Shares being changed, left, or made, by ID (or `topic:`/`project:` for a new one).
+    var sharingBusy: Set<String> = []
+    /// Shares this device just left, whose chats go without a toast saying so.
+    @ObservationIgnored var leftShares: Set<String> = []
+    /// Why the worker refused each request it refused, by request ID, until read.
+    @ObservationIgnored var refusals: [String: WireRefusal] = [:]
     private(set) var canvas: Board?
     private(set) var canvasError: String?
     /// Canvas reads finished, whatever came of them, so a board just opened knows when one has come since.
@@ -369,6 +396,14 @@ final class AppModel {
         }
         project(over: nil)
         prerenderRecent()
+    }
+
+    /// Keeps what a `people` or `shares` reply said, as their events would.
+    func adoptSharing(people: People? = nil, shares: WireShares? = nil) {
+        var next = state
+        if let people { next.people = people }
+        if let shares { next.shares = shares }
+        if next != state { state = next }
     }
 
     // MARK: Projections
@@ -660,6 +695,7 @@ final class AppModel {
                 // The server no longer holds this attachment.
                 failFetch(String(result.request.dropFirst(Self.fetchPrefix.count)))
             case .result(let result):
+                if let refusal = result.refusal { refusals[result.request] = refusal }
                 let message = result.message ?? "Request failed"
                 settle(
                     result.request,
@@ -670,12 +706,18 @@ final class AppModel {
                 // Changes made while away are not replayed: a new connection,
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
+                Task { await refreshSharing() }
                 // The server's config may have changed: options read before are read again.
                 if launchOptions != nil { Task { await refreshLaunchOptions() } }
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
                 prerenderRecent()
+            case .unshared(let title, let by):
+                // A share this device left says so itself.
+                if leftShares.isEmpty { toast = Toast(text: "\(by) no longer shares “\(title)” with you", isWarning: true) }
+            case .claudeLoginChanged:
+                if claudeLogin != nil { Task { await refreshClaudeLogin() } }
             case .pushRegistered:
                 break
             case .getMessage(let topic, let id):
@@ -1701,6 +1743,10 @@ final class AppModel {
         members: [String] = [], task: String = "", team: LaunchPick = LaunchPick()
     ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
+        // A received shared project starts it at its sharer's, by its group.
+        if let shared = listing.groups.values.first(where: { $0.name == project.name && $0.sharedBy != nil }) {
+            args["group"] = .string(shared.id)
+        }
         if let provider { args["provider"] = .string(provider) }
         if let model = pick.model { args["model"] = .string(model) }
         if let effort = pick.effort { args["effort"] = .string(effort) }

@@ -1,0 +1,715 @@
+import Foundation
+import MuxscopeKit
+
+/// The mock's sharing world, as web/mock/sharing.ts has it: this device's person
+/// is the admin, Georgi; Ana shares a container project (recipes) as
+/// Collaborator and Boris a chat (Trip notes) as Viewer, his Muxscope out of
+/// reach; Georgi shares groceries with Ana and the garden chat with Boris.
+/// Off unless `-UITestSharing` (or MUX_SHARING) is given, so the other fixtures
+/// stay as they are. More launch arguments, for screens:
+///   -UITestNotAdmin               the device's person is not the admin
+///   -UITestPeer ana=unreachable   a person's link at launch
+///   -UITestJobFail image          the next job fails at that step
+///   -UITestRevokeAfter 4          Ana ends the recipes share after 4 seconds
+///   -UITestPromptAfter 4          Ana prompts Grocery list after 4 seconds
+final class MockSharing: @unchecked Sendable {
+    nonisolated(unsafe) static let shared = MockSharing()
+
+    static var on: Bool {
+        ProcessInfo.processInfo.arguments.contains("-UITestSharing") || ProcessInfo.processInfo.environment["MUX_SHARING"] != nil
+    }
+
+    static let instanceSteps = [
+        "record", "user", "groups", "home", "linger", "subids", "copy", "setup", "claude_socket", "worker", "serve", "ready",
+    ]
+    static let updateSteps = ["copy", "setup", "claude_socket", "worker", "ready"]
+    static let removeSteps = ["shares", "worker", "linger", "user", "home", "claude_socket", "record"]
+    static let projectSteps = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"]
+    static let projectRemoveSteps = ["shares", "container", "volumes", "clone"]
+    static let stepSeconds = 0.6
+
+    let base = (Date().timeIntervalSince1970 * 1000).rounded()
+    let minute = 60_000.0
+    var admin = !ProcessInfo.processInfo.arguments.contains("-UITestNotAdmin")
+    var people: [[String: JSON]] = []
+    var given: [[String: JSON]] = []
+    var received: [[String: JSON]] = []
+    var instances: [[String: JSON]] = []
+    var projects: [String: [[String: JSON]]] = [:]
+    var jobs: [[String: JSON]] = []
+    var failStep = UITestScenario.argument("-UITestJobFail")
+    var nextJob = 1
+    var nextShare = 1
+    /// Received chats: their share and sharer.
+    var sharedTopics: [String: (share: String, person: String)] = [:]
+    /// Received chats' titles, states, and groups, in order.
+    var receivedTopics: [(id: String, title: String, state: String, group: String)] = []
+    var receivedGroups: [JSON] = []
+    /// The garden project of Georgi's: its group and chat exist only in this world.
+    static let gardenGroup: JSON = ["id": "g-garden", "name": "garden", "machine": ["name": "garden", "state": "stopped"]]
+
+    init() { world() }
+
+    func world() {
+        people = [
+            ["name": "georgi", "display_name": "Georgi", "admin": true, "me": true, "state": "linked"],
+            ["name": "ana", "display_name": "Ana", "admin": false, "me": false, "state": "linked"],
+            ["name": "boris", "display_name": "Boris", "admin": false, "me": false, "state": "unreachable"],
+        ]
+        if let peer = UITestScenario.argument("-UITestPeer"), case let parts = peer.split(separator: "="), parts.count == 2 {
+            setLink(String(parts[0]), String(parts[1]))
+        }
+        given = [
+            [
+                "id": "s-groceries", "kind": "project", "project": "groceries", "person": "ana", "name": "Ana",
+                "role": "collaborator", "created_ms": .number(base - 50 * minute),
+            ],
+            [
+                "id": "s-garden", "kind": "chat", "project": "garden", "topic": "t-garden", "conversation_key": "k-t-garden",
+                "person": "boris", "name": "Boris", "role": "viewer", "created_ms": .number(base - 40 * minute),
+            ],
+        ]
+        received = [
+            [
+                "id": "r-ana-recipes", "kind": "project", "project": "recipes", "group": "g-peer-ana-recipes", "person": "ana",
+                "by": "Ana", "role": "collaborator",
+            ],
+            [
+                "id": "r-boris-trip", "kind": "chat", "project": "trip", "topic": "ts3", "group": "g-peer-boris-trip",
+                "person": "boris", "by": "Boris", "role": "viewer",
+            ],
+        ]
+        instances = [
+            [
+                "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8798, "web_url": "https://host.tailnet.ts.net:8798",
+                "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
+                "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
+            ],
+            [
+                "name": "boris", "display_name": "Boris", "uid": 1002, "port": 8799, "web_url": "https://host.tailnet.ts.net:8799",
+                "state": "ready", "worker_running": false, "endpoint_up": false, "current": false, "link": "unreachable",
+                "projects": [],
+            ],
+        ]
+        projects = [
+            "georgi": [
+                [
+                    "name": "groceries", "state": "running", "repo": "/home/georgi/projects/groceries", "origin": "existing",
+                    "image_current": true, "memory": "4g", "agents": 1,
+                    "shares": [["id": "s-groceries", "name": "Ana", "role": "collaborator", "kind": "project"]],
+                ],
+                [
+                    "name": "garden", "state": "stopped", "repo": "/home/georgi/projects/garden", "origin": "new",
+                    "image_current": false, "memory": "4g", "agents": 0, "unfetched": ["watering-v2"],
+                ],
+            ],
+            "ana": [
+                [
+                    "name": "recipes", "state": "running", "repo": "/home/ana/projects/recipes", "origin": "clone",
+                    "image_current": true, "memory": "4g", "agents": 2,
+                ]
+            ],
+            "boris": [],
+        ]
+        receivedGroups = [
+            ["id": "g-peer-ana-recipes", "name": "recipes", "shared_by": "Ana", "machine": ["name": "recipes", "state": "running"]],
+            ["id": "g-peer-boris-trip", "name": "trip", "shared_by": "Boris", "machine": ["name": "trip", "state": "running"]],
+        ]
+        receivedTopics = [
+            ("ts1", "Meal plan", "idle", "g-peer-ana-recipes"), ("ts2", "Shopping list", "running", "g-peer-ana-recipes"),
+            ("ts3", "Trip notes", "idle", "g-peer-boris-trip"),
+        ]
+        sharedTopics = [
+            "ts1": ("r-ana-recipes", "ana"), "ts2": ("r-ana-recipes", "ana"), "ts3": ("r-boris-trip", "boris"),
+        ]
+    }
+
+    // MARK: Lookups
+
+    func person(_ name: String) -> [String: JSON]? { people.first { $0["name"]?.string == name } }
+    func stateOf(_ name: String) -> String { person(name)?["state"]?.string ?? "unreachable" }
+    func instance(_ name: String) -> [String: JSON]? { instances.first { $0["name"]?.string == name } }
+
+    func setLink(_ name: String, _ state: String) {
+        for index in people.indices where people[index]["name"]?.string == name { people[index]["state"] = .string(state) }
+        for index in instances.indices where instances[index]["name"]?.string == name {
+            instances[index]["link"] = .string(state)
+        }
+    }
+
+    func receivedShare(topic: String) -> [String: JSON]? {
+        sharedTopics[topic].flatMap { entry in received.first { $0["id"]?.string == entry.share } }
+    }
+
+    // MARK: Snapshot
+
+    var features: [String: JSON] { ["admin": .bool(admin)] }
+
+    var groups: [JSON] {
+        guard Self.on else { return [] }
+        let live = Set(received.compactMap { $0["group"]?.string })
+        return [Self.gardenGroup] + receivedGroups.filter { live.contains($0["id"].string ?? "") }
+    }
+
+    /// The machine Georgi's chats of groceries run in, as the group carries it.
+    func groupMachine(_ id: String) -> JSON? {
+        Self.on && id == "g-groceries" ? ["name": "groceries", "state": "running"] : nil
+    }
+
+    func topics(_ make: (String, String, String, String) -> JSON) -> [JSON] {
+        guard Self.on else { return [] }
+        var all = [make("t-garden", "Watering schedule", "exited", "g-garden")]
+        for topic in receivedTopics where sharedTopics[topic.id] != nil { all.append(make(topic.id, topic.title, topic.state, topic.group)) }
+        return all
+    }
+
+    /// What a chat's topic carries for sharing: `shared` and its machine for a
+    /// received one, `shares` for a given one.
+    func fields(_ id: String, group: String) -> [String: JSON] {
+        guard Self.on else { return [:] }
+        if let share = receivedShare(topic: id), let person = share["person"]?.string {
+            let machine = receivedGroups.first { $0["id"].string == group }?["machine"] ?? nil
+            return [
+                "shared": [
+                    "by": share["by"] ?? "", "role": share["role"] ?? "", "kind": share["kind"] ?? "",
+                    "state": .string(stateOf(person)),
+                ],
+                "machine": machine,
+            ]
+        }
+        var fields: [String: JSON] = [:]
+        if id == "t-garden" { fields["machine"] = ["name": "garden", "state": "stopped"] }
+        let project = id == "t-garden" ? "garden" : group == "g-groceries" ? "groceries" : nil
+        guard let project else { return fields }
+        let to = given.filter { share in
+            share["kind"]?.string == "chat" ? share["topic"]?.string == id : share["project"]?.string == project
+        }
+        .map { share -> JSON in
+            ["id": share["id"] ?? "", "name": share["name"] ?? "", "role": share["role"] ?? "", "kind": share["kind"] ?? ""]
+        }
+        if !to.isEmpty { fields["shares"] = .array(to) }
+        return fields
+    }
+
+    func messages(_ message: (Int, String?, String, Double, String, [String: JSON]) -> JSON) -> [JSON] {
+        guard Self.on else { return [] }
+        let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]
+        let page: JSON = ["id": "page-mealplan", "mime": "text/html", "size": 1200, "file_name": "ana--recipes--2026-11-08-meal-plan.html"]
+        var all: [JSON] = []
+        func ana(_ via: JSON) -> JSON { ["kind": "person", "name": "Ana", "via": via] }
+        // Ana's own prompt in her project: a card with her name, never this person's bubble.
+        all.append(message(301, "ts1", "owner", -110, "Plan dinners for the week, vegetarian on Monday.", ["origin": ana(["kind": "app"]), "history": true]))
+        all.append(message(
+            302, "ts1", "agent", -108, "Here's the week. Monday is a lentil curry; the rest are on the page.",
+            ["format": "markdown", "blobs": [page], "history": true]))
+        all.append(message(303, "ts1", "agent", -107.9, "", ["kind": "image", "blobs": [chart], "history": true]))
+        // This person's own prompt in the shared chat: a bubble, as anywhere.
+        all.append(message(304, "ts1", "owner", -60, "Swap Thursday for something with tofu.", ["history": true, "outcome": "accepted"]))
+        all.append(message(305, "ts1", "agent", -59, "Thursday is now a tofu stir-fry.", ["history": true]))
+        // Ana's agent prompted this one: what of hers sent it shows on the card.
+        all.append(message(
+            306, "ts2", "owner", -25, "Turn the meal plan into a shopping list.",
+            ["origin": ana(["kind": "agent", "name": "Planner"]), "history": true]))
+        all.append(message(
+            307, "ts3", "owner", -290, "Collect the train times for Saturday.",
+            ["origin": ["kind": "person", "name": "Boris", "via": ["kind": "chooser"]], "history": true]))
+        all.append(message(308, "ts3", "agent", -288, "The 08:12 and the 09:40 both reach Leipzig before noon.", ["history": true]))
+        // Ana prompted groceries, which this person shares with her.
+        all.append(message(309, "t-grocery", "owner", 6, "Add oat milk to the pantry list.", ["origin": ana(["kind": "app"]), "history": true]))
+        all.append(message(310, "t-grocery", "agent", 6.5, "Added oat milk.", ["history": true]))
+        all.append(message(311, "t-garden", "agent", -900, "Watering moves to 06:00 from Monday.", ["history": true]))
+        return all
+    }
+
+    // MARK: Refusals
+
+    /// Why the worker refuses this in a received chat; `need` is the role it takes, or nil for never.
+    func refusal(_ topic: String?, need: WireShareRole?) -> (reason: String, message: String)? {
+        guard Self.on, let topic, let share = receivedShare(topic: topic), let person = share["person"]?.string else { return nil }
+        let by = share["by"]?.string ?? ""
+        if stateOf(person) != "linked" { return ("peer_unreachable", "\(by)'s Muxscope is not reachable; nothing was sent.") }
+        guard let need else { return ("share_role", "Only the person who shares this chat can do that.") }
+        if need == .collaborator && share["role"]?.string != "collaborator" {
+            return ("share_role", "\(by) shares this chat with you to view, not to prompt.")
+        }
+        return nil
+    }
+
+    func agentsRefusal(_ frame: JSON) -> (reason: String, message: String)? {
+        let args = frame["args"]
+        let topic = args["topic"].string ?? args["id"].string
+        if frame["action"] == "create", Self.on, let group = args["group"].string,
+            let share = received.first(where: { $0["group"]?.string == group })
+        {
+            let by = share["by"]?.string ?? ""
+            if share["kind"]?.string != "project" { return ("share_role", "Only a shared project lets you start agents in it.") }
+            if share["role"]?.string != "collaborator" { return ("share_role", "\(by) shares this project with you to view, not to start agents.") }
+        }
+        let viewer: Set<String> = ["info", "mute"]
+        let collaborator: Set<String> = ["commands", "interrupt", "resume"]
+        let never: Set<String> = ["stop", "delete", "delete_plan", "rename", "keep", "avatar", "assign", "release"]
+        let action = frame["action"].string ?? ""
+        if viewer.contains(action) { return refusal(topic, need: .viewer) }
+        if collaborator.contains(action) { return refusal(topic, need: .collaborator) }
+        if never.contains(action) { return refusal(topic, need: nil) }
+        return nil
+    }
+
+    /// A chat started in a received shared project joins it.
+    func adopt(_ topic: String, title: String, group: String) {
+        guard let share = received.first(where: { $0["group"]?.string == group }) else { return }
+        sharedTopics[topic] = (share["id"]?.string ?? "", share["person"]?.string ?? "")
+        receivedTopics.append((topic, title, "idle", group))
+    }
+
+    // MARK: Events
+
+    var sharesValue: [String: JSON] {
+        [
+            "given": .array(given.map(JSON.object)),
+            "received": .array(received.map { share in
+                var share = share
+                let person = share.removeValue(forKey: "person")?.string ?? ""
+                share["state"] = .string(stateOf(person))
+                return .object(share)
+            }),
+        ]
+    }
+
+    func announceShares(_ socket: MockSocket) {
+        var frame = sharesValue
+        frame["type"] = "shares"
+        socket.event(.object(frame))
+    }
+
+    func announcePeople(_ socket: MockSocket) { socket.event(["type": "people", "people": .array(people.map(JSON.object))]) }
+    func announceJobs(_ socket: MockSocket) { socket.event(["type": "jobs", "jobs": .array(jobs.map(JSON.object))]) }
+
+    /// The chats of a person's shares, again, as their topic events.
+    func refreshTopics(_ socket: MockSocket, person: String) {
+        for (id, entry) in sharedTopics where entry.person == person {
+            if let topic = socket.topicJSON(id) { socket.event(["type": "topic", "topic": topic]) }
+        }
+    }
+
+    func refreshGiven(_ socket: MockSocket) {
+        for id in ["t-grocery", "t-pantry", "t-garden"] {
+            if let topic = socket.topicJSON(id) { socket.event(["type": "topic", "topic": topic]) }
+        }
+    }
+
+    /// A received share ends: its chats go, as topic_deleted.
+    func endReceived(_ socket: MockSocket, _ id: String, toast: String? = nil) {
+        received.removeAll { $0["id"]?.string == id }
+        for (topic, entry) in sharedTopics where entry.share == id {
+            sharedTopics[topic] = nil
+            socket.event(["type": "topic_deleted", "topic": .string(topic)])
+        }
+        announceShares(socket)
+        if let toast { socket.push(["type": "toast", "text": .string(toast)]) }
+    }
+
+    func syncProjectShares() {
+        for index in projects["georgi", default: []].indices {
+            let name = projects["georgi"]![index]["name"]?.string
+            let to = given.filter { $0["kind"]?.string == "project" && $0["project"]?.string == name }
+                .map { share -> JSON in ["id": share["id"] ?? "", "name": share["name"] ?? "", "role": share["role"] ?? "", "kind": "project"] }
+            projects["georgi"]![index]["shares"] = to.isEmpty ? nil : .array(to)
+        }
+    }
+
+    /// Starts a job whose steps each take `stepSeconds`; `-UITestJobFail` fails the first at a step.
+    func startJob(
+        _ socket: MockSocket, kind: String, instance: String, target: String, steps: [String], done: @escaping () -> Void = {}
+    ) -> String {
+        let id = "job-\(nextJob)"
+        nextJob += 1
+        let failAt = failStep
+        failStep = nil
+        jobs.insert(
+            [
+                "id": .string(id), "kind": .string(kind), "instance": .string(instance), "target": .string(target),
+                "step": .string(steps[0]), "steps": .array(steps.map(JSON.string)), "state": "running",
+                "started_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
+            ], at: 0)
+        announceJobs(socket)
+        Task { @MainActor in
+            for (index, step) in steps.enumerated() {
+                try? await Task.sleep(nanoseconds: UInt64(Self.stepSeconds * 1_000_000_000))
+                guard let at = self.jobs.firstIndex(where: { $0["id"]?.string == id }) else { return }
+                self.jobs[at]["step"] = .string(step)
+                let now = JSON.number((Date().timeIntervalSince1970 * 1000).rounded())
+                if failAt == step {
+                    self.jobs[at]["state"] = "failed"
+                    self.jobs[at]["error"] = .string(
+                        "\(step): exit status 1\n" + (step == "image" ? "podman build: no space left on device" : "the command failed"))
+                    self.jobs[at]["ended_ms"] = now
+                    self.announceJobs(socket)
+                    return
+                }
+                if index == steps.count - 1 {
+                    self.jobs[at]["state"] = "done"
+                    self.jobs[at]["ended_ms"] = now
+                    done()
+                }
+                self.announceJobs(socket)
+            }
+        }
+        return id
+    }
+
+    /// After launch: Ana ends a share, or prompts a chat shared with her, as the arguments say.
+    func scheduleLaunchEvents(_ socket: MockSocket) {
+        guard Self.on else { return }
+        if let after = UITestScenario.argument("-UITestRevokeAfter").flatMap(Double.init) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
+                self.endReceived(socket, "r-ana-recipes", toast: "Ana stopped sharing recipes with you.")
+            }
+        }
+        if let after = UITestScenario.argument("-UITestPromptAfter").flatMap(Double.init) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
+                socket.emitMessage(topic: "t-grocery", from: "owner", text: "Add eggs too.", extra: ["origin": ["kind": "person", "name": "Ana", "via": ["kind": "app"]]])
+            }
+        }
+    }
+
+    // MARK: Requests
+
+    /// Answers `people`, `projects`, `shares`, and `claude_login`; false for any other frame.
+    func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
+        guard let type = frame["type"].string, ["people", "projects", "shares", "claude_login"].contains(type) else { return false }
+        let args = frame["args"]
+        let action = frame["action"].string
+        func reply(_ body: [String: JSON]) {
+            var out: [String: JSON] = ["type": .string("\(type)_result"), "request": frame["request"]]
+            if let action { out["action"] = .string(action) }
+            for (key, value) in body { out[key] = value }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                socket.push(.object(out))
+            }
+        }
+        func ok(_ value: JSON = [:]) { reply(["ok": true, "value": value]) }
+        func fail(_ reason: String, _ message: String) {
+            reply(["ok": false, "uncertain": false, "reason": .string(reason), "message": .string(message)])
+        }
+        guard Self.on else {
+            // A worker without sharing: nobody else on this computer.
+            if type == "people" && action == "list" {
+                ok(["people": [["name": "georgi", "display_name": "Georgi", "admin": false, "me": true, "state": "linked"]]])
+            } else if type == "shares" && action == "list" {
+                ok(["given": [], "received": []])
+            } else if type == "claude_login" {
+                ok(["source": nil, "targets": [], "plugin": "unavailable"])
+            } else {
+                fail("admin_only", "Only the admin's devices can do this.")
+            }
+            return true
+        }
+        switch type {
+        case "people": people(frame, args, action, ok, fail, socket)
+        case "projects": projects(frame, args, action, ok, fail, socket)
+        case "shares": shares(args, action, ok, fail, socket)
+        default:
+            if admin { ok(claudeLogin()) } else { fail("admin_only", "Only the admin's devices can do this.") }
+        }
+        return true
+    }
+
+    private func people(
+        _ frame: JSON, _ args: JSON, _ action: String?, _ ok: (JSON) -> Void, _ fail: (String, String) -> Void, _ socket: MockSocket
+    ) {
+        if action == "list" { return ok(["people": .array(people.map(JSON.object))]) }
+        guard admin else { return fail("admin_only", "Only the admin's devices can do this.") }
+        let name = args["name"].string ?? ""
+        switch action {
+        case "instances":
+            ok(["instances": .array(instances.map(JSON.object))])
+        case "add":
+            guard instanceNameProblem(name) == nil else {
+                return fail("invalid", "A name is lowercase letters, digits, and dashes, starting with a letter.")
+            }
+            if instance(name) != nil || name == "georgi" { return fail("exists", "\(name) already exists.") }
+            if name == "nosudo" { return fail("sudo_password", "Run `muxscope instance add nosudo` in a terminal once: sudo asks for a password.") }
+            let display = args["display_name"].string.flatMap { $0.isEmpty ? nil : $0 } ?? name.prefix(1).uppercased() + name.dropFirst()
+            let job = startJob(socket, kind: "instance_add", instance: name, target: name, steps: Self.instanceSteps) {
+                let port = 8800 + self.instances.count
+                self.instances.append([
+                    "name": .string(name), "display_name": .string(display), "uid": .number(Double(1003 + self.instances.count)),
+                    "port": .number(Double(port)), "web_url": .string("https://host.tailnet.ts.net:\(port)"), "state": "ready",
+                    "worker_running": true, "endpoint_up": true, "current": true, "link": "linked", "projects": [],
+                ])
+                self.people.append(["name": .string(name), "display_name": .string(display), "admin": false, "me": false, "state": "linked"])
+                self.projects[name] = []
+                self.announcePeople(socket)
+            }
+            ok(["job": .string(job)])
+        case "pair":
+            guard let found = instance(name) else { return fail("unknown", "No such person.") }
+            let display = found["display_name"]?.string ?? name
+            if found["link"]?.string != "linked" { return fail("peer_unreachable", "\(display)'s Muxscope is not reachable.") }
+            let code = String(("PAIR" + name.uppercased() + String(repeating: "X", count: 16)).prefix(20))
+            let url = found["web_url"]?.string ?? ""
+            ok([
+                "code": .string(code), "qr": .string("\(url)/#pair=\(code)"), "web_url": .string(url),
+                "expires_ms": .number((Date().timeIntervalSince1970 * 1000).rounded() + 10 * minute),
+            ])
+        case "update":
+            let target = name.isEmpty ? "all" : name
+            if !name.isEmpty && instance(name) == nil { return fail("unknown", "No such person.") }
+            let job = startJob(socket, kind: "instance_update", instance: target, target: target, steps: Self.updateSteps) {
+                for index in self.instances.indices where name.isEmpty || self.instances[index]["name"]?.string == name {
+                    self.instances[index]["current"] = true
+                }
+            }
+            ok(["job": .string(job)])
+        case "remove_plan":
+            guard let found = instance(name) else { return fail("unknown", "No such person.") }
+            let display = found["display_name"]?.string ?? name
+            let uid = found["uid"]?.number.map { String(Int($0)) } ?? "?"
+            ok([
+                "plan": .string("plan-\(name)"),
+                "lines": [
+                    .string("\(display)'s home goes: their conversations, chats, paired devices, and their container projects with their clones."),
+                    .string("Linux user \(name) (uid \(uid)) and its home /home/\(name)"),
+                    .string("Shares to and from \(display)"),
+                    .string("Their Claude socket directory /var/lib/muxscope-claude/\(name)"),
+                ],
+            ])
+        case "remove":
+            let target = (args["plan"].string ?? "").replacingOccurrences(of: "plan-", with: "")
+            guard instance(target) != nil else { return fail("changed", "What removing them takes changed; review it again.") }
+            let job = startJob(socket, kind: "instance_remove", instance: target, target: target, steps: Self.removeSteps) {
+                self.instances.removeAll { $0["name"]?.string == target }
+                self.people.removeAll { $0["name"]?.string == target }
+                self.given.removeAll { $0["person"]?.string == target }
+                for share in self.received where share["person"]?.string == target {
+                    self.endReceived(socket, share["id"]?.string ?? "")
+                }
+                self.announcePeople(socket)
+                self.announceShares(socket)
+                self.refreshGiven(socket)
+            }
+            ok(["job": .string(job)])
+        case "rename":
+            let display = args["display_name"].string ?? ""
+            guard instance(name) != nil else { return fail("unknown", "No such person.") }
+            if displayNameProblem(display) != nil { return fail("invalid", "A display name is 1 to 40 characters, with no quotes.") }
+            for index in instances.indices where instances[index]["name"]?.string == name { instances[index]["display_name"] = .string(display) }
+            for index in people.indices where people[index]["name"]?.string == name { people[index]["display_name"] = .string(display) }
+            for index in given.indices where given[index]["person"]?.string == name { given[index]["name"] = .string(display) }
+            for index in received.indices where received[index]["person"]?.string == name { received[index]["by"] = .string(display) }
+            announcePeople(socket)
+            announceShares(socket)
+            refreshTopics(socket, person: name)
+            refreshGiven(socket)
+            ok([:])
+        default:
+            fail("invalid", "Unknown people action.")
+        }
+    }
+
+    private func projects(
+        _ frame: JSON, _ args: JSON, _ action: String?, _ ok: (JSON) -> Void, _ fail: (String, String) -> Void, _ socket: MockSocket
+    ) {
+        let owner = args["instance"].string ?? "georgi"
+        if args["instance"].string != nil {
+            guard admin else { return fail("admin_only", "Only the admin's devices can do this.") }
+            guard let found = instance(owner) else { return fail("unknown", "No such person.") }
+            if found["link"]?.string != "linked" {
+                return fail("peer_unreachable", "\(found["display_name"]?.string ?? owner)'s Muxscope is not reachable.")
+            }
+        }
+        let list = projects[owner, default: []]
+        let name = args["name"].string
+        let index = list.firstIndex { $0["name"]?.string == name }
+        func machine(_ change: (inout [String: JSON]) -> Void) {
+            guard let index else { return fail("unknown", "No such container project.") }
+            change(&projects[owner]![index])
+            ok(["machine": .object(projects[owner]![index])])
+        }
+        switch action {
+        case "list":
+            ok(["projects": .array(list.map(JSON.object))])
+        case "create":
+            let from = args["from"]
+            let project: String
+            let origin: String
+            if let folder = from["existing"].string {
+                project = String(folder.split(separator: "/").last ?? "")
+                origin = "existing"
+                // A folder named plain-* is no git repository: the app offers to make it one.
+                if project.hasPrefix("plain-") && args["make_git"] != true { return fail("not_git", "\(folder) is not a git repository.") }
+            } else if let new = from["new"].string {
+                project = new
+                origin = "new"
+            } else if let url = from["clone"].string {
+                project = from["name"].string ?? ProjectSource.cloneName(url)
+                origin = "clone"
+            } else {
+                return fail("invalid", "Say what to make it from: existing, new, or clone.")
+            }
+            if project.isEmpty { return fail("invalid", "That is not a project name.") }
+            if list.contains(where: { $0["name"]?.string == project }) { return fail("exists", "\(project) is already a container project.") }
+            projects[owner, default: []].append([
+                "name": .string(project), "state": "absent", "repo": .string("/home/\(owner)/projects/\(project)"),
+                "origin": .string(origin), "image_current": true, "memory": "4g", "agents": 0,
+            ])
+            let steps = Self.projectSteps.filter { $0 != "clone" || origin == "clone" }
+            let job = startJob(socket, kind: "project_create", instance: owner, target: project, steps: steps) {
+                for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == project {
+                    self.projects[owner]![at]["state"] = "running"
+                }
+                for at in self.instances.indices where self.instances[at]["name"]?.string == owner {
+                    var list = self.instances[at]["projects"]?.array ?? []
+                    list.append(["name": .string(project), "machine": ["name": .string(project), "state": "running"]])
+                    self.instances[at]["projects"] = .array(list)
+                }
+            }
+            ok(["job": .string(job)])
+        case "start": machine { $0["state"] = "running" }
+        case "stop": machine { $0["state"] = "stopped" }
+        case "fetch": machine { $0["unfetched"] = [] }
+        case "update": machine { $0["image_current"] = true }
+        case "recreate":
+            guard index != nil, let name else { return fail("unknown", "No such container project.") }
+            let job = startJob(socket, kind: "machine_recreate", instance: owner, target: name, steps: ["image", "create", "ready"]) {
+                for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
+                    self.projects[owner]![at]["state"] = "running"
+                    self.projects[owner]![at]["image_current"] = true
+                }
+            }
+            ok(["job": .string(job)])
+        case "remove_plan":
+            guard let index else { return fail("unknown", "No such container project.") }
+            let project = list[index]
+            let repo = project["repo"]?.string ?? ""
+            let purge = args["purge"] == true
+            var lines = ["The container \(name ?? "")"]
+            if purge { lines.append("Its volumes and its clone of \(repo)") }
+            let unfetched = (project["unfetched"]?.array ?? []).compactMap(\.string)
+            if !unfetched.isEmpty { lines.append("Branches not fetched yet, which go with it: \(unfetched.joined(separator: ", "))") }
+            let ending = given.filter { $0["project"]?.string == name }.compactMap { $0["name"]?.string }
+            if !ending.isEmpty { lines.append("Shares that end: \(ending.joined(separator: ", "))") }
+            lines.append("\(repo) stays as it is.")
+            ok(["plan": .string("\(owner)|\(name ?? "")|\(purge)"), "lines": .array(lines.map(JSON.string))])
+        case "remove":
+            let parts = (args["plan"].string ?? "").split(separator: "|").map(String.init)
+            guard parts.count == 3, parts[0] == owner, let at = list.firstIndex(where: { $0["name"]?.string == parts[1] }) else {
+                return fail("changed", "This project changed; review the removal again.")
+            }
+            let unfetched = (list[at]["unfetched"]?.array ?? []).compactMap(\.string)
+            if !unfetched.isEmpty && args["force"] != true {
+                return fail("unfetched", "Branches not fetched yet: \(unfetched.joined(separator: ", ")). Fetch them, or remove with force.")
+            }
+            let target = parts[1]
+            let steps = Self.projectRemoveSteps.filter { parts[2] == "true" || ($0 != "volumes" && $0 != "clone") }
+            let job = startJob(socket, kind: "project_remove", instance: owner, target: target, steps: steps) {
+                self.projects[owner]?.removeAll { $0["name"]?.string == target }
+                self.given.removeAll { $0["project"]?.string == target }
+                self.announceShares(socket)
+                self.refreshGiven(socket)
+            }
+            ok(["job": .string(job)])
+        default:
+            fail("invalid", "Unknown projects action.")
+        }
+    }
+
+    private func shares(_ args: JSON, _ action: String?, _ ok: (JSON) -> Void, _ fail: (String, String) -> Void, _ socket: MockSocket) {
+        func changed() {
+            syncProjectShares()
+            announceShares(socket)
+            refreshGiven(socket)
+        }
+        switch action {
+        case "list":
+            ok(.object(sharesValue))
+        case "share":
+            guard let person = person(args["person"].string ?? "") else { return fail("unknown", "No such person.") }
+            if person["me"] == true { return fail("invalid", "You cannot share with yourself.") }
+            let role = args["role"].string ?? ""
+            guard role == "viewer" || role == "collaborator" else { return fail("invalid", "A role is viewer or collaborator.") }
+            var entry: [String: JSON]
+            if args["kind"] == "project" {
+                guard let project = args["project"].string, projects["georgi", default: []].contains(where: { $0["name"]?.string == project })
+                else { return fail("not_container", "Only container projects can be shared.") }
+                entry = ["kind": "project", "project": .string(project)]
+            } else if args["kind"] == "chat" {
+                let topic = args["topic"].string ?? ""
+                if sharedTopics[topic] != nil { return fail("share_none", "No such chat of yours.") }
+                let project = topic == "t-garden" ? "garden" : ["t-grocery", "t-pantry"].contains(topic) ? "groceries" : nil
+                guard let project else { return fail("not_container", "Only chats in container projects can be shared.") }
+                entry = ["kind": "chat", "project": .string(project), "topic": .string(topic), "conversation_key": .string("k-\(topic)")]
+            } else {
+                return fail("invalid", "A share is of a chat or a project.")
+            }
+            let name = person["name"]?.string
+            if let same = given.firstIndex(where: {
+                $0["person"]?.string == name && $0["kind"] == entry["kind"] && $0["project"] == entry["project"] && $0["topic"] == entry["topic"]
+            }) {
+                given[same]["role"] = .string(role)
+                changed()
+                return ok(["share": .object(given[same])])
+            }
+            entry["id"] = .string("s-\(nextShare)")
+            nextShare += 1
+            entry["person"] = person["name"]
+            entry["name"] = person["display_name"]
+            entry["role"] = .string(role)
+            entry["created_ms"] = .number((Date().timeIntervalSince1970 * 1000).rounded())
+            given.append(entry)
+            changed()
+            ok(["share": .object(entry)])
+        case "set_role":
+            let role = args["role"].string ?? ""
+            guard let at = given.firstIndex(where: { $0["id"] == args["id"] }) else { return fail("share_none", "No such share.") }
+            guard role == "viewer" || role == "collaborator" else { return fail("invalid", "A role is viewer or collaborator.") }
+            given[at]["role"] = .string(role)
+            changed()
+            ok(["share": .object(given[at])])
+        case "unshare":
+            guard given.contains(where: { $0["id"] == args["id"] }) else { return fail("share_none", "No such share.") }
+            given.removeAll { $0["id"] == args["id"] }
+            changed()
+            ok([:])
+        case "leave":
+            guard let share = received.first(where: { $0["id"] == args["id"] }) else { return fail("share_none", "This is not shared with you.") }
+            if stateOf(share["person"]?.string ?? "") != "linked" {
+                return fail("peer_unreachable", "\(share["by"]?.string ?? "")'s Muxscope is not reachable.")
+            }
+            endReceived(socket, share["id"]?.string ?? "")
+            ok([:])
+        default:
+            fail("invalid", "Unknown shares action.")
+        }
+    }
+
+    /// The proxy's report (CONTRACT-proxy.md section 6), never a token.
+    func claudeLogin() -> JSON {
+        let now = (Date().timeIntervalSince1970 * 1000).rounded()
+        func target(
+            _ id: String, _ kind: String, _ instance: String?, _ machine: String?, _ state: String, _ ago: Double?, _ requests: Int,
+            _ input: Int, _ output: Int
+        ) -> JSON {
+            [
+                "id": .string(id), "kind": .string(kind), "instance": instance.map(JSON.string) ?? .null,
+                "machine": machine.map(JSON.string) ?? .null, "state": .string(state),
+                "last_used_ms": ago.map { .number(now - $0) } ?? .null, "requests": .number(Double(requests)),
+                "input_tokens": .number(Double(input)), "output_tokens": .number(Double(output)), "error": .null,
+            ]
+        }
+        return [
+            "source": ["present": true, "expires_ms": .number(now + 3 * 3_600_000), "refreshed_ms": .number(now - 5 * 3_600_000), "refresh": "ok"],
+            "targets": [
+                target("machine:groceries", "machine", nil, "groceries", "active", 20_000, 42, 120_000, 8000),
+                target("machine:garden", "machine", nil, "garden", "ready", 8 * 3_600_000, 0, 0, 0),
+                target("instance:ana", "instance", "ana", nil, "ready", 40 * minute, 7, 31000, 2100),
+                target("instance:ana/machine:recipes", "machine", "ana", "recipes", "active", 5000, 18, 64000, 5200),
+                target("instance:boris", "instance", "boris", nil, "waiting", nil, 0, 0, 0),
+            ],
+        ]
+    }
+}

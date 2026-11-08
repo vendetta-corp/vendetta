@@ -39,6 +39,26 @@ struct SettingsView: View {
                 }
             }
             Section {
+                NavigationLink(value: Route.sharing) {
+                    SettingsLabel("Sharing", symbol: "person.2.fill", color: .teal)
+                }
+                .accessibilityIdentifier("settings-sharing")
+                if model.state.admin {
+                    NavigationLink(value: Route.people) {
+                        SettingsLabel("People", symbol: "person.3.fill", color: .blue)
+                    }
+                    .accessibilityIdentifier("settings-people")
+                    NavigationLink(value: Route.claudeLogin) {
+                        SettingsLabel("Claude Login", symbol: "key.fill", color: .orange)
+                    }
+                    .accessibilityIdentifier("settings-claude-login")
+                }
+            } footer: {
+                if model.state.admin {
+                    Text("People and the Claude login are yours to manage as this computer's admin.")
+                }
+            }
+            Section {
                 Picker(selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                 } label: {
