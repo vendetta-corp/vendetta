@@ -1868,6 +1868,7 @@ impl App {
         }
         let mut seed = crate::scheduling::Schedule {
             hub: None,
+            source: None,
             id: String::new(),
             cron: Some("0 9 * * *".into()),
             at: None,
@@ -10720,6 +10721,7 @@ mod tests {
                     tmux_session: "master".into(),
                     prompt: "prompt".into(),
                     hub: None,
+                    source: None,
                 },
                 created_minute: 0,
                 last_claimed_minute: None,

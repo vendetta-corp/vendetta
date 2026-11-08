@@ -425,6 +425,13 @@ struct Mute {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ProjectCall {
+    folder: String,
+    trusted: Option<bool>,
+    id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Keep {
     agents: Vec<String>,
     kept: bool,
@@ -1205,6 +1212,21 @@ impl Control {
         self.tell(manager, text, false, "Manager brief", request)
     }
 
+    /// Sends `text` to the listed agent `id` as the worker, named `name`,
+    /// through `send_message`'s guards: a project file agent's brief.
+    pub(crate) fn send_as_worker(&mut self, id: &str, text: &str, name: &str) -> Result<Value> {
+        self.sending_as = Some(crate::prompts::Origin::of(
+            crate::prompts::OriginKind::Worker,
+            Some(name.to_owned()),
+        ));
+        let sent = self.call(
+            "send_message",
+            json!({"id": id, "text": text, "require_idle": false}),
+        );
+        self.sending_as = None;
+        sent
+    }
+
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
     pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
@@ -1689,6 +1711,11 @@ impl Control {
         if !teams.members(&conversation).is_empty() {
             return Ok(rejected(
                 "It manages a team that still has members; it deletes or releases them first",
+            ));
+        }
+        if crate::project_file::declared(&conversation).is_some() {
+            return Ok(rejected(
+                "Its project's muxscope.toml declares it; only the owner deletes it",
             ));
         }
         let kept = crate::kept::checked().map_err(anyhow::Error::msg)?;
@@ -2456,6 +2483,15 @@ impl Control {
         if self.shutdown_target(id, guard_state).is_err() {
             return Ok(rejected());
         }
+        // A declared agent the owner stops is paused; nobody else stops one.
+        let keys = self.identity_keys(id)?;
+        if crate::project_file::is_declared(&keys.0, &keys.1) {
+            if !self.is_owner() && self.launcher().is_some() {
+                return Ok(json!({"id":id,"terminated":false,"rejected":true,
+                    "reason":"declared: its project's muxscope.toml keeps it running; only the owner stops it"}));
+            }
+            crate::project_file::pause(&[&keys.0, &keys.1])?;
+        }
         process.terminate()?;
         process.wait_for_exit(Duration::from_secs(5))?;
         Ok(json!({"id":id,"terminated":true}))
@@ -2566,9 +2602,31 @@ impl Control {
         }
     }
 
+    /// An agent's conversation and process keys, from its identity.
+    fn identity_keys(&self, id: &str) -> Result<(String, String)> {
+        let identity = self.agents.get(id).context("Agent identity unavailable")?;
+        let provider = identity.provider.as_str();
+        Ok((
+            muxscope_protocol::conversation_key(
+                &identity.boot,
+                provider,
+                identity.pid,
+                &identity.start,
+                &identity.session_id,
+            ),
+            process_key(&identity.boot, provider, identity.pid, &identity.start),
+        ))
+    }
+
     fn close_idle_agent(&mut self, args: CloseIdle) -> Result<Value> {
         let id = &args.id;
         let rejected = || json!({"id":id,"terminated":false,"rejected":true});
+        // Its project file keeps it running: stopping it idle would only restart it.
+        if let Ok((conversation, process)) = self.identity_keys(id)
+            && crate::project_file::is_declared(&conversation, &process)
+        {
+            return Ok(rejected());
+        }
         let Ok((entry, key)) = self.idle_target(id, false) else {
             return Ok(rejected());
         };
@@ -3483,6 +3541,7 @@ impl Control {
                     .filter(|(key, _)| matches!(key.as_str(), "attention" | "running" | "ready"))
                     .map(|(_, list)| list);
                 self.peek(lists);
+                overview["project_files"] = json!(crate::project_file::overview());
                 Ok(overview)
             }
             // The board the desktop clients draw: every live agent as a
@@ -3781,6 +3840,7 @@ impl Control {
                     agents.push(described);
                 }
                 place_in_teams(&mut agents);
+                crate::project_file::mark(&mut agents);
                 crate::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
                 Ok(json!({"agents":agents}))
             }
@@ -4241,6 +4301,10 @@ impl Control {
                     !self.master_conversation(&conversation)?,
                     "The Master is always called {MASTER}"
                 );
+                ensure!(
+                    crate::project_file::declared(&conversation).is_none(),
+                    "named_in_file: its project's muxscope.toml names it; rename it there"
+                );
                 let name = crate::names::set(&conversation, &args.name)?;
                 // The owner named it: no prompt of theirs names it after this.
                 if crate::teams::current().is_unnamed(&conversation) {
@@ -4635,6 +4699,7 @@ impl Control {
                     place(&teams, &mutes, &kept, value);
                 }
                 crate::auto_delete::mark(&mut entries, master);
+                crate::project_file::mark(&mut entries);
                 Ok(json!({"entries":entries}))
             }
             "teams" => {
@@ -4745,6 +4810,28 @@ impl Control {
             "keep_agents" => {
                 let args: Keep = serde_json::from_value(arguments)?;
                 self.keep(&args.agents, args.kept)
+            }
+            "project_files" => {
+                empty(&arguments)?;
+                Ok(crate::project_file::listing())
+            }
+            "trust_project" | "start_declared" => {
+                ensure!(
+                    self.is_owner() || self.launcher().is_none(),
+                    "Only the owner trusts a project folder or starts its agents; an agent may not"
+                );
+                let args: ProjectCall = serde_json::from_value(arguments)?;
+                match (name, args.trusted, args.id) {
+                    ("trust_project", Some(trusted), None) => {
+                        crate::project_file::set_trust(&args.folder, trusted)
+                    }
+                    ("start_declared", None, Some(id)) => {
+                        crate::project_file::start(&args.folder, &id)
+                    }
+                    _ => bail!(
+                        "trust_project takes {{folder, trusted}}; start_declared {{folder, id}}"
+                    ),
+                }
             }
             // What the next auto-delete pass would delete, and why the rest
             // stay; deletes nothing.

@@ -1,0 +1,1189 @@
+//! The worker's reconciler for project files: it finds `muxscope.toml` at the
+//! roots of the projects it knows, keeps a trusted file's schedules in step
+//! with it, and keeps its declared agents running: started the first time,
+//! resumed whenever they exit, paced, and failed after a crash loop.
+use crate::{
+    host::Host,
+    mcp_control::Control,
+    project_file::{self, AgentStatus, Checked, Declared, FileStatus},
+};
+use anyhow::{Context, Result};
+use muxscope_protocol::Provider;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc::Receiver},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Tells the owner something: a title and a line.
+pub(crate) type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// How often candidate roots are found again and untrusted files read.
+const COLD: Duration = Duration::from_secs(60);
+/// Files are read again at least this often; inotify wakes a trusted
+/// folder's change at once.
+const WARM: Duration = Duration::from_secs(30);
+const PASS: Duration = Duration::from_secs(1);
+/// A run shorter than this is a quick exit.
+const QUICK: Duration = Duration::from_secs(5 * 60);
+/// How long a start has to name a conversation.
+const NAMED_WITHIN: Duration = Duration::from_secs(120);
+/// The quick exits in a row that mark an agent failed.
+const CRASH_LOOP: u32 = 5;
+const STARTS_PER_MINUTE: usize = 4;
+/// How long a started agent has to appear and take its brief.
+const STARTUP: Duration = Duration::from_secs(30);
+const MAX_ROOTS: usize = 512;
+
+fn backoff(quick: u32) -> Duration {
+    match quick {
+        0 | 1 => Duration::from_secs(5),
+        2 => Duration::from_secs(30),
+        3 => Duration::from_secs(120),
+        _ => Duration::from_secs(600),
+    }
+}
+
+/// Starts the reconciler on its own watched thread.
+pub(crate) fn start(
+    tmux_socket: PathBuf,
+    listings: Receiver<crate::control_server::Listing>,
+    alert: Alerter,
+) -> std::io::Result<()> {
+    thread::Builder::new()
+        .name("project-files".into())
+        .spawn(move || {
+            let heartbeat =
+                muxscope_protocol::Heartbeat::new("Project files", Duration::from_secs(120));
+            let mut reconciler = Reconciler::new(tmux_socket, alert);
+            loop {
+                heartbeat.beat();
+                let mut latest = None;
+                while let Ok(listing) = listings.try_recv() {
+                    latest = Some(listing);
+                }
+                if let Some(listing) = latest {
+                    reconciler.live = Some(listing);
+                }
+                if let Err(error) = reconciler.pass(&heartbeat) {
+                    eprintln!("Project files: {error:#}");
+                }
+                let now = Instant::now();
+                reconciler.woken = reconciler
+                    .wake
+                    .sleep(now + Duration::from_millis(50), now + PASS);
+            }
+        })
+        .map(drop)
+}
+
+/// What one file was when last read.
+#[derive(Default)]
+struct Seen {
+    text: Option<String>,
+    /// The last file that checked, applied while a newer one does not.
+    checked: Option<Checked>,
+    error: Option<String>,
+    project: String,
+    /// The schedules last synced, so an unchanged file syncs nothing.
+    synced: Option<Vec<crate::scheduling::Schedule>>,
+}
+
+/// One declared agent's run, in memory.
+#[derive(Default)]
+struct Run {
+    started: Option<Instant>,
+    quick: u32,
+    next: Option<Instant>,
+    /// When it was first seen gone.
+    exited: Option<Instant>,
+    /// Why its team placement or brief failed, for its status.
+    note: Option<String>,
+    team_tried: Option<(String, String)>,
+    named: Option<(String, String)>,
+}
+
+struct Reconciler {
+    socket: PathBuf,
+    alert: Alerter,
+    control: Option<(Control, Arc<crate::host::Hosts>)>,
+    live: Option<crate::control_server::Listing>,
+    roots: BTreeSet<String>,
+    roots_at: Option<Instant>,
+    read_at: Option<Instant>,
+    last_trust: Option<project_file::Trust>,
+    files: BTreeMap<String, Seen>,
+    runs: HashMap<(String, String), Run>,
+    starts: VecDeque<Instant>,
+    wake: crate::file_wake::Wake,
+    /// Started with the worker: a recorded start whose outcome is unknown.
+    first: bool,
+    /// A watched folder changed.
+    woken: bool,
+}
+
+impl Reconciler {
+    fn new(socket: PathBuf, alert: Alerter) -> Self {
+        Self {
+            socket,
+            alert,
+            control: None,
+            live: None,
+            roots: BTreeSet::new(),
+            roots_at: None,
+            read_at: None,
+            last_trust: None,
+            files: BTreeMap::new(),
+            runs: HashMap::new(),
+            starts: VecDeque::new(),
+            wake: crate::file_wake::Wake::new(),
+            first: true,
+            woken: false,
+        }
+    }
+
+    fn control(&mut self) -> Result<&mut (Control, Arc<crate::host::Hosts>)> {
+        if self.control.is_none() {
+            let host = crate::host::open(Some(self.socket.clone()))?;
+            self.control = Some((Control::new(host.clone()).local_only(), host));
+        }
+        Ok(self.control.as_mut().expect("just opened"))
+    }
+
+    fn master(&self) -> Option<String> {
+        crate::master_start::project(&self.socket)
+            .ok()
+            .flatten()
+            .map(str::to_owned)
+    }
+
+    fn pass(&mut self, heartbeat: &muxscope_protocol::Heartbeat) -> Result<()> {
+        let now = Instant::now();
+        if self.first {
+            self.first = false;
+            settle_uncertain_starts()?;
+        }
+        if self
+            .roots_at
+            .is_none_or(|at| now.duration_since(at) >= COLD)
+        {
+            self.roots_at = Some(now);
+            self.find_roots();
+        }
+        let trust = project_file::trust()?;
+        let trust_changed = self.last_trust.as_ref() != Some(&trust);
+        self.last_trust = Some(trust.clone());
+        let restarts: Vec<_> = std::mem::take(&mut *project_file::RESTARTS.lock().unwrap());
+        for key in restarts {
+            self.runs.remove(&key);
+        }
+        let due = std::mem::take(&mut self.woken)
+            || self.read_at.is_none_or(|at| now.duration_since(at) >= WARM);
+        let read = due || trust_changed;
+        if read {
+            self.read_at = Some(now);
+            self.read_files();
+        }
+        let watched: HashSet<PathBuf> = self
+            .roots
+            .iter()
+            .filter(|root| trust.trusts(root))
+            .map(PathBuf::from)
+            .collect();
+        self.wake.watch(&watched);
+        if read {
+            self.apply(&trust)?;
+        }
+        heartbeat.beat();
+        if self.live.is_some() {
+            self.agents(&trust, heartbeat)?;
+        }
+        self.publish(&trust);
+        Ok(())
+    }
+
+    /// The roots of the projects the worker knows: of agents running and
+    /// recorded, of tmux sessions, and every trusted folder.
+    fn find_roots(&mut self) {
+        let mut cwds: Vec<String> = Vec::new();
+        if let Some(live) = &self.live {
+            cwds.extend(
+                live.iter()
+                    .filter_map(|agent| agent["cwd"].as_str().map(str::to_owned)),
+            );
+        }
+        if let Ok((control, host)) = self.control() {
+            if let Ok(history) = control.call("list_history", json!({"limit": 2000})) {
+                cwds.extend(
+                    history["entries"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|entry| entry["cwd"].as_str().map(str::to_owned)),
+                );
+            }
+            if let Ok((_, sessions)) = host.sessions() {
+                cwds.extend(sessions.into_iter().map(|session| session.cwd));
+            }
+        }
+        let mut roots: BTreeSet<String> = project_file::trust()
+            .map(|trust| trust.folders.into_keys().collect())
+            .unwrap_or_default();
+        let mut seen = HashSet::new();
+        for cwd in cwds {
+            if cwd.is_empty() || !seen.insert(cwd.clone()) || roots.len() >= MAX_ROOTS {
+                continue;
+            }
+            if let Some(root) = project_file::root_of(Path::new(&cwd))
+                .and_then(|root| root.to_str().map(str::to_owned))
+            {
+                roots.insert(root);
+            }
+        }
+        if let Ok(store) = project_file::store() {
+            roots.extend(store.agents.into_iter().map(|agent| agent.folder));
+        }
+        self.roots = roots;
+    }
+
+    fn read_files(&mut self) {
+        let master = self.master();
+        for root in self.roots.clone() {
+            let text = match project_file::read(Path::new(&root)) {
+                Ok(text) => text,
+                Err(error) => {
+                    let seen = self.files.entry(root.clone()).or_default();
+                    seen.error = Some(format!("{error:#}"));
+                    seen.text = None;
+                    continue;
+                }
+            };
+            let Some(text) = text else {
+                if let Some(seen) = self.files.get_mut(&root) {
+                    seen.text = None;
+                    seen.checked = None;
+                    seen.error = None;
+                }
+                continue;
+            };
+            let seen = self.files.entry(root.clone()).or_default();
+            if seen.text.as_deref() == Some(text.as_str())
+                && seen.error.is_none()
+                && seen.checked.is_some()
+            {
+                continue;
+            }
+            // Checking resolves folders; do it only for a trusted file, or to
+            // show an untrusted one's error.
+            match project_file::check(Path::new(&root), &text, master.as_deref()) {
+                Ok(checked) => {
+                    seen.project = checked.project.clone();
+                    seen.checked = Some(checked);
+                    seen.error = None;
+                }
+                Err(error) => {
+                    if seen.project.is_empty() {
+                        seen.project = crate::codex::project(&root);
+                    }
+                    seen.error = Some(format!("{error:#}"));
+                }
+            }
+            seen.text = Some(text);
+        }
+        // Files gone: none.
+        let roots = self.roots.clone();
+        self.files.retain(|root, _| roots.contains(root));
+    }
+
+    /// Schedules and bindings from each file.
+    fn apply(&mut self, trust: &project_file::Trust) -> Result<()> {
+        let mut wanted: BTreeMap<String, Option<Checked>> = BTreeMap::new();
+        for (folder, seen) in &self.files {
+            let trusted = trust.trusts(folder);
+            let present = seen.text.is_some() || seen.error.is_some();
+            let checked = if !trusted || !present {
+                None
+            } else if seen.error.is_some() {
+                // An invalid file changes nothing.
+                continue;
+            } else {
+                seen.checked.clone()
+            };
+            wanted.insert(folder.clone(), checked);
+        }
+        // Without a file: only folders with bindings or file schedules left.
+        let store = project_file::store()?;
+        let mut held: BTreeSet<String> = store
+            .agents
+            .iter()
+            .map(|agent| agent.folder.clone())
+            .collect();
+        if let Ok(records) = crate::scheduling::records() {
+            held.extend(
+                records
+                    .into_iter()
+                    .filter_map(|record| record.schedule.source.map(|source| source.folder)),
+            );
+        }
+        wanted.retain(|folder, checked| {
+            checked.is_some() || held.contains(folder) || {
+                self.files
+                    .get(folder)
+                    .is_some_and(|seen| seen.text.is_some())
+            }
+        });
+        for folder in held {
+            wanted.entry(folder).or_insert(None);
+        }
+        for (folder, checked) in wanted {
+            let schedules = checked
+                .as_ref()
+                .map(|checked| checked.schedules.clone())
+                .unwrap_or_default();
+            let seen = self.files.entry(folder.clone()).or_default();
+            if seen.synced.as_ref() != Some(&schedules) {
+                let desired = (!schedules.is_empty()).then(|| schedules.clone());
+                match crate::scheduling::sync_file(&folder, desired) {
+                    Ok(_) => seen.synced = Some(schedules),
+                    Err(error) => eprintln!("Project files: {folder}: schedules: {error:#}"),
+                }
+            }
+            let trusted = trust.trusts(&folder);
+            bind(&folder, checked.as_ref(), trusted)?;
+        }
+        Ok(())
+    }
+
+    /// Starts, resumes, notes exits, and places teams.
+    fn agents(
+        &mut self,
+        trust: &project_file::Trust,
+        heartbeat: &muxscope_protocol::Heartbeat,
+    ) -> Result<()> {
+        let live = self.live.clone().unwrap_or_default();
+        let store = project_file::store()?;
+        let now = Instant::now();
+        while self
+            .starts
+            .front()
+            .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(60))
+        {
+            self.starts.pop_front();
+        }
+        let mut start: Option<(Declared, project_file::Agent, String)> = None;
+        for declared in &store.agents {
+            let key = (declared.folder.clone(), declared.id.clone());
+            let found = live.iter().find(|agent| {
+                ["conversation_key", "process_key"].iter().any(|field| {
+                    agent[*field]
+                        .as_str()
+                        .is_some_and(|value| declared.names(value))
+                })
+            });
+            if declared.superseded {
+                // Dropped once its conversation no longer runs.
+                if found.is_none() && !process_alive(declared.process_key.as_deref()) {
+                    let (folder, id, conversation) = (
+                        declared.folder.clone(),
+                        declared.id.clone(),
+                        declared.conversation_key.clone(),
+                    );
+                    project_file::update(|store| {
+                        store.agents.retain(|agent| {
+                            !(agent.superseded
+                                && agent.folder == folder
+                                && agent.id == id
+                                && agent.conversation_key == conversation)
+                        });
+                        Ok(())
+                    })?;
+                }
+                continue;
+            }
+            if declared.untrusted || !trust.trusts(&declared.folder) {
+                continue;
+            }
+            let Some(spec) = self
+                .files
+                .get(&declared.folder)
+                .and_then(|seen| seen.checked.as_ref())
+                .and_then(|checked| checked.agents.iter().find(|agent| agent.id == declared.id))
+                .cloned()
+            else {
+                continue;
+            };
+            let project = self.files[&declared.folder].project.clone();
+            let run = self.runs.entry(key.clone()).or_default();
+            if let Some(agent) = found {
+                run.exited = None;
+                run.next = None;
+                if run.started.is_none() {
+                    run.started = Some(now);
+                }
+                if run
+                    .started
+                    .is_some_and(|at| now.duration_since(at) >= QUICK)
+                {
+                    run.quick = 0;
+                }
+                record_live(declared, agent)?;
+                continue;
+            }
+            if process_alive(declared.process_key.as_deref()) {
+                // Not listed yet, or its host is restarting: not an exit.
+                if declared.conversation_key.is_none()
+                    && run
+                        .started
+                        .is_some_and(|at| now.duration_since(at) >= NAMED_WITHIN)
+                {
+                    run.note = Some("its provider named no conversation in time".into());
+                }
+                continue;
+            }
+            if declared.paused || declared.failed.is_some() || declared.starting.is_some() {
+                run.started = None;
+                continue;
+            }
+            // Gone: a quick exit counts toward a crash loop.
+            if let Some(started) = run.started.take() {
+                run.exited = Some(now);
+                if now.duration_since(started) < QUICK {
+                    run.quick += 1;
+                } else {
+                    run.quick = 0;
+                }
+                run.next = Some(now + backoff(run.quick));
+                if run.quick >= CRASH_LOOP {
+                    fail(declared, "crash_loop")?;
+                    (self.alert)(
+                        "Muxscope",
+                        &format!(
+                            "{} in {} keeps exiting; it is stopped until you start it again",
+                            spec.name.as_deref().unwrap_or(&spec.id),
+                            project
+                        ),
+                    );
+                    continue;
+                }
+            }
+            if run.next.is_some_and(|next| now < next) {
+                continue;
+            }
+            // A member waits for its manager's start.
+            if let Some(manager) = &spec.managed_by
+                && store.agents.iter().any(|other| {
+                    other.folder == declared.folder
+                        && other.id == *manager
+                        && other.active()
+                        && other.starting.is_some()
+                })
+            {
+                continue;
+            }
+            if start.is_none() && self.starts.len() < STARTS_PER_MINUTE {
+                start = Some((declared.clone(), spec, project));
+            }
+        }
+        if let Some((declared, spec, project)) = start {
+            self.starts.push_back(now);
+            heartbeat.beat();
+            self.launch(&declared, &spec, &project, &store)?;
+            heartbeat.beat();
+        }
+        self.teams_and_names(heartbeat)?;
+        Ok(())
+    }
+
+    /// Starts one declared agent: fresh, or its conversation resumed.
+    fn launch(
+        &mut self,
+        declared: &Declared,
+        spec: &project_file::Agent,
+        project: &str,
+        store: &project_file::Store,
+    ) -> Result<()> {
+        let key = (declared.folder.clone(), declared.id.clone());
+        let (folder, id) = key.clone();
+        // The fence: until this clears, its outcome is unknown.
+        project_file::update(|store| {
+            if let Some(agent) = find(store, &folder, &id) {
+                agent.starting = Some(chrono::Utc::now().timestamp_millis());
+            }
+            Ok(())
+        })?;
+        let choice = choice_for(spec, store, &declared.folder);
+        let result = match &declared.session_id {
+            Some(session) => self.resume(declared, spec, project, &choice, session),
+            None => self.fresh(spec, project, &choice),
+        };
+        let run = self.runs.entry(key).or_default();
+        match result {
+            Ok(Started {
+                process_key,
+                conversation_key,
+                session_id,
+                note,
+            }) => {
+                run.started = Some(Instant::now());
+                run.note = note;
+                project_file::update(|store| {
+                    if let Some(agent) = find(store, &folder, &id) {
+                        agent.starting = None;
+                        agent.process_key = Some(process_key.clone());
+                        if conversation_key != process_key {
+                            agent.conversation_key = Some(conversation_key.clone());
+                        }
+                        if let Some(session) = &session_id {
+                            agent.session_id = Some(session.clone());
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+            Err(Failed::Uncertain(error)) => {
+                eprintln!("Project files: {folder} {id}: start uncertain: {error:#}");
+                fail_keys(&folder, &id, "start_uncertain")?;
+                (self.alert)(
+                    "Muxscope",
+                    &format!(
+                        "{} in {project} may have started; check it, then start it again",
+                        spec.name.as_deref().unwrap_or(&spec.id)
+                    ),
+                );
+            }
+            Err(Failed::Certain(error)) => {
+                eprintln!("Project files: {folder} {id}: start failed: {error:#}");
+                run.note = Some(format!("{error:#}").chars().take(300).collect());
+                run.quick += 1;
+                run.next = Some(Instant::now() + backoff(run.quick));
+                project_file::update(|store| {
+                    if let Some(agent) = find(store, &folder, &id) {
+                        agent.starting = None;
+                    }
+                    Ok(())
+                })?;
+                if run.quick >= CRASH_LOOP {
+                    fail_keys(&folder, &id, "crash_loop")?;
+                    (self.alert)(
+                        "Muxscope",
+                        &format!(
+                            "{} in {project} keeps failing to start; it is stopped until you start it again",
+                            spec.name.as_deref().unwrap_or(&spec.id)
+                        ),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn fresh(
+        &mut self,
+        spec: &project_file::Agent,
+        project: &str,
+        choice: &crate::harnesses::Choice,
+    ) -> std::result::Result<Started, Failed> {
+        let (control, _) = self.control().map_err(Failed::Certain)?;
+        let before = listed_keys(control);
+        let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
+        if let Some(name) = &spec.name {
+            args["name"] = json!(name);
+        }
+        if let Some(model) = &choice.model {
+            args["model"] = json!(model);
+        }
+        if let Some(effort) = &choice.effort {
+            args["effort"] = json!(effort);
+        }
+        if spec.manager {
+            args["manager"] = json!(true);
+            if let Some(brief) = &spec.brief {
+                args["task"] = json!(brief);
+            }
+        }
+        let receipt = match control.call("create_agent", args) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                // Anything new in its folder may be this start.
+                let appeared = listed(control).iter().any(|agent| {
+                    agent["cwd"] == spec.cwd.as_str()
+                        && agent["process_key"]
+                            .as_str()
+                            .is_some_and(|key| !before.contains(key))
+                });
+                return Err(if appeared {
+                    Failed::Uncertain(error)
+                } else {
+                    Failed::Certain(error)
+                });
+            }
+        };
+        let found =
+            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Uncertain)?;
+        let mut note = None;
+        if spec.manager {
+            if receipt["briefed"] == false {
+                note = receipt["brief_error"].as_str().map(str::to_owned);
+            }
+        } else if let Some(brief) = &spec.brief {
+            // Its first prompt, once it takes input.
+            match await_agent(control, &receipt, spec.provider, true) {
+                Ok(ready) => match control.send_as_worker(&ready.id, brief, "Project brief") {
+                    Ok(sent) if sent["submitted"] == true || sent["prompt"].is_string() => {}
+                    Ok(sent) => {
+                        note = Some(format!(
+                            "its brief was not taken: {}",
+                            sent["reason"].as_str().unwrap_or("refused")
+                        ));
+                    }
+                    Err(error) => {
+                        note = Some(format!("its brief may not have been sent: {error:#}"))
+                    }
+                },
+                Err(error) => note = Some(format!("its brief was not sent: {error:#}")),
+            }
+        }
+        let found = await_agent(control, &receipt, spec.provider, false).unwrap_or(found);
+        Ok(Started {
+            process_key: found.process_key,
+            conversation_key: found.conversation_key,
+            session_id: found.session_id,
+            note,
+        })
+    }
+
+    fn resume(
+        &mut self,
+        declared: &Declared,
+        spec: &project_file::Agent,
+        project: &str,
+        choice: &crate::harnesses::Choice,
+        session: &str,
+    ) -> std::result::Result<Started, Failed> {
+        let (control, host) = self.control().map_err(Failed::Certain)?;
+        let receipt = crate::launch::declared(
+            &**host,
+            spec.provider,
+            &declared.cwd,
+            project,
+            choice,
+            session,
+        )
+        .map_err(Failed::Certain)?;
+        let target = receipt.target.clone();
+        let (_, rest) = target.split_once(':').unwrap_or_default();
+        let (_, pane) = rest.split_once('.').unwrap_or_default();
+        let receipt = json!({"pane": pane, "server_key": receipt.server_key});
+        let found =
+            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Uncertain)?;
+        Ok(Started {
+            process_key: found.process_key,
+            conversation_key: found.conversation_key,
+            session_id: found.session_id.or_else(|| Some(session.to_owned())),
+            note: None,
+        })
+    }
+
+    /// Members in their declared managers' teams, and names as the file gives them.
+    fn teams_and_names(&mut self, heartbeat: &muxscope_protocol::Heartbeat) -> Result<()> {
+        let store = project_file::store()?;
+        let teams = crate::teams::current();
+        let names = crate::names::current();
+        for declared in store.agents.iter().filter(|agent| agent.active()) {
+            let Some(key) = declared.key().map(str::to_owned) else {
+                continue;
+            };
+            let Some(checked) = self
+                .files
+                .get(&declared.folder)
+                .and_then(|seen| seen.checked.as_ref())
+            else {
+                continue;
+            };
+            let Some(spec) = checked
+                .agents
+                .iter()
+                .find(|agent| agent.id == declared.id)
+                .cloned()
+            else {
+                continue;
+            };
+            let run_key = (declared.folder.clone(), declared.id.clone());
+            // Its name, from the file.
+            if let Some(name) = &spec.name
+                && names.get(&key) != Some(name)
+                && self.runs.get(&run_key).and_then(|run| run.named.as_ref())
+                    != Some(&(key.clone(), name.clone()))
+                && crate::names::set(&key, name).is_ok()
+            {
+                self.runs.entry(run_key.clone()).or_default().named =
+                    Some((key.clone(), name.clone()));
+            }
+            let manager_key = spec.managed_by.as_ref().and_then(|manager| {
+                store
+                    .agents
+                    .iter()
+                    .find(|agent| {
+                        agent.folder == declared.folder && agent.id == *manager && agent.active()
+                    })
+                    .and_then(|agent| agent.key().map(str::to_owned))
+            });
+            let current = teams.manager_of(&key).map(str::to_owned);
+            match manager_key {
+                Some(manager) if current.as_deref() != Some(manager.as_str()) => {
+                    let pair = (manager.clone(), key.clone());
+                    let run = self.runs.entry(run_key).or_default();
+                    if run.team_tried.as_ref() == Some(&pair) {
+                        continue;
+                    }
+                    run.team_tried = Some(pair);
+                    heartbeat.beat();
+                    let (control, _) = self.control()?;
+                    let note = place_in_team(control, &manager, &key)
+                        .err()
+                        .map(|error| format!("team: {error:#}"));
+                    self.runs
+                        .entry((declared.folder.clone(), declared.id.clone()))
+                        .or_default()
+                        .note = note;
+                }
+                None if spec.managed_by.is_none() => {
+                    // A pairing the file dropped: out of a declared manager's team.
+                    if let Some(manager) = &current
+                        && store.agents.iter().any(|agent| {
+                            agent.folder == declared.folder
+                                && agent.active()
+                                && agent.names(manager)
+                        })
+                    {
+                        let (control, _) = self.control()?;
+                        let _ = control.call("release_agents", json!({"agents": [key]}));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn publish(&self, trust: &project_file::Trust) {
+        let store = project_file::store().unwrap_or_default();
+        let live = self.live.clone().unwrap_or_default();
+        let mut files = Vec::new();
+        for (folder, seen) in &self.files {
+            if seen.text.is_none() && seen.error.is_none() {
+                continue;
+            }
+            let trusted = trust.trusts(folder);
+            let state = if !trusted {
+                "untrusted"
+            } else if seen.error.is_some() {
+                "invalid"
+            } else {
+                "trusted"
+            };
+            let mut agents = Vec::new();
+            let declared_ids: Vec<(String, Option<String>)> = seen
+                .checked
+                .as_ref()
+                .map(|checked| {
+                    checked
+                        .agents
+                        .iter()
+                        .map(|a| (a.id.clone(), a.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (id, name) in &declared_ids {
+                let binding = store
+                    .agents
+                    .iter()
+                    .find(|agent| agent.folder == *folder && agent.id == *id && !agent.superseded);
+                let run = self.runs.get(&(folder.clone(), id.clone()));
+                let running = binding.is_some_and(|binding| {
+                    live.iter().any(|agent| {
+                        ["conversation_key", "process_key"].iter().any(|field| {
+                            agent[*field]
+                                .as_str()
+                                .is_some_and(|value| binding.names(value))
+                        })
+                    })
+                });
+                let (state, reason) = match binding {
+                    _ if !trusted => ("untrusted", None),
+                    Some(binding) if binding.failed.is_some() => (
+                        "failed",
+                        binding.failed.as_ref().map(|failed| failed.reason.clone()),
+                    ),
+                    Some(binding) if binding.paused => ("paused", None),
+                    Some(binding) if binding.starting.is_some() => ("starting", None),
+                    Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
+                    _ => ("waiting", run.and_then(|run| run.note.clone())),
+                };
+                agents.push(AgentStatus {
+                    id: id.clone(),
+                    name: name.clone(),
+                    state,
+                    reason,
+                    conversation_key: binding.and_then(|binding| binding.conversation_key.clone()),
+                });
+            }
+            for old in store
+                .agents
+                .iter()
+                .filter(|agent| agent.folder == *folder && agent.superseded)
+            {
+                agents.push(AgentStatus {
+                    id: old.id.clone(),
+                    name: old.spec.name.clone(),
+                    state: "superseded",
+                    reason: Some("no longer managed: its file changed or dropped it".into()),
+                    conversation_key: old.conversation_key.clone(),
+                });
+            }
+            files.push(FileStatus {
+                folder: folder.clone(),
+                project: seen.project.clone(),
+                state,
+                error: seen.error.clone(),
+                agents,
+                schedules: seen
+                    .checked
+                    .as_ref()
+                    .map(|checked| {
+                        checked
+                            .schedules
+                            .iter()
+                            .filter_map(|s| s.source.as_ref().map(|source| source.id.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            });
+        }
+        project_file::publish(files);
+    }
+}
+
+struct Started {
+    process_key: String,
+    conversation_key: String,
+    session_id: Option<String>,
+    note: Option<String>,
+}
+
+enum Failed {
+    /// Nothing started.
+    Certain(anyhow::Error),
+    /// Something may have: never started again on its own.
+    Uncertain(anyhow::Error),
+}
+
+struct Found {
+    id: String,
+    process_key: String,
+    conversation_key: String,
+    session_id: Option<String>,
+}
+
+fn listed(control: &mut Control) -> Vec<Value> {
+    control
+        .call("list_agents", json!({}))
+        .ok()
+        .and_then(|mut listing| listing["agents"].take().as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn listed_keys(control: &mut Control) -> HashSet<String> {
+    listed(control)
+        .iter()
+        .filter_map(|agent| agent["process_key"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The agent a launch started, by its pane; with `ready`, once it names its
+/// conversation and takes input.
+fn await_agent(
+    control: &mut Control,
+    receipt: &Value,
+    provider: Provider,
+    ready: bool,
+) -> Result<Found> {
+    let pane = receipt["pane"].as_str().unwrap_or_default().to_owned();
+    let server = receipt["server_key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    anyhow::ensure!(!pane.is_empty(), "The launch named no pane");
+    let deadline = Instant::now() + STARTUP;
+    loop {
+        if let Some(agent) = listed(control).into_iter().find(|agent| {
+            agent["pane"] == pane.as_str()
+                && agent["server_key"] == server.as_str()
+                && agent["provider"] == provider.as_str()
+        }) {
+            let session = agent["session_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            let found = Found {
+                id: agent["id"].as_str().unwrap_or_default().to_owned(),
+                process_key: agent["process_key"].as_str().unwrap_or_default().to_owned(),
+                conversation_key: agent["conversation_key"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                session_id: session.clone(),
+            };
+            let taking = !ready
+                || (session.is_some()
+                    && control
+                        .call(
+                            "read_agent",
+                            json!({"id": found.id, "lines": 1, "check_input": true}),
+                        )
+                        .is_ok_and(|status| status["input_ready"] == true));
+            if !found.process_key.is_empty() && taking {
+                return Ok(found);
+            }
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "The started agent did not {} in time",
+            if ready { "take input" } else { "appear" }
+        );
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The one seam to teams: puts `member` in `manager`'s team and mutes it, as
+/// an agent a manager starts. Nested teams need no change here.
+pub(crate) fn place_in_team(control: &mut Control, manager: &str, member: &str) -> Result<()> {
+    let assigned = control.call(
+        "assign_agents",
+        json!({"manager": manager, "members": [member]}),
+    )?;
+    if assigned["members"]
+        .as_array()
+        .is_some_and(|joined| !joined.is_empty())
+    {
+        control.call("mute_agents", json!({"agents": [member], "muted": true}))?;
+    }
+    Ok(())
+}
+
+/// What a declared agent runs with: its file's choice, else a member's
+/// manager's team choices, else `[harnesses.PROVIDER] team`'s.
+fn choice_for(
+    spec: &project_file::Agent,
+    store: &project_file::Store,
+    folder: &str,
+) -> crate::harnesses::Choice {
+    let chosen = crate::harnesses::Choice {
+        model: spec.model.clone(),
+        effort: spec.effort.clone(),
+    };
+    let Some(manager) = &spec.managed_by else {
+        return chosen;
+    };
+    let teams = crate::teams::current();
+    let manager_key = store
+        .agents
+        .iter()
+        .find(|agent| agent.folder == folder && agent.id == *manager && agent.active())
+        .and_then(|agent| agent.key().map(str::to_owned));
+    crate::harnesses::team_choice(
+        spec.provider,
+        chosen,
+        manager_key
+            .as_deref()
+            .and_then(|key| teams.choice(key, spec.provider.as_str())),
+    )
+}
+
+fn find<'a>(
+    store: &'a mut project_file::Store,
+    folder: &str,
+    id: &str,
+) -> Option<&'a mut Declared> {
+    store
+        .agents
+        .iter_mut()
+        .find(|agent| agent.folder == folder && agent.id == id && !agent.superseded)
+}
+
+fn fail(declared: &Declared, reason: &str) -> Result<()> {
+    fail_keys(&declared.folder, &declared.id, reason)
+}
+
+fn fail_keys(folder: &str, id: &str, reason: &str) -> Result<()> {
+    project_file::update(|store| {
+        if let Some(agent) = find(store, folder, id) {
+            agent.starting = None;
+            agent.failed = Some(project_file::Failure {
+                reason: reason.into(),
+                at_ms: chrono::Utc::now().timestamp_millis(),
+            });
+        }
+        Ok(())
+    })
+}
+
+/// A start recorded by a worker that ended before it settled: never repeated.
+fn settle_uncertain_starts() -> Result<()> {
+    project_file::update(|store| {
+        for agent in &mut store.agents {
+            if agent.starting.take().is_some() && agent.failed.is_none() {
+                agent.failed = Some(project_file::Failure {
+                    reason: "start_uncertain".into(),
+                    at_ms: chrono::Utc::now().timestamp_millis(),
+                });
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Whether the process a key names still runs, this boot.
+fn process_alive(key: Option<&str>) -> bool {
+    key.and_then(muxscope_protocol::process_identity)
+        .is_some_and(|(boot, _, pid, start)| {
+            boot == muxscope_ui_common::process::boot_id()
+                && crate::codex::process_start(pid) == start
+        })
+}
+
+/// A listed declared agent's keys, as discovery names them now.
+fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
+    let process = agent["process_key"].as_str().filter(|key| !key.is_empty());
+    let conversation = agent["conversation_key"]
+        .as_str()
+        .filter(|key| process.is_none_or(|process| process != *key));
+    let session = agent["session_id"].as_str().filter(|id| !id.is_empty());
+    if declared.process_key.as_deref() == process
+        && (conversation.is_none() || declared.conversation_key.as_deref() == conversation)
+        && (session.is_none() || declared.session_id.as_deref() == session)
+        && declared.starting.is_none()
+    {
+        return Ok(());
+    }
+    let (folder, id) = (declared.folder.clone(), declared.id.clone());
+    project_file::update(|store| {
+        if let Some(found) = find(store, &folder, &id) {
+            found.starting = None;
+            if let Some(process) = process {
+                found.process_key = Some(process.to_owned());
+            }
+            if let Some(conversation) = conversation {
+                found.conversation_key = Some(conversation.to_owned());
+            }
+            if let Some(session) = session {
+                found.session_id = Some(session.to_owned());
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Bindings for one folder's checked file: new agents get one, changed
+/// spec is recorded, a changed provider or folder supersedes the old one,
+/// and agents the file dropped are superseded. `None` (untrusted or no
+/// file) leaves them unmanaged.
+fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
+    project_file::update(|store| {
+        let Some(checked) = checked else {
+            for agent in store
+                .agents
+                .iter_mut()
+                .filter(|agent| agent.folder == folder)
+            {
+                if trusted {
+                    // The file is gone: no longer managed.
+                    if !agent.superseded {
+                        agent.superseded = true;
+                    }
+                } else {
+                    agent.untrusted = true;
+                }
+            }
+            store
+                .agents
+                .retain(|agent| !(agent.superseded && agent.key().is_none()));
+            return Ok(());
+        };
+        for agent in store
+            .agents
+            .iter_mut()
+            .filter(|agent| agent.folder == folder)
+        {
+            agent.untrusted = false;
+        }
+        for agent in &checked.agents {
+            let existing = store
+                .agents
+                .iter_mut()
+                .find(|bound| bound.folder == folder && bound.id == agent.id && !bound.superseded);
+            if let Some(bound) = existing {
+                if bound.provider == agent.provider.as_str() && bound.cwd == agent.cwd {
+                    let spec = agent.spec();
+                    if bound.spec != spec {
+                        bound.spec = spec;
+                    }
+                    continue;
+                }
+                // Another provider or folder: the old conversation runs on, unmanaged.
+                bound.superseded = true;
+            }
+            store.agents.push(Declared {
+                folder: folder.to_owned(),
+                id: agent.id.clone(),
+                provider: agent.provider.as_str().to_owned(),
+                cwd: agent.cwd.clone(),
+                process_key: None,
+                conversation_key: None,
+                session_id: None,
+                paused: false,
+                failed: None,
+                superseded: false,
+                untrusted: false,
+                starting: None,
+                spec: agent.spec(),
+            });
+        }
+        let ids: HashSet<&str> = checked
+            .agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        for bound in store
+            .agents
+            .iter_mut()
+            .filter(|bound| bound.folder == folder)
+        {
+            if !ids.contains(bound.id.as_str()) {
+                bound.superseded = true;
+            }
+        }
+        // A superseded binding that never named a process has nothing to show.
+        store
+            .agents
+            .retain(|agent| !(agent.superseded && agent.key().is_none()));
+        Ok(())
+    })
+    .context("Declared agents")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_grows_and_caps() {
+        assert_eq!(backoff(1), Duration::from_secs(5));
+        assert_eq!(backoff(2), Duration::from_secs(30));
+        assert_eq!(backoff(3), Duration::from_secs(120));
+        assert_eq!(backoff(9), Duration::from_secs(600));
+    }
+}

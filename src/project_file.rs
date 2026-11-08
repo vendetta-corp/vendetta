@@ -1,0 +1,1089 @@
+//! `muxscope.toml`, a project's file of always-running agents and schedules:
+//! reading and checking it, the owner's trust in project folders, the
+//! declared agents' bindings to their conversations, and what the worker's
+//! reconciler last saw of each file. See `docs/project-file.md`.
+use anyhow::{Context, Result, bail, ensure};
+use muxscope_protocol::Provider;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+pub(crate) const FILE_NAME: &str = "muxscope.toml";
+const MAX_FILE: u64 = 64 * 1024;
+const MAX_AGENTS: usize = 32;
+const MAX_SCHEDULES: usize = 64;
+const MAX_ID: usize = 64;
+const MAX_NAME: usize = 100;
+const MAX_BRIEF: usize = 32 * 1024;
+const MAX_PROMPT: usize = 64 * 1024;
+const MAX_TRUSTED: usize = 256;
+const MAX_DECLARED: usize = 1024;
+const MAX_STATE: u64 = 2 * 1024 * 1024;
+const TRUST: &str = "project-trust.json";
+const TRUST_LOCK: &str = "project-trust.lock";
+const AGENTS: &str = "project-agents.json";
+const AGENTS_LOCK: &str = "project-agents.lock";
+
+// ---------------------------------------------------------------- the file
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    project: Option<String>,
+    #[serde(default)]
+    agents: BTreeMap<String, RawAgent>,
+    #[serde(default)]
+    schedules: BTreeMap<String, RawSchedule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAgent {
+    name: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    cwd: Option<String>,
+    brief: Option<String>,
+    manager: Option<RawManager>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawManager {
+    Is(bool),
+    Of(String),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSchedule {
+    cron: Option<String>,
+    at: Option<String>,
+    timezone: Option<String>,
+    agent: Option<String>,
+    provider: Option<String>,
+    cwd: Option<String>,
+    #[serde(default)]
+    new: bool,
+    #[serde(default)]
+    reuse: bool,
+    prompt: String,
+}
+
+/// A checked file: what the reconciler applies.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Checked {
+    pub folder: String,
+    pub project: String,
+    /// Managers before their members.
+    pub agents: Vec<Agent>,
+    pub schedules: Vec<crate::scheduling::Schedule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Agent {
+    pub id: String,
+    pub name: Option<String>,
+    pub provider: Provider,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub cwd: String,
+    pub brief: Option<String>,
+    pub manager: bool,
+    /// The declared agent whose team it is in.
+    pub managed_by: Option<String>,
+}
+
+impl Agent {
+    pub(crate) fn spec(&self) -> Spec {
+        Spec {
+            name: self.name.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            manager: self.manager,
+            managed_by: self.managed_by.clone(),
+        }
+    }
+}
+
+fn check_id(kind: &str, id: &str) -> Result<()> {
+    ensure!(
+        !id.is_empty()
+            && id.len() <= MAX_ID
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')),
+        "{kind} id {id:?} must be 1–{MAX_ID} of a-z, 0-9, _ and -"
+    );
+    Ok(())
+}
+
+fn check_text(what: &str, text: &str, limit: usize) -> Result<()> {
+    ensure!(
+        !text.trim().is_empty()
+            && text.len() <= limit
+            && !text
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t'),
+        "{what} must be 1–{limit} bytes of text"
+    );
+    Ok(())
+}
+
+/// A folder inside `folder`, given relative to it.
+fn inside(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> {
+    let relative = cwd.unwrap_or(".");
+    ensure!(
+        !Path::new(relative).is_absolute(),
+        "{what}: cwd is relative to the project folder"
+    );
+    let resolved = fs::canonicalize(folder.join(relative))
+        .ok()
+        .filter(|path| path.is_dir())
+        .with_context(|| format!("{what}: cwd {relative:?} is not a folder"))?;
+    ensure!(
+        resolved.starts_with(folder),
+        "{what}: cwd {relative:?} leaves the project folder"
+    );
+    resolved
+        .to_str()
+        .map(str::to_owned)
+        .context("cwd must be UTF-8")
+}
+
+/// The provider a declared agent or schedule names, one Muxscope resumes.
+fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
+    let provider = match name {
+        Some(name) => {
+            Provider::parse(name).with_context(|| format!("{what}: unknown provider {name:?}"))?
+        }
+        None => crate::harnesses::default_provider(),
+    };
+    ensure!(
+        crate::schedule_dispatch::resumable(provider),
+        "{what}: {provider} cannot be declared; use omp, codex, or claude, which Muxscope resumes"
+    );
+    Ok(provider)
+}
+
+/// Checks a file's text, as found in `folder` (canonical). `master` is the
+/// Master's project, whose folder may declare nothing.
+pub(crate) fn check(folder: &Path, text: &str, master: Option<&str>) -> Result<Checked> {
+    let raw: Raw = toml::from_str(text).map_err(|error| anyhow::anyhow!("{}", error.message()))?;
+    let folder_text = folder
+        .to_str()
+        .context("The project folder must be UTF-8")?;
+    let project = match raw.project {
+        Some(project) => {
+            ensure!(
+                !project.is_empty()
+                    && project.len() <= 256
+                    && !project.starts_with('-')
+                    && !project.contains(':')
+                    && !project.chars().any(char::is_control),
+                "project {project:?} is not a usable project name"
+            );
+            project
+        }
+        None => folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty() && !name.contains(':') && !name.starts_with('-'))
+            .context("Name the project with project = \"...\"; the folder's name will not do")?
+            .to_owned(),
+    };
+    ensure!(
+        master.is_none_or(|master| master != project),
+        "This is the Master's project ({project}); the Master runs alone there, so it declares no agents or schedules"
+    );
+    crate::machines::refuse_clone(folder_text)?;
+    ensure!(
+        raw.agents.len() <= MAX_AGENTS,
+        "At most {MAX_AGENTS} agents"
+    );
+    ensure!(
+        raw.schedules.len() <= MAX_SCHEDULES,
+        "At most {MAX_SCHEDULES} schedules"
+    );
+    let mut agents = Vec::new();
+    for (id, agent) in &raw.agents {
+        check_id("Agent", id)?;
+        let what = format!("agents.{id}");
+        let provider = resumable_provider(&what, agent.provider.as_deref())?;
+        if let Some(name) = &agent.name {
+            check_text(&format!("{what}.name"), name, MAX_NAME)?;
+            ensure!(!name.contains('\n'), "{what}.name is one line");
+        }
+        if let Some(brief) = &agent.brief {
+            check_text(&format!("{what}.brief"), brief, MAX_BRIEF)?;
+        }
+        let choice = crate::harnesses::Choice {
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+        };
+        crate::harnesses::arguments(provider, &choice).with_context(|| what.clone())?;
+        let (manager, managed_by) = match &agent.manager {
+            None | Some(RawManager::Is(false)) => (false, None),
+            Some(RawManager::Is(true)) => (true, None),
+            Some(RawManager::Of(of)) => {
+                ensure!(
+                    raw.agents.contains_key(of),
+                    "{what}.manager names {of:?}, which is not an agent in this file"
+                );
+                ensure!(of != id, "{what} cannot manage itself");
+                (false, Some(of.clone()))
+            }
+        };
+        agents.push(Agent {
+            id: id.clone(),
+            name: agent.name.clone(),
+            provider,
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            cwd: inside(folder, agent.cwd.as_deref(), &what)?,
+            brief: agent.brief.clone(),
+            manager,
+            managed_by,
+        });
+    }
+    // A manager is one whose team another names; no cycles.
+    let named: BTreeSet<String> = agents.iter().filter_map(|a| a.managed_by.clone()).collect();
+    for agent in &mut agents {
+        agent.manager |= named.contains(&agent.id);
+    }
+    let parent: HashMap<String, Option<String>> = agents
+        .iter()
+        .map(|agent| (agent.id.clone(), agent.managed_by.clone()))
+        .collect();
+    let depth = |id: &str| -> Result<usize> {
+        let mut seen = BTreeSet::new();
+        let mut at = id.to_owned();
+        while let Some(Some(up)) = parent.get(&at) {
+            ensure!(
+                seen.insert(at.clone()),
+                "agents.{id}: its managers form a cycle"
+            );
+            at = up.clone();
+        }
+        Ok(seen.len())
+    };
+    let mut ordered = Vec::with_capacity(agents.len());
+    for agent in agents {
+        ordered.push((depth(&agent.id)?, agent));
+    }
+    ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
+    let agents: Vec<Agent> = ordered.into_iter().map(|(_, agent)| agent).collect();
+
+    let mut schedules = Vec::new();
+    for (id, schedule) in &raw.schedules {
+        check_id("Schedule", id)?;
+        let what = format!("schedules.{id}");
+        check_text(&format!("{what}.prompt"), &schedule.prompt, MAX_PROMPT)?;
+        let (provider, cwd, reuse) = match &schedule.agent {
+            Some(name) => {
+                let agent = agents
+                    .iter()
+                    .find(|agent| agent.id == *name)
+                    .with_context(|| {
+                        format!("{what}.agent names {name:?}, which is not an agent in this file")
+                    })?;
+                ensure!(
+                    schedule.provider.is_none()
+                        && schedule.cwd.is_none()
+                        && !schedule.new
+                        && !schedule.reuse,
+                    "{what}: a schedule for a declared agent takes its provider and folder; leave out provider, cwd, new, and reuse"
+                );
+                (agent.provider, agent.cwd.clone(), false)
+            }
+            None => {
+                ensure!(
+                    !(schedule.new && schedule.reuse),
+                    "{what}: choose new or reuse, not both"
+                );
+                let provider = match schedule.provider.as_deref() {
+                    Some(name) => Provider::parse(name)
+                        .filter(|p| crate::providers::LAUNCHABLE.contains(p))
+                        .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
+                    None => crate::harnesses::default_provider(),
+                };
+                (
+                    provider,
+                    inside(folder, schedule.cwd.as_deref(), &what)?,
+                    schedule.reuse,
+                )
+            }
+        };
+        let at = schedule
+            .at
+            .as_deref()
+            .map(crate::scheduling::normalize_at)
+            .transpose()
+            .with_context(|| format!("{what}.at"))?;
+        let record = crate::scheduling::Schedule {
+            id: schedule_id(folder_text, id),
+            cron: schedule.cron.clone(),
+            at,
+            timezone: schedule.timezone.clone(),
+            enabled: true,
+            provider: provider.as_str().to_owned(),
+            session_id: None,
+            session_file: None,
+            reuse,
+            cwd,
+            tmux_session: project.clone(),
+            prompt: schedule.prompt.clone(),
+            hub: None,
+            source: Some(crate::scheduling::Source {
+                kind: "file".into(),
+                folder: folder_text.to_owned(),
+                id: id.clone(),
+                agent: schedule.agent.clone(),
+            }),
+        };
+        crate::scheduling::validate(&record).with_context(|| what.clone())?;
+        schedules.push(record);
+    }
+    Ok(Checked {
+        folder: folder_text.to_owned(),
+        project,
+        agents,
+        schedules,
+    })
+}
+
+/// A file schedule's id in the scheduler.
+pub(crate) fn schedule_id(folder: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = format!("{:x}", Sha256::digest(folder.as_bytes()));
+    format!("{}{}-{id}", SCHEDULE_PREFIX, &digest[..12])
+}
+
+pub(crate) const SCHEDULE_PREFIX: &str = "file-";
+
+/// What a folder's `muxscope.toml` holds: `None` when there is none.
+/// Refuses a file that is a link, not ours, or too big.
+pub(crate) fn read(folder: &Path) -> Result<Option<String>> {
+    let path = folder.join(FILE_NAME);
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            bail!("{FILE_NAME} is a symbolic link; Muxscope reads only a regular file")
+        }
+        Err(error) => return Err(error).context(format!("Open {}", path.display())),
+    };
+    let meta = file.metadata()?;
+    ensure!(meta.is_file(), "{FILE_NAME} is not a regular file");
+    ensure!(
+        meta.uid() == muxscope_protocol::process::uid(),
+        "{FILE_NAME} belongs to another user"
+    );
+    ensure!(meta.len() <= MAX_FILE, "{FILE_NAME} is over 64 KiB");
+    let mut text = String::new();
+    file.take(MAX_FILE + 1).read_to_string(&mut text)?;
+    ensure!(text.len() as u64 <= MAX_FILE, "{FILE_NAME} is over 64 KiB");
+    Ok(Some(text))
+}
+
+/// The folder whose project `cwd` is in: its git root, or itself.
+pub(crate) fn root_of(cwd: &Path) -> Option<PathBuf> {
+    let found = cwd
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(cwd);
+    fs::canonicalize(found).ok().filter(|path| path.is_dir())
+}
+
+// ---------------------------------------------------------- private stores
+
+fn directory() -> PathBuf {
+    muxscope_protocol::state_directory()
+}
+
+fn load<T: serde::de::DeserializeOwned + Default>(dir: &Path, name: &str) -> Result<T> {
+    let file = match muxscope_protocol::open_state_file(dir, name, false) {
+        Ok(file) => file,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(T::default());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut raw = Vec::new();
+    file.take(MAX_STATE + 1).read_to_end(&mut raw)?;
+    ensure!(
+        raw.len() as u64 <= MAX_STATE,
+        "{name} exceeds its size limit"
+    );
+    serde_json::from_slice(&raw).with_context(|| format!("Invalid {name}"))
+}
+
+fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let raw = serde_json::to_vec(value)?;
+    ensure!(
+        raw.len() as u64 <= MAX_STATE,
+        "{name} exceeds its size limit"
+    );
+    let temporary = dir.join(format!(
+        ".{}.{name}.tmp",
+        muxscope_protocol::process::uuid()?
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&temporary)?;
+    let result = (|| -> Result<()> {
+        file.write_all(&raw)?;
+        file.sync_all()?;
+        fs::rename(&temporary, dir.join(name))?;
+        File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+fn update_in<S, T>(
+    dir: &Path,
+    name: &str,
+    lock: &str,
+    change: impl FnOnce(&mut S) -> Result<T>,
+) -> Result<T>
+where
+    S: serde::de::DeserializeOwned + Serialize + Default + PartialEq + Clone,
+{
+    muxscope_protocol::private_state_directory(dir)?;
+    let lock = muxscope_protocol::open_state_file(dir, lock, true)?;
+    lock.lock()?;
+    let before: S = load(dir, name)?;
+    let mut store = before.clone();
+    let result = change(&mut store)?;
+    if store != before {
+        save(dir, name, &store)?;
+        bump();
+    }
+    Ok(result)
+}
+
+// ------------------------------------------------------------------ trust
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Trust {
+    #[serde(default)]
+    pub folders: BTreeMap<String, Trusted>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Trusted {
+    pub dev: u64,
+    pub ino: u64,
+    pub trusted_ms: i64,
+}
+
+impl Trust {
+    /// Whether `folder` (canonical) is trusted: the same folder, not one
+    /// made again at its path.
+    pub(crate) fn trusts(&self, folder: &str) -> bool {
+        self.folders.get(folder).is_some_and(|trusted| {
+            fs::metadata(folder)
+                .is_ok_and(|meta| meta.dev() == trusted.dev && meta.ino() == trusted.ino)
+        })
+    }
+}
+
+pub(crate) fn trust() -> Result<Trust> {
+    load(&directory(), TRUST)
+}
+
+/// The canonical folder a path names.
+pub(crate) fn canonical(path: &str) -> Result<String> {
+    let path = Path::new(path);
+    ensure!(
+        path.is_absolute(),
+        "Give the project folder's absolute path"
+    );
+    let resolved = fs::canonicalize(path)
+        .ok()
+        .filter(|path| path.is_dir())
+        .with_context(|| format!("{} is not a folder", path.display()))?;
+    resolved
+        .to_str()
+        .map(str::to_owned)
+        .context("The folder's path must be UTF-8")
+}
+
+/// Trusts or stops trusting a folder; the caller checked it is the owner.
+pub(crate) fn set_trust(folder: &str, trusted: bool) -> Result<Value> {
+    let folder = canonical(folder)?;
+    let meta = fs::metadata(&folder)?;
+    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+        if trusted {
+            ensure!(
+                store.folders.contains_key(&folder) || store.folders.len() < MAX_TRUSTED,
+                "At most {MAX_TRUSTED} trusted folders"
+            );
+            store.folders.insert(
+                folder.clone(),
+                Trusted {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                    trusted_ms: chrono::Utc::now().timestamp_millis(),
+                },
+            );
+        } else {
+            store.folders.remove(&folder);
+        }
+        Ok(())
+    })?;
+    Ok(json!({"folder": folder, "trusted": trusted}))
+}
+
+// ------------------------------------------------------- declared agents
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Store {
+    #[serde(default)]
+    pub agents: Vec<Declared>,
+}
+
+/// One declared agent's binding to its conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Declared {
+    pub folder: String,
+    pub id: String,
+    pub provider: String,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<Failure>,
+    /// Left running unmanaged after its provider or folder changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
+    /// Its folder is no longer trusted: it runs on unmanaged until trusted again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untrusted: bool,
+    /// A start in flight: its outcome is unknown until it clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting: Option<i64>,
+    pub spec: Spec,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Failure {
+    pub reason: String,
+    pub at_ms: i64,
+}
+
+/// What the last checked file said, but its brief.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Spec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manager: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl Declared {
+    /// Its key in teams, mutes, and names: the conversation's, else the process's.
+    pub(crate) fn key(&self) -> Option<&str> {
+        self.conversation_key
+            .as_deref()
+            .or(self.process_key.as_deref())
+    }
+
+    pub(crate) fn names(&self, key: &str) -> bool {
+        self.conversation_key.as_deref() == Some(key) || self.process_key.as_deref() == Some(key)
+    }
+
+    /// Managed: neither superseded nor left by an untrusted file.
+    pub(crate) fn active(&self) -> bool {
+        !self.superseded && !self.untrusted
+    }
+}
+
+pub(crate) fn store() -> Result<Store> {
+    load(&directory(), AGENTS)
+}
+
+/// The declared agents, reread only when their file changes; for listings.
+pub(crate) fn current() -> Result<std::sync::Arc<Store>, String> {
+    // Each save renames a new file in: its inode tells.
+    type Stamp = Option<(std::time::SystemTime, u64, u64)>;
+    type Cached = Option<(Stamp, Result<std::sync::Arc<Store>, String>)>;
+    static CACHE: Mutex<Cached> = Mutex::new(None);
+    let stamp: Stamp = fs::metadata(directory().join(AGENTS))
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len(), meta.ino())));
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((cached, store)) = cache.as_ref()
+        && *cached == stamp
+    {
+        return store.clone();
+    }
+    let store = store()
+        .map(std::sync::Arc::new)
+        .map_err(|error| format!("{error:#}"));
+    *cache = Some((stamp, store.clone()));
+    store
+}
+
+pub(crate) fn update<T>(change: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+    update_in(&directory(), AGENTS, AGENTS_LOCK, |store: &mut Store| {
+        let result = change(store)?;
+        ensure!(
+            store.agents.len() <= MAX_DECLARED,
+            "Too many declared agents"
+        );
+        Ok(result)
+    })
+}
+
+/// The managed declared agent behind a conversation or process key.
+pub(crate) fn declared(key: &str) -> Option<Declared> {
+    if key.is_empty() {
+        return None;
+    }
+    current()
+        .ok()?
+        .agents
+        .iter()
+        .find(|agent| agent.active() && agent.names(key))
+        .cloned()
+}
+
+/// Whether either key of an agent is a managed declared agent's.
+pub(crate) fn is_declared(conversation: &str, process: &str) -> bool {
+    let Ok(store) = current() else {
+        return false;
+    };
+    store.agents.iter().any(|agent| {
+        agent.active()
+            && ([conversation, process]
+                .iter()
+                .any(|key| !key.is_empty() && agent.names(key)))
+    })
+}
+
+/// The owner stopped it: it is not started again until they start it.
+pub(crate) fn pause(keys: &[&str]) -> Result<bool> {
+    update(|store| {
+        let mut any = false;
+        for agent in &mut store.agents {
+            if agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key)) {
+                any |= !agent.paused;
+                agent.paused = true;
+            }
+        }
+        Ok(any)
+    })
+}
+
+/// The owner deleted its conversation: paused, and its next start fresh.
+pub(crate) fn forget_conversations(keys: &[String]) -> Result<()> {
+    update(|store| {
+        store
+            .agents
+            .retain(|agent| !(agent.superseded && keys.iter().any(|key| agent.names(key))));
+        for agent in &mut store.agents {
+            if keys.iter().any(|key| agent.names(key)) {
+                agent.paused = true;
+                agent.conversation_key = None;
+                agent.process_key = None;
+                agent.session_id = None;
+                agent.starting = None;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The owner starts a paused or failed agent.
+pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
+    let folder = canonical(folder)?;
+    update(|store| {
+        let agent = store
+            .agents
+            .iter_mut()
+            .find(|agent| agent.folder == folder && agent.id == id && agent.active())
+            .with_context(|| format!("{folder} declares no agent {id} Muxscope has seen"))?;
+        agent.paused = false;
+        agent.failed = None;
+        agent.starting = None;
+        Ok(())
+    })?;
+    RESTARTS
+        .lock()
+        .unwrap()
+        .push((folder.clone(), id.to_owned()));
+    bump();
+    Ok(json!({"folder": folder, "id": id, "started": true}))
+}
+
+/// Starts the owner asked for since the reconciler last looked: they reset
+/// an agent's backoff.
+pub(crate) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+// ------------------------------------------------------------- the status
+
+/// What the reconciler last saw of each project file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct FileStatus {
+    pub folder: String,
+    pub project: String,
+    /// `untrusted`, `invalid`, or `trusted`.
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub agents: Vec<AgentStatus>,
+    pub schedules: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct AgentStatus {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, or `untrusted`.
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+}
+
+static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn bump() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Changes whenever a project file's status or a declared agent changes, so
+/// the worker's watcher can tell subscribers.
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+pub(crate) fn publish(files: Vec<FileStatus>) {
+    let mut status = STATUS.lock().unwrap();
+    if *status != files {
+        *status = files;
+        bump();
+    }
+}
+
+pub(crate) fn files() -> Vec<FileStatus> {
+    STATUS.lock().unwrap().clone()
+}
+
+/// `project_files`.
+pub(crate) fn listing() -> Value {
+    json!({ "files": files() })
+}
+
+/// The untrusted and invalid files, for the overview.
+pub(crate) fn overview() -> Vec<Value> {
+    files()
+        .into_iter()
+        .filter(|file| file.state != "trusted")
+        .map(|file| {
+            json!({"folder": file.folder, "project": file.project,
+            "state": file.state, "error": file.error})
+        })
+        .collect()
+}
+
+/// `declared` for a `list_agents` or `list_history` entry, from one store read.
+pub(crate) fn mark(entries: &mut [Value]) {
+    let Ok(store) = current() else {
+        return;
+    };
+    for entry in entries {
+        let conversation = entry["conversation_key"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let process = entry["process_key"].as_str().unwrap_or_default().to_owned();
+        let found = store.agents.iter().find(|agent| {
+            agent.active()
+                && [&conversation, &process]
+                    .iter()
+                    .any(|key| !key.is_empty() && agent.names(key))
+        });
+        if let Some(agent) = found {
+            entry["declared"] = json!({"folder": agent.folder, "id": agent.id, "paused": agent.paused,
+                "failed": agent.failed.as_ref().map(|failed| &failed.reason)});
+        }
+    }
+}
+
+// -------------------------------------------------------------------- CLI
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// Project files Muxscope found, and each declared agent's state.
+    Status,
+    /// Trust a project folder: its muxscope.toml runs from now on.
+    Trust { folder: PathBuf },
+    /// Stop trusting a folder: its agents run on unmanaged, its schedules go.
+    Untrust { folder: PathBuf },
+    /// Start a paused or failed declared agent.
+    Start { folder: PathBuf, id: String },
+}
+
+pub fn command(command: Command) -> Result<()> {
+    let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "project")
+        .context("The worker is not running")?;
+    let absolute = |folder: &Path| -> Result<String> {
+        let folder = std::path::absolute(folder)?;
+        folder
+            .to_str()
+            .map(str::to_owned)
+            .context("The folder's path must be UTF-8")
+    };
+    let value = match command {
+        Command::Status => {
+            let value = client.call("project_files", json!({}))?;
+            print!("{}", render(&value));
+            return Ok(());
+        }
+        Command::Trust { folder } => client.call(
+            "trust_project",
+            json!({"folder": absolute(&folder)?, "trusted": true}),
+        )?,
+        Command::Untrust { folder } => client.call(
+            "trust_project",
+            json!({"folder": absolute(&folder)?, "trusted": false}),
+        )?,
+        Command::Start { folder, id } => client.call(
+            "start_declared",
+            json!({"folder": absolute(&folder)?, "id": id}),
+        )?,
+    };
+    println!("{}", serde_json::to_string_pretty(&value)?);
+    Ok(())
+}
+
+fn render(value: &Value) -> String {
+    let mut out = String::new();
+    let files = value["files"].as_array().cloned().unwrap_or_default();
+    if files.is_empty() {
+        out.push_str("No project files found.\n");
+    }
+    for file in files {
+        let state = match file["state"].as_str() {
+            Some("untrusted") => "waiting for trust: muxscope project trust FOLDER",
+            Some("invalid") => "invalid",
+            _ => "trusted",
+        };
+        out.push_str(&format!(
+            "{} ({}): {state}\n",
+            file["folder"].as_str().unwrap_or_default(),
+            file["project"].as_str().unwrap_or_default()
+        ));
+        if let Some(error) = file["error"].as_str() {
+            out.push_str(&format!("  error: {error}\n"));
+        }
+        for agent in file["agents"].as_array().into_iter().flatten() {
+            let state = match agent["state"].as_str().unwrap_or_default() {
+                "untrusted" => "waiting for trust",
+                other => other,
+            };
+            out.push_str(&format!(
+                "  agent {}{}: {state}",
+                agent["id"].as_str().unwrap_or_default(),
+                agent["name"]
+                    .as_str()
+                    .map(|name| format!(" ({name})"))
+                    .unwrap_or_default(),
+            ));
+            if let Some(reason) = agent["reason"].as_str() {
+                out.push_str(&format!(", {reason}"));
+            }
+            out.push('\n');
+        }
+        for schedule in file["schedules"].as_array().into_iter().flatten() {
+            out.push_str(&format!(
+                "  schedule {}\n",
+                schedule.as_str().unwrap_or_default()
+            ));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = fs::canonicalize(temp.path()).unwrap().join("shop");
+        fs::create_dir_all(folder.join("backend")).unwrap();
+        (temp, folder)
+    }
+
+    #[test]
+    fn a_file_checks_its_agents_teams_and_schedules() {
+        let (_temp, folder) = folder();
+        let checked = check(
+            &folder,
+            r#"
+[agents.lead]
+name = "Lead"
+provider = "claude"
+brief = "Lead it"
+[agents.backend]
+provider = "codex"
+manager = "lead"
+cwd = "backend"
+[agents.db]
+provider = "omp"
+manager = "backend"
+[schedules.nightly]
+cron = "0 3 * * *"
+agent = "lead"
+prompt = "Review"
+[schedules.deps]
+provider = "codex"
+reuse = true
+prompt = "Deps"
+"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(checked.project, "shop");
+        let ids: Vec<_> = checked.agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["lead", "backend", "db"], "managers first");
+        assert!(checked.agents[0].manager && checked.agents[1].manager);
+        assert!(!checked.agents[2].manager);
+        assert!(checked.agents[1].cwd.ends_with("shop/backend"));
+        let nightly = checked
+            .schedules
+            .iter()
+            .find(|s| s.id.ends_with("-nightly"))
+            .unwrap();
+        assert!(nightly.id.starts_with(SCHEDULE_PREFIX));
+        assert_eq!(nightly.provider, "claude");
+        assert_eq!(nightly.tmux_session, "shop");
+        assert_eq!(
+            nightly.source.as_ref().unwrap().agent.as_deref(),
+            Some("lead")
+        );
+        assert!(checked.schedules.iter().any(|s| s.reuse));
+    }
+
+    #[test]
+    fn bad_files_say_why() {
+        let (_temp, folder) = folder();
+        for (text, why) in [
+            ("[agents.a]\nbogus = 1", "unknown field"),
+            ("[agents.A]", "a-z"),
+            ("[agents.a]\nprovider = \"gemini\"", "cannot be declared"),
+            ("[agents.a]\ncwd = \"..\"", "leaves the project folder"),
+            ("[agents.a]\nmanager = \"b\"", "not an agent"),
+            (
+                "[agents.a]\nmanager = \"b\"\n[agents.b]\nmanager = \"a\"",
+                "cycle",
+            ),
+            (
+                "[schedules.s]\nprompt = \"x\"\nagent = \"nobody\"",
+                "not an agent",
+            ),
+            (
+                "[schedules.s]\nprompt = \"x\"\nnew = true\nreuse = true",
+                "not both",
+            ),
+            (
+                "[schedules.s]\nprompt = \"x\"\ncron = \"nope\"",
+                "schedules.s",
+            ),
+        ] {
+            let error = format!("{:#}", check(&folder, text, None).err().unwrap());
+            assert!(error.contains(why), "{text}: {error}");
+        }
+        let error = format!("{:#}", check(&folder, "", Some("shop")).err().unwrap());
+        assert!(error.contains("Master's project"), "{error}");
+    }
+
+    #[test]
+    fn reading_refuses_links() {
+        let (_temp, folder) = folder();
+        assert!(read(&folder).unwrap().is_none());
+        fs::write(folder.join("real.toml"), "").unwrap();
+        std::os::unix::fs::symlink(folder.join("real.toml"), folder.join(FILE_NAME)).unwrap();
+        assert!(format!("{:#}", read(&folder).unwrap_err()).contains("symbolic link"));
+    }
+
+    #[test]
+    fn stores_are_private_and_trust_names_the_same_folder() {
+        let (temp, folder) = folder();
+        let dir = temp.path().join("state");
+        let meta = fs::metadata(&folder).unwrap();
+        let name = folder.to_str().unwrap().to_owned();
+        update_in(&dir, TRUST, TRUST_LOCK, |trust: &mut Trust| {
+            trust.folders.insert(
+                name.clone(),
+                Trusted {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                    trusted_ms: 1,
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        let trust: Trust = load(&dir, TRUST).unwrap();
+        assert!(trust.trusts(&name));
+        fs::remove_dir_all(&folder).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        assert!(!trust.trusts(&name), "a folder made again is not trusted");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir.join(TRUST)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+}

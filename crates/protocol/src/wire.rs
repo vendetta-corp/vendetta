@@ -69,6 +69,9 @@ pub enum Event {
     /// A project machine started or stopped, or its link or runtime changed;
     /// reread `list_machines`.
     Machines,
+    /// A project file appeared, changed, or was trusted, or a declared agent's
+    /// state changed; reread `project_files`.
+    ProjectFiles,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -89,6 +92,7 @@ impl Event {
             Self::Actions => Topic::Actions,
             Self::Prompts => Topic::Prompts,
             Self::Machines => Topic::Machines,
+            Self::ProjectFiles => Topic::ProjectFiles,
             Self::Resync => Topic::Resync,
         }
     }
@@ -110,6 +114,7 @@ pub enum Topic {
     Actions,
     Prompts,
     Machines,
+    ProjectFiles,
     Resync,
 }
 

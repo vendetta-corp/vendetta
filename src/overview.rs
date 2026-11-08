@@ -102,6 +102,9 @@ pub(crate) fn build(
             if let Some(at) = entry.get("deletes_ms") {
                 ended["deletes_ms"] = at.clone();
             }
+            if let Some(declared) = entry.get("declared") {
+                ended["declared"] = declared.clone();
+            }
             ended
         })
         .collect();
@@ -148,11 +151,15 @@ pub(crate) fn agent(entry: &Value) -> Value {
         .as_str()
         .filter(|detail| !detail.starts_with("claude-native-"))
         .unwrap_or_default();
-    json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
+    let mut agent = json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
         "project":entry["project"],"state":state,"detail":detail,
         "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
         "process_key":entry["process_key"],"conversation_key":entry["conversation_key"],
-        "muted":entry["muted"] == true,"kept":entry["kept"] == true})
+        "muted":entry["muted"] == true,"kept":entry["kept"] == true});
+    if let Some(declared) = entry.get("declared") {
+        agent["declared"] = declared.clone();
+    }
+    agent
 }
 
 /// Each project with live agents and how many need the owner, run, or are
@@ -198,8 +205,12 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
             .chars()
             .take(120)
             .collect();
-        json!({"id":schedule.id,"provider":schedule.provider,"project":project,
-            "prompt":prompt,"reminder":schedule.hub.is_some()})
+        let mut summary = json!({"id":schedule.id,"provider":schedule.provider,"project":project,
+            "prompt":prompt,"reminder":schedule.hub.is_some()});
+        if schedule.source.is_some() {
+            summary["file"] = json!(true);
+        }
+        summary
     };
     let mut next: Vec<(DateTime<Utc>, &Record)> = snapshot
         .records

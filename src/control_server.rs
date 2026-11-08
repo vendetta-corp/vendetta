@@ -256,6 +256,38 @@ impl Server {
         })
     }
 
+    /// Tells the owner something from the worker itself: an alert, as
+    /// `muxscope alert` sounds, and a HUD notification.
+    pub(crate) fn owner_alert(&self) -> crate::project_reconcile::Alerter {
+        let hub = self.hub.clone();
+        Arc::new(move |title: &str, text: &str| {
+            let now = chrono::Utc::now().timestamp_millis();
+            if let Ok(text) = crate::alerts::text(text) {
+                let mut locked = hub.lock().unwrap();
+                if locked
+                    .alerts
+                    .add(
+                        text.clone(),
+                        crate::alerts::Sound::default(),
+                        now,
+                        None,
+                        now,
+                    )
+                    .is_ok()
+                {
+                    locked.alerts.fire(now);
+                    locked.publish(&Event::Alerts);
+                }
+                drop(locked);
+                notify(
+                    &hub,
+                    json!({"agent": title, "project": "", "pane": "", "provider": "",
+                        "event": "error", "text": text}),
+                );
+            }
+        })
+    }
+
     /// Agent listings as they change, keeping the scan running without plugins.
     pub(crate) fn watch_agents(&self) -> Receiver<Listing> {
         let (sender, receiver) = mpsc::sync_channel(8);
@@ -1053,6 +1085,7 @@ struct Observed {
     teams: Option<u64>,
     mutes: Option<u64>,
     kept: Option<u64>,
+    projects: Option<u64>,
     config: Option<u64>,
     scanned: Option<Instant>,
 }
@@ -1231,6 +1264,11 @@ fn scan(
     let mutes = changed(&mut observed.mutes, fingerprint(&crate::mutes::stamp()));
     // And keeping.
     let kept = changed(&mut observed.kept, fingerprint(&crate::kept::stamp()));
+    // And a project file's agents.
+    let projects = changed(&mut observed.projects, crate::project_file::generation());
+    if projects {
+        events.push(Event::ProjectFiles);
+    }
     // A changed `[auto_delete]` dates exited conversations anew.
     let config = changed(
         &mut observed.config,
@@ -1245,6 +1283,7 @@ fn scan(
         || teams
         || mutes
         || kept
+        || projects
         || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN)
     {
         observed.scanned = Some(Instant::now());
@@ -1258,6 +1297,7 @@ fn scan(
         || teams
         || mutes
         || kept
+        || projects
         || config
     {
         events.push(Event::History);

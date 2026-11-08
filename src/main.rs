@@ -44,6 +44,8 @@ mod pages;
 mod personal_hub;
 mod plugins;
 mod preview;
+mod project_file;
+mod project_reconcile;
 mod prompts;
 mod providers;
 mod relay;
@@ -165,6 +167,11 @@ enum Action {
     /// Open the live agent a muxscope://conversation/… link names, in the
     /// terminal you are at.
     Open { link: String },
+    /// Project files (muxscope.toml): trust a folder, see and start its agents.
+    Project {
+        #[command(subcommand)]
+        command: project_file::Command,
+    },
     /// Manage native cron and one-time schedules and their Muxscope worker.
     Schedule {
         #[command(subcommand)]
@@ -294,6 +301,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Machine { command }) = cli.command {
         return machines::cli::command(cli.config, command);
+    }
+    if let Some(Action::Project { command }) = cli.command {
+        return project_file::command(command);
     }
     if let Some(Action::Agent { command }) = cli.command {
         return agent_cli::command(command);

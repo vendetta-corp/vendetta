@@ -299,6 +299,19 @@ impl Deletion {
         self.validate(hosts, chooser)?;
         let directory = crate::lifecycle::directory();
         let requests = crate::lifecycle::prepare(&directory, &self.entries)?;
+        // A declared agent the owner closes is paused before its pane goes,
+        // so its exit is never taken for one to resume.
+        let keys: Vec<String> = self
+            .entries
+            .iter()
+            .flat_map(|(entry, _)| {
+                [
+                    crate::lifecycle::conversation(entry),
+                    crate::lifecycle::process(entry),
+                ]
+            })
+            .collect();
+        crate::project_file::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())?;
         let result = (|| {
             let original = if self.targets.is_empty() {
                 Vec::new()
@@ -434,6 +447,10 @@ impl Deletion {
             });
             Ok(())
         });
+        // A declared agent whose conversation the owner deleted is paused,
+        // and starts fresh when they start it again.
+        let deleted: Vec<String> = gone.iter().chain(&processes).cloned().collect();
+        let _ = crate::project_file::forget_conversations(&deleted);
         Ok(())
     }
 }

@@ -1554,6 +1554,7 @@ impl Manager {
             tmux_session: self.fields[7].clone(),
             prompt: self.fields[8].clone(),
             hub: None,
+            source: None,
         }
     }
 
@@ -1692,6 +1693,7 @@ mod tests {
                 tmux_session: "project".into(),
                 prompt: "Original prompt".into(),
                 hub: None,
+                source: None,
             },
             created_minute: 0,
             last_claimed_minute: None,
@@ -1750,6 +1752,7 @@ mod tests {
                 tmux_session: "project".into(),
                 prompt: "p".into(),
                 hub: None,
+                source: None,
             },
             created_minute: 0,
             last_claimed_minute: None,

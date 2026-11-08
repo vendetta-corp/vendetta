@@ -589,6 +589,51 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
     Ok(receipt)
 }
 
+/// Resume a project file's declared agent: its exact conversation, in its
+/// project's Agents window, with the model and effort its file names now.
+pub(crate) fn declared<H: Host + ?Sized>(
+    host: &H,
+    provider: Provider,
+    cwd: &str,
+    project: &str,
+    choice: &crate::harnesses::Choice,
+    session_id: &str,
+) -> Result<LaunchReceipt> {
+    let guard = ResumeGuard::acquire(host, provider.as_str(), session_id)?;
+    let file = crate::providers::resolve_session_file(provider, session_id, None)?
+        .context("Its conversation's transcript is gone")?;
+    let file = file.to_str().context("Non-UTF8 session file")?;
+    let resume = match provider {
+        Provider::Omp | Provider::Claude => ["--resume", file],
+        Provider::Codex => ["resume", session_id],
+        _ => anyhow::bail!("{provider} cannot be resumed"),
+    };
+    let policy = crate::harnesses::policy(provider)?;
+    let chosen = crate::harnesses::arguments(provider, choice)?;
+    let executable = crate::providers::provider_executable(provider, Path::new(cwd))?;
+    let mut command = Vec::new();
+    policy.append_command(
+        &mut command,
+        executable.to_str().context("Non-UTF8 provider path")?,
+        None,
+    );
+    command.extend(chosen.iter().map(String::as_str));
+    let base_len = command.len();
+    command.extend(resume);
+    validate_launch(cwd, &command)?;
+    let receipt = remember_launch(
+        host,
+        provider.as_str(),
+        cwd,
+        LaunchDestination::New { name: project },
+        &command,
+        base_len,
+        Some(&guard),
+    )?;
+    guard.record(host, &receipt)?;
+    Ok(receipt)
+}
+
 /// Resolve an exact selected session to its real project name, or use a name
 /// directly. A stale exact selection never falls back to another project.
 /// `choice`'s model and effort are part of the launch a restore repeats;
