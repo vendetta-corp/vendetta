@@ -41,6 +41,10 @@ const TOPICS: [Topic; 6] = [
     Topic::People,
 ];
 
+/// How long a write to, or a connect to, another person's worker may wait:
+/// one that never reads cannot hold a thread.
+pub const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The most peer connections served at once.
 const MAX_CONNECTIONS: usize = 64;
 
@@ -96,9 +100,49 @@ fn bind(_name: &str) -> Result<UnixListener> {
 
 #[cfg(target_os = "linux")]
 pub fn connect(name: &str) -> Result<UnixStream> {
-    use std::os::linux::net::SocketAddrExt;
-    let address = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes())?;
-    Ok(UnixStream::connect_addr(&address)?)
+    connect_within(name, IO_TIMEOUT)
+}
+
+#[cfg(target_os = "linux")]
+fn connect_within(name: &str, wait: std::time::Duration) -> Result<UnixStream> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let bytes = name.as_bytes();
+    // SAFETY: a zeroed sockaddr_un is a valid empty address.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    ensure!(bytes.len() < address.sun_path.len(), "Socket name too long");
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    // The leading NUL makes the name abstract.
+    for (slot, byte) in address.sun_path[1..].iter_mut().zip(bytes) {
+        *slot = *byte as libc::c_char;
+    }
+    let length = std::mem::size_of::<libc::sa_family_t>() + 1 + bytes.len();
+    // SAFETY: socket has no preconditions; the descriptor is owned at once.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    ensure!(fd >= 0, std::io::Error::last_os_error());
+    // SAFETY: fd is a new descriptor nothing else owns.
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    // A listener that never accepts, its queue full, would hold connect
+    // forever: Linux bounds a Unix connect's wait by the send timeout.
+    let timeout = libc::timeval {
+        tv_sec: wait.as_secs() as libc::time_t,
+        tv_usec: wait.subsec_micros() as libc::suseconds_t,
+    };
+    // SAFETY: the option is a timeval of the given size, on our descriptor.
+    let set = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_SNDTIMEO,
+            (&raw const timeout).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        )
+    };
+    ensure!(set == 0, std::io::Error::last_os_error());
+    // SAFETY: address is a sockaddr_un of at least `length` bytes.
+    let connected =
+        unsafe { libc::connect(fd, (&raw const address).cast(), length as libc::socklen_t) };
+    ensure!(connected == 0, std::io::Error::last_os_error());
+    Ok(UnixStream::from(socket))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -179,12 +223,17 @@ fn caller(directory: &Directory, uid: u32, label: &str) -> Option<Person> {
 
 fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
     let (_, uid) = muxscope_protocol::process::peer(&stream)?;
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
+    // Whoever connects says hello at once, or holds no connection.
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
     let mut reader = BufReader::new(stream);
     let Some(Frame::Request { id, method, params }) = muxscope_protocol::read_frame(&mut reader)?
     else {
         bail!("A link must start with a request");
     };
+    // A known person's connection may then wait idle in their pool.
+    reader.get_ref().set_read_timeout(None)?;
     ensure!(method == "hello", "hello must come first");
     let hello: Hello = serde_json::from_value(params)?;
     let Some(person) = caller(&peers.directory(), uid, &hello.plugin) else {
@@ -685,6 +734,26 @@ mod tests {
     fn conversation(machine: &str, session: &str) -> String {
         let inner = muxscope_protocol::serialized_key("conversation", &["claude", session]);
         muxscope_protocol::machine_key(machine, &inner).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_listener_that_never_accepts_holds_no_connect() {
+        let name = format!("muxscope-test-peer-{}", std::process::id());
+        let _listener = bind(&name).unwrap();
+        let mut held = Vec::new();
+        let started = std::time::Instant::now();
+        // Its queue fills; the next connect gives up instead of waiting.
+        let refused = loop {
+            match connect_within(&name, std::time::Duration::from_millis(200)) {
+                Ok(stream) => held.push(stream),
+                Err(error) => break error,
+            }
+            assert!(held.len() < 100_000, "the queue never filled");
+        };
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        assert!(!held.is_empty(), "{refused:#}");
+        assert!(connect_within("muxscope-test-peer-nobody", IO_TIMEOUT).is_err());
     }
 
     #[test]

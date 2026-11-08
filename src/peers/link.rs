@@ -22,6 +22,9 @@ const REFRESH_EVERY: Duration = Duration::from_secs(5);
 /// The most entries of a person's listing kept.
 const MAX_AGENTS: usize = 500;
 const MAX_HISTORY: usize = 2000;
+/// A link thread beats at least this often: its longest wait is a refresh,
+/// four calls of [`REFRESH_CALL`] and the directory's, or the backoff.
+const WATCH: Duration = Duration::from_secs(120);
 /// Idle call connections kept per link.
 const POOL: usize = 4;
 
@@ -142,7 +145,8 @@ impl Link {
         if uid != expected {
             return Err(State::Squatted);
         }
-        Client::over(stream, &format!("peer:{me}")).map_err(|_| State::Unreachable)
+        Client::over_timeout(stream, &format!("peer:{me}"), REFRESH_CALL)
+            .map_err(|_| State::Unreachable)
     }
 
     /// Calls `method` on a connection of its own, for a caller; an outcome
@@ -219,9 +223,11 @@ pub fn supervise(peers: Arc<Peers>) {
     let spawned = thread::Builder::new()
         .name("peer-links".into())
         .spawn(move || {
+            let heartbeat = muxscope_protocol::Heartbeat::new("Peer links", WATCH);
             let mut running: HashMap<String, thread::JoinHandle<()>> = HashMap::new();
             let mut reloaded = Instant::now();
             loop {
+                heartbeat.beat();
                 // A person added or removed, or renamed, joins or leaves here.
                 if reloaded.elapsed() >= Duration::from_secs(5) {
                     peers.reload();
@@ -251,8 +257,10 @@ pub fn supervise(peers: Arc<Peers>) {
 
 /// One link's life, until its person leaves the directory.
 fn run(peers: &Arc<Peers>, link: &Arc<Link>) {
+    let heartbeat = muxscope_protocol::Heartbeat::new(format!("Peer link {}", link.name()), WATCH);
     let mut backoff = Duration::from_secs(1);
     loop {
+        heartbeat.beat();
         if peers
             .links
             .get(&link.name())
@@ -264,7 +272,7 @@ fn run(peers: &Arc<Peers>, link: &Arc<Link>) {
         match link.connect(&directory.me.name, directory.claimed) {
             Ok(client) => {
                 backoff = Duration::from_secs(1);
-                let result = linked(peers, link, &client);
+                let result = linked(peers, link, &client, &heartbeat);
                 if let Err(error) = result {
                     eprintln!("Link to {} ended: {error:#}", link.name());
                 }
@@ -302,20 +310,32 @@ fn set_state(peers: &Peers, link: &Link, state: State) {
     }
 }
 
-fn linked(peers: &Arc<Peers>, link: &Arc<Link>, client: &Client) -> Result<()> {
-    client.subscribe(&[
-        Topic::Agents,
-        Topic::History,
-        Topic::Transcripts,
-        Topic::Prompts,
-        Topic::Shares,
-        Topic::People,
-    ])?;
+fn linked(
+    peers: &Arc<Peers>,
+    link: &Arc<Link>,
+    client: &Client,
+    heartbeat: &muxscope_protocol::Heartbeat,
+) -> Result<()> {
+    client.call_timeout(
+        "subscribe",
+        serde_json::to_value(muxscope_protocol::Subscribe {
+            topics: vec![
+                Topic::Agents,
+                Topic::History,
+                Topic::Transcripts,
+                Topic::Prompts,
+                Topic::Shares,
+                Topic::People,
+            ],
+        })?,
+        REFRESH_CALL,
+    )?;
     let hello = client.call_timeout("peer_hello", json!({}), REFRESH_CALL)?;
     set_state(peers, link, State::Linked);
     let person = link.name();
     let mut last = Instant::now() - REFRESH_EVERY;
     loop {
+        heartbeat.beat();
         if peers
             .links
             .get(&person)
