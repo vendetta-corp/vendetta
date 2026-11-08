@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { stateLabel } from "./models";
+import { parseProjectFiles } from "./projectFiles";
 import { countsLabel, matchingProjects, matchingRows, nameMatches, projectSummaries } from "./projects";
 import { type HistoryEntry, arrange } from "./support";
 import type * as Wire from "./wire";
@@ -77,6 +78,21 @@ describe("the projects view", () => {
     expect(garden.section).toBeUndefined();
     // Never the Master.
     expect(projectSummaries(state, tree, history).some((p) => p.section?.topics.some((t) => t.master))).toBe(false);
+  });
+
+  it("lists a project only its muxscope.toml names, and says what each project's file needs from the owner", () => {
+    const state = world();
+    const files = parseProjectFiles([
+      { folder: "/p/shop", project: "shop", hash: "a", state: "trusted", pending: [{ kind: "agent", id: "docs" }] },
+      { folder: "/p/api", project: "api", hash: "b", state: "untrusted" },
+      { folder: "/p/api-wt", project: "api", hash: "c", state: "invalid", error: "bad" },
+      { folder: "/p/muxscope", project: "muxscope", hash: "d", state: "trusted" },
+    ]);
+    const summaries = projectSummaries(state, chat.tree(state), history, files);
+    expect(summaries.at(-1)).toMatchObject({ name: "api", fileNeed: "untrusted", counts: {}, exited: 0 });
+    expect(summaries.filter((p) => p.name === "api")).toHaveLength(1);
+    expect(summaries.find((p) => p.name === "shop")?.fileNeed).toBe("approval");
+    expect(summaries.find((p) => p.name === "muxscope")?.fileNeed).toBeUndefined();
   });
 
   it("counts unread messages of chats that are not muted, as Muxscope's own badge does", () => {

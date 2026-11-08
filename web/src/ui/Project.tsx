@@ -7,9 +7,11 @@ import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
+import { filesOf } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
 import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
+import { ProjectFileCard } from "./ProjectFiles";
 import { usePullToRefresh } from "./touch";
 
 export function Project({ project }: { project: string }) {
@@ -25,13 +27,15 @@ export function Project({ project }: { project: string }) {
   const tasks = useApp((s) => countIn(s.tasks, project));
   const schedules = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === project).length ?? 0);
   const online = useApp((s) => s.link.kind === "online");
+  const allFiles = useApp((s) => s.projectFiles);
+  const files = useMemo(() => filesOf(allFiles, project), [allFiles, project]);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [newAgent, setNewAgent] = useState(false);
   /** Filters the project's agents and resumable conversations by name. */
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [project]);
   // Pulled down, the project rereads its history, as on iOS.
-  const pull = usePullToRefresh(() => store.refreshHistory());
+  const pull = usePullToRefresh(() => Promise.all([store.refreshHistory(), store.refreshProjectFiles()]));
   useEffect(() => {
     if (online) store.refreshHistory();
   }, [online]);
@@ -104,6 +108,7 @@ export function Project({ project }: { project: string }) {
               <span>New agent</span>
             </button>
           </nav>
+          {!searching && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
           {live.length + launches.length > 0 && (
             <section className="project-group" aria-label="Agents">
               <h2>
@@ -147,7 +152,7 @@ export function Project({ project }: { project: string }) {
               No agent in {project} matches “{query.trim()}”.
             </Empty>
           )}
-          {!searching && !topics.length && !resumable.length && !launches.length && !loadingHistory && (
+          {!searching && !topics.length && !resumable.length && !launches.length && !loadingHistory && !files.some((f) => f.agents.length) && (
             <Empty title="No agents" action={<Button variant="primary" icon={<Plus size={16} />} onClick={() => setNewAgent(true)}>New agent</Button>}>
               Nothing is running in {project} right now.
             </Empty>
