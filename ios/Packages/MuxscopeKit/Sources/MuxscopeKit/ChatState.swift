@@ -50,16 +50,25 @@ public struct RequestResult: Equatable, Sendable {
     }
 }
 
-/// A chat in the list, with the members of its team beneath it when it manages one.
+/// A chat in the list, with the members of its team beneath it when it
+/// manages one, each member that manages with its own team beneath it.
 public struct TreeRow: Equatable, Sendable, Identifiable {
     public var topic: Topic
-    /// The members shown under it, in the list's order, wherever they run.
-    public var members: [Topic]
+    /// Its direct members, in the list's order, wherever they run.
+    public var team: [TreeRow]
     public var id: String { topic.id }
 
-    public init(topic: Topic, members: [Topic] = []) {
+    /// Everyone beneath it at any depth, each manager followed by its own.
+    public var members: [Topic] { team.flatMap { [$0.topic] + $0.members } }
+
+    public init(topic: Topic, team: [TreeRow] = []) {
         self.topic = topic
-        self.members = members
+        self.team = team
+    }
+
+    /// A team one level deep.
+    public init(topic: Topic, members: [Topic]) {
+        self.init(topic: topic, team: members.map { TreeRow(topic: $0) })
     }
 }
 
@@ -783,6 +792,18 @@ public struct ChatState: Codable, Equatable, Sendable {
         Tree.projectName(topic, groups: groups)
     }
 
+    /// Whether `topic` is in `manager`'s team at any depth, so it cannot
+    /// manage `manager` without a cycle.
+    public func under(_ topic: String, _ manager: String) -> Bool {
+        var seen: Set<String> = []
+        var current = topic
+        while let above = topics[current]?.managedBy, seen.insert(above).inserted {
+            if above == manager { return true }
+            current = above
+        }
+        return false
+    }
+
     public func displayName(_ topic: String?) -> String {
         topic.flatMap { topics[$0]?.title } ?? "Muxscope"
     }
@@ -811,9 +832,18 @@ extension Tree {
         var shownChats = Dictionary(visible.filter { !$0.master }.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         var managers = Self.managers(of: shownChats)
         if let project {
+            // The project's chats, and beneath them their teams at any depth.
             let all = shownChats
-            shownChats = all.filter { id, topic in
-                Self.projectName(topic, groups: groups) == project || managers[id].flatMap { all[$0] }.map { Self.projectName($0, groups: groups) } == project
+            shownChats = all.filter { Self.projectName($0.value, groups: groups) == project }
+            var added = true
+            while added {
+                added = false
+                for (id, topic) in all where shownChats[id] == nil {
+                    if let manager = managers[id], shownChats[manager] != nil {
+                        shownChats[id] = topic
+                        added = true
+                    }
+                }
             }
             managers = Self.managers(of: shownChats)
         }
@@ -828,10 +858,21 @@ extension Tree {
             if la != ra { return la > ra }
             return left.id < right.id
         }
+        // Beneath the deepest level, the rest of a team shows at that level.
+        func beneath(_ topic: Topic, depth: Int) -> [TreeRow] {
+            let team = (members[topic.id] ?? []).sorted(by: order)
+            guard depth < Self.deepest else {
+                func everyone(_ id: String) -> [Topic] {
+                    (members[id] ?? []).flatMap { [$0] + everyone($0.id) }
+                }
+                return everyone(topic.id).sorted(by: order).map { TreeRow(topic: $0) }
+            }
+            return team.map { TreeRow(topic: $0, team: beneath($0, depth: depth + 1)) }
+        }
         let heads = shownChats.values.filter { managers[$0.id] == nil }
         let byGroup = Dictionary(grouping: heads) { $0.group ?? "" }
         var sections = byGroup.map { group, topics -> TreeSection in
-            let rows = topics.sorted(by: order).map { TreeRow(topic: $0, members: (members[$0.id] ?? []).sorted(by: order)) }
+            let rows = topics.sorted(by: order).map { TreeRow(topic: $0, team: beneath($0, depth: 1)) }
             return TreeSection(id: group.isEmpty ? "ungrouped" : group, title: groups[group]?.name ?? "Other", rows: rows)
         }
         sections.sort { left, right in
@@ -848,15 +889,28 @@ extension Tree {
         topic.group.flatMap { groups[$0]?.name } ?? "Other"
     }
 
-    /// Each shown chat's shown manager, by chat. One level: a manager shown
-    /// in a team itself heads none.
+    /// How many levels of teams a list nests; deeper members show at the last.
+    public static let deepest = 8
+
+    /// Each shown chat's shown manager, by chat, at any depth. A chat whose
+    /// managers lead back to it, which the worker never makes, has none.
     static func managers(of chats: [String: Topic]) -> [String: String] {
         var managers: [String: String] = [:]
         for topic in chats.values {
-            guard let id = topic.managedBy, id != topic.id, let manager = chats[id] else { continue }
-            if let above = manager.managedBy, above != id, chats[above] != nil { continue }
+            guard let id = topic.managedBy, id != topic.id, chats[id] != nil else { continue }
             managers[topic.id] = id
         }
+        let looping = managers.keys.filter { start in
+            var seen: Set<String> = []
+            var current = start
+            while let above = managers[current] {
+                if above == start { return true }
+                guard seen.insert(above).inserted else { return false }
+                current = above
+            }
+            return false
+        }
+        for id in looping { managers[id] = nil }
         return managers
     }
 }

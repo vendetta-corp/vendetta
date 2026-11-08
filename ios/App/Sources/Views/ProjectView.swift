@@ -114,19 +114,18 @@ struct ProjectView: View {
         .accessibilityIdentifier("project-view")
     }
 
-    /// A chat, and its team's members beneath it.
+    /// A chat, and its team's members beneath it, at any depth.
     @ViewBuilder
     private func team(_ row: TreeRow) -> some View {
-        let folded = FoldedTeams(foldedRaw).contains(row.id)
-        let fold = TeamFold(row: row, folded: folded) {
-            Haptics.select()
-            var folds = FoldedTeams(foldedRaw)
-            folds.toggle(row.id)
-            withAnimation(.snappy) { foldedRaw = folds.raw }
-        }
-        ChatListRow(topic: row.topic, title: row.topic.title, team: fold) { stopping = $0 }
-        ForEach(row.shownMembers(folded: folded, searching: false)) {
-            ChatListRow(topic: $0, title: $0.title, nested: true) { stopping = $0 }
+        let folds = FoldedTeams(foldedRaw)
+        ForEach(row.lines(folded: folds, searching: false)) { line in
+            let fold = TeamFold(row: line.row, folded: folds.contains(line.id)) {
+                Haptics.select()
+                var folds = FoldedTeams(foldedRaw)
+                folds.toggle(line.id)
+                withAnimation(.snappy) { foldedRaw = folds.raw }
+            }
+            ChatListRow(topic: line.topic, title: line.topic.title, depth: line.depth, team: fold) { stopping = $0 }
         }
     }
 

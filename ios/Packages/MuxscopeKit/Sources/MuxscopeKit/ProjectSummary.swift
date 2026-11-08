@@ -93,15 +93,16 @@ extension TreeSection {
 
     /// The agents whose names hold `query`, as a project's screen searches
     /// them: a manager that matches keeps its team, one that does not shows
-    /// with those of its members that do.
+    /// with those of its members that do, at any depth.
     public func matching(_ query: String) -> TreeSection {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return self }
-        var section = self
-        section.rows = rows.compactMap { row in
+        func kept(_ row: TreeRow) -> TreeRow? {
             if Self.matches(row.topic.title, query) { return row }
-            let members = row.members.filter { Self.matches($0.title, query) }
-            return members.isEmpty ? nil : TreeRow(topic: row.topic, members: members)
+            let team = row.team.compactMap(kept)
+            return team.isEmpty ? nil : TreeRow(topic: row.topic, team: team)
         }
+        var section = self
+        section.rows = rows.compactMap(kept)
         return section
     }
 }

@@ -36,12 +36,13 @@ final class ListingTests: XCTestCase {
                 topic.tools = []
                 return topic
             }
+            func stripped(_ row: TreeRow) -> TreeRow { TreeRow(topic: strip(row.topic), team: row.team.map(stripped)) }
             return Tree(
                 master: tree.master.map(strip),
                 sections: tree.sections.map { section in
                     TreeSection(
                         id: section.id, title: section.title,
-                        rows: section.rows.map { TreeRow(topic: strip($0.topic), members: $0.members.map(strip)) })
+                        rows: section.rows.map(stripped))
                 })
         }
         for (filter, exited, starting, project) in [
@@ -130,13 +131,39 @@ final class FoldedTeamTests: XCTestCase {
     /// shows every matching member whatever the fold.
     func testAFoldedTeamHidesItsMembersExceptWhileSearching() {
         let row = team([.running, .idle])
-        XCTAssertEqual(row.shownMembers(folded: false, searching: false).map(\.id), ["m0", "m1"])
-        XCTAssertEqual(row.shownMembers(folded: true, searching: false), [])
-        XCTAssertEqual(row.shownMembers(folded: true, searching: true).map(\.id), ["m0", "m1"])
+        var folded = FoldedTeams()
+        XCTAssertEqual(row.lines(folded: folded, searching: false).map(\.id), ["lead", "m0", "m1"])
+        folded.toggle("lead")
+        XCTAssertEqual(row.lines(folded: folded, searching: false).map(\.id), ["lead"])
+        XCTAssertEqual(row.lines(folded: folded, searching: true).map(\.id), ["lead", "m0", "m1"])
         XCTAssertNil(row.hidden(folded: false, searching: false))
         XCTAssertNil(row.hidden(folded: true, searching: true))
         XCTAssertEqual(row.hidden(folded: true, searching: false), HiddenTeam(count: 2, waiting: 0, attention: nil))
         XCTAssertNil(TreeRow(topic: Topic(id: "lead", title: "Lead", manager: true)).hidden(folded: true, searching: false))
+    }
+
+    /// Lead > (Sub > Deep, Solo): each line knows its depth; folding a
+    /// sub-manager hides its team alone, folding the top hides everyone, and
+    /// what it hides counts everyone beneath.
+    func testFoldingAManagerHidesItsWholeSubtree() {
+        let deep = TreeRow(topic: Topic(id: "deep", title: "Deep", state: .question, managedBy: "sub"))
+        let sub = TreeRow(topic: Topic(id: "sub", title: "Sub", state: .idle, manager: true, managedBy: "lead"), team: [deep])
+        let solo = TreeRow(topic: Topic(id: "solo", title: "Solo", state: .running, managedBy: "lead"))
+        let lead = TreeRow(topic: Topic(id: "lead", title: "Lead", state: .idle, manager: true), team: [sub, solo])
+        var folded = FoldedTeams()
+        let lines = lead.lines(folded: folded, searching: false)
+        XCTAssertEqual(lines.map(\.id), ["lead", "sub", "deep", "solo"])
+        XCTAssertEqual(lines.map(\.depth), [0, 1, 2, 1])
+        folded.toggle("sub")
+        XCTAssertEqual(lead.lines(folded: folded, searching: false).map(\.id), ["lead", "sub", "solo"])
+        XCTAssertEqual(sub.hidden(folded: true, searching: false), HiddenTeam(count: 1, waiting: 1, attention: .question))
+        folded.toggle("lead")
+        XCTAssertEqual(lead.lines(folded: folded, searching: false).map(\.id), ["lead"])
+        XCTAssertEqual(lead.hidden(folded: true, searching: false), HiddenTeam(count: 3, waiting: 1, attention: .question))
+        XCTAssertEqual(lead.lines(folded: folded, searching: true).map(\.depth), [0, 1, 2, 1])
+        // A project's search keeps a deep match with the managers above it.
+        let section = TreeSection(id: "p", title: "p", rows: [lead]).matching("deep")
+        XCTAssertEqual(section.topics.map(\.id), ["lead", "sub", "deep"])
     }
 
     /// A hidden member waiting on the owner surfaces on its manager, the

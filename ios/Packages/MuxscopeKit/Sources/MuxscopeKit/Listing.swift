@@ -97,16 +97,30 @@ public struct HiddenTeam: Equatable, Sendable {
     public var attention: AgentState?
 }
 
+/// One chat as a list draws it: how deep beneath a top-level chat it is,
+/// and its row, whose team control folds what is beneath it.
+public struct TeamLine: Equatable, Sendable, Identifiable {
+    public var row: TreeRow
+    /// 0 for a chat at the top, 1 for a member beneath its manager, and so on.
+    public var depth: Int
+    public var topic: Topic { row.topic }
+    public var id: String { row.id }
+}
+
 extension TreeRow {
-    /// The members a list shows beneath the manager: none while its team is
-    /// folded, unless the list is searching, which shows every match.
-    public func shownMembers(folded: Bool, searching: Bool) -> [Topic] {
-        folded && !searching ? [] : members
+    /// The chat and everyone a list shows beneath it, in order: nothing
+    /// beneath a folded manager, at any depth, unless the list is searching,
+    /// which shows every match.
+    public func lines(folded: FoldedTeams, searching: Bool, depth: Int = 0) -> [TeamLine] {
+        let open = searching || !folded.contains(id)
+        return [TeamLine(row: self, depth: depth)]
+            + (open ? team.flatMap { $0.lines(folded: folded, searching: searching, depth: depth + 1) } : [])
     }
 
-    /// What folding keeps out of the list, or nil when it hides nothing.
+    /// What folding keeps out of the list, or nil when it hides nothing:
+    /// everyone beneath, at any depth.
     public func hidden(folded: Bool, searching: Bool) -> HiddenTeam? {
-        guard folded, !searching, !members.isEmpty else { return nil }
+        guard folded, !searching, !team.isEmpty else { return nil }
         let waiting = members.map(\.state).filter(\.needsAttention)
         return HiddenTeam(
             count: members.count, waiting: waiting.count, attention: waiting.min { ChatState.priority($0) < ChatState.priority($1) })

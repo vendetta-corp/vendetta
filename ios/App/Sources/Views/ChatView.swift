@@ -69,7 +69,8 @@ struct ChatView: View {
                 }
                 if let info {
                     // A member's manager goes on the line below, where it has room.
-                    if (info.manager && managerInline) || typeSize.isAccessibilitySize { ManagerLink(topic: info) }
+                    if info.manager && (managerInline || typeSize.isAccessibilitySize) { ManagerLink(topic: info, part: .manager) }
+                    if typeSize.isAccessibilitySize { ManagerLink(topic: info, part: .member) }
                     MutedMark(topic: info)
                     KeptMark(kept: info.kept)
                     // Its state, if not running, shows beside the chat's below.
@@ -86,37 +87,52 @@ struct ChatView: View {
                 }
             }
             if let info, !typeSize.isAccessibilitySize {
-                let state = model.shownState(info)
-                HStack(spacing: 4) {
-                    // A manager whose name needs the whole line: its tag leads this one.
-                    if info.manager && !managerInline {
-                        ManagerLink(topic: info)
-                        Text("·")
-                    }
-                    if state == .starting {
-                        Spinner(color: state.color, lineWidth: 1.5).frame(width: 9, height: 9)
-                    } else {
-                        Circle().fill(state.color).frame(width: 7, height: 7)
-                    }
-                    Text(state.label)
-                    if !info.manager, info.managedBy != nil { ManagerLink(topic: info, separated: true) }
-                    if let machine = info.machine, machine.dimmed {
-                        Text("·")
-                        MachineMark(machine: machine, name: false)
-                    }
-                    // A stopped chat auto-delete will remove says when.
-                    if state == .exited, info.deletesMs != nil {
-                        Text("·")
-                        DeletesIn(deletesMs: info.deletesMs)
-                    }
+                // A sub-manager's two tags may leave no room for the state's
+                // name; its dot stays, and VoiceOver reads it.
+                ViewThatFits(in: .horizontal) {
+                    stateLine(info, managerInline: managerInline, label: true)
+                    stateLine(info, managerInline: managerInline, label: false)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .contentTransition(.opacity)
             }
         }
     }
+
+    /// Below the chat's name: its state, team tags, machine, and when
+    /// auto-delete removes it; the state's name only with `label`.
+    private func stateLine(_ info: Topic, managerInline: Bool, label: Bool) -> some View {
+        let state = model.shownState(info)
+        return HStack(spacing: 4) {
+            // A manager whose name needs the whole line: its tag leads this one.
+            if info.manager && !managerInline {
+                ManagerLink(topic: info, part: .manager)
+                Text("·")
+            }
+            if state == .starting {
+                Spinner(color: state.color, lineWidth: 1.5).frame(width: 9, height: 9)
+            } else {
+                Circle().fill(state.color).frame(width: 7, height: 7)
+                    .accessibilityLabel(state.label)
+                    .accessibilityHidden(label)
+            }
+            if label { Text(state.label) }
+            // A sub-manager names its own manager here too.
+            if info.managedBy != nil { ManagerLink(topic: info, separated: true, part: .member) }
+            if let machine = info.machine, machine.dimmed {
+                Text("·")
+                MachineMark(machine: machine, name: false)
+            }
+            // A stopped chat auto-delete will remove says when.
+            if state == .exited, info.deletesMs != nil {
+                Text("·")
+                DeletesIn(deletesMs: info.deletesMs)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .contentTransition(.opacity)
+    }
+
     private var messages: [Message] { feed.messages }
     private var chatMedia: [MediaItem] { MediaItem.list(messages) }
 

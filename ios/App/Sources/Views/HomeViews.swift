@@ -888,8 +888,9 @@ struct TeamChoicesSheet: View {
     }
 }
 
-/// Chooses the agent to manage the chosen ones: any but the Master, a member
-/// of a team, or one of them. The one chosen becomes a manager if it is not one.
+/// Chooses the agent to manage the chosen ones: any but the Master, one of
+/// them, or one in their teams at any depth, which would make a cycle. The
+/// one chosen becomes a manager if it is not one; a member becomes a sub-manager.
 struct ManagerPicker: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -902,8 +903,8 @@ struct ManagerPicker: View {
     var body: some View {
         let state = model.state
         let joining = Set(members)
-        let candidates = state.tree(filter: query).sections.flatMap(\.rows).map(\.topic)
-            .filter { $0.managedBy == nil && !joining.contains($0.id) }
+        let candidates = state.tree(filter: query).sections.flatMap(\.topics)
+            .filter { candidate in !joining.contains(candidate.id) && !joining.contains { state.under(candidate.id, $0) } }
         let managers = candidates.filter(\.manager)
         let others = candidates.filter { !$0.manager }
         NavigationStack {
@@ -930,7 +931,7 @@ struct ManagerPicker: View {
                 if candidates.isEmpty {
                     ContentUnavailableView(
                         "No Agent Can Manage Them", systemImage: "person.2",
-                        description: Text("Members of a team and the Master can't manage one."))
+                        description: Text("The Master and agents in their teams can't manage them."))
                 }
             }
             .searchable(text: $query, prompt: "Agents")
