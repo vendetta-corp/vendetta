@@ -29,7 +29,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PER_TARGET: usize = 64;
+/// Connections served at once: per target, per uid (an instance's targets all
+/// admit its one uid), and in all, so no uid can take every slot.
+const PER_TARGET: usize = 32;
+const PER_UID: usize = 96;
 const IN_ALL: usize = 256;
 const SOCKET: &str = "claude.sock";
 /// Targets are read again on the worker's events (`claude_proxy`, a machine's
@@ -117,8 +120,55 @@ struct Live {
 struct Shared {
     upstream: forward::Upstream,
     login: Arc<token::Login>,
-    open: AtomicUsize,
+    slots: Arc<Slots>,
     my_uid: u32,
+}
+
+/// The connections open, in all and per uid.
+#[derive(Default)]
+struct Slots {
+    counts: Mutex<(usize, std::collections::HashMap<u32, usize>)>,
+}
+
+/// One connection's place, given back when it ends.
+struct Slot {
+    slots: Arc<Slots>,
+    target: Arc<AtomicUsize>,
+    uid: u32,
+}
+
+impl Slots {
+    /// A place for a connection of `uid` on a target with `target` open, or
+    /// none when the target, the uid, or the proxy is full.
+    fn take(self: &Arc<Self>, target: &Arc<AtomicUsize>, uid: u32) -> Option<Slot> {
+        let mut counts = self.counts.lock().unwrap();
+        let of_uid = counts.1.get(&uid).copied().unwrap_or(0);
+        if counts.0 >= IN_ALL || of_uid >= PER_UID || target.load(Ordering::Acquire) >= PER_TARGET {
+            return None;
+        }
+        counts.0 += 1;
+        counts.1.insert(uid, of_uid + 1);
+        target.fetch_add(1, Ordering::AcqRel);
+        Some(Slot {
+            slots: self.clone(),
+            target: target.clone(),
+            uid,
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.target.fetch_sub(1, Ordering::AcqRel);
+        let mut counts = self.slots.counts.lock().unwrap();
+        counts.0 -= 1;
+        if let Some(of_uid) = counts.1.get_mut(&self.uid) {
+            *of_uid -= 1;
+            if *of_uid == 0 {
+                counts.1.remove(&self.uid);
+            }
+        }
+    }
 }
 
 fn peer_uid(stream: &UnixStream) -> Option<(u32, i32)> {
@@ -269,9 +319,7 @@ fn accept(
             }
             continue;
         }
-        if open.load(Ordering::Acquire) >= PER_TARGET
-            || shared.open.load(Ordering::Acquire) >= IN_ALL
-        {
+        let Some(slot) = shared.slots.take(&open, target.uid) else {
             let mut stream = stream;
             let body = r#"{"type":"error","error":{"type":"overloaded_error","message":"Muxscope's Claude proxy has too many connections"}}"#;
             let _ = write!(
@@ -280,23 +328,20 @@ fn accept(
                 body.len()
             );
             continue;
-        }
-        let _ = stream.set_read_timeout(Some(forward::keep_alive()));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
+        };
         if let Ok(clone) = stream.try_clone() {
             let mut list = connections.lock().unwrap();
             list.retain(|stream| peer_uid(stream).is_some() && stream.peer_addr().is_ok());
             list.push(clone);
         }
-        open.fetch_add(1, Ordering::AcqRel);
-        shared.open.fetch_add(1, Ordering::AcqRel);
         let context = forward::Connection {
             id: target.id.clone(),
+            head_idle: forward::HEAD_IDLE,
+            head_deadline: forward::HEAD_DEADLINE,
             upstream: shared.upstream.clone(),
             login: shared.login.clone(),
             stats: stats.clone(),
         };
-        let (open, shared) = (open.clone(), shared.clone());
         let spawned = thread::Builder::new()
             .name("claude-proxy conn".into())
             .spawn(move || {
@@ -308,8 +353,7 @@ fn accept(
                         eprintln!("muxscope-claude-proxy: {}: {text}", context.id);
                     }
                 }
-                open.fetch_sub(1, Ordering::AcqRel);
-                shared.open.fetch_sub(1, Ordering::AcqRel);
+                drop(slot);
             });
         if spawned.is_err() {
             eprintln!(
@@ -461,7 +505,7 @@ fn run() -> Result<()> {
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
-        open: AtomicUsize::new(0),
+        slots: Arc::new(Slots::default()),
         my_uid,
     });
     client.subscribe(&[Topic::ClaudeProxy, Topic::Machines, Topic::People])?;
@@ -548,6 +592,35 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_uid_takes_every_connection() {
+        let slots = Arc::new(Slots::default());
+        let targets: Vec<Arc<AtomicUsize>> = (0..8).map(|_| Arc::default()).collect();
+        // One uid fills a target, then its other targets up to its own limit.
+        let mut held = Vec::new();
+        for target in &targets {
+            while let Some(slot) = slots.take(target, 2001) {
+                held.push(slot);
+            }
+        }
+        assert_eq!(held.len(), PER_UID, "one uid took more than its share");
+        assert_eq!(targets[0].load(Ordering::Acquire), PER_TARGET);
+        // Another uid, such as the admin's machines, still gets in.
+        let admin = Arc::default();
+        let other = slots.take(&admin, 1000).expect("the admin was shut out");
+        drop(held.pop());
+        let again = slots.take(&targets[7], 2001);
+        assert!(again.is_some(), "a freed slot was not given back");
+        drop(other);
+        drop(held);
+        let counts = slots.counts.lock().unwrap();
+        assert_eq!(
+            (counts.0, counts.1.len()),
+            (1, 1),
+            "only the slot still held counts"
+        );
+    }
 
     #[test]
     fn the_peer_uid_decides() {

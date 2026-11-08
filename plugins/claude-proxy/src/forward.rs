@@ -19,8 +19,15 @@ const MAX_HEAD: usize = 64 * 1024;
 const MAX_HEADERS: usize = 128;
 /// A response idle this long ends.
 const IDLE: Duration = Duration::from_secs(600);
-/// A client between requests, idle this long, is closed.
-const KEEP_ALIVE: Duration = Duration::from_secs(300);
+/// A client between requests, idle this long, is closed: an idle connection
+/// holds a slot of its uid's.
+pub const HEAD_IDLE: Duration = Duration::from_secs(30);
+/// From its first byte, a request head must be whole within this.
+pub const HEAD_DEADLINE: Duration = Duration::from_secs(10);
+/// Each wait for a request head's bytes, so its deadlines are checked.
+const HEAD_READ: Duration = Duration::from_millis(500);
+/// Each wait for a request body's bytes.
+const BODY_READ: Duration = Duration::from_secs(60);
 const CONNECT: Duration = Duration::from_secs(30);
 pub const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// Usage is read from SSE lines and JSON bodies up to this size.
@@ -36,9 +43,12 @@ pub const ALLOWED: [(&str, &str); 4] = [
 
 /// Headers never forwarded: the client's credentials, the host, and
 /// hop-by-hop headers. `x-forwarded-*` go too. `accept-encoding` is set to
-/// identity, so the usage of each response can be read as it passes.
-const DROPPED: [&str; 13] = [
+/// identity, so the usage of each response can be read as it passes. The
+/// client's framing headers go too: the proxy states its own.
+const DROPPED: [&str; 15] = [
     "accept-encoding",
+    "content-length",
+    "transfer-encoding",
     "authorization",
     "x-api-key",
     "proxy-authorization",
@@ -73,7 +83,12 @@ pub fn route(method: &str, target: &str) -> Route {
 
 /// The request's headers as forwarded: the dropped ones gone, the beta
 /// carrying OAuth, then the upstream's host and the admin's token.
-pub fn rewrite(headers: &[(String, Vec<u8>)], host: &str, token: &str) -> Vec<(String, Vec<u8>)> {
+fn rewrite(
+    headers: &[(String, Vec<u8>)],
+    framing: Framing,
+    host: &str,
+    token: &str,
+) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::with_capacity(headers.len() + 3);
     let mut beta = false;
     for (name, value) in headers {
@@ -99,6 +114,13 @@ pub fn rewrite(headers: &[(String, Vec<u8>)], host: &str, token: &str) -> Vec<(S
     }
     if !beta {
         out.push(("anthropic-beta".into(), OAUTH_BETA.as_bytes().to_vec()));
+    }
+    match framing {
+        Framing::Length(length) => {
+            out.push(("Content-Length".into(), length.to_string().into_bytes()))
+        }
+        Framing::Chunked => out.push(("Transfer-Encoding".into(), b"chunked".to_vec())),
+        Framing::None | Framing::Close => {}
     }
     out.push(("Accept-Encoding".into(), b"identity".to_vec()));
     out.push(("Host".into(), host.as_bytes().to_vec()));
@@ -212,6 +234,10 @@ pub struct Stats {
 
 pub struct Connection {
     pub id: String,
+    /// How long a connection may wait for its next request: [`HEAD_IDLE`].
+    pub head_idle: Duration,
+    /// How long a started request head may take: [`HEAD_DEADLINE`].
+    pub head_deadline: Duration,
     pub upstream: Upstream,
     pub login: Arc<Login>,
     pub stats: Arc<Stats>,
@@ -223,26 +249,65 @@ struct Request {
     headers: Vec<(String, Vec<u8>)>,
 }
 
-/// Reads one request head; `Ok(None)` at a clean end between requests.
-fn read_head(reader: &mut impl BufRead) -> Result<Option<Request>> {
+/// Reads one request head; `Ok(None)` at a clean end between requests, or
+/// when no request starts within `idle`. Once one starts, its whole head must
+/// come within [`HEAD_DEADLINE`]: a connection that trickles a head never
+/// holds its slot for long. The stream's read timeout must be at most
+/// [`HEAD_READ`], so each wait ends in time to check.
+fn read_head(
+    reader: &mut impl BufRead,
+    idle: Duration,
+    deadline: Duration,
+) -> Result<Option<Request>> {
+    let waiting = Instant::now();
+    let mut started: Option<Instant> = None;
     let mut head = Vec::new();
     loop {
-        let start = head.len();
-        let read = reader
-            .by_ref()
-            .take((MAX_HEAD - head.len()) as u64 + 1)
-            .read_until(b'\n', &mut head)?;
-        if read == 0 {
+        match started {
+            None if waiting.elapsed() >= idle => return Ok(None),
+            Some(at) => ensure!(at.elapsed() < deadline, "The request head came too slowly"),
+            None => {}
+        }
+        let available = match reader.fill_buf() {
+            Ok(bytes) => bytes,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if available.is_empty() {
             ensure!(head.is_empty(), "The request ended inside its head");
             return Ok(None);
         }
+        started.get_or_insert_with(Instant::now);
+        let (take, line_end) = match available.iter().position(|&byte| byte == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (available.len(), false),
+        };
+        let line_start = head
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
+        head.extend_from_slice(&available[..take]);
+        reader.consume(take);
         ensure!(head.len() <= MAX_HEAD, "The request head is too large");
-        if head.len() == 2 && head == b"\r\n" {
-            // A stray line between requests.
-            head.clear();
+        if !line_end {
             continue;
         }
-        if &head[start..] == b"\r\n" || &head[start..] == b"\n" {
+        let line = &head[line_start..];
+        if line == b"\r\n" || line == b"\n" {
+            if line_start == 0 {
+                // A stray line between requests.
+                head.clear();
+                started = None;
+                continue;
+            }
             break;
         }
     }
@@ -277,6 +342,42 @@ enum Framing {
     Length(u64),
     Chunked,
     Close,
+}
+
+/// A request's body framing, refused when it could be read two ways: both
+/// `Transfer-Encoding` and `Content-Length`, either twice, a coding other than
+/// `chunked`, or a length that is not plain digits.
+fn request_framing(headers: &[(String, Vec<u8>)]) -> Result<Framing> {
+    let named = |name: &str| {
+        headers
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_slice())
+            .collect::<Vec<_>>()
+    };
+    let (codings, lengths) = (named("transfer-encoding"), named("content-length"));
+    ensure!(
+        codings.is_empty() || lengths.is_empty(),
+        "AMBIGUOUS: both Transfer-Encoding and Content-Length"
+    );
+    ensure!(codings.len() <= 1, "AMBIGUOUS: Transfer-Encoding twice");
+    ensure!(lengths.len() <= 1, "AMBIGUOUS: Content-Length twice");
+    if let Some(coding) = codings.first() {
+        ensure!(
+            coding.trim_ascii().eq_ignore_ascii_case(b"chunked"),
+            "AMBIGUOUS: a transfer coding other than chunked"
+        );
+        return Ok(Framing::Chunked);
+    }
+    if let Some(length) = lengths.first() {
+        let text = std::str::from_utf8(length.trim_ascii()).unwrap_or("");
+        ensure!(
+            !text.is_empty() && text.len() <= 19 && text.bytes().all(|byte| byte.is_ascii_digit()),
+            "AMBIGUOUS: a Content-Length that is not a number"
+        );
+        return Ok(Framing::Length(text.parse()?));
+    }
+    Ok(Framing::None)
 }
 
 fn framing(headers: &[(String, Vec<u8>)], request: bool) -> Result<Framing> {
@@ -489,14 +590,33 @@ fn respond(
 pub const LOGIN_UNAVAILABLE: &str = "Muxscope: the owner's Claude login is unavailable; run /login in Claude on the admin's account";
 
 /// Serves one connection's requests until it ends.
-pub fn serve<S: Read + Write>(client: S, context: &Connection) -> Result<()> {
+pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Result<()> {
+    client.set_write_timeout(Some(Duration::from_secs(60)))?;
     let mut reader = BufReader::with_capacity(64 * 1024, client);
     loop {
-        let Some(request) = read_head(&mut reader)? else {
+        reader.get_ref().set_read_timeout(Some(HEAD_READ))?;
+        let Some(request) = read_head(&mut reader, context.head_idle, context.head_deadline)?
+        else {
             return Ok(());
         };
+        reader.get_ref().set_read_timeout(Some(BODY_READ))?;
         let started = Instant::now();
-        let request_framing = framing(&request.headers, true)?;
+        let request_framing = match request_framing(&request.headers) {
+            Ok(framing) => framing,
+            Err(error) => {
+                // Its body cannot be told apart from what follows: answer, and
+                // close the connection.
+                eprintln!("muxscope-claude-proxy: {} refused: {error:#}", context.id);
+                respond(
+                    reader.get_mut(),
+                    400,
+                    "Bad Request",
+                    "invalid_request_error",
+                    "Muxscope's Claude proxy takes one Content-Length or chunked transfer encoding",
+                )?;
+                return Ok(());
+            }
+        };
         let path = request
             .target
             .split('?')
@@ -583,6 +703,7 @@ pub fn serve<S: Read + Write>(client: S, context: &Connection) -> Result<()> {
         let mut upstream = BufReader::with_capacity(64 * 1024, upstream);
         let headers = rewrite(
             &request.headers,
+            request_framing,
             &context.upstream.authority(),
             &token.access,
         );
@@ -725,10 +846,6 @@ fn discard(framing: Framing, reader: &mut impl BufRead) -> Result<()> {
     .map(|_| ())
 }
 
-pub fn keep_alive() -> Duration {
-    KEEP_ALIVE
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,6 +894,138 @@ mod tests {
         }
     }
 
+    fn connection(directory: &std::path::Path, idle: Duration, deadline: Duration) -> Connection {
+        let path = directory.join(".credentials.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"claudeAiOauth":{{"accessToken":"T","expiresAt":{}}}}}"#,
+                crate::token::now_ms() + 3_600_000
+            ),
+        )
+        .unwrap();
+        Connection {
+            id: "machine:test".into(),
+            head_idle: idle,
+            head_deadline: deadline,
+            // Nothing listens there: a request that got this far answers 502.
+            upstream: Upstream::parse("http://127.0.0.1:1").unwrap(),
+            login: Arc::new(Login::new(path, "/bin/false".into(), None)),
+            stats: Arc::default(),
+        }
+    }
+
+    /// Serves `client`'s other end on a thread; its result within `within`.
+    fn served(
+        directory: &std::path::Path,
+        idle: Duration,
+        deadline: Duration,
+    ) -> (
+        std::os::unix::net::UnixStream,
+        std::sync::mpsc::Receiver<Result<()>>,
+    ) {
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let context = connection(directory, idle, deadline);
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(serve(server, &context));
+        });
+        (client, result)
+    }
+
+    #[test]
+    fn an_idle_connection_is_closed_soon() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_client, result) = served(directory.path(), Duration::from_millis(300), HEAD_DEADLINE);
+        let ended = result.recv_timeout(Duration::from_secs(5));
+        assert!(
+            matches!(ended, Ok(Ok(()))),
+            "an idle connection stayed: {ended:?}"
+        );
+    }
+
+    #[test]
+    fn a_trickled_head_is_cut_off_at_its_deadline() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut client, result) = served(directory.path(), HEAD_IDLE, Duration::from_millis(600));
+        client.write_all(b"POST /v1/messages HTTP/1.1\r\n").unwrap();
+        let started = Instant::now();
+        let mut ended = None;
+        while started.elapsed() < Duration::from_secs(5) {
+            if client.write_all(b"x").is_err() {
+                break;
+            }
+            if let Ok(outcome) = result.recv_timeout(Duration::from_millis(200)) {
+                ended = Some(outcome);
+                break;
+            }
+        }
+        let ended = ended.or_else(|| result.recv_timeout(Duration::from_secs(1)).ok());
+        assert!(
+            ended.as_ref().is_some_and(|outcome| outcome
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains("too slowly"))),
+            "a trickled head held its slot: {ended:?}"
+        );
+    }
+
+    fn answer_to(request: &[u8]) -> String {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut client, result) = served(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+        client.write_all(request).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        let _ = result.recv_timeout(Duration::from_secs(5));
+        answer
+    }
+
+    #[test]
+    fn ambiguous_framing_is_refused_before_anything_is_sent() {
+        for request in [
+            &b"POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n0\r\n\r\n"[..],
+            b"POST /v1/messages HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+            b"POST /v1/messages HTTP/1.1\r\nContent-Length: 2\r\ncontent-length: 7\r\n\r\n{}",
+            b"POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n",
+            b"POST /v1/messages HTTP/1.1\r\nContent-Length: +2\r\n\r\n{}",
+        ] {
+            let answer = answer_to(request);
+            assert!(
+                answer.starts_with("HTTP/1.1 400"),
+                "{:?} was answered {answer:?}",
+                String::from_utf8_lossy(request)
+            );
+        }
+        // One length is forwarded, as far as this test's upstream allows.
+        let answer = answer_to(b"POST /v1/messages HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}");
+        assert!(answer.starts_with("HTTP/1.1 502"), "{answer:?}");
+    }
+
+    #[test]
+    fn the_upstream_gets_the_proxys_framing_only() {
+        let input = headers(&[
+            ("Content-Length", "5"),
+            ("Transfer-Encoding", "chunked"),
+            ("content-length", "9"),
+        ]);
+        let named = |out: &[(String, Vec<u8>)], name: &str| {
+            out.iter()
+                .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+                .collect::<Vec<_>>()
+        };
+        let out = rewrite(&input, Framing::Length(2), "h", "T");
+        assert_eq!(named(&out, "content-length"), ["2"]);
+        assert!(named(&out, "transfer-encoding").is_empty());
+        let out = rewrite(&input, Framing::Chunked, "h", "T");
+        assert_eq!(named(&out, "transfer-encoding"), ["chunked"]);
+        assert!(named(&out, "content-length").is_empty());
+        let out = rewrite(&input, Framing::None, "h", "T");
+        assert!(
+            named(&out, "transfer-encoding").is_empty() && named(&out, "content-length").is_empty()
+        );
+    }
+
     #[test]
     fn rewrite_swaps_credentials_and_keeps_everything_else() {
         let input = headers(&[
@@ -795,7 +1044,7 @@ mod tests {
             ("content-length", "2"),
             ("Accept-Encoding", "gzip, deflate, br, zstd"),
         ]);
-        let out = rewrite(&input, "api.anthropic.com", "TOKEN");
+        let out = rewrite(&input, Framing::Length(2), "api.anthropic.com", "TOKEN");
         let get = |name: &str| {
             out.iter()
                 .filter(|(n, _)| n.eq_ignore_ascii_case(name))
@@ -820,11 +1069,12 @@ mod tests {
         assert_eq!(get("accept-encoding"), ["identity"]);
         let kept = rewrite(
             &headers(&[("anthropic-beta", "oauth-2025-04-20")]),
+            Framing::None,
             "h",
             "T",
         );
         assert_eq!(kept[0].1, b"oauth-2025-04-20");
-        let added = rewrite(&[], "h", "T");
+        let added = rewrite(&[], Framing::None, "h", "T");
         assert_eq!(
             added[0],
             ("anthropic-beta".into(), OAUTH_BETA.as_bytes().to_vec())
