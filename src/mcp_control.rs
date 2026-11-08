@@ -1417,6 +1417,7 @@ impl Control {
         if provider != Provider::Claude
             && let crate::claude_bridge::Naming::From(text) = &named.naming
         {
+            let text = muxscope_protocol::sharing::without_sender(text);
             let _ = crate::names::request(&named.conversation, &crate::names::from_request(text));
         }
     }
