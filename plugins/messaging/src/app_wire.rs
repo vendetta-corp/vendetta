@@ -734,6 +734,9 @@ pub struct DeclaredAgent {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
+    /// The id of its declared manager in the same file; absent at the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
 }
 
 #[typeshare]

@@ -683,13 +683,16 @@ public struct WireDeclaredAgent: Codable, Equatable, Sendable {
 	public let state: WireDeclaredState
 	public let reason: String?
 	public let conversation_key: String?
+	/// The id of its declared manager in the same file; absent at the top.
+	public let manager: String?
 
-	public init(id: String, name: String?, state: WireDeclaredState, reason: String?, conversation_key: String?) {
+	public init(id: String, name: String?, state: WireDeclaredState, reason: String?, conversation_key: String?, manager: String?) {
 		self.id = id
 		self.name = name
 		self.state = state
 		self.reason = reason
 		self.conversation_key = conversation_key
+		self.manager = manager
 	}
 }
 

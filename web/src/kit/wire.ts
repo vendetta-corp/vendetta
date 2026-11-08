@@ -408,6 +408,8 @@ export interface DeclaredAgent {
 	state: DeclaredState;
 	reason?: string;
 	conversation_key?: string;
+	/** The id of its declared manager in the same file; absent at the top. */
+	manager?: string;
 }
 
 /** An agent or schedule a trusted project file added, waiting for approval. */

@@ -946,20 +946,27 @@ impl Reconciler {
             let mut agents = Vec::new();
             let mut pending = Vec::new();
             // The last valid file's agents, else the bindings it left.
-            let declared_ids: Vec<(String, Option<String>)> = match seen.checked.as_ref() {
+            type Shown = (String, Option<String>, Option<String>);
+            let declared_ids: Vec<Shown> = match seen.checked.as_ref() {
                 Some(checked) => checked
                     .agents
                     .iter()
-                    .map(|a| (a.id.clone(), a.name.clone()))
+                    .map(|a| (a.id.clone(), a.name.clone(), a.managed_by.clone()))
                     .collect(),
                 None => store
                     .agents
                     .iter()
                     .filter(|agent| agent.folder == *folder && !agent.superseded)
-                    .map(|agent| (agent.id.clone(), agent.spec.name.clone()))
+                    .map(|agent| {
+                        (
+                            agent.id.clone(),
+                            agent.spec.name.clone(),
+                            agent.spec.managed_by.clone(),
+                        )
+                    })
                     .collect(),
             };
-            for (id, name) in &declared_ids {
+            for (id, name, manager) in &declared_ids {
                 let binding = store
                     .agents
                     .iter()
@@ -1002,6 +1009,7 @@ impl Reconciler {
                     state,
                     reason,
                     conversation_key: binding.and_then(|binding| binding.conversation_key.clone()),
+                    manager: manager.clone(),
                 });
             }
             let runs = |agent: &Declared| {
@@ -1024,6 +1032,7 @@ impl Reconciler {
                     state: "superseded",
                     reason: Some("no longer managed: its file changed or dropped it".into()),
                     conversation_key: old.conversation_key.clone(),
+                    manager: old.spec.managed_by.clone(),
                 });
             }
             files.push(FileStatus {
