@@ -47,6 +47,15 @@ muxscope project status            # project files Muxscope found, and each agen
 Trust or untrust a folder, and start a paused or failed agent, from the chooser or the
 Muxscope app.
 
+In the chooser, a project's row marks its file: ⚿ waiting for trust, ‼ invalid, ∅
+missing, ⧗ items awaiting approval; the preview says why. `A` on the project confirms
+trusting, approving, or untrusting it with the agents and schedules it runs. Declared
+agents carry ≡ and their state (‖ paused, ✗ failed, ⚠ start uncertain, ⊖ superseded,
+⧗ awaiting approval, ◷ waiting to start); those not running are listed in their project
+beneath their declared manager, and Enter starts a paused or failed one. File schedules
+are marked ≡ on the schedules screen, which offers pause and run now but not edit or
+delete. (These are the text glyphs; Nerd Font icons replace them when installed.)
+
 Muxscope finds `muxscope.toml` at the root of every project it knows: the git root
 of a folder an agent runs or ran in, or a tmux session's folder. An untrusted file
 shows as waiting for trust in the chooser, the apps, and `status`; nothing in it runs.

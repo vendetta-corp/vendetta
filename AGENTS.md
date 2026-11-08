@@ -528,6 +528,9 @@ releases fixture agents through an owned worker on an owned tmux server, and
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
 members finish, ask, wait on approval, and exit, and checks their manager's notice and the
 owner's HUD notifications.
+Project file changes also run `python3 tests/project_file.py`, and chooser changes to
+them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
+owned worker and server and sees the declared team start (`--screens` prints the views).
 `muxscope agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.

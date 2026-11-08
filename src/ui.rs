@@ -2425,6 +2425,12 @@ impl App {
                     KEPT,
                 ));
             }
+            if let Some(mark) = self.teams.declared.get(&conversation) {
+                marks.push(Span::styled(
+                    self.declared_badges(&mark.state, mark.reason.as_deref()),
+                    MUTED,
+                ));
+            }
             marks
         };
         let shown: Vec<usize> = self
@@ -5464,6 +5470,18 @@ impl App {
             Mode::Help => {
                 let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n[Manager] manages a team, listed beneath it\n↳ name: its manager, where not beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
                 self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.provider(Provider::Codex).0, self.icons.provider(Provider::Omp).0, self.icons.provider(Provider::Claude).0, self.icons.provider(Provider::OpenCode).0, self.icons.provider(Provider::Gemini).0, self.icons.provider(Provider::Aider).0, self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                let icon = |icon| self.icons.get(icon);
+                let mut legend = legend;
+                let at = legend.rfind("\n\n").unwrap_or(legend.len());
+                legend.insert_str(
+                    at,
+                    &format!(
+                        "\n{} declared in a project's muxscope.toml: {} paused  {} failed  {} start uncertain\n  {} no longer managed  {} awaiting approval  {} waiting to start\nOn a project: {} file waiting for trust  {} invalid  {} missing",
+                        icon(Icon::Declared), icon(Icon::Paused), icon(Icon::Failed), icon(Icon::Uncertain),
+                        icon(Icon::Superseded), icon(Icon::Awaiting), icon(Icon::Clock),
+                        icon(Icon::Untrusted), icon(Icon::Invalid), icon(Icon::Missing),
+                    ),
+                );
                 let help = self.help_text(frame.area(), &legend);
                 self.overlay(frame, "Keys", help, 140);
             }

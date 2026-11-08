@@ -545,6 +545,7 @@ release = ["M"] # out of their team; on a manager, its team dissolves
 mute = ["d"] # mute or unmute the selected or tagged agents; the overview's window too
 keep = ["P"] # keep the selected or tagged conversations from auto-delete, or stop keeping them
 team_choice = ["E"] # the selected manager's team model & effort: what its new agents run on, by provider
+trust = ["A"] # trust the selected project's muxscope.toml, approve what it added, or stop trusting it, after a confirmation
 native = ["b"]
 schedule = ["s"] # new schedule for the selection; on a schedule row, the schedules screen
 tasks = ["p"] # personal hub tasks
