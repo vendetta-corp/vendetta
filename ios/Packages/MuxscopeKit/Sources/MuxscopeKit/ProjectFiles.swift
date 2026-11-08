@@ -1,5 +1,73 @@
 import Foundation
 
+/// What a declared agent or file schedule runs, as `project_files` details
+/// it, for the owner to see before trusting or approving. Every field is
+/// optional: a worker that doesn't send it leaves it out of the summary.
+public struct DeclaredDetail: Equatable, Sendable, Hashable {
+    public var provider: String?
+    public var model: String?
+    public var effort: String?
+    /// The agent starts as a manager.
+    public var manages = false
+    public var cron: String?
+    public var at: String?
+    public var timezone: String?
+    /// A schedule's target: `new`, `reuse`, or `agent`.
+    public var target: String?
+    /// The declared agent a schedule prompts.
+    public var agent: String?
+    public var cwd: String?
+
+    public init() {}
+
+    init(json: JSON) {
+        func text(_ key: String) -> String? { json[key].string.flatMap { $0.isEmpty ? nil : $0 } }
+        provider = text("provider")
+        model = text("model")
+        effort = text("effort")
+        manages = json["manages"].bool ?? !(json["manages"].array ?? []).isEmpty
+        cron = text("cron")
+        at = text("at")
+        timezone = text("timezone")
+        target = text("target")
+        agent = text("agent")
+        cwd = text("cwd")
+    }
+
+    /// An agent's run: its provider, model, effort, and whether it manages.
+    public var agentLine: String {
+        var parts = [provider, model, effort].compactMap { $0 }
+        if manages { parts.append("manages a team") }
+        if let cwd, cwd != "." { parts.append("in \(cwd)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// A schedule's timing, whom it prompts, and where.
+    public var scheduleLine: String {
+        var parts: [String] = []
+        if let cron {
+            parts.append("cron \(cron)" + (timezone.map { " (\($0))" } ?? ""))
+        } else if let at {
+            parts.append("once at \(at)")
+        } else if provider != nil || target != nil || agent != nil {
+            parts.append("run by hand or webhook")
+        }
+        if let agent {
+            parts.append("prompts \(agent)")
+        } else {
+            switch target {
+            case "reuse": parts.append("same agent each run")
+            case "new": parts.append("new agent each run")
+            case let other?: parts.append(other)
+            case nil: break
+            }
+            if let provider { parts.append(provider) }
+        }
+        if let cwd, cwd != "." { parts.append("in \(cwd)") }
+        return parts.joined(separator: " · ")
+    }
+}
+
 /// A project's `muxscope.toml` as `project_files` lists it (docs/project-file.md):
 /// whether its folder is trusted, its agents' states, and what waits for approval.
 public struct ProjectFile: Equatable, Sendable, Identifiable {
@@ -44,6 +112,8 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
         public var conversationKey: String?
         /// The id of the declared agent whose team it is in.
         public var manager: String?
+        /// What it runs with.
+        public var run = DeclaredDetail()
 
         public init(
             id: String, name: String? = nil, state: State, reason: String? = nil, conversationKey: String? = nil,
@@ -62,6 +132,7 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
             self.init(
                 id: id, name: json["name"].string, state: state, reason: json["reason"].string,
                 conversationKey: json["conversation_key"].string, manager: json["manager"].string)
+            run = DeclaredDetail(json: json)
         }
 
         public var title: String { name?.isEmpty == false ? name! : id }
@@ -79,6 +150,9 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public struct Pending: Equatable, Sendable, Hashable, Identifiable {
         public var kind: String
         public var id: String
+        public var name: String?
+        /// What it runs with or when.
+        public var run = DeclaredDetail()
 
         public init(kind: String, id: String) {
             self.kind = kind
@@ -96,6 +170,8 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public var error: String?
     public var agents: [Agent]
     public var schedules: [String]
+    /// Each schedule's detail by id, where the worker sends it.
+    public var scheduleDetails: [String: DeclaredDetail] = [:]
     public var pending: [Pending]
     public var id: String { folder }
 
@@ -120,11 +196,18 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
         self.init(
             folder: folder, project: project, hash: json["hash"].string ?? "", state: state, error: json["error"].string,
             agents: (json["agents"].array ?? []).compactMap(Agent.init(json:)),
-            schedules: (json["schedules"].array ?? []).compactMap(\.string),
+            // An id, or an object with its id and detail.
+            schedules: (json["schedules"].array ?? []).compactMap { $0.string ?? $0["id"].string },
             pending: (json["pending"].array ?? []).compactMap { item in
                 guard let kind = item["kind"].string, let id = item["id"].string else { return nil }
-                return Pending(kind: kind, id: id)
+                var pending = Pending(kind: kind, id: id)
+                pending.name = item["name"].string
+                pending.run = DeclaredDetail(json: item)
+                return pending
             })
+        for item in json["schedules"].array ?? [] {
+            if let id = item["id"].string { scheduleDetails[id] = DeclaredDetail(json: item) }
+        }
     }
 
     /// What the owner should know about the file, under its state.
@@ -139,8 +222,44 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
 
     /// A pending item by its agent's name where the file gives one.
     public func label(_ item: Pending) -> String {
-        guard item.kind == "agent", let agent = agents.first(where: { $0.id == item.id }) else { return item.label }
-        return "Agent \(agent.title)"
+        if item.kind == "agent", let name = item.name ?? agents.first(where: { $0.id == item.id })?.name, !name.isEmpty {
+            return "Agent \(name)"
+        }
+        return item.label
+    }
+
+    /// What an approval starts or schedules: an agent's run and team, a schedule's timing and target.
+    public func runLine(_ item: Pending) -> String {
+        guard item.kind == "agent" else {
+            return item.run == DeclaredDetail() ? scheduleDetails[item.id]?.scheduleLine ?? "" : item.run.scheduleLine
+        }
+        let agent = agents.first { $0.id == item.id }
+        var parts = [item.run == DeclaredDetail() ? agent?.run.agentLine ?? "" : item.run.agentLine].filter { !$0.isEmpty }
+        if let manager = agent?.manager {
+            parts.append("in \(agents.first { $0.id == manager }?.title ?? manager)'s team")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// One line for what an approval starts or schedules: its label and run.
+    public func summary(_ item: Pending) -> String {
+        let line = runLine(item)
+        return line.isEmpty ? label(item) : "\(label(item)): \(line)"
+    }
+
+    /// Exactly what trusting starts and schedules, one line each.
+    public var trustSummary: [String] {
+        agents.filter { $0.state != .superseded }.map { agent in
+            var parts = [agent.run.agentLine].filter { !$0.isEmpty }
+            if let manager = agent.manager {
+                parts.append("in \(agents.first { $0.id == manager }?.title ?? manager)'s team")
+            }
+            return "Agent \(agent.title)" + (parts.isEmpty ? "" : ": " + parts.joined(separator: " · "))
+        }
+            + schedules.map { id in
+                let line = scheduleDetails[id]?.scheduleLine ?? ""
+                return "Schedule \(id)" + (line.isEmpty ? "" : ": \(line)")
+            }
     }
 
     /// Needs the owner: waiting for trust, invalid, missing, or with items to approve.
