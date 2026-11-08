@@ -167,8 +167,9 @@ struct InstanceMachines {
     requested: BTreeMap<String, (u32, Vec<String>)>,
 }
 
-/// An instance has at most this many machine targets.
-const MAX_INSTANCE_MACHINES: usize = 64;
+/// An instance has at most this many machine targets, listed and requested
+/// together.
+const MAX_INSTANCE_MACHINES: usize = 16;
 
 fn instance_machines() -> &'static Mutex<InstanceMachines> {
     static MACHINES: OnceLock<Mutex<InstanceMachines>> = OnceLock::new();
@@ -226,10 +227,17 @@ pub fn request_instance_machine(
     if entry.0 != uid {
         *entry = (uid, Vec::new());
     }
-    if !entry.1.iter().any(|known| known == machine) {
+    let total = before
+        .get(instance)
+        .filter(|(known_uid, _)| *known_uid == uid)
+        .map_or(0, |(_, machines)| machines.len());
+    let already = before
+        .get(instance)
+        .is_some_and(|(_, machines)| machines.iter().any(|name| name == machine));
+    if !already {
         anyhow::ensure!(
-            entry.1.len() < MAX_INSTANCE_MACHINES,
-            "claude_target: too many machines"
+            total < MAX_INSTANCE_MACHINES,
+            "claude_target: an instance has at most {MAX_INSTANCE_MACHINES} machines"
         );
         entry.1.push(machine.to_owned());
     }
@@ -571,6 +579,21 @@ mod tests {
             vec!["a".into(), "b".into()]
         ));
         assert!(set_instance_machines("test-ana", 5, vec!["a".into()]));
+    }
+
+    #[test]
+    fn an_instance_gets_a_bounded_number_of_machines() {
+        let listed: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
+        set_instance_machines("test-many", 7, listed);
+        for i in 0..6 {
+            request_instance_machine("test-many", 7, &format!("r{i}")).unwrap();
+        }
+        // Listed and requested count together.
+        let refused = request_instance_machine("test-many", 7, "r6").unwrap_err();
+        assert!(refused.to_string().contains("at most 16"), "{refused}");
+        // One it already has is no new machine.
+        assert!(request_instance_machine("test-many", 7, "l3").is_ok());
+        assert!(request_instance_machine("test-many", 7, "r2").is_ok());
     }
 
     #[test]
