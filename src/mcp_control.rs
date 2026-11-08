@@ -325,6 +325,16 @@ struct RecordPrompt {
 
 /// Who may say they sent a prompt in the owner's place, and what they may
 /// call themselves: a schedule or dictation, a short single-line name.
+/// A provider command that ends the session: `/exit` and `/quit` (Claude
+/// Code, Codex, omp), and their short forms.
+fn quit_command(text: &str) -> bool {
+    let command = text.split_whitespace().next().unwrap_or_default();
+    matches!(
+        command.to_ascii_lowercase().as_str(),
+        "/exit" | "/quit" | "/q" | "/bye"
+    )
+}
+
 fn claimed_origin(origin: &crate::prompts::Origin) -> Result<()> {
     use crate::prompts::OriginKind;
     ensure!(
@@ -4161,6 +4171,17 @@ impl Control {
                 {
                     claimed_origin(origin)?;
                 }
+                // An agent quitting a declared agent would only have it resumed,
+                // and five quits read as a crash loop: only the owner stops one.
+                if quit_command(&args.text)
+                    && !self.is_owner()
+                    && self.launcher().is_some()
+                    && let Ok((conversation, process)) = self.identity_keys(&args.id)
+                    && crate::project_file::is_declared(&conversation, &process)
+                {
+                    return Ok(json!({"id":args.id,"submitted":false,"rejected":true,
+                        "reason":"declared: its project's muxscope.toml keeps it running; only the owner stops it"}));
+                }
                 let valid_text = !args.text.trim().is_empty()
                     && args.text.len() <= 64 * 1024
                     && !args
@@ -5083,6 +5104,16 @@ fn empty(value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quit_commands_are_recognized_and_nothing_else() {
+        for text in ["/exit", " /quit ", "/Q", "/exit now"] {
+            assert!(quit_command(text), "{text}");
+        }
+        for text in ["exit", "/exits", "please /exit", "/compact"] {
+            assert!(!quit_command(text), "{text}");
+        }
+    }
 
     #[test]
     fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {

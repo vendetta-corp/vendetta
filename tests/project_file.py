@@ -89,7 +89,12 @@ def call(id, method, params):
         if frame.get("id") == id:
             return frame
 call(1, "hello", {"plugin": "probe", "protocol": 1})
-open(result, "w").write(json.dumps(call(2, method, json.loads(params))))
+params = json.loads(params)
+if "conversation_key" in params:
+    agents = call(2, "list_agents", {})["result"]["agents"]
+    key = params.pop("conversation_key")
+    params["id"] = next(agent["id"] for agent in agents if agent["conversation_key"] == key)
+open(result, "w").write(json.dumps(call(3, method, params)))
 '''
 
 FILE = '''
@@ -287,6 +292,19 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert teams[lead['conversation_key']] == [helper['conversation_key']], teams
     assert teams[helper['conversation_key']] == [deep['conversation_key']], teams
     print('PASS trusting starts declared agents with names, briefs, and teams three levels deep, muted')
+
+    # An agent may not quit a declared agent.
+    (temp / 'quit.json').unlink(missing_ok=True)
+    (temp / f'ran-{by}').unlink(missing_ok=True)
+    (temp / f'run-{by}').write_text(json.dumps([
+        sys.executable, str(temp / 'probe.py'), str(owned_worker.control_socket(env)), str(temp / 'quit.json'),
+        'send_message', json.dumps({'conversation_key': lead['conversation_key'], 'text': '/exit'})]))
+    quit = json.loads(wait_for(lambda: (temp / 'quit.json').exists() and (temp / 'quit.json').read_text(),
+                               'The bystander did not try to quit the declared agent'))
+    assert quit['result']['rejected'] is True and 'declared' in quit['result']['reason'], quit
+    time.sleep(1)
+    assert '/exit' not in typed(lead['session_id']) and declared('lead')['pid'] == lead['pid']
+    print('PASS an agent cannot quit a declared agent')
 
     schedules = wait_for(lambda: (lambda s: len(s) == 2 and s)(file_schedules()), 'File schedules did not sync')
     ping = schedules['ping']['schedule']
