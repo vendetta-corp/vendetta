@@ -156,7 +156,7 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     }
 
     /// An agent's run and the team it joins.
-    func run(_ agent: Agent) -> String {
+    public func run(_ agent: Agent) -> String {
         var parts = [agent.run]
         if let manager = agent.manager {
             let declared = agents.first { $0.id == manager } ?? pending.compactMap(\.agent).first { $0.id == manager }

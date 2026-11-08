@@ -241,7 +241,8 @@ struct TopicListView: View {
                         } label: {
                             ProjectHeader(
                                 section: section, summary: summaries[section.title], chevron: false,
-                                pinned: model.pins.pinned(project: section.title))
+                                pinned: model.pins.pinned(project: section.title),
+                                need: model.projectFiles.need(project: section.title))
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("Opens the project with all its agents")
@@ -1235,6 +1236,8 @@ struct ProjectHeader: View {
     /// Whether the header draws its own fold chevron.
     var chevron = true
     var pinned = false
+    /// What its muxscope.toml needs from the owner.
+    var need: FileNeed? = nil
 
     var body: some View {
         AdaptiveStack(spacing: 6) {
@@ -1254,6 +1257,7 @@ struct ProjectHeader: View {
                 .lineLimit(1)
                 .layoutPriority(1)
                 .textCase(nil)
+            if let need { FileNeedTag(need: need) }
             if let summary {
                 // Narrow, the states that need the owner stay; the others go first.
                 ViewThatFits(in: .horizontal) {
@@ -1593,6 +1597,28 @@ struct TeamTagLabel: View {
                 .accessibilityLabel(tag.spoken)
                 .accessibilityIdentifier("tag-member")
         }
+    }
+}
+
+/// What a project's muxscope.toml needs from the owner, beside its name:
+/// a tinted capsule, red when the file doesn't check.
+struct FileNeedTag: View {
+    @Environment(\.colorScheme) private var scheme
+    var need: FileNeed
+
+    var body: some View {
+        let color = need == .invalid ? Color.red : AgentState.question.color
+        Text(need.tag)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(color.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
+            .fixedSize()
+            .layoutPriority(2)
+            .accessibilityLabel(need.spoken)
+            .accessibilityIdentifier("file-need")
     }
 }
 
@@ -1966,9 +1992,9 @@ struct ProjectList: View {
         let listing = model.listing
         let starting = model.resumingTopics
         // Each row counts what entering its project shows.
-        let projects = ProjectSummary.list(tree: tree, history: model.history, query: query) { name in
+        let projects = ProjectSummary.list(tree: tree, history: model.history, query: query, topics: { name in
             listing.tree(starting: starting, project: name).sections.first { $0.title == name }?.topics ?? []
-        }
+        }, files: model.projectFiles)
         Section {
             ForEach(projects) { summary in
                 ProjectRow(summary: summary, pinned: model.pins.pinned(project: summary.name)) { newAgent(summary.name) }
@@ -2024,6 +2050,7 @@ struct ProjectRow: View {
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(summary.live > 0 ? Color.primary : Color.secondary)
                                 .lineLimit(1)
+                            if let need = model.projectFiles.need(project: summary.name) { FileNeedTag(need: need) }
                         }
                         if summary.counts.isEmpty && summary.exited == 0 {
                             Text("No agents").font(.caption).foregroundStyle(.secondary)

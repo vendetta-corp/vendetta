@@ -2554,7 +2554,7 @@ extension MockSocket {
 
     /// Every project file, as `project_files` lists them: shop's trusted, its
     /// lead's team with one paused, one failed, and one awaiting approval;
-    /// blog's waiting for trust; xdealer's invalid.
+    /// blog's waiting for trust, with a schedule in Athens and one in UTC; xdealer's invalid.
     static let reviews: JSON = [
         "id": "reviews", "name": "Review moderation", "state": "awaiting_approval", "manager": "lead", "provider": "claude",
         "model": "sonnet", "effort": "low",
@@ -2588,8 +2588,11 @@ extension MockSocket {
                  "effort": "high", "manages": true],
                 ["id": "editor", "name": "Editor", "state": "untrusted", "manager": "writer", "provider": "codex"],
             ],
-            "schedules": [["id": "weekly-post", "cron": "0 10 * * 5", "timezone": "Europe/Athens", "agent": "writer",
-                           "provider": "claude"]],
+            "schedules": [
+                ["id": "weekly-post", "cron": "0 10 * * 5", "timezone": "Europe/Athens", "agent": "writer", "provider": "claude"],
+                // No timezone: it runs in UTC.
+                ["id": "drafts-cleanup", "cron": "30 6 * * *", "provider": "codex", "cwd": "/home/me/projects/blog/drafts"],
+            ],
         ],
         [
             "folder": "/home/me/work/xdealer", "project": "xdealer", "hash": "xdealer-1", "state": "invalid", "trusted": true,

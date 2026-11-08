@@ -263,87 +263,120 @@ struct ApproveButton: View {
 }
 
 /// A project's muxscope.toml: its state, Trust while untrusted, what waits
-/// for approval, and agents it no longer manages.
+/// for approval, and agents it no longer manages. Its chevron folds it to
+/// one line, kept per folder on this device; tapping it opens its details.
 struct ProjectFileSection: View {
     @Environment(AppModel.self) private var model
     var file: ProjectFile
+    @AppStorage(FileFolds.storageKey) private var foldsRaw = ""
     @State private var trusting = false
     @State private var untrusting = false
+    @State private var info = false
 
     var body: some View {
+        let folded = FileFolds(foldsRaw).folded(file)
         let superseded = file.agents.filter { $0.state == .superseded }
         Section {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: file.state == .trusted ? "checkmark.shield" : "doc.text")
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("muxscope.toml").font(.body.weight(.medium).monospaced())
-                        Text(file.state.label)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(file.state == .invalid ? Color.red : Color.secondary)
-                    }
-                    Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.head)
-                    if file.error == nil && (file.state == .untrusted || file.state == .trusted) {
-                        Text(counts).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(file.note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let error = file.error {
-                        Text(error)
-                            .font(.caption.monospaced())
+            HStack(alignment: folded ? .center : .firstTextBaseline, spacing: 10) {
+                Button { info = true } label: {
+                    HStack(alignment: folded ? .center : .firstTextBaseline, spacing: 10) {
+                        Image(systemName: file.state == .trusted ? "checkmark.shield" : "doc.text")
                             .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if folded { foldedLine } else { details }
+                        Spacer(minLength: 4)
                     }
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 4)
-                if file.canTrust {
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows what the file declares")
+                .accessibilityIdentifier("file-section-info")
+                if !folded && file.canTrust {
                     Button("Trust") { trusting = true }
                         .buttonStyle(.borderedProminent).controlSize(.small)
                         .disabled(model.projectBusy.contains(file.folder))
                         .accessibilityIdentifier("trust-project")
                 }
+                Button {
+                    Haptics.select()
+                    var folds = FileFolds(foldsRaw)
+                    folds.toggle(file)
+                    withAnimation(.snappy) { foldsRaw = folds.raw }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(folded ? -90 : 0))
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(folded ? "Show muxscope.toml" : "Fold muxscope.toml")
+                .accessibilityIdentifier("file-section-fold")
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, folded ? 0 : 2)
             .contextMenu {
+                Button("Details", systemImage: "info.circle") { info = true }
                 if file.canUntrust {
                     Button("Stop Trusting…", systemImage: "xmark.shield", role: .destructive) { untrusting = true }
                 }
             }
-            ForEach(file.pending, id: \.key) { item in
-                HStack {
-                    Text(file.label(item)).font(.subheadline)
-                    Spacer()
-                    ApproveButton(file: file, item: item)
+            if !folded {
+                ForEach(file.pending, id: \.key) { item in
+                    HStack {
+                        Text(file.label(item)).font(.subheadline)
+                        Spacer()
+                        ApproveButton(file: file, item: item)
+                    }
                 }
-            }
-            ForEach(superseded) { agent in
-                HStack {
-                    Text(agent.title).font(.subheadline)
-                    Spacer()
-                    Text(agent.detail).font(.caption).foregroundStyle(.secondary)
+                ForEach(superseded) { agent in
+                    HStack {
+                        Text(agent.title).font(.subheadline)
+                        Spacer()
+                        Text(agent.detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
             }
         } header: {
-            Text("Project File")
+            if !folded { Text("Project File") }
         }
-        .confirmationDialog("Trust \(file.project)'s muxscope.toml?", isPresented: $trusting, titleVisibility: .visible) {
-            Button("Trust") { Task { await model.trust(file) } }
-        } message: {
-            // Exactly what starts, as shown; a file changed since is refused.
-            Text(
-                (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
-                    + "\n\nThese start now and always run. Anything added to the file later waits for your approval.")
+        .modifier(TrustDialogs(file: file, trusting: $trusting, untrusting: $untrusting))
+        .sheet(isPresented: $info) { ProjectFileInfo(folder: file.folder) }
+    }
+
+    /// Folded: the file's name and state, nothing else.
+    private var foldedLine: some View {
+        HStack(spacing: 6) {
+            Text("muxscope.toml").font(.subheadline.weight(.medium).monospaced()).lineLimit(1)
+            Text(file.stateLine)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(file.error != nil ? Color.red : Color.secondary)
+                .lineLimit(1)
         }
-        .confirmationDialog("Stop trusting \(file.project)'s muxscope.toml?", isPresented: $untrusting, titleVisibility: .visible) {
-            Button("Stop Trusting", role: .destructive) { Task { await model.trust(file, false) } }
-        } message: {
-            Text("Its agents keep running as ordinary agents, and its schedules are removed.")
+        .accessibilityElement(children: .combine)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("muxscope.toml").font(.body.weight(.medium).monospaced()).lineLimit(1).fixedSize()
+            Text(file.state.label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(file.state == .invalid ? Color.red : Color.secondary)
+            Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.head)
+            if file.error == nil && (file.state == .untrusted || file.state == .trusted) {
+                Text(counts).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(file.note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error = file.error {
+                Text(error)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
         }
     }
 
@@ -351,5 +384,152 @@ struct ProjectFileSection: View {
         let agents = file.agents.count
         let schedules = file.schedules.count
         return "\(agents) agent\(agents == 1 ? "" : "s") and \(schedules) schedule\(schedules == 1 ? "" : "s")"
+    }
+}
+
+/// Trusting says exactly what starts; untrusting what stops. A file changed
+/// since it was shown is refused.
+struct TrustDialogs: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var file: ProjectFile
+    @Binding var trusting: Bool
+    @Binding var untrusting: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Trust \(file.project)'s muxscope.toml?", isPresented: $trusting, titleVisibility: .visible) {
+                Button("Trust") { Task { await model.trust(file) } }
+            } message: {
+                Text(
+                    (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
+                        + "\n\nThese start now and always run. Anything added to the file later waits for your approval.")
+            }
+            .confirmationDialog("Stop trusting \(file.project)'s muxscope.toml?", isPresented: $untrusting, titleVisibility: .visible) {
+                Button("Stop Trusting", role: .destructive) { Task { await model.trust(file, false) } }
+            } message: {
+                Text("Its agents keep running as ordinary agents, and its schedules are removed.")
+            }
+    }
+}
+
+/// Everything a project file's listing says: its folder, state and error,
+/// its agents and schedules, what waits for approval, and Trust or Untrust.
+/// Prompts and briefs never reach the app.
+struct ProjectFileInfo: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var folder: String
+    @State private var trusting = false
+    @State private var untrusting = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let file = model.projectFiles.files.first(where: { $0.folder == folder }) {
+                    content(file).modifier(TrustDialogs(file: file, trusting: $trusting, untrusting: $untrusting))
+                } else {
+                    ContentUnavailableView("No muxscope.toml", systemImage: "doc.text", description: Text(folder))
+                }
+            }
+            .navigationTitle("muxscope.toml")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .accessibilityIdentifier("file-info-sheet")
+    }
+
+    private func content(_ file: ProjectFile) -> some View {
+        List {
+            Section {
+                LabeledContent("Project", value: file.project)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Folder").font(.caption).foregroundStyle(.secondary)
+                    Text(file.folder).font(.callout.monospaced()).textSelection(.enabled)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(file.stateLine)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(file.error != nil ? Color.red : Color.primary)
+                    Text(file.note).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                if let error = file.error {
+                    Text(error)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("file-info-error")
+                }
+                if file.canTrust {
+                    Button("Trust This Folder…", systemImage: "checkmark.shield") { trusting = true }
+                        .disabled(model.projectBusy.contains(file.folder))
+                        .accessibilityIdentifier("file-info-trust")
+                }
+                if file.canUntrust {
+                    Button("Stop Trusting…", systemImage: "xmark.shield", role: .destructive) { untrusting = true }
+                        .disabled(model.projectBusy.contains(file.folder))
+                        .accessibilityIdentifier("file-info-untrust")
+                }
+            } footer: {
+                Text(ProjectFile.trustNote)
+            }
+            if !file.agents.isEmpty {
+                Section("Agents · \(file.agents.count)") {
+                    ForEach(file.agents) { agent in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(agent.title).font(.body.weight(.medium))
+                                if agent.name?.isEmpty == false {
+                                    Text(agent.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(file.run(agent)).font(.subheadline).foregroundStyle(.secondary)
+                            Text(agent.detail).font(.caption)
+                                .foregroundStyle(agent.state == .failed ? Color.red : Color.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("file-info-agent-\(agent.id)")
+                    }
+                }
+            }
+            if !file.schedules.isEmpty {
+                Section("Schedules · \(file.schedules.count)") {
+                    ForEach(file.schedules) { schedule in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(schedule.id).font(.body.weight(.medium).monospaced())
+                            Text(schedule.when).font(.subheadline)
+                            Text(file.target(schedule)).font(.subheadline).foregroundStyle(.secondary)
+                            if let cwd = schedule.cwd {
+                                Text(cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.head)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("file-info-schedule-\(schedule.id)")
+                    }
+                }
+            }
+            if !file.pending.isEmpty {
+                Section("Awaiting Approval · \(file.pending.count)") {
+                    ForEach(file.pending, id: \.key) { item in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(file.label(item)).font(.subheadline.weight(.medium))
+                                if let schedule = item.schedule {
+                                    Text(schedule.when).font(.caption).foregroundStyle(.secondary)
+                                }
+                                let run = item.agent.map(file.run) ?? item.schedule.map(file.target) ?? ""
+                                if !run.isEmpty { Text(run).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            Spacer()
+                            ApproveButton(file: file, item: item)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
