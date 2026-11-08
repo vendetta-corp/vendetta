@@ -2305,7 +2305,8 @@ test("opens a project's schedules from its header", async ({ page }) => {
   await open(page);
   const button = page.getByRole("link", { name: "muxscope schedules, 2" });
   await expect(button).toBeVisible();
-  await expect(page.locator('.project__link[href^="#/schedules"]')).toHaveCount(1);
+  // muxscope's, and billing's file schedule.
+  await expect(page.locator('.project__link[href^="#/schedules"]')).toHaveCount(2);
   await button.click();
   await expect(page).toHaveURL(/#\/schedules\/muxscope$/);
   await expect(page.locator(".screen__head h1")).toHaveText("muxscope");
@@ -2508,11 +2509,11 @@ test("shows project task counts at once and follows task changes from elsewhere"
 test("hides exited agents until asked, and search still finds them", async ({ page }) => {
   await open(page);
   await expect(row(page, "Product photos")).toHaveCount(1);
-  // Health check has ended already, and the stopped machine's Watering plan.
-  await expect(page.getByRole("button", { name: "Show 2 exited agents" })).toBeVisible();
+  // Health check has ended already, the stopped machine's Watering plan, and billing's paused and failed declared agents.
+  await expect(page.getByRole("button", { name: "Show 4 exited agents" })).toBeVisible();
   await fetch(`${MOCK}/exit?topic=t5`);
   await expect(row(page, "Product photos")).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Show 3 exited agents" });
+  const toggle = page.getByRole("button", { name: "Show 5 exited agents" });
   await toggle.click();
   await expect(row(page, "Product photos")).toHaveCount(1);
   await page.getByRole("button", { name: "Hide exited agents" }).click();
@@ -5162,7 +5163,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await layout.getByRole("radio", { name: "Projects" }).click();
   // The tree's order, then projects only history knows.
   const names = page.locator(".sidebar .project-row .row__title");
-  await expect(names).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "recipes"]);
+  await expect(names).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes"]);
   await expect(countsOf(projectRow(page, "muxscope"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
   // Only exited conversations: a chat, or history alone.
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
