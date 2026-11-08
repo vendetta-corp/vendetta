@@ -1317,7 +1317,7 @@ fn render(value: &Value) -> String {
             .filter_map(|item| item["id"].as_str())
             .collect();
         for schedule in file["schedules"].as_array().into_iter().flatten() {
-            let id = schedule.as_str().unwrap_or_default();
+            let id = schedule["id"].as_str().unwrap_or_default();
             let waiting = if pending.contains(&id) {
                 ": awaiting approval"
             } else {

@@ -259,7 +259,7 @@ def run(temp, env, shop, sessions, socket, config, log):
     managers = {id: agent.get('manager') for id, agent in agent_states().items()}
     assert managers == {'lead': None, 'helper': 'lead', 'deep': 'helper'}, managers
     detail = {id: (a['provider'], a['manages']) for id, a in agent_states().items()}
-    assert detail == {'lead': ('omp', True), 'helper': ('omp', False), 'deep': ('omp', False)}, detail
+    assert detail == {'lead': ('omp', True), 'helper': ('omp', True), 'deep': ('omp', False)}, detail
     shown = {s['id']: s for s in ours()['schedules']}
     assert shown['ping'] == {'id': 'ping', 'agent': 'lead', 'provider': 'omp', 'reuse': False}, shown
     assert shown['later']['cron'] == '0 3 * * *' and 'agent' not in shown['later'] \
