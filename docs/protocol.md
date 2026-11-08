@@ -687,4 +687,4 @@ requests, input_tokens, output_tokens, error}`, `state` one of `waiting`, `ready
 `active` (used in the last two minutes), `refused` (a connection from another uid in the
 last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and
-every 30 seconds.
+every 10 seconds.
