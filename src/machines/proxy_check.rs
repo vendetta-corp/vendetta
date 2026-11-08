@@ -164,42 +164,66 @@ pub fn judge(mode: ProxyMode, seen: &[Seen], output: &str) -> Result<()> {
     Ok(())
 }
 
-/// Runs the check against image `tag` in `scratch` (a private folder that is
-/// removed after).
-pub fn check(runtime: &Runtime, tag: &str, mode: ProxyMode, scratch: &Path) -> Result<()> {
-    std::fs::create_dir_all(scratch)?;
-    std::fs::set_permissions(scratch, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    let socket = scratch.join(crate::claude_proxy::SOCKET);
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket).context("The check's socket")?;
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    {
-        let seen = seen.clone();
-        thread::Builder::new()
-            .name("proxy check".into())
-            .spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    let seen = seen.clone();
-                    thread::spawn(move || {
-                        let _ = serve(stream, &seen);
-                    });
-                }
-            })?;
+/// The stand-in, listening in `scratch` (a private folder, removed after).
+pub struct Stand {
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Stand {
+    pub fn start(scratch: &Path) -> Result<Self> {
+        std::fs::create_dir_all(scratch)?;
+        std::fs::set_permissions(scratch, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        let socket = scratch.join(crate::claude_proxy::SOCKET);
+        let _ = std::fs::remove_file(&socket);
+        let listener = UnixListener::bind(&socket)
+            .with_context(|| format!("The Claude proxy check's socket {}", socket.display()))?;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        {
+            let seen = seen.clone();
+            thread::Builder::new()
+                .name("proxy check".into())
+                .spawn(move || {
+                    for stream in listener.incoming().flatten() {
+                        let seen = seen.clone();
+                        thread::spawn(move || {
+                            let _ = serve(stream, &seen);
+                        });
+                    }
+                })?;
+        }
+        Ok(Self { seen })
     }
-    let output = runtime.output(
-        &runtime.check_arguments(tag, scratch, mode),
-        Duration::from_secs(120),
-    )?;
-    let text = format!("{}{}", output.stdout, output.stderr);
-    let seen = seen.lock().unwrap().clone();
-    let judged = judge(mode, &seen, &output.stdout);
-    ensure!(
-        output.status.success() || judged.is_ok(),
-        "Claude exited with {} in the check: {}",
-        output.status,
-        text.trim().chars().take(400).collect::<String>()
-    );
-    judged
+
+    /// Runs image `tag`'s Claude against the stand-in in `scratch`.
+    pub fn check(
+        &self,
+        runtime: &Runtime,
+        tag: &str,
+        mode: ProxyMode,
+        scratch: &Path,
+    ) -> Result<()> {
+        let output = runtime.output(
+            &runtime.check_arguments(tag, scratch, mode),
+            Duration::from_secs(120),
+        )?;
+        let text = format!("{}{}", output.stdout, output.stderr);
+        let seen = self.seen.lock().unwrap().clone();
+        let judged = judge(mode, &seen, &output.stdout);
+        ensure!(
+            output.status.success() || judged.is_ok(),
+            "Claude exited with {} in the check: {}",
+            output.status,
+            text.trim().chars().take(400).collect::<String>()
+        );
+        judged
+    }
+}
+
+/// A short private folder for the check's socket: Unix socket paths are
+/// short, and the state folder may be deep.
+pub fn scratch() -> std::path::PathBuf {
+    let base = muxscope_protocol::runtime_directory().unwrap_or_else(std::env::temp_dir);
+    base.join(format!("mxcheck-{}", std::process::id()))
 }
 
 #[cfg(test)]

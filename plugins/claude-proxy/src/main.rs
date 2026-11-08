@@ -471,7 +471,8 @@ fn run() -> Result<()> {
     let mut checked = Instant::now();
     let mut reported = String::new();
     let mut saved = String::new();
-    let mut report_at = Instant::now();
+    // The first report goes at once, and again whenever the targets change.
+    let mut report_at = Instant::now() - Duration::from_secs(2);
     while !terminating() {
         heartbeat.beat();
         anyhow::ensure!(!client.closed(), "Control connection closed");
@@ -495,6 +496,9 @@ fn run() -> Result<()> {
                     last_used.insert(id.clone(), live.stats.last_used_ms.load(Ordering::Relaxed));
                     stop(live);
                 }
+            }
+            if targets.keys().ne(wanted.keys()) {
+                report_at = Instant::now() - Duration::from_secs(2);
             }
             for (id, target) in wanted {
                 if let std::collections::btree_map::Entry::Vacant(entry) = targets.entry(id) {

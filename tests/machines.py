@@ -3,7 +3,8 @@
 
 An owned host worker on an owned tmux server links an owned machine
 (`muxscope-test-*` container, volumes, and image) whose Claude talks to a
-synthetic loopback model inside the container. Checks: discovery never lists the
+synthetic loopback model on the host through the owned worker's Claude proxy,
+on synthetic credentials; the image build checks the proxy's socket mode. Checks: discovery never lists the
 container's processes, launch puts the agent inside with one attach pane on the
 host, list/send/read/screen/focus through the host, history with wrapped keys,
 stop and resume through the link, the reporter's restart, deletion with the plan
@@ -32,7 +33,7 @@ import owned_worker  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
 MODEL = Path(__file__).resolve().parent / 'machine_model.py'
-KEY = 'sk-ant-api03-' + 'x' * 80
+TOKEN = 'sk-ant-oat01-SYNTHETIC-machines-' + 'x' * 60
 
 # A supervised plugin that relays the test's connections to the worker, so the
 # test may call what only the owner's chooser and plugins may.
@@ -141,6 +142,30 @@ def tiny_png():
             + chunk(b'IDAT', zlib.compress(b'\x00\x00\x00\x00\xff')) + chunk(b'IEND', b''))
 
 
+def proxy_fixture(scratch):
+    """The admin's login, synthetic, and the API, a loopback model on the
+    host: a machine's Claude reaches it only through the owned worker's Claude
+    proxy. Returns the model's process and the `[plugins.claude-proxy]` table."""
+    credentials = scratch / 'claude-login' / '.credentials.json'
+    credentials.parent.mkdir(parents=True)
+    credentials.write_text(json.dumps({'claudeAiOauth': {
+        'accessToken': TOKEN, 'expiresAt': int(time.time() * 1000) + 8 * 3600 * 1000}}))
+    credentials.chmod(0o600)
+    probe = sockets.socket()
+    probe.bind(('127.0.0.1', 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    with open(scratch / 'model.log', 'w') as log:
+        model = subprocess.Popen([sys.executable, str(MODEL), '127.0.0.1', str(port)],
+                                 stdout=log, stderr=subprocess.STDOUT)
+    return model, f'''
+[plugins.claude-proxy]
+credentials = "{credentials}"
+claude = "/bin/false"
+upstream = "http://127.0.0.1:{port}"
+'''
+
+
 def machine_agents(control):
     return [agent for agent in control.call('list_agents')['agents'] if agent.get('machine')]
 
@@ -169,8 +194,9 @@ def main():
     marker = scratch / 'MARKER'
     relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
+    model, proxy_table = proxy_fixture(scratch)
     config = scratch / 'config.toml'
-    config.write_text(owned_worker.tmux_table(tmux_socket) + f'''
+    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -193,28 +219,24 @@ listen = "{relay_socket}"
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
-        run([*cli, 'image', 'build'], env=env, timeout=900)
+        built = run([*cli, 'image', 'build'], env=env, timeout=900)
+        assert "Checked the Claude proxy's socket mode" in built.stdout, built.stdout[-2000:]
         tag = json.loads((scratch / 'state/muxscope/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
-        print('PASS image build and machine create')
+        print('PASS image build with its Claude proxy check, and machine create')
 
         clone = scratch / 'state/muxscope/machines' / name / name
-        inbox = clone.parent / 'inbox'
-        shutil.copy(MODEL, inbox / 'model.py')
         inside = [runtime, 'exec', container]
         wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name], check=False).returncode == 0,
              'the machine\'s tmux session')
-        run([*inside, 'sh', '-c', f'nohup python3 {inbox}/model.py 127.0.0.1 8765 >/tmp/model.log 2>&1 &'])
-        for variable, value in (('ANTHROPIC_API_KEY', KEY), ('ANTHROPIC_BASE_URL', 'http://127.0.0.1:8765'),
-                                ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1')):
-            run([*inside, 'tmux', '-L', 'muxscope', 'set-environment', '-g', variable, value])
-        run([*inside, 'python3', '-c', f'''
-import json, os
-path = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json")
-data = json.load(open(path))
-data["customApiKeyResponses"] = {{"approved": ["{KEY[-20:]}"], "rejected": []}}
-json.dump(data, open(path, "w"))
-'''])
+        # Claude inside runs the proxy's socket mode and holds no login.
+        environment = run([*inside, 'env']).stdout
+        for line in ('ANTHROPIC_UNIX_SOCKET=/run/muxscope-claude/claude.sock', 'ANTHROPIC_BASE_URL=http://localhost',
+                     'CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'):
+            assert line in environment.splitlines(), (line, environment)
+        assert TOKEN not in environment
+        assert run([*inside, 'sh', '-c', 'test -e "$CLAUDE_CONFIG_DIR/.credentials.json"'],
+                   check=False).returncode != 0
         # The clone's config is the container's: a host git that read it would touch MARKER.
         run([*inside, 'git', '-C', str(clone), 'config', 'core.fsmonitor', f'touch {marker}'])
         for hook in ('post-receive', 'pre-receive', 'post-update', 'reference-transaction', 'post-checkout'):
@@ -232,6 +254,8 @@ json.dump(data, open(path, "w"))
                                      if m['state'] == 'running'], 'the machine to link')
             assert machines[0]['name'] == name and machines[0]['image_current'], machines
             print('PASS the worker links the running machine (list_machines)')
+            socket = scratch / 'state/muxscope/machines' / name / 'claude/claude.sock'
+            wait(socket.exists, 'the Claude proxy\'s socket for the machine')
 
             receipt = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)},
                                  timeout=240)
@@ -275,6 +299,15 @@ json.dump(data, open(path, "w"))
             history = client.call('read_agent_history', {'id': handle})
             assert any('hello machine' in m['text'] for m in history['messages'] if m['owner']), history
             print('PASS send_message and read_agent_messages through the link')
+            served = (scratch / 'model.log').read_text()
+            assert 'auth-prefix Bearer sk-ant-' in served and 'ssh-pla' not in served, served[-2000:]
+
+            def proxied():
+                status = owner.call('claude_login')
+                target = next((t for t in status['targets'] if t['id'] == f'machine:{name}'), {})
+                return target.get('requests', 0) > 0 and target['state'] == 'active' and target
+            wait(proxied, 'the proxy to report the machine\'s requests')
+            print('PASS the machine\'s Claude reaches the API only through the Claude proxy, with the admin\'s token')
 
             # Images and pages are the machine's to load: they arrive as bytes.
             png = tiny_png()
@@ -577,6 +610,8 @@ print(",".join(reached))
                                           check=False).returncode != 0
         print('PASS remove --purge keeps unfetched work unless forced, then removes it all')
     finally:
+        model.terminate()
+        model.wait()
         run([runtime, 'rm', '--force', container], check=False)
         for volume in (f'{container}-claude', f'{container}-state'):
             run([runtime, 'volume', 'rm', volume], check=False)

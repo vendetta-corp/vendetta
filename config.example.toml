@@ -386,6 +386,12 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # body = false # true passes the request body on, after the prompt, as untrusted data.
 # per_minute = 6 # Runs accepted a minute, 1–60.
 
+# Your Claude login for project machines and instances, never copied: one Unix socket
+# each (docs/machines.md#your-claude-login). `muxscope claude-proxy status` shows it.
+# [plugins.claude-proxy]
+# credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
+# claude = "~/.local/bin/claude" # Runs `claude auth status` to refresh near expiry.
+
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope hud-kitty start`. They read agents from the worker's control
 # socket, so each needs the [plugins.<name>] table; restart notify after enabling one.
@@ -488,6 +494,7 @@ skip_projects = [] # regexes; a match is never auto-deleted, whatever projects s
 # memory = "2g"      # each machine's limit
 # image = "muxscope-machine"
 # prefix = "muxscope-"
+# claude_proxy = "socket" # or "token" for a Claude whose socket mode broke
 #
 # [machines.projects.groceries]
 # repo = "~/projects/groceries"
