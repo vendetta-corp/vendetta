@@ -1,0 +1,628 @@
+//! What the apps manage without a terminal (docs/protocol.md, "Instances",
+//! "Container projects", "Jobs"): the admin's instances, each person's
+//! container projects and machines, and, for the admin, another person's,
+//! carried out by that person's own worker over the link. Slow steps are
+//! jobs that run the same CLI commands a terminal would.
+
+pub mod jobs;
+
+use crate::machines::container::{CREATE_STEPS, REMOVE_STEPS, Source};
+use crate::mcp_control::Control;
+use anyhow::{Context, Result, bail, ensure};
+use jobs::Kind;
+use muxscope_protocol::Event;
+use serde_json::{Value, json};
+use std::{ffi::OsString, time::Duration};
+
+const ADD_STEPS: [&str; 11] = [
+    "record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve",
+    "ready",
+];
+const UPDATE_STEPS: [&str; 4] = ["copy", "setup", "restart", "installed"];
+const INSTANCE_REMOVE_STEPS: [&str; 10] = [
+    "removing",
+    "serve",
+    "linger",
+    "processes",
+    "mounts",
+    "files",
+    "subids",
+    "user",
+    "home",
+    "forget",
+];
+const QUICK: Duration = Duration::from_secs(120);
+const SLOW: Duration = Duration::from_secs(2 * 60 * 60);
+
+const METHODS: &[&str] = &[
+    "jobs",
+    "instances",
+    "instance_add",
+    "instance_pair",
+    "instance_update",
+    "instance_remove_plan",
+    "instance_remove",
+    "instance_rename",
+    "container_projects",
+    "container_project_create",
+    "container_project_remove_plan",
+    "container_project_remove",
+    "machine_start",
+    "machine_stop",
+    "machine_recreate",
+    "machine_fetch",
+    "machine_update",
+];
+
+/// Starts the worker's jobs, which tell its subscribers each step.
+pub fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
+    jobs::start(publish);
+}
+
+fn publish(event: Event) {
+    if let Some(peers) = crate::peers::peers() {
+        (peers.context.publish)(&event);
+    }
+}
+
+/// Whether this worker's person is the admin: no instance stamp.
+pub fn is_admin() -> bool {
+    match crate::peers::peers() {
+        Some(peers) => peers.directory().me.admin,
+        None => crate::peers::identity::directory(&muxscope_protocol::state_directory(), None)
+            .is_ok_and(|directory| directory.me.admin),
+    }
+}
+
+/// The chooser, supervised plugins, and callers no agent runs.
+fn require_owner(control: &mut Control, name: &str) -> Result<()> {
+    ensure!(
+        control.owner_caller() || !control.agent_caller(),
+        "{name} is only available to you, from the apps, the chooser, or a terminal"
+    );
+    Ok(())
+}
+
+fn require_admin(name: &str) -> Result<()> {
+    ensure!(
+        is_admin(),
+        "admin_only: {name} is the admin's, who added the instances"
+    );
+    Ok(())
+}
+
+fn require_sudo() -> Result<()> {
+    ensure!(
+        crate::instances::sudo_without_password()?,
+        "sudo_password: sudo asks for a password here. Run `muxscope instance add NAME` in a terminal once"
+    );
+    Ok(())
+}
+
+fn text<'a>(args: &'a Value, field: &str) -> Result<&'a str> {
+    args[field]
+        .as_str()
+        .with_context(|| format!("{field} is required"))
+}
+
+fn instance_name(args: &Value) -> Result<&str> {
+    let name = text(args, "name")?;
+    ensure!(
+        crate::instances::valid_name(name),
+        "An instance name is a lowercase Linux user name: a letter, then letters, digits, - or _"
+    );
+    Ok(name)
+}
+
+fn machine_name(args: &Value) -> Result<&str> {
+    let name = text(args, "name")?;
+    ensure!(
+        muxscope_protocol::valid_machine_name(name),
+        "Not a machine name: {name}"
+    );
+    Ok(name)
+}
+
+/// Routes one call, or `None` for the rest of the worker.
+pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+    if !METHODS.contains(&name) {
+        return Ok(None);
+    }
+    if let Some(instance) = args.get("instance").filter(|value| !value.is_null()) {
+        let instance = instance
+            .as_str()
+            .context("instance names a person")?
+            .to_owned();
+        return remote(control, name, &instance, args).map(Some);
+    }
+    let result = match name {
+        "jobs" => {
+            require_owner(control, name)?;
+            Ok(json!({ "jobs": jobs::list() }))
+        }
+        "instances" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instances()
+        }
+        "instance_add" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_add(args)
+        }
+        "instance_pair" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_pair(args)
+        }
+        "instance_update" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_update(args)
+        }
+        "instance_remove_plan" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            require_sudo()?;
+            let name = instance_name(args)?;
+            let plan = jobs::run_now(
+                &jobs::muxscope(&["instance", "remove", name, "--plan"]),
+                QUICK,
+            )?;
+            Ok(serde_json::from_str(&plan).context("The removal plan")?)
+        }
+        "instance_remove" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_remove(args)
+        }
+        "instance_rename" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            let instance = instance_name(args)?;
+            let display = text(args, "display_name")?;
+            jobs::run_now(
+                &jobs::muxscope(&["instance", "rename", instance, display]),
+                QUICK,
+            )?;
+            if let Some(peers) = crate::peers::peers() {
+                peers.reload();
+            }
+            Ok(json!({"name": instance, "display_name": display}))
+        }
+        "container_projects" => {
+            let machines = control.call_local("list_machines", json!({}))?;
+            crate::machines::container::listing(&machines)
+        }
+        "container_project_create" => project_create(args),
+        "container_project_remove_plan" => {
+            require_owner(control, name)?;
+            let name = machine_name(args)?;
+            let purge = args["purge"].as_bool().unwrap_or(false);
+            let removal = crate::machines::container::removal(
+                crate::master_start::config_path().map(ToOwned::to_owned),
+                name,
+                purge,
+            )?;
+            Ok(json!({"plan": removal.plan, "lines": removal.lines}))
+        }
+        "container_project_remove" => {
+            require_owner(control, name)?;
+            project_remove(args)
+        }
+        "machine_recreate" => {
+            let name = machine_name(args)?.to_owned();
+            let mut argv = vec!["machine", "recreate", "--"];
+            argv.push(&name);
+            if args["stop"].as_bool().unwrap_or(false) {
+                argv.insert(2, "--stop");
+            }
+            let job = jobs::begin(Kind::MachineRecreate, None, &name, &["recreate"])?;
+            jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+                publish(Event::Machines);
+                None
+            })?;
+            Ok(json!({ "job": job }))
+        }
+        "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
+            let machine = machine_name(args)?;
+            let verb = name.trim_start_matches("machine_");
+            let mut argv = vec!["machine", verb, "--", machine];
+            if verb == "update"
+                && let Some(reference) = args["ref"].as_str()
+            {
+                argv.push(reference);
+            }
+            let said = jobs::run_now(&jobs::muxscope(&argv), QUICK)?;
+            publish(Event::Machines);
+            Ok(json!({"name": machine, "said": said.trim()}))
+        }
+        _ => unreachable!(),
+    };
+    result.map(Some)
+}
+
+fn instances() -> Result<Value> {
+    let peers = crate::peers::peers();
+    let mut rows = crate::instances::list_rows()?;
+    for row in &mut rows {
+        let name = row["name"].as_str().unwrap_or_default().to_owned();
+        let link = peers.as_ref().and_then(|peers| peers.links.get(&name));
+        let (state, projects) = match (&peers, &link) {
+            (Some(peers), Some(link)) if link.state() == crate::peers::link::State::Linked => {
+                match link.call(peers, "projects", json!({}), Duration::from_secs(20)) {
+                    Ok(listed) => ("linked", listed["projects"].clone()),
+                    Err(_) => ("unreachable", json!([])),
+                }
+            }
+            (_, Some(link)) if link.state() == crate::peers::link::State::Squatted => {
+                ("squatted", json!([]))
+            }
+            _ => ("unreachable", json!([])),
+        };
+        let map = row.as_object_mut().context("A registry row")?;
+        let web = map.get("web").cloned().unwrap_or_default();
+        map.insert("web_url".into(), web);
+        map.insert("worker_running".into(), json!(map["worker"] == "running"));
+        map.insert("endpoint_up".into(), json!(map["endpoint"] == "up"));
+        map.insert("link".into(), json!(state));
+        map.insert("projects".into(), projects);
+    }
+    Ok(json!({ "instances": rows }))
+}
+
+fn instance_add(args: &Value) -> Result<Value> {
+    let name = instance_name(args)?.to_owned();
+    let display = args["display_name"].as_str();
+    if let Some(display) = display {
+        ensure!(
+            muxscope_protocol::sharing::valid_display_name(display),
+            "A display name is 1 to 40 characters with no quote, newline, or control character"
+        );
+    }
+    let ready = crate::instances::list_rows()?
+        .iter()
+        .any(|row| row["name"] == name.as_str() && row["state"] == "ready");
+    ensure!(!ready, "exists: {name} is already an instance");
+    require_sudo()?;
+    let mut argv = vec!["instance", "add", "--no-pair"];
+    if let Some(display) = display {
+        argv.extend(["--display-name", display]);
+    }
+    argv.extend(["--", &name]);
+    let job = jobs::begin(Kind::InstanceAdd, None, &name, &ADD_STEPS)?;
+    let added = name.clone();
+    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, move |ok| {
+        if let Some(peers) = crate::peers::peers() {
+            peers.reload();
+        }
+        if !ok {
+            return None;
+        }
+        let web = crate::instances::list_rows()
+            .ok()?
+            .into_iter()
+            .find(|row| row["name"] == added.as_str())?["web"]
+            .clone();
+        Some(json!({"name": added, "web_url": web}))
+    })?;
+    Ok(json!({ "job": job }))
+}
+
+fn instance_update(args: &Value) -> Result<Value> {
+    let name = match args.get("name").filter(|value| !value.is_null()) {
+        Some(_) => Some(instance_name(args)?.to_owned()),
+        None => None,
+    };
+    require_sudo()?;
+    let mut argv = vec!["instance", "update"];
+    if let Some(name) = &name {
+        argv.extend(["--", name.as_str()]);
+    }
+    let job = jobs::begin(
+        Kind::InstanceUpdate,
+        None,
+        name.as_deref().unwrap_or("all"),
+        &UPDATE_STEPS,
+    )?;
+    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+        publish(Event::People);
+        None
+    })?;
+    Ok(json!({ "job": job }))
+}
+
+fn instance_remove(args: &Value) -> Result<Value> {
+    let plan = text(args, "plan")?;
+    let (name, _) = plan.split_once(':').context("Not a removal plan")?;
+    ensure!(crate::instances::valid_name(name), "Not a removal plan");
+    require_sudo()?;
+    let argv = jobs::muxscope(&[
+        "instance",
+        "remove",
+        "--confirm",
+        name,
+        "--expect",
+        plan,
+        "--",
+        name,
+    ]);
+    let job = jobs::begin(Kind::InstanceRemove, None, name, &INSTANCE_REMOVE_STEPS)?;
+    jobs::run(&job.id, argv, SLOW, |_| {
+        if let Some(peers) = crate::peers::peers() {
+            peers.reload();
+        }
+        None
+    })?;
+    Ok(json!({ "job": job }))
+}
+
+/// The request a link or app sends, as the CLI's source.
+fn source(args: &Value) -> Result<Source> {
+    let from = &args["from"];
+    if let Some(folder) = from["existing"].as_str() {
+        return Ok(Source::Existing(folder.into()));
+    }
+    if let Some(name) = from["new"].as_str() {
+        return Ok(Source::New(name.to_owned()));
+    }
+    if let Some(url) = from["clone"].as_str() {
+        return Ok(Source::Clone {
+            url: url.to_owned(),
+            name: from["name"]
+                .as_str()
+                .or(args["name"].as_str())
+                .map(str::to_owned),
+        });
+    }
+    bail!("from is {{existing: folder}}, {{new: name}}, or {{clone: url, name?}}")
+}
+
+fn project_create(args: &Value) -> Result<Value> {
+    let source = source(args)?;
+    let make_git = args["make_git"].as_bool().unwrap_or(false);
+    let remote = args["remote"].as_bool().unwrap_or(false);
+    let memory = args["memory"].as_str().map(str::to_owned);
+    // Checked now, so the app hears `not_git` before any job.
+    let plan = crate::machines::container::resolve(
+        crate::master_start::config_path().map(ToOwned::to_owned),
+        source.clone(),
+        make_git,
+        memory.clone(),
+        remote,
+    )?;
+    let mut argv: Vec<OsString> = jobs::muxscope(&["machine", "project", "add"]);
+    match &source {
+        Source::Existing(folder) => {
+            argv.push("--existing".into());
+            argv.push(folder.into());
+        }
+        Source::New(name) => {
+            argv.push("--new".into());
+            argv.push("--".into());
+            argv.push(name.into());
+        }
+        Source::Clone { url, .. } => {
+            argv.push(format!("--clone={url}").into());
+            argv.push("--".into());
+            argv.push(plan.name.clone().into());
+        }
+    }
+    let flags: Vec<OsString> = [
+        make_git.then(|| "--make-git".to_owned()),
+        remote.then(|| "--remote".to_owned()),
+        memory.map(|memory| format!("--memory={memory}")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(OsString::from)
+    .collect();
+    // Flags go before the `--` that ends them.
+    let at = argv
+        .iter()
+        .position(|argument| argument == "--")
+        .unwrap_or(argv.len());
+    for (offset, flag) in flags.into_iter().enumerate() {
+        argv.insert(at + offset, flag);
+    }
+    let job = jobs::begin(Kind::ProjectCreate, None, &plan.name, &CREATE_STEPS)?;
+    let name = plan.name.clone();
+    jobs::run(&job.id, argv, SLOW, move |ok| {
+        publish(Event::Machines);
+        publish(Event::Agents);
+        ok.then(|| json!({"name": name}))
+    })?;
+    Ok(json!({ "job": job }))
+}
+
+fn project_remove(args: &Value) -> Result<Value> {
+    let plan = text(args, "plan")?;
+    let (name, _) = crate::machines::container::parse_plan(plan)?;
+    let force = args["force"].as_bool().unwrap_or(false);
+    let mut argv = vec![
+        "machine",
+        "project",
+        "remove",
+        "--confirm",
+        &name,
+        "--expect",
+        plan,
+    ];
+    let (_, purge) = crate::machines::container::parse_plan(plan)?;
+    if purge {
+        argv.push("--purge");
+    }
+    if force {
+        argv.push("--force");
+    }
+    argv.extend(["--", &name]);
+    let job = jobs::begin(Kind::ProjectRemove, None, &name, &REMOVE_STEPS)?;
+    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+        for event in [
+            Event::Shares,
+            Event::Machines,
+            Event::Agents,
+            Event::History,
+        ] {
+            publish(event);
+        }
+        None
+    })?;
+    Ok(json!({ "job": job }))
+}
+
+/// A pairing code of this person's app, for the admin to hand over.
+pub fn pair_here() -> Result<Value> {
+    let program = std::env::current_exe()?
+        .parent()
+        .context("No install directory")?
+        .join("muxscope-messaging");
+    let said = jobs::run_now(
+        &[program.into(), "app".into(), "pair".into(), "--json".into()],
+        QUICK,
+    )?;
+    serde_json::from_str(said.trim()).context("The pairing code")
+}
+
+fn instance_pair(args: &Value) -> Result<Value> {
+    let name = instance_name(args)?;
+    let peers = crate::peers::peers().context("peer_unreachable: people are unavailable")?;
+    let link = linked(&peers, name)?;
+    link.call(&peers, "pair", json!({}), QUICK)
+}
+
+fn linked(
+    peers: &crate::peers::Peers,
+    person: &str,
+) -> Result<std::sync::Arc<crate::peers::link::Link>> {
+    let link = peers
+        .links
+        .get(person)
+        .with_context(|| format!("peer_unreachable: nobody called {person}"))?;
+    ensure!(
+        link.state() == crate::peers::link::State::Linked,
+        "peer_unreachable: {person}'s Muxscope cannot be reached right now"
+    );
+    Ok(link)
+}
+
+/// The admin's call carried out in `instance`'s Muxscope, by its worker.
+fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Result<Value> {
+    ensure!(
+        name.starts_with("container_project") || name.starts_with("machine_"),
+        "{name} takes no instance"
+    );
+    require_admin(name)?;
+    if matches!(
+        name,
+        "container_project_remove_plan" | "container_project_remove"
+    ) {
+        require_owner(control, name)?;
+    }
+    let peers = crate::peers::peers().context("peer_unreachable: people are unavailable")?;
+    let link = linked(&peers, instance)?;
+    let mut forwarded = args.clone();
+    if let Some(map) = forwarded.as_object_mut() {
+        map.remove("instance");
+    }
+    let result = link.call(&peers, name, forwarded, QUICK)?;
+    // A job there is followed here, so the admin's apps see its steps.
+    if let Some(job) = result.get("job") {
+        let job: RemoteJob = serde_json::from_value(job.clone()).context("Their job")?;
+        let kind = match name {
+            "container_project_create" => Kind::ProjectCreate,
+            "container_project_remove" => Kind::ProjectRemove,
+            _ => Kind::MachineRecreate,
+        };
+        let steps: Vec<&str> = job.steps.iter().map(String::as_str).collect();
+        let local = jobs::begin(kind, Some(instance), &job.target, &steps)?;
+        follow(local.id.clone(), job.id, instance.to_owned());
+        return Ok(json!({ "job": local }));
+    }
+    Ok(result)
+}
+
+#[derive(serde::Deserialize)]
+struct RemoteJob {
+    id: String,
+    target: String,
+    steps: Vec<String>,
+}
+
+/// Mirrors a job in another person's worker until it ends.
+fn follow(local: String, theirs: String, instance: String) {
+    let spawned = std::thread::Builder::new()
+        .name("job-follow".into())
+        .spawn(move || {
+            let deadline = std::time::Instant::now() + SLOW;
+            let mut misses = 0;
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let Some(peers) = crate::peers::peers() else {
+                    return jobs::fail(&local, "peer_unreachable: people are unavailable".into());
+                };
+                let listed = linked(&peers, &instance)
+                    .and_then(|link| link.call(&peers, "jobs", json!({}), Duration::from_secs(20)));
+                let found = listed.ok().and_then(|listed| {
+                    listed["jobs"]
+                        .as_array()?
+                        .iter()
+                        .find(|job| job["id"] == theirs.as_str())
+                        .cloned()
+                });
+                let Some(job) = found else {
+                    misses += 1;
+                    if misses >= 30 || std::time::Instant::now() > deadline {
+                        return jobs::fail(
+                            &local,
+                            format!("peer_unreachable: {instance}'s job could not be followed"),
+                        );
+                    }
+                    continue;
+                };
+                misses = 0;
+                let state = job["state"].as_str().unwrap_or("running").to_owned();
+                jobs::update(&local, |mine| {
+                    mine.step = job["step"].as_str().map(str::to_owned);
+                    mine.error = job["error"].as_str().map(str::to_owned);
+                    mine.result = job.get("result").filter(|r| !r.is_null()).cloned();
+                    mine.state = match state.as_str() {
+                        "done" => jobs::State::Done,
+                        "failed" => jobs::State::Failed,
+                        _ => jobs::State::Running,
+                    };
+                });
+                if state != "running" {
+                    return;
+                }
+            }
+        });
+    if spawned.is_err() {
+        eprintln!("A job in another Muxscope is not followed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sources_name_what_a_project_comes_from() {
+        assert_eq!(
+            source(&json!({"from": {"existing": "/home/a/p"}})).unwrap(),
+            Source::Existing("/home/a/p".into())
+        );
+        assert_eq!(
+            source(&json!({"from": {"new": "g"}})).unwrap(),
+            Source::New("g".into())
+        );
+        assert_eq!(
+            source(&json!({"from": {"clone": "file:///r/g", "name": "h"}})).unwrap(),
+            Source::Clone {
+                url: "file:///r/g".into(),
+                name: Some("h".into())
+            }
+        );
+        assert!(source(&json!({"from": {"shell": "rm -rf"}})).is_err());
+    }
+}

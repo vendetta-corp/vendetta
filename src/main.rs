@@ -1,3 +1,4 @@
+mod admin;
 mod agent_cli;
 mod alerts;
 mod auto_delete;
