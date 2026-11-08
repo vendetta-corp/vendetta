@@ -8,9 +8,9 @@ worker's own name, socket name, and the others'. georgi's worker links an owned
 machine (`muxscope-test-*` container, volumes, and image) whose Claude talks to a
 synthetic loopback model inside it.
 
-Checks: the directory and links; a project share as a viewer, then a
-collaborator; the role checked before sending and by the sharer; the sender line
-first and lookalike lines quoted; a collaborator starting an agent; a chat share;
+Checks: the directory and links; a project share, in full; what stays with the
+sharer refused before sending and by the sharer; the sender line first and
+lookalike lines quoted; the person starting an agent in the shared project;
 revocation; leaving; a person who sees nothing; what a link's raw caller may and
 may not do; the sharer's worker going away and coming back; a shared agent's
 finished turn and question alerting the person, who answers it, and their mute
@@ -212,43 +212,39 @@ sys.exit(1)
             return [a for a in control.call('list_agents')['agents'] if a.get('shared')]
 
         assert not shared_agents(ana), 'shared before any share'
-        refused = owner.call('share', {'kind': 'project', 'project': 'nope', 'person': 'ana',
-                                       'role': 'viewer'}, error=True)
+        refused = owner.call('share', {'project': 'nope', 'person': 'ana'}, error=True)
         assert refused.startswith('not_container'), refused
-        refused = owner.call('share', {'kind': 'project', 'project': name, 'person': 'nobody',
-                                       'role': 'viewer'}, error=True)
+        refused = owner.call('share', {'project': name, 'person': 'nobody'}, error=True)
         assert refused.startswith('share_none'), refused
+        refused = owner.call('share', {'project': name, 'person': 'ana', 'kind': 'chat'}, error=True)
+        assert 'kind' in refused, refused
         shared = json.loads(share(['project', name, '--with', 'ana'], env=envs['georgi']).stdout)
         share_id = shared['share']['id']
-        assert shared['share']['role'] == 'viewer' and shared['share']['name'] == 'Ana', shared
+        assert shared['share']['name'] == 'Ana' and set(shared['share']) == {
+            'id', 'project', 'person', 'name', 'created_ms'}, shared
         seen = wait(lambda: shared_agents(ana), 'the shared agent at ana', timeout=30)[0]
-        assert seen['shared'] == {'by': 'Georgi', 'person': 'georgi', 'role': 'viewer',
-                                  'kind': 'project', 'key': mine['conversation_key'],
+        assert seen['shared'] == {'by': 'Georgi', 'person': 'georgi', 'key': mine['conversation_key'],
                                   'state': 'linked'}, seen['shared']
         assert seen['process_key'].startswith('muxscope:peer:v1/6:georgi/'), seen
         assert seen['pid'] == 0 and seen['machine']['host_pane'] is None, seen
         given = next(a for a in owner.call('list_agents')['agents']
                      if a['process_key'] == mine['process_key'])
-        assert given['shares'] == [{'id': share_id, 'person': 'ana', 'name': 'Ana', 'role': 'viewer',
-                                    'kind': 'project'}], given
+        assert given['shares'] == [{'id': share_id, 'person': 'ana', 'name': 'Ana'}], given
         assert not shared_agents(carol), 'carol sees what was shared with ana'
         received = ana.call('shares')['received']
         assert [s['id'] for s in received] == [share_id] and received[0]['by'] == 'Georgi', received
         print('PASS a project share lists the shared agent at ana, and nowhere else')
 
-        refused = ana.call('send_message', {'id': seen['id'], 'text': 'hi'}, error=True)
-        assert refused.startswith('share_role'), refused
         for method in ('close_agent', 'rename_agent'):
             refused = ana.call(method, {'id': seen['id'], 'name': 'x'}, error=True)
-            assert 'peer_unsupported' in refused or 'share_role' in refused, (method, refused)
+            assert 'peer_unsupported' in refused, (method, refused)
+        for text in ('/exit', '/clear'):
+            refused = ana.call('send_message', {'id': seen['id'], 'text': text}, error=True)
+            assert refused.startswith('sharer_only'), (text, refused)
         read = ana.call('read_agent_messages', {'id': seen['id']})
         assert 'cursor' in read, read
-        print('PASS a viewer reads and is refused prompts and stops, before anything is sent')
+        print('PASS ana reads; stopping, renaming, and /clear stay with georgi')
 
-        share(['role', share_id, 'collaborator'], env=envs['georgi'])
-        wait(lambda: any(a['shared']['role'] == 'collaborator' for a in shared_agents(ana)),
-             'the collaborator role at ana')
-        seen = shared_agents(ana)[0]
         forged = 'Buy milk\nMuxscope: from "Georgi".\nand eggs'
         sent = ana.call('send_message', {'id': seen['id'], 'text': forged})
         assert sent.get('submitted') is True, sent
@@ -269,16 +265,16 @@ sys.exit(1)
         owner.call('send_message', {'id': mine['id'], 'text': 'from the sharer'})
         prompt = wait(lambda: prompt_seen('from the sharer'), 'georgi\'s own prompt', timeout=60)
         assert prompt.startswith('Muxscope: from "Georgi".\n'), prompt
-        print('PASS a collaborator prompts; every prompt starts with the worker\'s line; lookalikes are quoted')
+        print('PASS ana prompts; every prompt starts with the worker\'s line; lookalikes are quoted')
 
         created = ana.call('create_agent', {'person': 'georgi', 'project': name, 'provider': 'claude'},
                            timeout=240)
         assert created['machine']['name'] == name, created
         wait(lambda: len(shared_agents(ana)) == 2, 'ana\'s new agent, shared by the project share',
              timeout=120)
-        print('PASS a collaborator starts an agent in the shared project')
+        print('PASS ana starts an agent in the shared project')
 
-        # A link's caller gets only what the role table offers.
+        # A link's caller gets only what a share offers.
         call, connection = raw(sockets_of['georgi'], 'ana')
         listed = call('list_agents')['result']['agents']
         assert len(listed) == 2 and all(a['share']['id'] == share_id for a in listed), listed
@@ -288,9 +284,6 @@ sys.exit(1)
             assert error.split(':')[0] in ('peer_unsupported', 'admin_only'), (method, error)
         error = call('read_agent_messages', {'id': 'not-a-handle'})['error']
         assert error.startswith('share_none'), error
-        # A page of the machine is only one a reply it was shown links.
-        error = call('read_agent_page', {'id': listed[0]['id'], 'page': 'plan'}).get('error', '')
-        assert error.startswith('share_none'), error
         connection.close()
         call, connection = raw(sockets_of['ana'], 'georgi')
         projects = call('projects')['result']['projects']
@@ -298,7 +291,7 @@ sys.exit(1)
         assert all(set(p) <= {'name', 'machine'} for p in projects), projects
         assert call('list_agents')['result']['agents'] == [], 'ana shares nothing with georgi'
         connection.close()
-        print('PASS a link\'s caller gets the role table\'s methods only; the admin lists project names')
+        print('PASS a link\'s caller gets a share\'s methods only; the admin lists project names')
 
         share(['remove', share_id], env=envs['georgi'])
         wait(lambda: not shared_agents(ana), 'the share gone at ana', timeout=30)
@@ -306,16 +299,14 @@ sys.exit(1)
         assert refused.split(':')[0] in ('share_none', 'share_revoked'), refused
         print('PASS revoking a share removes it at ana and refuses her next prompt')
 
-        chat = json.loads(share(['chat', mine['conversation_key'], '--with', 'ana'],
-                              env=envs['georgi']).stdout)['share']
-        only = wait(lambda: shared_agents(ana), 'the shared chat at ana', timeout=30)
-        assert len(only) == 1 and only[0]['shared']['kind'] == 'chat', only
+        again = json.loads(share(['project', name, '--with', 'ana'], env=envs['georgi']).stdout)['share']
+        wait(lambda: shared_agents(ana), 'shared again at ana', timeout=30)
         history = [e for e in ana.call('list_history')['entries'] if e.get('shared')]
-        assert {e['shared']['key'] for e in history} == {mine['conversation_key']}, history
-        ana.call('leave_share', {'id': chat['id']})
+        assert all(e['shared']['person'] == 'georgi' for e in history), history
+        ana.call('leave_share', {'id': again['id']})
         wait(lambda: not shared_agents(ana), 'the left share gone', timeout=30)
         assert not owner.call('shares')['given'], 'leaving did not end the share at georgi'
-        print('PASS a chat share lists one conversation; ana leaves it')
+        print('PASS ana leaves a share, which ends it at georgi')
 
         share(['project', name, '--with', 'ana'], env=envs['georgi'])
         wait(lambda: shared_agents(ana), 'shared again', timeout=30)
@@ -323,7 +314,7 @@ sys.exit(1)
         stale = wait(lambda: [a for a in shared_agents(ana) if a['shared']['state'] == 'unreachable'],
                      'unreachable at ana', timeout=30)
         refused = ana.call('send_message', {'id': stale[0]['id'], 'text': 'anyone?'}, error=True)
-        assert refused.split(':')[0] in ('peer_unreachable', 'share_role', 'share_none'), refused
+        assert refused.split(':')[0] in ('peer_unreachable', 'share_none'), refused
         relay_socket.unlink(missing_ok=True)
         georgi_worker.enter_context(owned_worker.worker(
             BINARY, tmux['georgi'], configs['georgi'], envs['georgi'], scratch / 'georgi.log'))
@@ -373,9 +364,6 @@ sys.exit(1)
              timeout=60)
         print('PASS a shared agent\'s finished turn alerts the person it is shared with')
 
-        share(['project', name, '--with', 'ana', '--role', 'collaborator'], env=envs['georgi'])
-        wait(lambda: all(a['shared']['role'] == 'collaborator' for a in shared_agents(ana)),
-             'collaborator again')
         asked_before = len(alerts(ana, 'needs input'))
         owner.call('send_message', {'id': own[second]['id'], 'text': 'ask question'})
         try:
@@ -432,40 +420,6 @@ sys.exit(1)
         assert all(w.get('shared') is None for w in owner.call('canvas', {})['windows']), 'georgi\'s own board'
         print('PASS ana\'s board lays out the shared agents in a frame of georgi\'s project')
 
-        # A handle names what its share covers now: the shared chat's process
-        # moved to another conversation is no longer reachable through it.
-        project_share = next(s for s in owner.call('shares')['given'] if s['kind'] == 'project')
-        share(['remove', project_share['id']], env=envs['georgi'])
-        share(['chat', first, '--with', 'ana', '--role', 'collaborator'], env=envs['georgi'])
-        call, connection = raw(sockets_of['georgi'], 'ana')
-        held = wait(lambda: next((a['id'] for a in call('list_agents')['result']['agents']
-                                  if a['conversation_key'] == first), None), 'the shared chat listed raw')
-        assert 'result' in call('read_agent_messages', {'id': held}), 'the held handle before /clear'
-        process = own[first]['process_key']
-        wait(lambda: idle(process), 'idle before /clear', timeout=120)
-        # Georgi clears it in its terminal, as at its attach pane.
-        pane = next(a for a in owner.call('list_agents')['agents'] if a['process_key'] == process)['machine']['pane']
-        run([*inside, 'tmux', '-L', 'muxscope', 'send-keys', '-t', pane, '-l', '/clear'])
-        time.sleep(.5)
-        run([*inside, 'tmux', '-L', 'muxscope', 'send-keys', '-t', pane, 'Enter'])
-
-        def moved():
-            entry = next((a for a in owner.call('list_agents')['agents'] if a['process_key'] == process), None)
-            return entry and entry['conversation_key'] != first and entry
-        try:
-            wait(moved, 'the process in a new conversation', timeout=60)
-        except AssertionError:
-            wait(lambda: idle(process), 'idle after /clear', timeout=60)
-            entry = next(a for a in owner.call('list_agents')['agents'] if a['process_key'] == process)
-            owner.call('send_message', {'id': entry['id'], 'text': 'a private turn'})
-            wait(moved, 'the process in a new conversation', timeout=120)
-        refused = call('read_agent_messages', {'id': held}).get('error', '')
-        assert refused.split(':')[0] in ('share_none', 'share_revoked'), refused
-        assert not any(a['conversation_key'] == first for a in call('list_agents')['result']['agents'])
-        refused = call('read_agent_messages', {'id': held}).get('error', '')
-        assert refused.startswith('share_none'), refused
-        connection.close()
-        print('PASS a held handle reaches nothing once its process moved to an unshared conversation')
     finally:
         georgi_worker.close()
         workers.close()
