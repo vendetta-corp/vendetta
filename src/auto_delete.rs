@@ -696,11 +696,22 @@ mod tests {
         teams.managers.insert(
             "running".into(),
             crate::teams::Team {
-                members: vec!["led".into()],
+                members: vec!["led".into(), "sub".into(), "empty-sub".into()],
                 briefed: true,
                 ..Default::default()
             },
         );
+        // Nested teams: sub-managers in the running manager's team.
+        teams.managers.insert(
+            "sub".into(),
+            crate::teams::Team {
+                members: vec!["deep".into()],
+                ..Default::default()
+            },
+        );
+        teams
+            .managers
+            .insert("empty-sub".into(), crate::teams::Team::default());
         Judge {
             policy: Arc::new(policy),
             kept: Ok(Arc::new(crate::kept::Kept::from([
@@ -768,6 +779,12 @@ mod tests {
         let mut by_process = candidate("unnamed-led", "work", "");
         by_process.process = "led";
         assert_eq!(at(by_process), Err(Reason::Team));
+        // At every level: a sub-manager with members stays, one with none
+        // stays while its manager runs, and a member of a stopped
+        // sub-manager goes.
+        assert_eq!(at(candidate("sub", "work", "s1")), Err(Reason::Manager));
+        assert_eq!(at(candidate("empty-sub", "work", "s1")), Err(Reason::Team));
+        assert_eq!(at(candidate("deep", "work", "s1")), Ok(1_000 + HOUR_MS));
         assert_eq!(
             at(candidate("plain", "work", "remembered")),
             Err(Reason::Schedule("daily".into()))

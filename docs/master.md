@@ -78,15 +78,20 @@ session does; others show the request's first sentence in Muxscope.
 muxscope agent create --manager --project web --member KEY --task "Ship the release"
 muxscope agent team KEY                    # a manager's team; no KEY: your own
 muxscope agent assign MANAGER KEY...       # put agents in a team; the manager is told
-muxscope agent release KEY...              # take agents out; a manager stops managing
+muxscope agent release KEY...              # take agents out; a top manager stops managing
 muxscope agent adopt KEY...                # a manager takes agents into its own team
 muxscope agent mute KEY...                 # its alerts go to its manager, not you
 muxscope agent unmute KEY...
 ```
 
-An agent is in one team at most, a manager never joins another's, and the Master
-does neither. Agents a manager creates join its team, muted. Teams and mutes stay
-with their conversations across restarts and resumes.
+An agent is in one team at most, and the Master neither manages nor joins one. Teams
+nest to any depth: a manager can join another's team as a sub-manager, never in a
+cycle, and every client nests each team beneath its manager. Agents a manager creates
+join its team, muted, and so does a manager it creates with `--manager`: that
+sub-manager leads its own agents and reports to the manager above it, whose brief
+names it. Releasing a sub-manager takes it out of its manager's team and it keeps its
+own; releasing a manager in no team dissolves its team. Teams and mutes stay with
+their conversations across restarts and resumes.
 
 Agents a manager creates run on its team's model and effort, which you set when you
 create it in the chooser or apps and change later there, or tell it to change with
@@ -103,17 +108,20 @@ Ask a manager for another model or effort for one agent and it passes `--model` 
 Its brief tells it to delete members once their task is done and verified
 (`muxscope agent delete KEY`): that stops the member and removes its chat and topics,
 keeping its files. A manager deletes only its own members, never one you keep
-(`P` in the chooser) or one still working, asking, or waiting on an approval.
+(`P` in the chooser), one still working, asking, or waiting on an approval, or a
+sub-manager whose team still has members.
 
 A muted member's finished turns, questions, approvals, errors, and exit reach its
 manager instead of you: one prompt for whatever happens within 20 s, with a link to
 each agent and reply. The manager tells you what matters, grouped, with those links.
 When the manager does not take the prompt, or is not running, you get those alerts
-yourself. A muted agent with no manager alerts nobody.
+yourself. A muted agent with no manager alerts nobody. A muted sub-manager's events
+reach its own manager, never one further up.
 
 The manager's reply to such a prompt is silent too: it shows in its chat but alerts you
 only when the manager flags it with `muxscope agent notify`, as it does for what you
-must know. Replies to your own prompts always alert.
+must know. Replies to your own prompts always alert. A muted sub-manager's flagged
+reply reaches its manager instead of you.
 
 ## Running a Master
 

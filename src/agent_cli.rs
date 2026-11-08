@@ -16,7 +16,8 @@ Control other agents through the Muxscope worker: list and read them, send
 prompts, answer their questions, and launch, resume, interrupt, or stop them.
 A manager leads a team of agents: `team` lists it, and agents a manager
 creates join it, muted: what they finish or ask reaches the manager, which
-relays what matters to the owner.
+relays what matters to the owner. Teams nest: a manager's `create --manager`
+starts a sub-manager in its team, which reports to it as any member does.
 
 Name an agent by the process_key or conversation_key that `list` prints.
 `history` lists exited conversations too, for `resume`. Results are JSON.
@@ -178,7 +179,8 @@ pub(crate) enum Command {
         #[arg(long)]
         profile: Option<String>,
         /// Start a manager: it is briefed with its team and --task once it
-        /// takes input, which create waits for (up to 30 s).
+        /// takes input, which create waits for (up to 30 s). Run by a
+        /// manager, it starts a sub-manager in the caller's team, muted.
         #[arg(long)]
         manager: bool,
         /// An agent for the new manager's team; repeat for more.
@@ -211,8 +213,9 @@ pub(crate) enum Command {
         #[arg(long)]
         effort: Option<String>,
     },
-    /// A manager's team: the manager and its members, live or exited.
-    /// Without AGENT, the team the calling agent manages.
+    /// A manager's team: the manager and its direct members, live or exited;
+    /// a member with `manager: true` leads a team of its own. Without AGENT,
+    /// the team the calling agent manages.
     Team { manager: Option<String> },
     /// Take agents into the calling agent's team, making it a manager.
     /// Only when the owner asks.
@@ -220,21 +223,24 @@ pub(crate) enum Command {
         #[arg(required = true)]
         agents: Vec<String>,
     },
-    /// Put agents in MANAGER's team, making it a manager; it is told.
+    /// Put agents in MANAGER's team, making it a manager; it is told. A
+    /// manager may join another's team, never one it leads at any depth.
     Assign {
         manager: String,
         #[arg(required = true)]
         agents: Vec<String>,
     },
-    /// Take agents out of their teams; a manager among them stops managing
-    /// and its members are free. Their managers are told.
+    /// Take agents out of their teams; a manager among them in no team stops
+    /// managing and its members are free, while one in a team leaves it and
+    /// keeps its own. Their managers are told.
     Release {
         #[arg(required = true)]
         agents: Vec<String>,
     },
     /// Flag this turn's reply as needing the owner. A manager's turn started
     /// by a team update is quiet: its reply alerts nobody unless flagged
-    /// while the turn runs. Refused, changing nothing, outside such a turn.
+    /// while the turn runs; a muted sub-manager's flagged reply reaches its
+    /// own manager. Refused, changing nothing, outside such a turn.
     Notify,
     /// Mute agents: what they finish or ask no longer notifies the owner,
     /// and a team member's reaches its manager instead. An agent mutes only
@@ -283,7 +289,8 @@ pub(crate) enum Command {
     /// Delete a member of your team you no longer need, its task done: stops
     /// it if live and idle, then deletes its conversation from Muxscope with
     /// its chats and topics; its files stay. Refused for any other agent, a
-    /// kept one, or one working, asking, or waiting on an approval.
+    /// kept one, one working, asking, or waiting on an approval, or a
+    /// sub-manager whose team still has members.
     Delete { agent: String },
     /// A live or exited conversation's model, context, cost, and limits.
     Info { agent: String },
