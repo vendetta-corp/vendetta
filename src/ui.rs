@@ -12424,6 +12424,8 @@ mod tests {
         value["conversation_key"] = wrap(&inner).into();
         value["shared"] = serde_json::json!({"by": "Georgi", "person": "georgi",
             "role": role, "kind": kind, "key": inner, "state": state});
+        // As the worker lists it: no path of the sharer's.
+        value.as_object_mut().unwrap().remove("cwd");
         value
     }
 
