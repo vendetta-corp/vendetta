@@ -1056,6 +1056,47 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(back)
     }
 
+    /// Project files arrive on connecting and follow each decision: a trust of a
+    /// file edited since it was shown is refused and the files read again; then
+    /// trusting, approving, and starting each change what the app shows.
+    func testProjectFilesTrustApproveAndStart() async throws {
+        let seeded = MockSocket.projectFiles
+        defer { MockSocket.projectFiles = seeded }
+        let model = model()
+        model.start()
+        let listed = await wait { model.projectFiles.files.count == 3 }
+        XCTAssertTrue(listed)
+        XCTAssertEqual(model.state.topics["t-store"]?.declared?.id, "lead")
+        // Shop's lead heads its declared team: a paused, a failed, and an approval-waiting agent with no chat.
+        let section = model.projectFiles.placing(
+            model.listing.tree(project: "shop").sections.first { $0.title == "shop" }, project: "shop")
+        let store = try XCTUnwrap(section?.rows.first { $0.id == "t-store" })
+        XCTAssertEqual(store.team.filter(\.topic.isPlaceholder).map(\.topic.title), ["Search index", "Image resizer", "Review moderation"])
+        // The blog's file is edited after the app read it.
+        let shown = try XCTUnwrap(model.projectFiles.files(in: "blog").first)
+        if case .object(var blog) = MockSocket.projectFiles[1] {
+            blog["hash"] = "blog-2"
+            MockSocket.projectFiles[1] = .object(blog)
+        }
+        await model.trust(shown)
+        XCTAssertEqual(model.toast?.text, ProjectFile.changedMessage)
+        XCTAssertEqual(model.projectFiles.files(in: "blog").first?.hash, "blog-2", "read again")
+        XCTAssertEqual(model.projectFiles.files(in: "blog").first?.state, .untrusted)
+        await model.trust(try XCTUnwrap(model.projectFiles.files(in: "blog").first))
+        XCTAssertEqual(model.projectFiles.files(in: "blog").first?.state, .trusted)
+        let shop = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
+        await model.approve(ProjectFile.Pending(kind: "agent", id: "reviews"), in: shop)
+        await model.startDeclared(folder: shop.folder, id: "images")
+        let after = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
+        XCTAssertEqual(after.pending.map(\.id), ["weekly-digest"])
+        XCTAssertEqual(after.agents.map(\.state), [.running, .paused, .starting, .starting])
+        // A file's schedule is read-only: the worker refuses deleting it.
+        model.refreshSchedules()
+        let loaded = await wait { model.schedules?.schedules.contains { $0.readOnly } == true }
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(model.schedules?.schedules.filter(\.readOnly).map(\.file?.id), ["nightly-review", "restock"])
+    }
+
     func testANewManagersTeamModelAndEffortGoWithItsCreateOnlyWhenChosen() async throws {
         let seeded = (MockSocket.teams, MockSocket.teamChoices)
         defer {
