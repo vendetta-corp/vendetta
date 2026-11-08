@@ -397,7 +397,7 @@ export interface Declared {
 	failed?: string;
 }
 
-export type ProjectFileState = "untrusted" | "invalid" | "trusted";
+export type ProjectFileState = "untrusted" | "invalid" | "missing" | "trusted";
 
 export type DeclaredState = "running" | "starting" | "waiting" | "paused" | "failed" | "superseded" | "untrusted";
 

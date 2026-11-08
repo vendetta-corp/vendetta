@@ -27,7 +27,7 @@ const MAX_NAME: usize = 100;
 const MAX_BRIEF: usize = 32 * 1024;
 const MAX_PROMPT: usize = 64 * 1024;
 const MAX_TRUSTED: usize = 256;
-const MAX_DECLARED: usize = 1024;
+pub(crate) const MAX_DECLARED: usize = 1024;
 const MAX_STATE: u64 = 2 * 1024 * 1024;
 const TRUST: &str = "project-trust.json";
 const TRUST_LOCK: &str = "project-trust.lock";
@@ -774,7 +774,7 @@ pub(crate) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()
 pub(crate) struct FileStatus {
     pub folder: String,
     pub project: String,
-    /// `untrusted`, `invalid`, or `trusted`.
+    /// `untrusted`, `invalid`, `missing`, or `trusted`.
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

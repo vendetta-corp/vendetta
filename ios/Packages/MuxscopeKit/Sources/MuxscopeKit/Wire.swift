@@ -653,6 +653,9 @@ public enum WireProjectFileState: String, Codable, Equatable, Sendable {
 	case untrusted
 	/// It does not check: nothing changed from it.
 	case invalid
+	/// Trusted, but gone or empty, as a branch switch leaves it: what it
+	/// declared runs on as it was.
+	case missing
 	case trusted
 }
 

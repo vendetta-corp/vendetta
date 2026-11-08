@@ -699,6 +699,9 @@ pub enum ProjectFileState {
     Untrusted,
     /// It does not check: nothing changed from it.
     Invalid,
+    /// Trusted, but gone or empty, as a branch switch leaves it: what it
+    /// declared runs on as it was.
+    Missing,
     Trusted,
 }
 

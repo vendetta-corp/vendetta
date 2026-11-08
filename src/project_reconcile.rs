@@ -102,6 +102,9 @@ struct Seen {
     project: String,
     /// The schedules last synced, so an unchanged file syncs nothing.
     synced: Option<Vec<crate::scheduling::Schedule>>,
+    /// The file is gone or empty, as a branch switch or an editor writing in
+    /// place leaves it: no change to what it declared.
+    missing: bool,
 }
 
 /// One declared agent's run, in memory.
@@ -282,15 +285,15 @@ impl Reconciler {
                     continue;
                 }
             };
-            let Some(text) = text else {
-                if let Some(seen) = self.files.get_mut(&root) {
-                    seen.text = None;
-                    seen.checked = None;
-                    seen.error = None;
-                }
+            let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+                let seen = self.files.entry(root.clone()).or_default();
+                seen.text = None;
+                seen.error = None;
+                seen.missing = true;
                 continue;
             };
             let seen = self.files.entry(root.clone()).or_default();
+            seen.missing = false;
             if seen.text.as_deref() == Some(text.as_str())
                 && seen.error.is_none()
                 && seen.checked.is_some()
@@ -326,10 +329,10 @@ impl Reconciler {
         for (folder, seen) in &self.files {
             let trusted = trust.trusts(folder);
             let present = seen.text.is_some() || seen.error.is_some();
-            let checked = if !trusted || !present {
+            let checked = if !trusted {
                 None
-            } else if seen.error.is_some() {
-                // An invalid file changes nothing.
+            } else if seen.error.is_some() || seen.missing || !present {
+                // An invalid, missing, or empty file changes nothing.
                 invalid.insert(folder.clone());
                 continue;
             } else {
@@ -358,7 +361,13 @@ impl Reconciler {
                     .is_some_and(|seen| seen.text.is_some())
             }
         });
+        // A folder holding bindings or schedules that was never read (as
+        // after a restart, its file gone) is a missing file: left as it is
+        // while trusted.
         for folder in held.into_iter().filter(|folder| !invalid.contains(folder)) {
+            if trust.trusts(&folder) && !wanted.contains_key(&folder) {
+                continue;
+            }
             wanted.entry(folder).or_insert(None);
         }
         for (folder, checked) in wanted {
@@ -407,23 +416,7 @@ impl Reconciler {
                 })
             });
             if declared.superseded {
-                // Dropped once its conversation no longer runs.
-                if found.is_none() && !process_alive(declared.process_key.as_deref()) {
-                    let (folder, id, conversation) = (
-                        declared.folder.clone(),
-                        declared.id.clone(),
-                        declared.conversation_key.clone(),
-                    );
-                    project_file::update(|store| {
-                        store.agents.retain(|agent| {
-                            !(agent.superseded
-                                && agent.folder == folder
-                                && agent.id == id
-                                && agent.conversation_key == conversation)
-                        });
-                        Ok(())
-                    })?;
-                }
+                // Kept, so the id taking it back resumes this conversation.
                 continue;
             }
             if declared.untrusted || !trust.trusts(&declared.folder) {
@@ -813,7 +806,8 @@ impl Reconciler {
         let live = self.live.clone().unwrap_or_default();
         let mut files = Vec::new();
         for (folder, seen) in &self.files {
-            if seen.text.is_none() && seen.error.is_none() {
+            let bound = store.agents.iter().any(|agent| agent.folder == *folder);
+            if seen.text.is_none() && seen.error.is_none() && !(seen.missing && bound) {
                 continue;
             }
             let trusted = trust.trusts(folder);
@@ -821,21 +815,26 @@ impl Reconciler {
                 "untrusted"
             } else if seen.error.is_some() {
                 "invalid"
+            } else if seen.missing {
+                "missing"
             } else {
                 "trusted"
             };
             let mut agents = Vec::new();
-            let declared_ids: Vec<(String, Option<String>)> = seen
-                .checked
-                .as_ref()
-                .map(|checked| {
-                    checked
-                        .agents
-                        .iter()
-                        .map(|a| (a.id.clone(), a.name.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
+            // The last valid file's agents, else the bindings it left.
+            let declared_ids: Vec<(String, Option<String>)> = match seen.checked.as_ref() {
+                Some(checked) => checked
+                    .agents
+                    .iter()
+                    .map(|a| (a.id.clone(), a.name.clone()))
+                    .collect(),
+                None => store
+                    .agents
+                    .iter()
+                    .filter(|agent| agent.folder == *folder && !agent.superseded)
+                    .map(|agent| (agent.id.clone(), agent.spec.name.clone()))
+                    .collect(),
+            };
             for (id, name) in &declared_ids {
                 let binding = store
                     .agents
@@ -870,10 +869,19 @@ impl Reconciler {
                     conversation_key: binding.and_then(|binding| binding.conversation_key.clone()),
                 });
             }
+            let runs = |agent: &Declared| {
+                live.iter().any(|listed| {
+                    ["conversation_key", "process_key"].iter().any(|field| {
+                        listed[*field]
+                            .as_str()
+                            .is_some_and(|value| agent.names(value))
+                    })
+                })
+            };
             for old in store
                 .agents
                 .iter()
-                .filter(|agent| agent.folder == *folder && agent.superseded)
+                .filter(|agent| agent.folder == *folder && agent.superseded && runs(agent))
             {
                 agents.push(AgentStatus {
                     id: old.id.clone(),
@@ -1138,8 +1146,9 @@ fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
 
 /// Bindings for one folder's checked file: new agents get one, changed
 /// spec is recorded, a changed provider or folder supersedes the old one,
-/// and agents the file dropped are superseded. `None` (untrusted or no
-/// file) leaves them unmanaged.
+/// agents the file dropped are superseded, and an id back in the file takes
+/// back its conversation. `None` is an untrusted folder, or a trusted one
+/// whose file and bindings are both gone: its agents run on, unmanaged.
 fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
     project_file::update(|store| {
         let Some(checked) = checked else {
@@ -1184,6 +1193,25 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                 }
                 // Another provider or folder: the old conversation runs on, unmanaged.
                 bound.superseded = true;
+            }
+            // An id back in the file takes back its conversation, the newest
+            // left with its provider and folder.
+            if let Some(bound) = store.agents.iter_mut().rev().find(|bound| {
+                bound.folder == folder
+                    && bound.id == agent.id
+                    && bound.superseded
+                    && bound.provider == agent.provider.as_str()
+                    && bound.cwd == agent.cwd
+            }) {
+                bound.superseded = false;
+                bound.spec = agent.spec();
+                continue;
+            }
+            // The store is bounded: the oldest superseded binding goes first.
+            if store.agents.len() >= project_file::MAX_DECLARED
+                && let Some(oldest) = store.agents.iter().position(|bound| bound.superseded)
+            {
+                store.agents.remove(oldest);
             }
             store.agents.push(Declared {
                 folder: folder.to_owned(),
