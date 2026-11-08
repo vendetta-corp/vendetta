@@ -327,6 +327,45 @@ def run(temp, env, shop, sessions):
     wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
     print('PASS an invalid file keeps agents and schedules as they were')
 
+    # A missing or empty file, as a branch switch leaves it, changes nothing.
+    keys = {id: declared(id)['conversation_key'] for id in ('lead', 'helper', 'deep')}
+    paused = file_schedules()['ping']['schedule']['enabled']
+    for gone in ('delete', 'empty'):
+        count = len(starts())
+        if gone == 'delete':
+            (shop / 'muxscope.toml').unlink()
+        else:
+            (shop / 'muxscope.toml').write_text('')
+        wait_for(lambda: ours() and ours()['state'] == 'missing', lambda: f'A {gone} file is not shown missing: {ours()}')
+        assert {a['id'] for a in ours()['agents']} == {'lead', 'helper', 'deep'}, ours()
+        assert set(file_schedules()) == {'ping'}
+        assert file_schedules()['ping']['schedule']['enabled'] == paused, 'A missing file lost the pause'
+        before = declared('helper')
+        os.kill(before['pid'], signal.SIGKILL)
+        after = wait_for(lambda: (lambda a: a and a['pid'] != before['pid'] and a)(declared('helper')),
+                         f'A {gone} file stopped resuming', timeout=60)
+        assert after['conversation_key'] == keys['helper']
+        (shop / 'muxscope.toml').write_text(valid)
+        wait_for(lambda: ours()['state'] == 'trusted', 'The file coming back was not taken')
+        time.sleep(3)
+        assert all('--resume' in start['args'] for start in starts()[count:]), starts()[count:]
+        assert {id: declared(id)['conversation_key'] for id in keys} == keys, 'The file coming back started fresh agents'
+    print('PASS a missing or empty file keeps agents and schedules, and its return starts nothing fresh')
+
+    # An id leaving a valid file is superseded; back, it takes its conversation again.
+    count = len(starts())
+    deep_table = valid[valid.index('[agents.deep]'):valid.index('[schedules.ping]')]
+    (shop / 'muxscope.toml').write_text(valid.replace(deep_table, ''))
+    wait_for(lambda: (lambda states: states.get('deep', {}).get('state') == 'superseded')(agent_states()),
+             lambda: f'Removing an id did not supersede it: {agent_states()}')
+    assert declared('deep') is None and any(a['conversation_key'] == keys['deep'] for a in agents())
+    (shop / 'muxscope.toml').write_text(valid)
+    back = wait_for(lambda: declared('deep'), 'The id back in the file was not bound')
+    assert back['conversation_key'] == keys['deep'], (back, keys)
+    time.sleep(3)
+    assert starts()[count:] == [], starts()[count:]
+    print('PASS an id leaving the file is superseded, and back it takes its own conversation')
+
     # Close pauses it; start resumes it.
     current = declared('helper')
     closed = owner.call('close_agent', {'id': current['id']}, timeout=60)

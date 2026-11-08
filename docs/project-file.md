@@ -101,7 +101,10 @@ stays in Muxscope, not the file. To change one, edit the file.
 ## Errors
 
 A file that does not parse or check changes nothing: running agents and schedules
-stay as they were, and the chooser, apps, and `status` show why. Unknown keys are
+stay as they were, and the chooser, apps, and `status` show why. Neither does a file
+that is gone or empty, as switching branches or an editor writing in place leaves it:
+it shows as missing, and what it declared runs on. To stop managing a folder, untrust
+it, or take the agents out of a valid file. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
 agent, with no cycles. A file in the Master's project is refused (the Master runs
@@ -133,8 +136,9 @@ In the state directory, each 0600 with a `.lock`, written atomically, bounded:
   `{folder, id, provider, cwd, process_key?, conversation_key?, session_id?,
   paused, failed?: {reason, at_ms}, superseded, untrusted, starting?: at_ms, spec:
   {name?, model?, effort?, manager, managed_by?}}`. A superseded entry
-  is an old binding left running unmanaged after a provider or cwd change; it is
-  dropped once its conversation exits or is deleted. `spec` is the last checked
+  is an old binding left unmanaged after a provider or cwd change, or its id left the
+  file; it is kept until its conversation is deleted, so an id back in the file with
+  the same provider and folder takes back that conversation instead of a fresh one. `spec` is the last checked
   file's, without the brief, so an invalid file or a worker restart keeps resuming
   as before. No prompt or brief text is stored.
 
@@ -198,7 +202,7 @@ otherwise); it never launches.
 
 | Method | Who | Notes |
 |---|---|---|
-| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"untrusted", reason?, conversation_key?}], schedules: [id]}]}` |
+| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"untrusted", reason?, conversation_key?}], schedules: [id]}]}` |
 | `trust_project {folder, trusted}` | owner | The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
 
