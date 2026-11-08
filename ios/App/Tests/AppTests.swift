@@ -1085,7 +1085,12 @@ final class AppModelTests: XCTestCase {
         await model.trust(try XCTUnwrap(model.projectFiles.files(in: "blog").first))
         XCTAssertEqual(model.projectFiles.files(in: "blog").first?.state, .trusted)
         let shop = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
-        await model.approve(ProjectFile.Pending(kind: "agent", id: "reviews"), in: shop)
+        XCTAssertEqual(shop.runLine(shop.pending[0]), "claude · sonnet · low · in Storefront lead's team")
+        await model.approve(try XCTUnwrap(shop.pending.first { $0.id == "reviews" }), in: shop)
+        // A file that doesn't check is refused.
+        let invalid = try XCTUnwrap(model.projectFiles.files(in: "xdealer").first)
+        await model.trust(invalid)
+        XCTAssertEqual(model.toast?.text.hasPrefix("/home/me/work/xdealer's muxscope.toml doesn't check"), true)
         await model.startDeclared(folder: shop.folder, id: "images")
         let after = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
         XCTAssertEqual(after.pending.map(\.id), ["weekly-digest"])

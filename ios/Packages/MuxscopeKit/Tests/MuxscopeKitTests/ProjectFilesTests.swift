@@ -3,27 +3,34 @@ import XCTest
 @testable import MuxscopeKit
 
 final class ProjectFilesTests: XCTestCase {
+    static let docs: JSON = ["id": "docs", "state": "awaiting_approval", "manager": "api", "provider": "omp"]
     let json: JSON = [
         "type": "project_files", "seq": 9,
         "files": [
             [
                 "folder": "/src/shop", "project": "shop", "hash": "h1", "state": "trusted",
                 "agents": [
-                    ["id": "lead", "name": "Lead", "state": "running", "conversation_key": "claude:1"],
-                    ["id": "api", "name": "API", "state": "paused", "manager": "lead"],
-                    ["id": "web", "state": "failed", "reason": "crash_loop", "manager": "lead"],
-                    ["id": "docs", "state": "awaiting_approval", "manager": "api"],
-                    ["id": "old", "state": "superseded"],
-                    ["id": "weird", "state": "dancing"],
+                    ["id": "lead", "name": "Lead", "state": "running", "conversation_key": "claude:1", "provider": "claude",
+                     "manages": true],
+                    ["id": "api", "name": "API", "state": "paused", "manager": "lead", "provider": "codex", "manages": true],
+                    ["id": "web", "state": "failed", "reason": "crash_loop", "manager": "lead", "provider": "claude"],
+                    docs,
+                    ["id": "old", "state": "superseded", "provider": "claude"],
                 ],
-                "schedules": ["nightly"], "pending": [["kind": "agent", "id": "docs"], ["kind": "schedule", "id": "weekly"]],
+                "schedules": [["id": "nightly", "cron": "0 3 * * *", "agent": "lead", "provider": "claude"]],
+                "pending": [
+                    ["kind": "agent", "id": "docs", "agent": docs],
+                    ["kind": "schedule", "id": "weekly", "schedule": ["id": "weekly", "provider": "codex", "reuse": true]],
+                ],
             ],
             ["folder": "/src/blog", "project": "blog", "hash": "h2", "state": "untrusted"],
             ["folder": "/src/bad", "project": "bad", "state": "invalid", "error": "line 3: unknown key `nmae`"],
+            // A file the app can't read is left out; the rest stay.
+            ["folder": "/src/new", "project": "new", "state": "trusted", "agents": [["id": "x", "state": "dancing", "provider": "omp"]]],
         ],
     ]
 
-    /// The event replaces the files; an agent in a state the app doesn't know is left out.
+    /// The event replaces the files.
     func testTheEventReplacesTheProjectFiles() {
         var state = ChatState()
         XCTAssertEqual(state.apply(json), [])
@@ -36,10 +43,9 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertEqual(shop.agents[2].title, "web")
         XCTAssertEqual(shop.agents[1].manager, "lead")
         XCTAssertEqual(shop.agents.filter(\.startable).map(\.id), ["api", "web"])
-        XCTAssertEqual(shop.pending.map(\.label), ["Agent docs", "Schedule weekly"])
+        XCTAssertEqual(shop.pending.map(shop.label), ["Agent docs", "Schedule weekly"])
+        XCTAssertEqual(shop.pending.map(\.key), ["agent:docs", "schedule:weekly"])
         XCTAssertTrue(shop.needsOwner)
-        XCTAssertEqual(shop.label(shop.pending[0]), "Agent docs")
-        XCTAssertEqual(shop.label(ProjectFile.Pending(kind: "agent", id: "api")), "Agent API")
         XCTAssertEqual(files.files[2].note, "line 3: unknown key `nmae`")
         XCTAssertEqual(files.files[2].hash, "")
         XCTAssertEqual(files.files(in: "blog").map(\.state), [.untrusted])
@@ -67,6 +73,7 @@ final class ProjectFilesTests: XCTestCase {
     func testAgentsWithoutAChatNestByTheirDeclaredManager() {
         let files = ProjectFiles(json: json)
         let lead = Topic(id: "t-lead", title: "Lead", state: .running, manager: true)
+        XCTAssertEqual(files.files[0].schedules.map(\.id), ["nightly"])
         let solo = Topic(id: "t-solo", title: "Solo", state: .idle)
         let section = TreeSection(id: "shop", title: "shop", rows: [TreeRow(topic: lead), TreeRow(topic: solo)])
         var history = [HistoryEntry]()
@@ -167,41 +174,39 @@ final class ProjectFilesTests: XCTestCase {
 }
 
 final class ProjectFileSummaryTests: XCTestCase {
-    /// Trust lists exactly what starts and runs, from whatever detail the worker sends;
-    /// missing detail leaves only the names.
-    func testTrustAndApprovalSayWhatStarts() {
-        let file = ProjectFile(json: [
+    /// Trust lists exactly what starts and runs; approval, the item's own.
+    func testTrustAndApprovalSayWhatStarts() throws {
+        let api: JSON = ["id": "api", "state": "untrusted", "provider": "codex", "manager": "lead"]
+        let fields: JSON = [
             "folder": "/src/shop", "project": "shop", "hash": "h", "state": "untrusted",
             "agents": [
                 ["id": "lead", "name": "Lead", "state": "untrusted", "provider": "claude", "model": "opus", "effort": "medium",
                  "manages": true],
-                ["id": "api", "state": "untrusted", "provider": "codex", "manager": "lead", "cwd": "backend"],
-                ["id": "bare", "state": "untrusted"],
+                api,
+                ["id": "old", "state": "superseded", "provider": "omp"],
             ],
             "schedules": [
-                ["id": "nightly", "cron": "0 3 * * *", "timezone": "Europe/Athens", "target": "agent", "agent": "lead"],
-                ["id": "deps", "cron": "0 9 * * 1", "target": "reuse", "provider": "codex", "cwd": "backend"],
-                "plain",
+                ["id": "nightly", "cron": "0 3 * * *", "timezone": "Europe/Athens", "agent": "lead", "provider": "claude"],
+                ["id": "deps", "cron": "0 9 * * 1", "provider": "codex", "reuse": true, "cwd": "backend"],
+                ["id": "hook", "provider": "claude", "cwd": "."],
             ],
             "pending": [
-                ["kind": "agent", "id": "docs", "name": "Docs", "provider": "omp"],
-                ["kind": "schedule", "id": "once", "at": "2026-12-01T09:00:00+02:00", "target": "new"],
-                ["kind": "agent", "id": "api"],
+                ["kind": "agent", "id": "docs", "agent": ["id": "docs", "name": "Docs", "state": "awaiting_approval", "provider": "omp",
+                                                          "manager": "api"]],
+                ["kind": "schedule", "id": "once", "schedule": ["id": "once", "at": "2026-12-01T09:00:00+02:00", "provider": "claude"]],
+                ["kind": "agent", "id": "api", "agent": api],
             ],
-        ])!
-        XCTAssertEqual(file.schedules, ["nightly", "deps", "plain"])
+        ]
+        let file = ProjectFile(wire: try fields.decode(WireProjectFile.self))
         XCTAssertEqual(file.trustSummary, [
             "Agent Lead: claude · opus · medium · manages a team",
-            "Agent api: codex · in backend · in Lead's team",
-            "Agent bare",
+            "Agent api: codex · in Lead's team",
             "Schedule nightly: cron 0 3 * * * (Europe/Athens) · prompts lead",
             "Schedule deps: cron 0 9 * * 1 · same agent each run · codex · in backend",
-            "Schedule plain",
+            "Schedule hook: run by hand or webhook · new agent each run · claude",
         ])
-        XCTAssertEqual(file.summary(file.pending[0]), "Agent Docs: omp")
-        XCTAssertEqual(file.summary(file.pending[1]), "Schedule once: once at 2026-12-01T09:00:00+02:00 · new agent each run")
-        // No detail on the item: the agent's own.
-        XCTAssertEqual(file.summary(file.pending[2]), "Agent api: codex · in backend · in Lead's team")
-        XCTAssertEqual(file.runLine(file.pending[0]), "omp")
+        XCTAssertEqual(file.summary(file.pending[0]), "Agent Docs: omp · in api's team")
+        XCTAssertEqual(file.summary(file.pending[1]), "Schedule once: once at 2026-12-01T09:00:00+02:00 · new agent each run · claude")
+        XCTAssertEqual(file.runLine(file.pending[2]), "codex · in Lead's team")
     }
 }

@@ -2555,6 +2555,11 @@ extension MockSocket {
     /// Every project file, as `project_files` lists them: shop's trusted, its
     /// lead's team with one paused, one failed, and one awaiting approval;
     /// blog's waiting for trust; xdealer's invalid.
+    static let reviews: JSON = [
+        "id": "reviews", "name": "Review moderation", "state": "awaiting_approval", "manager": "lead", "provider": "claude",
+        "model": "sonnet", "effort": "low",
+    ]
+
     nonisolated(unsafe) static var projectFiles: [JSON] = [
         [
             "folder": .string(shopFolder), "project": "shop", "hash": "shop-1", "state": "trusted",
@@ -2563,19 +2568,17 @@ extension MockSocket {
                  "provider": "claude", "model": "opus", "effort": "medium", "manages": true],
                 ["id": "search", "name": "Search index", "state": "paused", "manager": "lead", "provider": "codex"],
                 ["id": "images", "name": "Image resizer", "state": "failed", "reason": "crash_loop", "manager": "lead",
-                 "provider": "claude", "cwd": "images"],
-                ["id": "reviews", "name": "Review moderation", "state": "awaiting_approval", "manager": "lead",
-                 "provider": "claude", "model": "sonnet", "effort": "low"],
+                 "provider": "claude"],
+                reviews,
             ],
             "schedules": [
-                ["id": "nightly-review", "cron": "0 3 * * *", "timezone": "Europe/Athens", "target": "agent", "agent": "lead"],
-                ["id": "restock", "cron": "0 9 * * 1", "target": "reuse", "provider": "codex", "cwd": "backend"],
+                ["id": "nightly-review", "cron": "0 3 * * *", "timezone": "Europe/Athens", "agent": "lead", "provider": "claude"],
+                ["id": "restock", "cron": "0 9 * * 1", "provider": "codex", "reuse": true, "cwd": "backend"],
             ],
             "pending": [
-                ["kind": "agent", "id": "reviews", "name": "Review moderation", "provider": "claude", "model": "sonnet",
-                 "effort": "low"],
-                ["kind": "schedule", "id": "weekly-digest", "cron": "0 8 * * 1", "timezone": "Europe/Athens", "target": "new",
-                 "provider": "claude"],
+                ["kind": "agent", "id": "reviews", "agent": reviews],
+                ["kind": "schedule", "id": "weekly-digest",
+                 "schedule": ["id": "weekly-digest", "cron": "0 8 * * 1", "timezone": "Europe/Athens", "provider": "claude"]],
             ],
         ],
         [
@@ -2583,11 +2586,10 @@ extension MockSocket {
             "agents": [
                 ["id": "writer", "name": "Writer", "state": "untrusted", "provider": "claude", "model": "opus",
                  "effort": "high", "manages": true],
-                ["id": "editor", "name": "Editor", "state": "untrusted", "manager": "writer", "provider": "codex",
-                 "cwd": "drafts"],
+                ["id": "editor", "name": "Editor", "state": "untrusted", "manager": "writer", "provider": "codex"],
             ],
-            "schedules": [["id": "weekly-post", "cron": "0 10 * * 5", "timezone": "Europe/Athens", "target": "agent",
-                           "agent": "writer"]],
+            "schedules": [["id": "weekly-post", "cron": "0 10 * * 5", "timezone": "Europe/Athens", "agent": "writer",
+                           "provider": "claude"]],
         ],
         [
             "folder": "/home/me/work/xdealer", "project": "xdealer", "hash": "xdealer-1", "state": "invalid",
@@ -2603,6 +2605,9 @@ extension MockSocket {
         let folder = args["folder"].string ?? ""
         if action != "start_declared" && args["hash"] != file["hash"] {
             return "changed: \(folder)'s muxscope.toml changed since it was shown; look at it again"
+        }
+        if action != "start_declared" && file["state"] == "invalid" {
+            return "\(folder)'s muxscope.toml doesn't check: \(file["error"]?.string ?? "")"
         }
         var agents = file["agents"]?.array ?? []
         func set(_ id: String, _ state: String) {
