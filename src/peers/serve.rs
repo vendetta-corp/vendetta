@@ -45,6 +45,61 @@ const TOPICS: [Topic; 6] = [
 /// one that never reads cannot hold a thread.
 pub const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The most calls one person makes into one machine at once, and all people
+/// together: a machine's link has 16 channels, and the owner keeps the rest.
+const PERSON_CALLS: usize = 4;
+const PEOPLE_CALLS: usize = 8;
+/// The longest `wait_for_agent` across a share, as on this computer.
+const WAIT_SECONDS: u64 = 30;
+
+/// Calls in flight into each machine, by person.
+#[derive(Default)]
+struct Slots(Mutex<HashMap<String, HashMap<String, usize>>>);
+
+/// One call's slot, given back when it ends.
+struct Slot<'a> {
+    slots: &'a Slots,
+    machine: String,
+    person: String,
+}
+
+impl Slots {
+    fn take(&self, machine: &str, person: &str) -> Option<Slot<'_>> {
+        let mut all = self.0.lock().unwrap();
+        let machine_calls = all.entry(machine.to_owned()).or_default();
+        let total: usize = machine_calls.values().sum();
+        let theirs = machine_calls.entry(person.to_owned()).or_default();
+        if *theirs >= PERSON_CALLS || total >= PEOPLE_CALLS {
+            return None;
+        }
+        *theirs += 1;
+        Some(Slot {
+            slots: self,
+            machine: machine.to_owned(),
+            person: person.to_owned(),
+        })
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut all = self.slots.0.lock().unwrap();
+        if let Some(machine) = all.get_mut(&self.machine) {
+            if let Some(count) = machine.get_mut(&self.person) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    machine.remove(&self.person);
+                }
+            }
+            if machine.is_empty() {
+                all.remove(&self.machine);
+            }
+        }
+    }
+}
+
+static SLOTS: std::sync::LazyLock<Slots> = std::sync::LazyLock::new(Slots::default);
+
 /// The most peer connections served at once.
 const MAX_CONNECTIONS: usize = 64;
 
@@ -619,6 +674,20 @@ impl Session {
             "share_role: a viewer cannot {method}"
         );
         let via = via(params.as_object_mut().and_then(|map| map.remove("via")));
+        if method == "wait_for_agent" {
+            let seconds = params["timeout_seconds"].as_u64().unwrap_or(10);
+            params["timeout_seconds"] = json!(seconds.min(WAIT_SECONDS));
+        }
+        let machine = shown
+            .keys
+            .iter()
+            .find_map(|key| {
+                muxscope_protocol::machine_identity(key).map(|(name, _)| name.to_owned())
+            })
+            .context("share_none: not a machine's")?;
+        let _slot = SLOTS.take(&machine, &self.person.name).context(
+            "machine_busy: you have as many calls into this machine as one person may at once; try again",
+        )?;
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
@@ -815,6 +884,25 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
         assert!(!held.is_empty(), "{refused:#}");
         assert!(connect_within("muxscope-test-peer-nobody", IO_TIMEOUT).is_err());
+    }
+
+    #[test]
+    fn a_person_holds_a_few_of_a_machines_channels() {
+        let slots = Slots::default();
+        let ana: Vec<_> = (0..PERSON_CALLS)
+            .map(|_| slots.take("groceries", "ana").unwrap())
+            .collect();
+        assert!(slots.take("groceries", "ana").is_none());
+        // Another machine is apart; everyone together keeps the owner's share.
+        assert!(slots.take("site", "ana").is_some());
+        let bob: Vec<_> = (0..PEOPLE_CALLS - PERSON_CALLS)
+            .map(|_| slots.take("groceries", "bob").unwrap())
+            .collect();
+        assert!(slots.take("groceries", "carol").is_none());
+        drop(ana);
+        assert!(slots.take("groceries", "carol").is_some());
+        drop(bob);
+        assert!(slots.0.lock().unwrap().is_empty());
     }
 
     #[test]

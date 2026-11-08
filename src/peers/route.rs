@@ -121,7 +121,7 @@ fn text<'a>(value: &'a Value, field: &str) -> &'a str {
 fn timeout(method: &str, args: &Value) -> Duration {
     match method {
         "wait_for_agent" => {
-            Duration::from_secs(args["timeout_seconds"].as_u64().unwrap_or(10).clamp(1, 600) + 30)
+            Duration::from_secs(args["timeout_seconds"].as_u64().unwrap_or(10).clamp(1, 30) + 30)
         }
         "create_agent" | "resume_agent" => Duration::from_secs(200),
         _ => Duration::from_secs(70),
