@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
+import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
 import { isManager, memberTag, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
@@ -209,6 +210,23 @@ export function MachineMark({ machine, className, named = true }: { machine?: Ag
       <Container size={12} aria-hidden />
       {named && <span className="machine-mark__name">{machine.name}</span>}
       {down && <span className="machine-mark__state">{down}</span>}
+    </span>
+  );
+}
+
+/**
+ * An agent its project's muxscope.toml declares: "declared", and "paused" or
+ * "failed" while it waits for the owner's Start. Failure alone takes colour.
+ */
+export function DeclaredMark({ declared, state, reason, className }: { declared?: { paused: boolean; failed?: string }; state?: string; reason?: string; className?: string }) {
+  if (!declared && !state) return null;
+  const shown = state ?? (declared?.failed ? "failed" : declared?.paused ? "paused" : undefined);
+  const why = reasonText(reason ?? declared?.failed);
+  const title = `Declared in its project’s muxscope.toml: it always runs, a stop pauses it${shown === "paused" ? ". Paused: Start runs it again" : shown === "failed" ? `. Failed${why ? `: ${why}` : ""}. Start runs it again` : ""}`;
+  return (
+    <span className={cx("team-tag", "declared-mark", shown === "failed" && "is-failed", className)} title={title}>
+      declared
+      {shown && shown !== "running" && <span className="declared-mark__state">{shown.replace("_", " ")}</span>}
     </span>
   );
 }

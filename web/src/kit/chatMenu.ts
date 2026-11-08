@@ -19,6 +19,7 @@ export type ChatAction =
   | "removeFromManager"
   | "teamChoices"
   | "stopManaging"
+  | "start"
   | "stop"
   | "delete";
 
@@ -42,6 +43,13 @@ export interface ChatMenuOptions {
   manager?: boolean;
   /** Muxscope transcribes voice, so voice notes and voice mode are offered. */
   voice?: boolean;
+  /**
+   * Its project's muxscope.toml declares it: the file names it and places it in
+   * its team, so it is never renamed or removed from its manager here; a stop pauses it.
+   */
+  declared?: boolean;
+  /** A declared agent paused or failed, which Start starts again. */
+  startable?: boolean;
 }
 
 /** The chat's actions in its menu's order, with rules between their groups; each action once. */
@@ -50,9 +58,9 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
   return options.voice === false ? actions.filter((action) => action !== "voice" && action !== "voiceMode") : actions;
 }
 
-function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
-  // The Master is never in a team.
-  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member ? (["removeFromManager"] as const) : []), ...(manager ? (member ? (["teamChoices"] as const) : (["teamChoices", "stopManaging"] as const)) : [])];
+function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false, declared = false, startable = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
+  // The Master is never in a team; a declared agent's team is its file's.
+  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member && !declared ? (["removeFromManager"] as const) : []), ...(manager ? (member || declared ? (["teamChoices"] as const) : (["teamChoices", "stopManaging"] as const)) : [])];
   if (team.length) team.unshift(RULE);
   return [
     ...(window ? (["open", "voice", RULE] as const) : []),
@@ -68,10 +76,11 @@ function menuActions({ window = false, interrupt = false, unread = false, master
     "usage",
     "terminal",
     "voiceMode",
-    ...(master ? [] : (["rename"] as const)),
+    ...(master || declared ? [] : (["rename"] as const)),
     "picture",
     ...team,
     RULE,
+    ...(declared && startable ? (["start"] as const) : []),
     ...(live ? (["stop"] as const) : []),
     ...(master ? [] : (["delete"] as const)),
   ];

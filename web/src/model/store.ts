@@ -30,6 +30,7 @@ import { type Mention, type MentionRef, agentMention, taskMention } from "../kit
 import { type Choice as LaunchPick, type LaunchOptions, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../kit/launch";
 import { count, selectable, toggleFold } from "../kit/teams";
 import { type Overview, parseOverview } from "../kit/overview";
+import { type ProjectFile, changedRefusal, parseProjectFiles } from "../kit/projectFiles";
 import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, boardArgs, canvasMode, parseCanvas, sameSizes } from "../kit/canvas";
 import { type Screen, parseScreens } from "../kit/screen";
 import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
@@ -253,6 +254,10 @@ export class AppStore {
   historyLoading = false;
   overview?: Overview;
   overviewError?: string;
+  /** Every project's muxscope.toml, as the server last listed or pushed them. */
+  projectFiles?: ProjectFile[];
+  /** Project file actions waiting on Muxscope, by `folder` or `folder agent:id`. */
+  fileBusy: ReadonlySet<string> = new Set();
   private overviewPending = false;
   /** The board as the server last laid it out. */
   canvas?: Canvas;
@@ -706,6 +711,7 @@ export class AppStore {
     this.schedules = undefined;
     this.history = undefined;
     this.overview = undefined;
+    this.projectFiles = undefined;
     this.canvas = undefined;
     this.canvasReadWith = undefined;
     this.canvasMoves = new Map();
@@ -752,6 +758,7 @@ export class AppStore {
       this.openLinkedReference();
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
+      void this.refreshProjectFiles();
       if (this.state.personalHub || this.tasks) this.refreshTasks();
       // The server's config may have changed: launch options read before are read again.
       if (this.launchOptions) void this.refreshLaunchOptions();
@@ -778,6 +785,8 @@ export class AppStore {
     // Each connection names this browser's subscription again, as the iPhone app sends its token.
     if (frame.type === "welcome" || frame.type === "snapshot") void this.syncPush();
     for (const event of events) {
+      // Pushed whenever a file is found, edited, or trusted, or a declared agent's state changes.
+      if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
       if (event.type === "sent" || event.type === "send_failed") this.inFlight.delete(String(event.client_id));
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;
@@ -1716,6 +1725,50 @@ export class AppStore {
     }
     this.refreshSchedules();
     return outcome;
+  }
+
+  // MARK: Project files
+
+  async refreshProjectFiles(): Promise<void> {
+    const outcome = await this.call("agents", "project_files", undefined, 20);
+    if (outcome.kind === "done") {
+      this.projectFiles = parseProjectFiles(obj(outcome.value).files);
+      this.changed();
+    }
+  }
+
+  /**
+   * One owner action on a project file: trusting or untrusting its folder,
+   * approving what a trusted file added, or starting a paused or failed
+   * declared agent. Trust and approval carry the hash the owner was shown; a
+   * file changed since is reread and said so. Never resent.
+   */
+  private async fileAction(key: string, action: string, args: Record<string, unknown>, success: string): Promise<RequestOutcome> {
+    this.fileBusy = new Set(this.fileBusy).add(key);
+    this.changed();
+    const outcome = await this.call("agents", action, args, 30);
+    const busy = new Set(this.fileBusy);
+    busy.delete(key);
+    this.fileBusy = busy;
+    if (outcome.kind === "done") this.showToast(success);
+    else if (outcome.kind === "failed" && changedRefusal(outcome.message)) this.showToast("The file changed since it was shown. Look at it again.", true);
+    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} It may have changed; the project shows which.`, true);
+    this.changed();
+    if (outcome.kind !== "done") void this.refreshProjectFiles();
+    return outcome;
+  }
+
+  trustProject(file: ProjectFile, trusted: boolean): Promise<RequestOutcome> {
+    return this.fileAction(file.folder, "trust_project", { folder: file.folder, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}’s muxscope.toml` : `No longer trusting ${file.project}’s muxscope.toml`);
+  }
+
+  approveProjectItem(file: ProjectFile, kind: string, id: string): Promise<RequestOutcome> {
+    return this.fileAction(`${file.folder} ${kind}:${id}`, "approve_project_item", { folder: file.folder, kind, id, hash: file.hash }, `Approved ${id}`);
+  }
+
+  startDeclared(folder: string, id: string, name = id): Promise<RequestOutcome> {
+    return this.fileAction(`${folder} agent:${id}`, "start_declared", { folder, id }, `Starting ${name}`);
   }
 
   // MARK: Queue
