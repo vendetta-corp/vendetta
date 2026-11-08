@@ -521,13 +521,15 @@ test("records a voice note by holding, and gets its transcription", async ({ pag
 test("sends a voice note to a chat from the list without opening it", async ({ page }) => {
   await open(page);
   await row(page, "Checkout copy").hover();
-  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  // The row's own button: the overview's Ready list, once it arrives, has one for the same chat.
+  await row(page, "Checkout copy").getByRole("button", { name: "Voice note to Checkout copy" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("status", { name: "Recording" })).toBeVisible();
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(dialog).toHaveCount(0);
   await row(page, "Checkout copy").hover();
-  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  // The row's own button: the overview's Ready list, once it arrives, has one for the same chat.
+  await row(page, "Checkout copy").getByRole("button", { name: "Voice note to Checkout copy" }).click();
   await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
   await page.waitForTimeout(1200);
   await dialog.getByRole("button", { name: "Send" }).click();
@@ -650,7 +652,8 @@ test("shows the time left in a recording's last minute, and sends it when the li
 test("a voice note from the list stops and sends at the limit, with the time left before it", async ({ page }) => {
   await openSaying(page, "#/", { voice_max_seconds: 8 });
   await row(page, "Checkout copy").hover();
-  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  // The row's own button: the overview's Ready list, once it arrives, has one for the same chat.
+  await row(page, "Checkout copy").getByRole("button", { name: "Voice note to Checkout copy" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("timer")).toBeVisible();
   await expect(page.getByText("Voice note sent to Checkout copy")).toBeVisible({ timeout: 12_000 });
@@ -771,7 +774,8 @@ test("leaving a chat while recording keeps the voice note there unsent", async (
 test("a voice note from the list closed without Send or Delete waits unsent in its chat", async ({ page }) => {
   await open(page);
   await row(page, "Checkout copy").hover();
-  await page.getByRole("button", { name: "Voice note to Checkout copy" }).click();
+  // The row's own button: the overview's Ready list, once it arrives, has one for the same chat.
+  await row(page, "Checkout copy").getByRole("button", { name: "Voice note to Checkout copy" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
   await page.waitForTimeout(1000);
@@ -1601,21 +1605,25 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   const scroller = page.locator(".chat__scroll");
   await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
   const paragraph = page.locator(".md p", { hasText: "Paragraph 15:" });
-  // Late content (the page card, fonts) settles first: measure once the paragraph stays put.
-  let last = Number.NaN;
-  await expect
-    .poll(async () => {
-      const y = (await paragraph.boundingBox())!.y;
-      const still = y === last;
-      last = y;
-      return still;
-    }, { intervals: [150] })
-    .toBe(true);
-  const before = (await paragraph.boundingBox())!;
+  // Late content (the page card, fonts, replies to requests sent on connecting) settles first:
+  // measure once the paragraph has stayed put for half a second, not one poll's tick.
+  const settled = async () => {
+    let last = Number.NaN;
+    let still = 0;
+    await expect
+      .poll(async () => {
+        const y = (await paragraph.boundingBox())!.y;
+        still = y === last ? still + 1 : 0;
+        last = y;
+        return still >= 4;
+      }, { intervals: [125], timeout: 10_000 })
+      .toBe(true);
+    return last;
+  };
+  const before = await settled();
   await strip.getByRole("button", { name: "Unpin Checklist" }).click();
   await expect(strip).toHaveCount(0);
-  await page.waitForTimeout(300);
-  expect((await paragraph.boundingBox())!.y).toBeCloseTo(before.y, 0);
+  expect(await settled()).toBeCloseTo(before, 0);
 });
 
 test("a page link opens its page full size once connected, bound to its chat", async ({ page }) => {
