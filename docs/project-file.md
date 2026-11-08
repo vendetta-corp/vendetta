@@ -117,8 +117,10 @@ carry the final contract.
 `src/project_file.rs` (parse, check, discovery, trust, the declared store) and
 `src/project_reconcile.rs` (the worker's thread). Team calls go through one function,
 `project_reconcile::place_in_team(manager, member)`, which calls the worker's own
-`assign_agents` and `mute_agents`, so a declared sub-manager joins its manager's
-team as any manager does; a refused placement shows as that agent's `reason`.
+`assign_agents` and `mute_agents`; a refused placement shows as that agent's
+`reason`. A member whose manager has a conversation is created in its team, through
+`Control::create_for`, the worker's own `create_agent` for a manager: it starts muted,
+and a sub-manager's brief names its manager. Agents cannot reach it.
 
 ### State files
 

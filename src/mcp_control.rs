@@ -186,6 +186,8 @@ pub struct Control {
     /// What Muxscope sends in its own name (a brief, a team change or
     /// update), while it sends it.
     sending_as: Option<crate::prompts::Origin>,
+    /// The manager the worker's reconciler starts an agent for.
+    creating_for: Option<String>,
     /// How what Muxscope sends in its own name names its session.
     naming: Option<crate::claude_bridge::Naming>,
     /// This connection's handles for machine agents and entries.
@@ -795,6 +797,7 @@ impl Control {
             relay: false,
             prompts: crate::prompts::installed(),
             sending_as: None,
+            creating_for: None,
             naming: None,
             machine_handles: Default::default(),
             depth: 0,
@@ -1210,6 +1213,22 @@ impl Control {
     /// only from the owner's request, if it came with one.
     fn brief(&mut self, manager: &str, text: &str, request: Option<&str>) -> Option<String> {
         self.tell(manager, text, false, "Manager brief", request)
+    }
+
+    /// Who a `create_agent` starts the agent for: the manager the worker's own
+    /// reconciler names, else the calling agent.
+    fn creator(&mut self) -> Option<String> {
+        self.creating_for.clone().or_else(|| self.launcher())
+    }
+
+    /// The worker's own `create_agent` for an agent of `manager`'s team: it
+    /// joins that team, muted, as an agent the manager starts does, and a new
+    /// manager's brief names it. Only the worker's code reaches this.
+    pub(crate) fn create_for(&mut self, manager: &str, arguments: Value) -> Result<Value> {
+        self.creating_for = Some(manager.to_owned());
+        let result = self.call("create_agent", arguments);
+        self.creating_for = None;
+        result
     }
 
     /// Sends `text` to the listed agent `id` as the worker, named `name`,
@@ -4423,7 +4442,7 @@ impl Control {
                     // Refuses the members a team cannot take before anything
                     // starts: a manager's new manager joins its team.
                     let mut trial = crate::teams::current().as_ref().clone();
-                    if let Some(launcher) = self.launcher().filter(|key| trial.is_manager(key)) {
+                    if let Some(launcher) = self.creator().filter(|key| trial.is_manager(key)) {
                         trial.assign(&launcher, &["\0new manager".to_owned()])?;
                     }
                     trial.assign("\0new manager", &args.members)?;
@@ -4442,7 +4461,7 @@ impl Control {
                     cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
                     "cwd must be an existing absolute directory"
                 );
-                let launcher = self.launcher();
+                let launcher = self.creator();
                 let chosen = crate::harnesses::Choice {
                     model: args.model.take(),
                     effort: args.effort.take(),
