@@ -359,9 +359,9 @@ struct ProjectFileSection: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("muxscope.toml").font(.body.weight(.medium).monospaced()).lineLimit(1).fixedSize()
-            Text(file.state.label)
+            Text(file.stateLine)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(file.state == .invalid ? Color.red : Color.secondary)
+                .foregroundStyle(file.error != nil ? Color.red : Color.secondary)
             Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.head)
             if file.error == nil && (file.state == .untrusted || file.state == .trusted) {
