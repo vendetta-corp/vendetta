@@ -60,7 +60,7 @@ pub use titles::omp_title;
 pub use watchdog::{HUNG, Heartbeat, few_arenas};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
-    socket_path, write_frame,
+    read_frame_within, socket_path, write_frame,
 };
 
 /// Exits on any panic, including one in a background thread, so the supervisor
