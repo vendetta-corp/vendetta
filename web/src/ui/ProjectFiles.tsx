@@ -6,7 +6,7 @@ import { shortPath } from "../kit/launch";
 import { type AgentState, type Topic } from "../kit/models";
 import { type DeclaredAgent, type ProjectFile, DECLARED_LABEL, awaitsApproval, canStart, declaredTree, reasonText } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, type Confirmation, DeclaredMark, cx } from "./common";
+import { Avatar, Button, type Confirmation, cx } from "./common";
 
 const FILE_LABEL: Record<ProjectFile["state"], string> = { untrusted: "Waiting for trust", invalid: "Invalid", missing: "Missing", trusted: "Trusted" };
 
@@ -114,7 +114,6 @@ function DeclaredRow({ file, agent, depth }: { file: ProjectFile; agent: Declare
           <span className="row__id mono muted">{agent.id}</span>
         </span>
         <span className="row__bottom">
-          <DeclaredMark state={agent.state} reason={agent.reason} />
           <span className={cx("row__subtitle", agent.state === "failed" && "is-alarm")}>
             {DECLARED_LABEL[agent.state]}
             {why ? `: ${why}` : ""}
