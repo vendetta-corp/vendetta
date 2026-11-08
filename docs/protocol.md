@@ -476,9 +476,11 @@ agent's alerts from the merged list, as for its own, so mutes, holds, and the re
 
 Each person on the computer runs a full Muxscope as their own Linux user: the **admin**,
 whose Muxscope is not an [instance](instances.md), and each instance. A person shares a
-conversation of a [container project](machines.md) (**chat**), or every conversation of
-one, now and later (**project**), with another person, as a **viewer** or a
-**collaborator**. Only container projects and their conversations can be shared.
+[container project](machines.md), every conversation of it now and later, with another
+person, who then has it in full: they read, prompt, answer, interrupt, resume, and start
+agents in it. Stopping, deleting, and the machine itself stay with the sharer. Only whole
+container projects are shared; there is one kind of share and one level of access, so
+shares carry neither a kind nor a role.
 
 ### Instance links
 
@@ -490,18 +492,18 @@ the uid it meant (another user holding the name makes the link `squatted`). A pe
 named by its uid alone. The admin knows people from its `instances.json`; an instance
 knows the admin from its `instance.json` and everyone else from the admin's link.
 
-Every worker links to the admin, the admin to every instance, and two instances to each
-other while either shares with the other. A link speaks the frames above but answers
+Every worker links to everyone in its directory. A link speaks the frames above but answers
 only these, with the caller's shares applied:
 
 - `hello` as above, then `peer_hello` `{name, display_name, admin, version}`;
   `subscribe` to `agents`, `history`, `transcripts`, `prompts`, `shares`, and `people`;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
-  with the caller, each entry with `share` `{id, role, kind}` and nothing of who else
-  sees it; `shares_with_me` `{by, person, shares}`;
-- the agent methods a role allows (below), on handles those listings gave the same
-  connection only; `read_final` on references it was given; `create_agent {project,
-  provider?, name?, model?, effort?}` in a project shared with it as a collaborator;
+  with the caller, each entry with `share` `{id}` and nothing of who else sees it;
+  `shares_with_me` `{by, person, shares: [{id, project, created_ms}]}`;
+- the agent methods a share allows (below), on handles those listings gave the same
+  connection only, checked against what each names now; `read_final` on references it
+  was given; `create_agent {project, provider?, name?, model?, effort?}` in a project
+  shared with it;
 - `leave_share {id}`;
 - from the admin only: `directory {people}` (to instances), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this instance's app),
@@ -525,32 +527,30 @@ The inner key is the sharer's own, a machine key. `muxscope-protocol` has `peer_
 (`list_agents`, `list_history`, `overview`, `team`) carry, where they are received:
 
 ```json
-"shared": {"by": "Georgi", "person": "georgi", "role": "collaborator",
-           "kind": "project", "key": "<sharer's conversation_key>", "state": "linked"}
+"shared": {"by": "Georgi", "person": "georgi",
+           "key": "<sharer's conversation_key>", "state": "linked"}
 ```
 
 `state` is `linked` or `unreachable` (the entry shows the last state reported, history
 comes from a kept copy without replies, and writes are refused). `machine` is the
 sharer's; its `host_pane` is `null`, `pid` is 0, and host tmux fields are empty.
 `muxscope://conversation/HASH` links match either key. The sharer's own entries carry
-`shares: [{id, person, name, role, kind}]`. A final reference from another person
+`shares: [{id, person, name}]`. A final reference from another person
 carries `peer`, their name; `read_final` reads it through their worker.
 
-### Roles
+### What a share allows
 
-The sharer's worker checks the role on every call; the receiving worker checks it too,
-before sending.
+The sharer's worker checks every call; the receiving worker checks it too, before
+sending.
 
-| On a shared agent or conversation | Viewer | Collaborator |
-|---|---|---|
-| Listings, `agent_info`, `read_agent_messages`, `read_agent_history`, `read_agent_progress`, `read_agent_todos`, `read_agent_question`, `read_final`, `read_agent_page`, `screen`, `prompts` | yes | yes |
-| `send_message`, `send_image`, `answer_agent_question`, `interrupt_agent`, `agent_commands`, `read_agent_file_image`, `resume_agent` | no | yes |
-| `create_agent` in the shared project | no | project shares |
-| Stopping, deleting, renaming, keeping, teams, approvals, machines, schedules, project files, the sharer's mutes | no | no |
+| On an agent or conversation of a shared project | |
+|---|---|
+| Listings, `agent_info`, `read_agent_messages`, `read_agent_history`, `read_agent_progress`, `read_agent_todos`, `read_agent_question`, `read_final`, `read_agent_page`, `read_agent_file_image`, `screen`, `prompts`, `agent_commands`, `wait_for_agent` | yes |
+| `send_message`, `send_image`, `answer_agent_question`, `interrupt_agent`, `resume_agent`, `create_agent` | yes |
+| Stopping (`/exit` and the like, `close_agent`), deleting, renaming, keeping, teams, approvals, machines, schedules, project files, the sharer's mutes | no |
 
 `create_agent {person, project, provider?, name?, model?, effort?}` starts an agent in a
-project `person` shares with the caller as a collaborator (`muxscope agent create
---person`). The receiver's own mutes of a shared agent are theirs and silence only
+project `person` shares with the caller (`muxscope agent create --person`). The receiver's own mutes of a shared agent are theirs and silence only
 their alerts.
 Their managers take no shared members, and their schedules target no shared agent or
 project. Each person's worker derives alerts for the shared agents it lists, as for its
@@ -561,8 +561,7 @@ A person makes at most 4 calls into one of the sharer's machines at once, and al
 people together 8, so the owner keeps the rest of its link; more are refused
 (`machine_busy`), as is a call while every channel of the link is busy, which leaves the
 calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds.
-`read_agent_page` across a share takes only a page that a message or reply the
-connection was shown links (`share_none` otherwise): a machine's pages are all its chats'. The
+The
 listener takes a connection only from a uid in its directory, read from the socket before
 anything else, at most 16 at once from each uid and 64 in all. A link
 takes frames of at most 24 MiB from another person's worker and keeps no listing entry
@@ -591,9 +590,9 @@ machine agent, shared or not, any line of the text that starts, after spaces, wi
 before it; a line ends at a line feed, a carriage return, a vertical tab, a form feed,
 U+0085, U+2028, or U+2029. So no text passes for
 the worker's line. A slash command's first line goes as typed, with no line, and the
-lines after it are escaped the same way. Across a share a collaborator sends only
+lines after it are escaped the same way. Across a share a person sends only
 `/compact`, `/context`, `/cost`, and `/usage`; any other slash command, `/clear`, `/new`,
-and `/resume` among them, is refused (`share_role`). Display names are 1 to
+and `/resume` among them, is refused (`sharer_only`), as are quit commands. Display names are 1 to
 40 characters with no quote, newline, or control character. `muxscope-protocol::sharing` has the line, its parsing, and the
 escaping.
 
@@ -601,20 +600,19 @@ escaping.
 
 "Owner callers" are the chooser, supervised plugins, and callers no agent runs; "host
 agents" adds the person's own agents (a machine's agents reach only their machine).
-Refusals start with a reason code and `: `, as machines' do: `share_none`, `share_role`,
-`share_revoked`, `peer_unreachable`, `peer_unsupported`, `not_container`, `not_git`,
+Refusals start with a reason code and `: `, as machines' do: `share_none`, `sharer_only`
+(only the sharer does that), `share_revoked`, `machine_busy`, `peer_unreachable`, `peer_unsupported`, `not_container`, `not_git`,
 `sudo_password`, `admin_only`.
 
 | Method | Callers | Notes |
 |---|---|---|
 | `people {}` | any | `{me: {name, display_name, admin}, people: [{name, display_name, admin, state}]}`, `state` `linked`, `unreachable`, or `squatted`. Names only. |
-| `shares {}` | owner callers, host agents | `{given: [{id, kind, project, conversation_key?, person, name, role, created_ms}], received: [{id, kind, project, conversation_key?, by, person, role, state}]}`. |
-| `share {kind, project? \| conversation_key?, person, role}` | owner callers, host agents | A `project` share names a container project; a `chat` share a conversation of one, once its provider named it (not a process key). Refuses `not_container`, an unknown person, and oneself; sharing the same again changes its role. `{share}`. Kept in `shares.json`. `muxscope share` calls these. |
-| `set_share_role {id, role}`, `unshare {id}` | owner callers, host agents | The sharer's. |
+| `shares {}` | owner callers, host agents | `{given: [{id, project, person, name, created_ms}], received: [{id, project, by, person, state}]}`. |
+| `share {project, person}` | owner callers, host agents | Shares a container project in full. Refuses `not_container`, an unknown person, and oneself; sharing the same again gives the same share back. `{share}`. Kept in `shares.json`. `muxscope share` calls these. |
+| `unshare {id}` | owner callers, host agents | The sharer's. |
 | `leave_share {id}` | owner callers, host agents | The receiver's: ends the share at the sharer's. |
 
-A share ends when its project stops being a container project, its conversation is
-deleted, or its person is removed.
+A share ends when its project stops being a container project or its person is removed.
 
 ### Instances
 

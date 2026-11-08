@@ -112,13 +112,13 @@ Events (`type`):
   and header, and the state when it is not `running`; a `topic` event follows
   each change. History entries, overview agents, and canvas windows carry the same
   `machine`.
-  `shared` `{by,role,kind,state}`, only for a chat another person shares (see
-  [Shares](#shares)): `by` their display name, `role` `viewer` or `collaborator`,
-  `kind` `chat` or `project`, `state` `linked` or `unreachable` (the last state
-  reported, and no input). Clients show "Shared by NAME" and the role on its rows and
-  header, hide what the role does not allow, and give a viewer no composer. History
-  entries, overview agents, and canvas windows carry the same `shared`. `shares` `[{id,name,role,kind}]`,
-  on a chat this person shares, lists who sees it; clients show "Shared with …".
+  `shared` `{by,state}`, only for a chat of a project another person shares (see
+  [Shares](#shares)): `by` their display name, `state` `linked` or `unreachable` (the
+  last state reported, and no input). A shared project is full access: the chat works as
+  one's own, but stopping and deleting it stay with the sharer. Clients show "Shared by
+  NAME" on its rows and header and offer no Stop or Delete. History entries, overview
+  agents, and canvas windows carry the same `shared`. `shares` `[{id,name}]`, on a chat
+  of a project this person shares, lists who has it; clients show "Shared with …".
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, plan_unchanged?,
@@ -581,7 +581,8 @@ placement). Nothing reached the machine, so it is never `uncertain`. `message` i
 the sentence to show. A prompt sent in a chat that the worker refuses this way is
 `rejected`, with a notice in the chat saying why.
 
-Sharing adds these `reason`s: `share_none`, `share_role`, `share_revoked`,
+Sharing adds these `reason`s: `share_none`, `sharer_only` (only the sharer stops, deletes,
+or runs that command), `share_revoked`, `machine_busy`,
 `peer_unreachable` (the sharer's Muxscope cannot be reached), `peer_unsupported`,
 `not_container`, `not_git` (offer "Make it a git repository", which sends the same
 request with `make_git: true`), `sudo_password`, and `admin_only`.
@@ -630,15 +631,19 @@ steps, state, error?, started_ms, ended_ms?}]`: show each step, the failing one'
 
 `shares {request, action, args?}` replies `shares_result` the same way:
 
-- `list` → `{given: [{id, kind, project, topic?, conversation_key?, person, name, role,
-  created_ms}], received: [{id, kind, project, topic?, group?, by, role, state}]}`.
-- `share {kind, project? | topic?, person, role}`: a container project, or a chat of
-  one (`not_container` otherwise; clients offer Share only for those).
-- `set_role {id, role}` and `unshare {id}`: the sharer's.
+- `list` → `{given: [{id, project, person, name, created_ms}], received: [{id, project,
+  group?, by, state}]}`.
+- `share {project, person}`: a whole container project, in full (`not_container`
+  otherwise; clients offer Share only on those). The share sheet is per project: pick a
+  person, Share, and the current shares with Remove.
+- `unshare {id}`: the sharer's.
 - `leave {id}`: the receiver's.
 
+There is one kind of share, a project, and one level of access, so shares carry
+neither a kind nor a role.
+
 A `shares` event with the same lists follows every change. A share that ends removes
-its chats and groups with `topic_deleted` events on the receiver's devices; their own
+its project's chats and group with `topic_deleted` events on the receiver's devices; their own
 history copies stay with them.
 
 ### Claude login

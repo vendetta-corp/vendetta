@@ -413,60 +413,42 @@ export interface Group {
 	machine?: AgentMachine;
 }
 
-/** What a share lets its person do. */
-export type ShareRole = "viewer" | "collaborator";
-
-/** What a share covers. */
-export type ShareKind = "chat" | "project";
-
 /** Whether another person's worker answers. */
 export type PeerState = "linked" | "unreachable" | "squatted";
 
-/** A chat or project another person shares with this one. */
+/** A project another person shares with this one, in full. */
 export interface SharedFrom {
 	/** The sharer's display name. */
 	by: string;
-	role: ShareRole;
-	kind: ShareKind;
 	state: PeerState;
 }
 
-/** Someone this person shares a chat or project with. */
+/** Someone this person shares the project with. */
 export interface ShareTo {
 	id: string;
 	/** Their display name. */
 	name: string;
-	role: ShareRole;
-	kind: ShareKind;
 }
 
 /** A share this person gave (`shares` `list`). */
 export interface Share {
 	id: string;
-	kind: ShareKind;
-	/** The container project: the one shared, or the chat's. */
+	/** The container project shared. */
 	project: string;
-	/** The chat, for a chat share, when it has one here. */
-	topic?: string;
-	conversation_key?: string;
 	/** The person's name and display name. */
 	person: string;
 	name: string;
-	role: ShareRole;
 	created_ms: number;
 }
 
 /** A share another person gave this one. */
 export interface ReceivedShare {
 	id: string;
-	kind: ShareKind;
 	project: string;
-	/** The shared chat's or project's group here. */
-	topic?: string;
+	/** The shared project's group here. */
 	group?: string;
 	/** The sharer's display name. */
 	by: string;
-	role: ShareRole;
 	state: PeerState;
 }
 
@@ -1177,5 +1159,5 @@ export interface Screen {
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "share_none" | "share_role" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "sudo_password" | "admin_only";
+export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "sudo_password" | "admin_only";
 

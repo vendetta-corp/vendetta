@@ -1,10 +1,10 @@
 //! The far end of other people's links: this worker's abstract socket, which
 //! answers only what this person shares with the caller, as the caller's uid
-//! names them, within the share's role. Each call reads the shares afresh, so
+//! names them, and only the calls a share allows. Each call reads the shares afresh, so
 //! one ended or lowered takes effect on the next call.
 //!
 //! A peer's calls run on a control of their own with the owner's rights, so
-//! nothing here may pass a call on that the role table does not list, nor
+//! nothing here may pass a call on that [`BY_ID`] does not list, nor
 //! name anything the caller was not shown.
 
 use super::{
@@ -14,9 +14,7 @@ use super::{
 };
 use crate::mcp_control::Control;
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::{
-    Event, Frame, Hello, PROTOCOL, ShareKind, ShareRole, Subscribe, Topic, Welcome,
-};
+use muxscope_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -106,8 +104,10 @@ const MAX_FRAME: usize = 24 * 1024 * 1024;
 /// The most peer connections served at once.
 const MAX_CONNECTIONS: usize = 64;
 
-/// Reads a role allows, on a shared agent or conversation.
-const VIEWER_BY_ID: [&str; 10] = [
+/// What a person may call on an agent or conversation of a project shared
+/// with them: everything but stopping, deleting, and the machine's own,
+/// which stay with the sharer.
+const BY_ID: [&str; 17] = [
     "read_agent_messages",
     "prepare_agent_messages",
     "read_agent_history",
@@ -118,10 +118,6 @@ const VIEWER_BY_ID: [&str; 10] = [
     "agent_info",
     "screen",
     "wait_for_agent",
-];
-
-/// What a collaborator may also do.
-const COLLABORATOR_BY_ID: [&str; 7] = [
     "send_message",
     "send_image",
     "answer_agent_question",
@@ -131,7 +127,12 @@ const COLLABORATOR_BY_ID: [&str; 7] = [
     "resume_agent",
 ];
 
-/// The slash commands a collaborator may send: ones that change nothing of
+/// Whether a person may call `method` on a shared agent.
+pub fn allowed(method: &str) -> bool {
+    BY_ID.contains(&method)
+}
+
+/// The slash commands a person may send across a share: ones that change nothing of
 /// the conversation's but its context. `/clear`, `/resume`, skills, and the
 /// rest stay with its owner.
 const SHARED_COMMANDS: [&str; 4] = ["/compact", "/context", "/cost", "/usage"];
@@ -149,18 +150,6 @@ pub fn prompt_allowed(text: &str) -> bool {
         .unwrap_or_default()
         .to_ascii_lowercase();
     SHARED_COMMANDS.contains(&command.as_str())
-}
-
-/// Whether `role` may call `method` on a shared agent; `None` for a method
-/// no peer may call on one.
-pub fn allowed(method: &str, role: ShareRole) -> Option<bool> {
-    if VIEWER_BY_ID.contains(&method) {
-        Some(true)
-    } else if COLLABORATOR_BY_ID.contains(&method) {
-        Some(role == ShareRole::Collaborator)
-    } else {
-        None
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -387,7 +376,6 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
         control,
         allowed: HashMap::new(),
         references: HashSet::new(),
-        pages: HashSet::new(),
         process_keys: Arc::new(Mutex::new(HashSet::new())),
         subscription: None,
     };
@@ -434,9 +422,6 @@ struct Session {
     allowed: HashMap<String, Shown>,
     /// Final references this connection was given, which `read_final` takes.
     references: HashSet<String>,
-    /// Pages the text this connection was shown links, which
-    /// `read_agent_page` takes: a machine's pages are all its chats'.
-    pages: HashSet<String>,
     /// Process keys of the shared agents last listed, whose transcript
     /// events this connection hears.
     process_keys: Arc<Mutex<HashSet<String>>>,
@@ -479,7 +464,7 @@ pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Valu
 }
 
 fn share_json(share: &Share) -> Value {
-    json!({"id": share.id, "role": share.role, "kind": share.kind})
+    json!({"id": share.id})
 }
 
 /// A person's `via`: what of theirs sent a prompt, said by their worker,
@@ -538,10 +523,8 @@ impl Session {
             "create_agent" => self.create(params),
             "directory" => self.take_directory(params),
             "projects" => self.projects(),
-            _ => match allowed(method, ShareRole::Viewer) {
-                Some(_) => self.by_id(method, params),
-                None => bail!("peer_unsupported: {method} is not offered across a share"),
-            },
+            _ if allowed(method) => self.by_id(method, params),
+            _ => bail!("peer_unsupported: {method} is not offered across a share"),
         }
     }
 
@@ -643,8 +626,7 @@ impl Session {
             .iter()
             .filter(|share| share.person == self.person.name)
             .map(|share| {
-                json!({"id": share.id, "kind": share.kind, "project": share.project,
-                    "conversation_key": share.conversation_key, "role": share.role,
+                json!({"id": share.id, "project": share.project,
                     "created_ms": share.created_ms})
             })
             .collect();
@@ -721,20 +703,8 @@ impl Session {
                 }
             }
         };
-        let share = self.current(&shown)?;
-        ensure!(
-            allowed(method, share.role) == Some(true),
-            "share_role: a viewer cannot {method}"
-        );
+        self.current(&shown)?;
         let via = via(params.as_object_mut().and_then(|map| map.remove("via")));
-        if method == "read_agent_page" {
-            ensure!(
-                params["page"]
-                    .as_str()
-                    .is_some_and(|page| self.pages.contains(page)),
-                "share_none: a page you were not shown"
-            );
-        }
         if method == "wait_for_agent" {
             let seconds = params["timeout_seconds"].as_u64().unwrap_or(10);
             params["timeout_seconds"] = json!(seconds.min(WAIT_SECONDS));
@@ -753,11 +723,11 @@ impl Session {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
                 !crate::mcp_control::quits(text),
-                "share_role: only its owner stops an agent"
+                "sharer_only: only the person who shares it stops an agent"
             );
             ensure!(
                 prompt_allowed(text),
-                "share_role: across a share, only /compact, /context, /cost, and /usage are sent; other slash commands are its owner's"
+                "sharer_only: across a share, only /compact, /context, /cost, and /usage are sent; other slash commands are the sharer's"
             );
             let origin = crate::prompts::Origin {
                 kind: crate::prompts::OriginKind::Person,
@@ -773,21 +743,7 @@ impl Session {
         if method == "read_agent_messages" {
             self.remember_references(&result);
         }
-        if matches!(method, "read_agent_messages" | "read_agent_history") {
-            self.remember_pages(&result);
-        }
         Ok(result)
-    }
-
-    fn remember_pages(&mut self, result: &Value) {
-        let mut texts = Vec::new();
-        texts_of(result, &mut texts);
-        for page in texts.into_iter().flat_map(pages_in) {
-            if self.pages.len() >= 4096 {
-                self.pages.clear();
-            }
-            self.pages.insert(page);
-        }
     }
 
     fn remember_references(&mut self, result: &Value) {
@@ -809,9 +765,7 @@ impl Session {
             self.references.contains(&reference.to_string()),
             "share_none: a reply you were not shown"
         );
-        let result = self.control.call("read_final", params)?;
-        self.remember_pages(&result);
-        Ok(result)
+        self.control.call("read_final", params)
     }
 
     fn create(&mut self, params: Value) -> Result<Value> {
@@ -819,19 +773,12 @@ impl Session {
             .as_str()
             .context("create_agent across a share names its project")?;
         let shares = self.shares();
-        let share = shares
-            .shares
-            .iter()
-            .filter(|share| {
-                share.person == self.person.name
-                    && share.project == project
-                    && share.kind == ShareKind::Project
-            })
-            .max_by_key(|share| share.role)
-            .context("share_none: no project share of that project with you")?;
         ensure!(
-            share.role == ShareRole::Collaborator,
-            "share_role: a viewer cannot start agents"
+            shares
+                .shares
+                .iter()
+                .any(|share| share.person == self.person.name && share.project == project),
+            "share_none: {project} is not shared with you"
         );
         let mut args = json!({"project": project, "cwd": ""});
         for field in ["provider", "name", "model", "effort"] {
@@ -902,69 +849,6 @@ impl Session {
         }
         Ok(json!({ "projects": projects }))
     }
-}
-
-/// Every string under a `text` key, at any depth.
-fn texts_of<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
-    match value {
-        Value::Object(map) => {
-            for (key, value) in map {
-                match value {
-                    Value::String(text) if key == "text" => texts.push(text),
-                    _ => texts_of(value, texts),
-                }
-            }
-        }
-        Value::Array(list) => list.iter().for_each(|value| texts_of(value, texts)),
-        _ => {}
-    }
-}
-
-/// The pages a text links, as a machine's page links name them: a web
-/// client's `?page=NAME`, or a `NAME.html` file. Anything it names counts:
-/// it only lets a person read what they were shown a link to.
-fn pages_in(text: &str) -> Vec<String> {
-    let ends = |c: char| c.is_whitespace() || "<>()[]\"'`&#".contains(c);
-    let mut pages = Vec::new();
-    for (at, _) in text.match_indices("?page=") {
-        let tail = &text[at + "?page=".len()..];
-        let name = &tail[..tail.find(ends).unwrap_or(tail.len())];
-        pages.extend(page_name(
-            name.trim_end_matches(['.', ',', ';', ':', '!', '?']),
-        ));
-    }
-    for (at, _) in text.match_indices(".html") {
-        let head = &text[..at];
-        let start = head
-            .rfind(|c: char| ends(c) || c == '/')
-            .map_or(0, |start| {
-                start + head[start..].chars().next().map_or(1, char::len_utf8)
-            });
-        pages.extend(page_name(&head[start..]));
-    }
-    pages
-}
-
-fn page_name(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    let name = String::from_utf8(out).ok()?;
-    (!name.is_empty()
-        && name.len() <= 150
-        && !name.starts_with('.')
-        && !name.chars().any(|c| c == '/' || c.is_control()))
-    .then_some(name)
 }
 
 fn write_events(
@@ -1078,25 +962,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_one_a_shown_text_links() {
-        let shown = json!({"messages": [
-            {"text": "[The plan](file:///home/agent/.local/state/muxscope/pages/plan.html)"},
-            {"text": "See https://host.ts.net/?page=my%20board&x=1, or (list.html)."},
-            {"text": "nothing here", "final_reference": {"text": "not.html"}},
-        ]});
-        let mut texts = Vec::new();
-        texts_of(&shown, &mut texts);
-        let pages: HashSet<String> = texts.into_iter().flat_map(pages_in).collect();
-        let expected: HashSet<String> = ["plan", "my board", "list", "not"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        assert_eq!(pages, expected);
-        assert_eq!(pages_in("../secret.html"), ["secret"]);
-        assert!(pages_in(".hidden.html").is_empty());
-    }
-
-    #[test]
     fn only_a_few_slash_commands_cross_a_share() {
         for text in [
             "Buy milk",
@@ -1119,17 +984,9 @@ mod tests {
     }
 
     #[test]
-    fn the_role_table() {
-        for method in VIEWER_BY_ID {
-            assert_eq!(allowed(method, ShareRole::Viewer), Some(true), "{method}");
-        }
-        for method in COLLABORATOR_BY_ID {
-            assert_eq!(allowed(method, ShareRole::Viewer), Some(false), "{method}");
-            assert_eq!(
-                allowed(method, ShareRole::Collaborator),
-                Some(true),
-                "{method}"
-            );
+    fn what_a_share_allows() {
+        for method in BY_ID {
+            assert!(allowed(method), "{method}");
         }
         for method in [
             "close_agent",
@@ -1153,37 +1010,34 @@ mod tests {
             "read_agent",
             "bind_session_profile",
         ] {
-            assert_eq!(allowed(method, ShareRole::Collaborator), None, "{method}");
+            assert!(!allowed(method), "{method}");
         }
     }
 
     #[test]
     fn a_peer_sees_only_what_is_shared_and_not_with_whom() {
         let a = conversation("groceries", "a");
-        let b = conversation("groceries", "b");
+        let host = muxscope_protocol::serialized_key("conversation", &["claude", "m"]);
         let mut shares = Shares::default();
         shares
             .add(Share {
                 id: "s1".into(),
-                kind: ShareKind::Chat,
                 project: "groceries".into(),
-                conversation_key: Some(a.clone()),
                 person: "ana".into(),
-                role: ShareRole::Viewer,
                 created_ms: 1,
             })
             .unwrap();
         let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
-            "managed_by": b, "cwd": "/secret", "shares": [{"person": "bob"}],
+            "managed_by": host, "cwd": "/secret", "shares": [{"person": "bob"}],
             "machine": {"name": "groceries", "host_pane": "%4"}});
         let seen = shared_entry(&shares, "ana", &entry).unwrap();
-        assert_eq!(seen["share"]["id"], "s1");
+        assert_eq!(seen["share"], json!({"id": "s1"}));
         assert!(seen.get("shares").is_none());
         assert!(seen.get("cwd").is_none());
         assert!(seen["managed_by"].is_null(), "its manager is not shared");
         assert!(seen["machine"]["host_pane"].is_null());
         assert!(shared_entry(&shares, "bob", &entry).is_none());
-        let other = json!({"id": "y", "conversation_key": b});
+        let other = json!({"id": "y", "conversation_key": conversation("site", "b")});
         assert!(shared_entry(&shares, "ana", &other).is_none());
     }
 

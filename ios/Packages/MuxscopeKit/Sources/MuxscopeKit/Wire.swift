@@ -686,22 +686,6 @@ public struct WireGroup: Codable, Equatable, Sendable {
 	}
 }
 
-/// What a share lets its person do.
-public enum WireShareRole: String, Codable, Equatable, Sendable {
-	/// Reads chats, replies, progress, images, and pages.
-	case viewer
-	/// Also prompts, answers, interrupts, and starts agents.
-	case collaborator
-}
-
-/// What a share covers.
-public enum WireShareKind: String, Codable, Equatable, Sendable {
-	/// One conversation.
-	case chat
-	/// Every conversation of one container project, now and later.
-	case project
-}
-
 /// Whether another person's worker answers.
 public enum WirePeerState: String, Codable, Equatable, Sendable {
 	case linked
@@ -711,62 +695,45 @@ public enum WirePeerState: String, Codable, Equatable, Sendable {
 	case squatted
 }
 
-/// A chat or project another person shares with this one.
+/// A project another person shares with this one, in full.
 public struct WireSharedFrom: Codable, Equatable, Sendable {
 	/// The sharer's display name.
 	public let by: String
-	public let role: WireShareRole
-	public let kind: WireShareKind
 	public let state: WirePeerState
 
-	public init(by: String, role: WireShareRole, kind: WireShareKind, state: WirePeerState) {
+	public init(by: String, state: WirePeerState) {
 		self.by = by
-		self.role = role
-		self.kind = kind
 		self.state = state
 	}
 }
 
-/// Someone this person shares a chat or project with.
+/// Someone this person shares the project with.
 public struct WireShareTo: Codable, Equatable, Sendable {
 	public let id: String
 	/// Their display name.
 	public let name: String
-	public let role: WireShareRole
-	public let kind: WireShareKind
 
-	public init(id: String, name: String, role: WireShareRole, kind: WireShareKind) {
+	public init(id: String, name: String) {
 		self.id = id
 		self.name = name
-		self.role = role
-		self.kind = kind
 	}
 }
 
 /// A share this person gave (`shares` `list`).
 public struct WireShare: Codable, Equatable, Sendable {
 	public let id: String
-	public let kind: WireShareKind
-	/// The container project: the one shared, or the chat's.
+	/// The container project shared.
 	public let project: String
-	/// The chat, for a chat share, when it has one here.
-	public let topic: String?
-	public let conversation_key: String?
 	/// The person's name and display name.
 	public let person: String
 	public let name: String
-	public let role: WireShareRole
 	public let created_ms: Int64
 
-	public init(id: String, kind: WireShareKind, project: String, topic: String?, conversation_key: String?, person: String, name: String, role: WireShareRole, created_ms: Int64) {
+	public init(id: String, project: String, person: String, name: String, created_ms: Int64) {
 		self.id = id
-		self.kind = kind
 		self.project = project
-		self.topic = topic
-		self.conversation_key = conversation_key
 		self.person = person
 		self.name = name
-		self.role = role
 		self.created_ms = created_ms
 	}
 }
@@ -774,24 +741,18 @@ public struct WireShare: Codable, Equatable, Sendable {
 /// A share another person gave this one.
 public struct WireReceivedShare: Codable, Equatable, Sendable {
 	public let id: String
-	public let kind: WireShareKind
 	public let project: String
-	/// The shared chat's or project's group here.
-	public let topic: String?
+	/// The shared project's group here.
 	public let group: String?
 	/// The sharer's display name.
 	public let by: String
-	public let role: WireShareRole
 	public let state: WirePeerState
 
-	public init(id: String, kind: WireShareKind, project: String, topic: String?, group: String?, by: String, role: WireShareRole, state: WirePeerState) {
+	public init(id: String, project: String, group: String?, by: String, state: WirePeerState) {
 		self.id = id
-		self.kind = kind
 		self.project = project
-		self.topic = topic
 		self.group = group
 		self.by = by
-		self.role = role
 		self.state = state
 	}
 }
@@ -1943,10 +1904,10 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case unreachable = "machine_unreachable"
 	case unavailable = "machine_unavailable"
 	case unsupported = "machine_unsupported"
-	/// The chat or project is not shared with this person.
+	/// The project is not shared with this person.
 	case shareNone = "share_none"
-	/// The share's role does not allow it.
-	case shareRole = "share_role"
+	/// Only the sharer does this: stop, delete, and the machine's own.
+	case sharerOnly = "sharer_only"
 	case shareRevoked = "share_revoked"
 	/// The sharer's worker cannot be reached.
 	case peerUnreachable = "peer_unreachable"
