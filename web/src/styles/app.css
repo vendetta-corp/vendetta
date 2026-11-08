@@ -1496,17 +1496,20 @@ a.team-tag--member:hover {
 .pins__name {
   flex: 0 1 auto;
 }
-/* A member sits one level in, on a hairline down from its manager. */
+/* A member sits one level in per manager above it, on a hairline down from each of their folds. */
 .row--member {
-  margin-left: calc(var(--space-2xs) + 22px);
+  --team-step: 22px;
+  margin-left: calc(var(--space-2xs) + var(--team-step) * var(--depth, 1));
 }
 .row--member::before {
   content: "";
   position: absolute;
-  left: -11px;
+  left: calc(var(--team-step) / 2 - var(--team-step) * var(--depth, 1));
+  width: calc(var(--team-step) * var(--depth, 1));
   top: 0;
   bottom: 0;
-  border-left: var(--rule-hair) solid var(--color-rule-2);
+  background: repeating-linear-gradient(to right, var(--color-rule-2) 0 var(--rule-hair), transparent var(--rule-hair) var(--team-step));
+  pointer-events: none;
 }
 /* A manager's fold, in the gutter its members are indented by, so its avatar lines up with theirs. */
 .row__fold {
@@ -1578,10 +1581,6 @@ a.team-tag--member:hover {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2xs);
-}
-.selection-bar__note {
-  margin: 0;
-  padding-left: var(--space-2xs);
 }
 
 .group {

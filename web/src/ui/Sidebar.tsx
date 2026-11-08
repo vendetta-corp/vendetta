@@ -126,7 +126,7 @@ function removeFromManager(chosen: string[], onConfirm: (c: Confirmation) => voi
     title: managers.length === 1 ? `Dissolve ${name(managers[0].id)}’s team?` : `Dissolve ${managers.length} teams?`,
     items: [
       ...managers.map((m) => `${name(m.id)}: ${count(teamSize(store.state, m.id), "agent")}`),
-      ...members.filter((m) => !managers.some((x) => x.id === m.managedBy)).map((m) => `${name(m.id)} leaves ${name(m.managedBy ?? "")}`),
+      ...members.filter((m) => !managers.some((x) => x.id === m.managedBy)).map((m) => `${name(m.id)} leaves ${name(m.managedBy ?? "")}${m.manager ? " and keeps its own team" : ""}`),
     ],
     message: "Their agents keep running on their own. Each manager is told.",
     confirm: "Remove from Manager",
@@ -315,8 +315,8 @@ export const TopicRow = memo(function TopicRow({
   selected: boolean;
   onConfirm: (c: Confirmation) => void;
   query: string;
-  /** 1 beneath its manager. */
-  depth?: 0 | 1;
+  /** How many managers above it it is listed beneath: 0 at the top level. */
+  depth?: number;
   /** Chooses the row while the list selects agents; without it, the row is never chosen. */
   onPick?: (topic: string, event: React.MouseEvent) => void;
 }) {
@@ -349,7 +349,7 @@ export const TopicRow = memo(function TopicRow({
         </span>
         <span className="row__bottom">
           {/* The name keeps the first line: its team tag leads the second. */}
-          <TeamTags topic={topic.id} nested={depth === 1} className="line-tag" />
+          <TeamTags topic={topic.id} nested={depth > 0} className="line-tag" />
           {needsAttention(topic.state) ? (
             <span className={cx("chip", topic.state === "approval" ? "chip--alarm" : "chip--ask")}>
               <StateDot state={topic.state} size={7} />
@@ -372,9 +372,10 @@ export const TopicRow = memo(function TopicRow({
   return (
     <div
       // While choosing, only the chosen rows stand out.
-      className={cx("row", selected && !selecting && "is-selected", unreadCount > 0 && "is-unread", topic.master && "row--master", depth === 1 && "row--member", team !== undefined && "row--team", checked && selecting && "is-checked", swipe.className)}
+      className={cx("row", selected && !selecting && "is-selected", unreadCount > 0 && "is-unread", topic.master && "row--master", depth > 0 && "row--member", team !== undefined && "row--team", checked && selecting && "is-checked", swipe.className)}
       ref={swipe.ref}
-      style={swipe.style}
+      style={depth > 0 ? { ...swipe.style, "--depth": depth } as React.CSSProperties : swipe.style}
+      data-depth={depth || undefined}
       onContextMenu={selecting ? undefined : actions.onContextMenu}
       onPointerDown={(event) => {
         swipe.onPointerDown(event);
@@ -1313,7 +1314,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   );
 }
 
-/** Puts the chosen agents in the team of an agent the owner picks: never the Master, a member of a team, or one of them. */
+/** Puts the chosen agents in the team of an agent the owner picks: never the Master, one of them, or one in their teams at any depth. */
 export function AddToManagerDialog({ members, onClose }: { members: string[]; onClose: () => void }) {
   const state = useApp((s) => s.state);
   const [query, setQuery] = useState("");
@@ -1338,7 +1339,7 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an agent" aria-label="Find an agent" autoFocus />
       </span>
       <div className="project-picker" role="list" aria-label="Agents">
-        {!shown.length && <p className="muted">{choices.length ? "No agent matches." : "No agent can take them: members of a team never manage one."}</p>}
+        {!shown.length && <p className="muted">{choices.length ? "No agent matches." : "No agent can take them: an agent never joins a team beneath it."}</p>}
         {shown.map((topic) => {
           const where = topic.group ? state.groups[topic.group]?.name : undefined;
           const size = teamSize(state, topic.id);
@@ -1414,7 +1415,6 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
   // Chats that went away are no longer chosen.
   const ids = chosen.filter((id) => state.topics[id]);
   const { members, managers } = inTeams(state, ids);
-  const blocked = managers.length > 0 ? "A manager cannot join a team" : undefined;
   return (
     <div className="selection-bar" role="toolbar" aria-label="Selected agents">
       <div className="selection-bar__head">
@@ -1426,10 +1426,10 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
         </Button>
       </div>
       <div className="selection-bar__actions">
-        <Button size="sm" icon={<UsersRound size={14} />} disabled={!!blocked} title={blocked} onClick={() => onNewManager(ids)}>
+        <Button size="sm" icon={<UsersRound size={14} />} onClick={() => onNewManager(ids)}>
           New Manager
         </Button>
-        <Button size="sm" icon={<UserRoundPlus size={14} />} disabled={!ids.length || !!blocked} title={blocked} onClick={() => onAddTo(ids)}>
+        <Button size="sm" icon={<UserRoundPlus size={14} />} disabled={!ids.length} onClick={() => onAddTo(ids)}>
           Add to Manager…
         </Button>
         {(members.length > 0 || managers.length > 0) && (
@@ -1438,7 +1438,6 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
           </Button>
         )}
       </div>
-      {blocked && <p className="selection-bar__note muted small">Managers can’t join a team.</p>}
     </div>
   );
 }

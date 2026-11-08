@@ -38,7 +38,7 @@ export interface ChatMenuOptions {
   live?: boolean;
   /** In a manager's team, which it can leave. */
   member?: boolean;
-  /** Manages a team: what its agents run on can change, and it can stop managing. */
+  /** Manages a team: what its agents run on can change, and, in no team itself, it can stop managing. A sub-manager that leaves its team keeps its own. */
   manager?: boolean;
   /** Muxscope transcribes voice, so voice notes and voice mode are offered. */
   voice?: boolean;
@@ -52,7 +52,7 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
 
 function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
   // The Master is never in a team.
-  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member ? (["removeFromManager"] as const) : []), ...(manager ? (["teamChoices", "stopManaging"] as const) : [])];
+  const team: (ChatAction | typeof RULE)[] = master ? [] : [...(member ? (["removeFromManager"] as const) : []), ...(manager ? (member ? (["teamChoices"] as const) : (["teamChoices", "stopManaging"] as const)) : [])];
   if (team.length) team.unshift(RULE);
   return [
     ...(window ? (["open", "voice", RULE] as const) : []),

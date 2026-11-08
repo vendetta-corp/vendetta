@@ -672,8 +672,8 @@ export function activity(state: ChatState, topic: Topic): number {
 /** A chat as its section lists it: beneath its manager, or at the top level. */
 export interface TreeRow {
   topic: Topic;
-  /** 1 for a member listed beneath its manager, the nearest row above it at depth 0. */
-  depth: 0 | 1;
+  /** 0 at the top level; beneath its manager, one more than the manager's row: the nearest row above it one level up. */
+  depth: number;
 }
 
 export interface TreeSection {
@@ -697,29 +697,46 @@ export function withRows<S extends TreeSection>(section: S, rows: TreeRow[]): S 
   return { ...section, rows, topics: rows.map((row) => row.topic) };
 }
 
-/** A section's rows in teams: each top-level row with the members beneath it. */
-export function teams(rows: TreeRow[]): TreeRow[][] {
+/** The deepest a member is listed beneath its managers; one deeper starts again at the top level, with its member tag. */
+export const MAX_TEAM_DEPTH = 8;
+
+/** Rows split into blocks, each starting at a row no deeper than the first's, with every row nested beneath it. */
+export function subtrees(rows: readonly TreeRow[]): TreeRow[][] {
   const blocks: TreeRow[][] = [];
+  const top = rows.length ? Math.min(...rows.map((row) => row.depth)) : 0;
   for (const row of rows) {
     const last = blocks[blocks.length - 1];
-    if (row.depth === 1 && last) last.push(row);
+    if (row.depth > top && last) last.push(row);
     else blocks.push([row]);
   }
   return blocks;
 }
 
-/** Only these rows, a member whose manager is left out listed at the top level. */
+/** A section's rows in teams: each top-level row with every row nested beneath it, at any depth. */
+export function teams(rows: TreeRow[]): TreeRow[][] {
+  return subtrees(rows);
+}
+
+/** Only these rows, a member whose manager is left out listed at the top level with its own members beneath it. */
 export function keepRows(rows: TreeRow[], keep: (topic: Topic) => boolean): TreeRow[] {
-  const kept = rows.filter((row) => keep(row.topic));
-  const leads = new Set(kept.filter((row) => row.depth === 0).map((row) => row.topic.id));
-  return kept.map((row) => (row.depth === 1 && !leads.has(row.topic.managedBy ?? "") ? { ...row, depth: 0 } : row));
+  const depths = new Map<string, number>();
+  const kept: TreeRow[] = [];
+  for (const row of rows) {
+    if (!keep(row.topic)) continue;
+    const above = row.depth > 0 ? depths.get(row.topic.managedBy ?? "") : undefined;
+    const depth = above === undefined ? 0 : above + 1;
+    depths.set(row.topic.id, depth);
+    kept.push(depth === row.depth ? row : { ...row, depth });
+  }
+  return kept;
 }
 
 const PRIORITY: Record<AgentState, number> = { approval: 0, question: 1, running: 2, starting: 2, idle: 3, unknown: 4, exited: 5 };
 
 /**
  * Chats by project. A member is listed beneath its manager, wherever it runs, when
- * that manager is listed too; otherwise in its own project. Without `exited`, chats
+ * that manager is listed too, a sub-manager's own team beneath it in turn, to
+ * `MAX_TEAM_DEPTH`; otherwise in its own project. Without `exited`, chats
  * of exited agents are left out, and so are projects that only have those.
  */
 export function tree(state: ChatState, filter = "", exited = true): Tree {
@@ -734,11 +751,31 @@ export function tree(state: ChatState, filter = "", exited = true): Tree {
   const masters = visible.filter((t) => t.master);
   const master = masters.reduce<Topic | undefined>((best, t) => (!best || activity(state, t) > activity(state, best) ? t : best), undefined);
   const listed = new Map(visible.filter((t) => !t.master).map((t) => [t.id, t]));
-  /** The listed manager a chat goes beneath: one level only, so never a manager listed beneath another. */
-  const managerOf = (topic: Topic): Topic | undefined => {
-    const manager = topic.managedBy && topic.managedBy !== topic.id ? listed.get(topic.managedBy) : undefined;
-    return manager && !(manager.managedBy && listed.has(manager.managedBy)) ? manager : undefined;
+  /** The listed manager a chat names: never itself, the Master, or one left out. */
+  const named = (topic: Topic): Topic | undefined => (topic.managedBy && topic.managedBy !== topic.id ? listed.get(topic.managedBy) : undefined);
+  /** Whether following a chat's managers comes back to it: a loop, which the worker never makes, nests nowhere. */
+  const loops = (topic: Topic): boolean => {
+    const seen = new Set<string>();
+    for (let above = named(topic); above; above = named(above)) {
+      if (above.id === topic.id) return true;
+      if (seen.has(above.id)) return false;
+      seen.add(above.id);
+    }
+    return false;
   };
+  const depths = new Map<string, number>();
+  /** How deep a chat is listed: beneath its manager one more than it, unless that is past the deepest, or it loops. */
+  const depthOf = (topic: Topic): number => {
+    const known = depths.get(topic.id);
+    if (known !== undefined) return known;
+    const above = loops(topic) ? undefined : named(topic);
+    const below = above ? depthOf(above) + 1 : 0;
+    const depth = below > MAX_TEAM_DEPTH ? 0 : below;
+    depths.set(topic.id, depth);
+    return depth;
+  };
+  /** The listed manager a chat goes beneath, at any depth. */
+  const managerOf = (topic: Topic): Topic | undefined => (depthOf(topic) > 0 ? named(topic) : undefined);
   const order = (left: Topic, right: Topic) => {
     const lp = PRIORITY[left.state];
     const rp = PRIORITY[right.state];
@@ -759,10 +796,12 @@ export function tree(state: ChatState, filter = "", exited = true): Tree {
     const g = topic.group ?? "";
     byGroup.set(g, [...(byGroup.get(g) ?? []), topic]);
   }
+  /** A chat's row with its team beneath it, each member's own team beneath that member. */
+  const team = (topic: Topic, depth: number): TreeRow[] => [{ topic, depth }, ...(members.get(topic.id) ?? []).sort(order).flatMap((member) => team(member, depth + 1))];
   const sections: TreeSection[] = [...byGroup.entries()].map(([group, topics]) =>
     withRows(
       { id: group || "ungrouped", title: state.groups[group]?.name ?? "Other", rows: [], topics: [] },
-      topics.sort(order).flatMap((topic): TreeRow[] => [{ topic, depth: 0 }, ...(members.get(topic.id) ?? []).sort(order).map((member): TreeRow => ({ topic: member, depth: 1 }))]),
+      topics.sort(order).flatMap((topic) => team(topic, 0)),
     ),
   );
   sections.sort((left, right) => {

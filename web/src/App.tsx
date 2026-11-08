@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as chat from "./kit/chatState";
 import { arrange } from "./kit/support";
-import { foldTeams } from "./kit/teams";
+import { above, foldTeams } from "./kit/teams";
 import { store, useApp } from "./model/store";
 import { AlertBanner } from "./ui/AlertBanner";
 import { Home } from "./ui/Canvas";
@@ -64,9 +64,10 @@ export function App() {
         event.preventDefault();
         const list = orderedTopics();
         const open = store.route.kind === "topic" ? store.route.topic ?? "" : "";
-        // A member of a folded team steps from its manager.
+        // A member of a folded team steps from the nearest of its managers shown.
         const at = list.indexOf(open);
-        const current = at >= 0 ? at : list.indexOf(store.view.topics[open]?.managedBy ?? "");
+        const shown = above(store.view, open).find((id) => list.includes(id));
+        const current = at >= 0 ? at : shown ? list.indexOf(shown) : -1;
         const next = list[(current + (event.key === "ArrowDown" ? 1 : -1) + list.length) % list.length];
         if (next) store.show({ kind: "topic", topic: next });
       }
