@@ -61,7 +61,7 @@ extension WireFileSchedule: Identifiable {
         } else {
             parts.append(reuse == true ? "same agent each run" : "new agent each run")
             parts.append(provider)
-            if let cwd, cwd != "." { parts.append("in \(cwd)") }
+            if let cwd { parts.append("in \(cwd)") }
         }
         return parts.joined(separator: " · ")
     }
@@ -84,6 +84,9 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     /// What the owner was shown; trusting and approving send it back.
     public var hash: String
     public var state: State
+    /// Its folder is trusted: an `invalid` file's always is, an `untrusted` one's never.
+    public var trusted: Bool
+    /// Why it doesn't check; an untrusted file that doesn't check is `untrusted` with one.
     public var error: String?
     /// Its agents and schedules: the file's when it checks, else those in effect.
     public var agents: [Agent]
@@ -96,21 +99,29 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
         project = wire.project
         hash = wire.hash ?? ""
         state = wire.state
+        trusted = wire.trusted ?? false
         error = wire.error
         agents = wire.agents ?? []
         schedules = wire.schedules ?? []
         pending = wire.pending ?? []
     }
 
-    /// What the owner should know about the file, under its state.
+    /// What the owner should know about the file, under its state; its `error` shows apart.
     public var note: String {
         switch state {
-        case .untrusted: "Nothing in it runs until you trust this folder."
-        case .invalid: error ?? "It doesn't check, so nothing changed from it."
+        case .untrusted:
+            error == nil ? "Nothing in it runs until you trust this folder." : "It doesn't check, so it can't be trusted yet. Fix the file first."
+        case .invalid: "It doesn't check, so nothing changed from it. What it declared runs on as it was."
         case .missing: "It's gone or empty. What it declared runs on as it was."
         case .trusted: pending.isEmpty ? "Its agents always run, and its schedules run." : "Added since you trusted it, waiting for you:"
         }
     }
+
+    /// Trust is offered only for an untrusted folder whose file checks.
+    public var canTrust: Bool { !trusted && error == nil }
+
+    /// Untrust is offered only for a trusted folder, whatever its file's state.
+    public var canUntrust: Bool { trusted }
 
     /// Needs the owner: waiting for trust, invalid, missing, or with items to approve.
     public var needsOwner: Bool { state != .trusted || !pending.isEmpty }

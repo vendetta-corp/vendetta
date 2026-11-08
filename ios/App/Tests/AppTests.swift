@@ -1064,7 +1064,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.projectFiles = seeded }
         let model = model()
         model.start()
-        let listed = await wait { model.projectFiles.files.count == 3 }
+        let listed = await wait { model.projectFiles.files.count == 4 }
         XCTAssertTrue(listed)
         XCTAssertEqual(model.state.topics["t-store"]?.declared?.id, "lead")
         // Shop's lead heads its declared team: a paused, a failed, and an approval-waiting agent with no chat.
@@ -1087,10 +1087,15 @@ final class AppModelTests: XCTestCase {
         let shop = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
         XCTAssertEqual(shop.runLine(shop.pending[0]), "claude · sonnet · low · in Storefront lead's team")
         await model.approve(try XCTUnwrap(shop.pending.first { $0.id == "reviews" }), in: shop)
-        // A file that doesn't check is refused.
+        // An untrusted file that doesn't check offers no Trust, and the worker refuses one.
+        let broken = try XCTUnwrap(model.projectFiles.files(in: "notes").first)
+        XCTAssertFalse(broken.canTrust)
+        await model.trust(broken)
+        XCTAssertEqual(model.toast?.text.hasPrefix("/home/me/notes's muxscope.toml doesn't check"), true)
+        // An invalid file's folder is trusted: Untrust, never Trust.
         let invalid = try XCTUnwrap(model.projectFiles.files(in: "xdealer").first)
-        await model.trust(invalid)
-        XCTAssertEqual(model.toast?.text.hasPrefix("/home/me/work/xdealer's muxscope.toml doesn't check"), true)
+        XCTAssertTrue(invalid.canUntrust)
+        XCTAssertFalse(invalid.canTrust)
         await model.startDeclared(folder: shop.folder, id: "images")
         let after = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
         XCTAssertEqual(after.pending.map(\.id), ["weekly-digest"])

@@ -285,16 +285,23 @@ struct ProjectFileSection: View {
                     }
                     Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.head)
-                    if file.state == .untrusted || file.state == .trusted {
+                    if file.error == nil && (file.state == .untrusted || file.state == .trusted) {
                         Text(counts).font(.caption).foregroundStyle(.secondary)
                     }
                     Text(file.note)
-                        .font(file.state == .invalid ? .caption.monospaced() : .caption)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let error = file.error {
+                        Text(error)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 4)
-                if file.state == .untrusted {
+                if file.canTrust {
                     Button("Trust") { trusting = true }
                         .buttonStyle(.borderedProminent).controlSize(.small)
                         .disabled(model.projectBusy.contains(file.folder))
@@ -303,7 +310,7 @@ struct ProjectFileSection: View {
             }
             .padding(.vertical, 2)
             .contextMenu {
-                if file.state != .untrusted {
+                if file.canUntrust {
                     Button("Stop Trusting…", systemImage: "xmark.shield", role: .destructive) { untrusting = true }
                 }
             }
