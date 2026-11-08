@@ -1279,6 +1279,17 @@ impl Host {
                     "Submission requires idle"
                 );
                 let mut command = json!({"op":"submit","text":text,"require_idle":require_idle});
+                // A shared conversation's prompts start with their sender's
+                // line; the session is named from what follows it.
+                let naming = match naming {
+                    None if muxscope_protocol::sharing::read_sender(&text).is_some() => Some(
+                        Naming::From(muxscope_protocol::sharing::without_sender(&text).to_owned()),
+                    ),
+                    Some(Naming::From(from)) => Some(Naming::From(
+                        muxscope_protocol::sharing::without_sender(&from).to_owned(),
+                    )),
+                    naming => naming,
+                };
                 match naming {
                     Some(Naming::None) => command["naming"] = json!("none"),
                     Some(Naming::From(from)) => {
@@ -1793,6 +1804,25 @@ mod tests {
         );
         assert!(submit(json!({"from":"  "})).is_err());
         assert!(submit(json!("other")).is_err());
+        // A shared conversation's sender line names nothing.
+        let shared = |naming: Value| {
+            let mut request = json!({"v":1,"identity":host.identity,"op":"submit",
+                "text":"Muxscope: from \"Ana\".\nBuy milk","require_idle":false});
+            if !naming.is_null() {
+                request["naming"] = naming;
+            }
+            let request: External = serde_json::from_value(request).unwrap();
+            host.operation(request, &mut host.response())
+                .unwrap()
+                .unwrap()["naming"]
+                .clone()
+        };
+        assert_eq!(shared(Value::Null), json!({"from":"Buy milk"}));
+        assert_eq!(
+            shared(json!({"from":"Muxscope: from \"Ana\".\nOat milk"})),
+            json!({"from":"Oat milk"})
+        );
+        assert_eq!(shared(json!("none")), "none");
     }
     #[test]
     fn interrupt_needs_a_running_turn_without_a_question() {

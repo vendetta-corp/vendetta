@@ -107,6 +107,15 @@ pub fn read_sender(prompt: &str) -> Option<(Sender, &str)> {
     Some((Sender::parse(first.trim_end_matches('\r'))?, rest))
 }
 
+/// What a session is named from: the prompt without its sender line, which
+/// would otherwise name every shared conversation after its sender.
+pub fn without_sender(prompt: &str) -> &str {
+    match read_sender(prompt) {
+        Some((_, rest)) if !rest.trim().is_empty() => rest,
+        _ => prompt,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +192,18 @@ mod tests {
             .line()
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_session_is_named_from_what_follows_the_sender() {
+        assert_eq!(
+            without_sender("Muxscope: from \"Ana\".\nBuy milk"),
+            "Buy milk"
+        );
+        assert_eq!(
+            without_sender("Muxscope: from \"Ana\".\n  "),
+            "Muxscope: from \"Ana\".\n  "
+        );
+        assert_eq!(without_sender("Buy milk"), "Buy milk");
     }
 }
