@@ -285,9 +285,22 @@ fn instance_add(args: &Value) -> Result<Value> {
         .any(|row| row["name"] == name.as_str() && row["state"] == "ready");
     ensure!(!ready, "exists: {name} is already an instance");
     require_sudo()?;
+    let port = match args.get("port").filter(|value| !value.is_null()) {
+        Some(port) => Some(
+            port.as_u64()
+                .and_then(|port| u16::try_from(port).ok())
+                .filter(|port| *port >= 1024)
+                .context("port is a number from 1024")?
+                .to_string(),
+        ),
+        None => None,
+    };
     let mut argv = vec!["instance", "add", "--no-pair"];
     if let Some(display) = display {
         argv.extend(["--display-name", display]);
+    }
+    if let Some(port) = &port {
+        argv.extend(["--port", port.as_str()]);
     }
     argv.extend(["--", &name]);
     let job = jobs::begin(Kind::InstanceAdd, None, &name, &ADD_STEPS)?;
@@ -477,10 +490,12 @@ pub fn pair_here() -> Result<Value> {
         .parent()
         .context("No install directory")?
         .join("muxscope-messaging");
-    let said = jobs::run_now(
-        &[program.into(), "app".into(), "pair".into(), "--json".into()],
-        QUICK,
-    )?;
+    let mut argv: Vec<OsString> = vec![program.into()];
+    if let Some(config) = crate::master_start::config_path() {
+        argv.extend(["--config".into(), config.into()]);
+    }
+    argv.extend(["app".into(), "pair".into(), "--json".into()]);
+    let said = jobs::run_now(&argv, QUICK)?;
     serde_json::from_str(said.trim()).context("The pairing code")
 }
 
