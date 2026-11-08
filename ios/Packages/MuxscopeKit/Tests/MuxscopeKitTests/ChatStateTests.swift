@@ -182,17 +182,68 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(lead.sections.flatMap(\.topics).map(\.id), ["lead"], "members the filter leaves out are not shown")
     }
 
-    func testTheMasterAndTeamsInTeamsNeverNest() {
+    func testTeamsNestAtAnyDepthButNeverUnderTheMaster() {
         var state = team()
         state.topics["t2"]?.managedBy = "tm"
+        state.topics["t2"]?.manager = true
         state.topics["lead"]?.managedBy = "t2"
         let tree = state.tree()
-        // One level: lead is in docs's team, so it heads none here; nothing nests under the Master.
-        let rows = tree.sections.flatMap(\.rows)
-        XCTAssertEqual(rows.first { $0.id == "t2" }?.members.map(\.id), ["lead"])
-        XCTAssertNil(rows.first { $0.id == "lead" })
-        XCTAssertEqual(Set(rows.map(\.id)), ["t2", "t1", "t3"])
+        // docs manages lead, which manages its own; nothing nests under the Master.
         XCTAssertEqual(tree.master?.id, "tm")
+        let rows = tree.sections.flatMap(\.rows)
+        XCTAssertEqual(rows.map(\.id), ["t2"])
+        XCTAssertEqual(rows[0].team.map(\.id), ["lead"])
+        XCTAssertEqual(rows[0].team[0].team.map(\.id), ["t3", "t1"])
+        XCTAssertEqual(rows[0].members.map(\.id), ["lead", "t3", "t1"], "everyone beneath, each manager before its own")
+        XCTAssertEqual(tree.sections[0].topics.map(\.id), ["t2", "lead", "t3", "t1"])
+    }
+
+    /// Three levels across projects: each project shows its chats and
+    /// everyone beneath them, wherever they run.
+    func testAProjectShowsTeamsBeneathItsChatsAtAnyDepth() {
+        var state = team()
+        state.topics["t3"]?.manager = true
+        state.topics["t2"]?.managedBy = "t3"
+        // lead (muxscope) > cart (shop) > docs (muxscope)
+        let muxscope = state.tree(project: "muxscope")
+        XCTAssertEqual(muxscope.sections[0].rows.map(\.id), ["lead"])
+        XCTAssertEqual(muxscope.sections[0].topics.map(\.id), ["lead", "t3", "t2", "t1"])
+        // In shop, cart heads its row with docs beneath, as lead runs elsewhere.
+        let shop = state.tree(project: "shop")
+        XCTAssertEqual(shop.sections[0].rows.map(\.id), ["t3"])
+        XCTAssertEqual(shop.sections[0].rows[0].team.map(\.id), ["t2"])
+    }
+
+    /// A loop the worker never makes nests nowhere: each of its chats shows
+    /// at the top, with whoever hangs off it beneath.
+    func testALoopingTeamNestsNowhere() {
+        var state = team()
+        state.topics["t1"]?.manager = true
+        state.topics["lead"]?.managedBy = "t1"
+        state.topics["t2"]?.managedBy = "t1"
+        let rows = state.tree().sections.flatMap(\.rows)
+        XCTAssertEqual(Set(rows.map(\.id)), ["lead", "t1"])
+        XCTAssertEqual(rows.first { $0.id == "lead" }?.team.map(\.id), ["t3"])
+        XCTAssertEqual(rows.first { $0.id == "t1" }?.team.map(\.id), ["t2"])
+        XCTAssertEqual(state.tree().sections.flatMap(\.topics).count, 4, "every chat once")
+    }
+
+    /// Past the deepest level, the rest of a chain shows at that level.
+    func testTeamsDeeperThanTheLimitShowAtTheLastLevel() {
+        var topics: [String: Topic] = [:]
+        let length = Tree.deepest + 4
+        for level in 0...length {
+            topics["c\(level)"] = Topic(
+                id: "c\(level)", title: "Chain \(level)", state: .idle, group: "g1", manager: level < length,
+                managedBy: level == 0 ? nil : "c\(level - 1)")
+        }
+        let tree = Tree(
+            topics: topics, groups: ["g1": ProjectGroup(id: "g1", name: "p")], activity: { _ in 0 }, filter: "", exited: true,
+            starting: [], project: nil)
+        let lines = tree.sections[0].rows[0].lines(folded: FoldedTeams(), searching: false)
+        XCTAssertEqual(lines.count, length + 1, "nobody is lost")
+        XCTAssertEqual(lines.map(\.depth).max(), Tree.deepest)
+        XCTAssertEqual(lines.filter { $0.depth == Tree.deepest }.count, length + 1 - Tree.deepest)
     }
 
     func testAProjectShowsItsTeamsAndItsMembersOfOthers() {
@@ -224,6 +275,17 @@ final class ChatStateTests: XCTestCase {
         let tree = pins.arrange(team().tree())
         XCTAssertEqual(tree.sections[0].rows.map(\.id), ["lead", "t2"])
         XCTAssertEqual(tree.sections[0].rows[0].members.map(\.id), ["t1", "t3"])
+        // Inside a sub-manager's team too.
+        var state = team()
+        state.topics["t2"]?.manager = true
+        state.topics["t2"]?.managedBy = "lead"
+        state.topics["t2"]?.state = .idle
+        state.topics["t1"]?.managedBy = "t2"
+        state.topics["t3"]?.managedBy = "t2"
+        pins = Pins()
+        pins.toggle(chat: "t1")
+        let nested = pins.arrange(state.tree())
+        XCTAssertEqual(nested.sections[0].rows[0].team[0].team.map(\.id), ["t1", "t3"])
     }
 
     func testTeamActionsInAChatsMenu() {
@@ -241,6 +303,25 @@ final class ChatStateTests: XCTestCase {
         XCTAssertFalse(actions("tm").contains(where: team.contains))
         // A manager's team model and effort sit with its team, before Stop Managing.
         XCTAssertEqual(actions("lead").suffix(4), [.teamChoices, .stopManaging, .stop, .delete])
+    }
+
+    /// A sub-manager leaves its manager's team keeping its own; releasing
+    /// it, as Stop Managing would, only takes it out, so that waits until it
+    /// heads no team. Nobody manages a manager above it.
+    func testASubManagersMenuAndCycles() {
+        var state = team()
+        state.topics["t2"]?.manager = true
+        state.topics["lead"]?.managedBy = "t2"
+        let actions = ChatAction.menu(for: state.topics["lead"]!, interrupt: false, pinned: false).flatMap { $0 }
+        XCTAssertTrue(actions.contains(.removeFromManager))
+        XCTAssertTrue(actions.contains(.teamChoices))
+        XCTAssertFalse(actions.contains(.stopManaging))
+        XCTAssertTrue(state.under("t1", "t2"), "two levels down")
+        XCTAssertTrue(state.under("lead", "t2"))
+        XCTAssertFalse(state.under("t2", "lead"))
+        XCTAssertFalse(state.under("t2", "t2"))
+        state.topics["t2"]?.managedBy = "t1"
+        XCTAssertFalse(state.under("t2", "tm"), "a loop ends the walk")
     }
 
     func testEventsAdvanceSequenceAndIgnoreReplays() {

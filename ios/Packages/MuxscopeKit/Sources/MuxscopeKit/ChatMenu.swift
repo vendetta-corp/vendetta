@@ -11,7 +11,8 @@ public enum ChatAction: String, CaseIterable, Sendable {
     case removeFromManager
     /// What the agents a manager creates run with.
     case teamChoices
-    /// Ends a manager's team; its members stay, free.
+    /// Ends a manager's team; its members stay, free. A manager in another's
+    /// team leaves it first (Remove from Manager), keeping its own.
     case stopManaging
     case stop, delete
 
@@ -31,7 +32,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
         if !topic.master { rest.append(.rename) }
         rest.append(.picture)
         if !topic.master && topic.managedBy != nil { rest.append(.removeFromManager) }
-        if !topic.master && topic.manager { rest += [.teamChoices, .stopManaging] }
+        if !topic.master && topic.manager { rest += topic.managedBy == nil ? [.teamChoices, .stopManaging] : [.teamChoices] }
         if topic.state != .exited { rest.append(.stop) }
         if !topic.master { rest.append(.delete) }
         if !open && voice { rest.insert(.voiceNote, at: 0) }

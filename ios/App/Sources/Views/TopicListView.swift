@@ -110,7 +110,7 @@ struct TopicListView: View {
             titleVisibility: .visible
         ) {
             if let topics = releasing {
-                Button(topics.contains { model.listing.topics[$0]?.manager == true } ? "Stop Managing" : "Remove from Manager", role: .destructive) {
+                Button("Stop Managing", role: .destructive) {
                     Task {
                         if await model.release(topics) { withAnimation(.snappy) { selecting = false } }
                     }
@@ -202,9 +202,11 @@ struct TopicListView: View {
                         let folds = FoldedTeams(foldedRaw)
                         let filtered = !query.trimmingCharacters(in: .whitespaces).isEmpty
                         ForEach(section.rows.prefix(limit)) { row in
-                            let folded = folds.contains(row.id)
-                            chatRow(row.topic, team: filtered ? nil : TeamFold(row: row, folded: folded) { fold(row.id) })
-                            ForEach(row.shownMembers(folded: folded, searching: filtered)) { chatRow($0, nested: true) }
+                            // A manager's team beneath it, a sub-manager's beneath that.
+                            ForEach(row.lines(folded: folds, searching: filtered)) { line in
+                                let team = filtered ? nil : TeamFold(row: line.row, folded: folds.contains(line.id)) { fold(line.id) }
+                                chatRow(line.topic, depth: line.depth, team: team)
+                            }
                         }
                         ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
                         if section.rows.count > limit {
@@ -375,14 +377,14 @@ struct TopicListView: View {
         }
     }
 
-    private func chatRow(_ topic: Topic, nested: Bool = false, team: TeamFold? = nil) -> some View {
+    private func chatRow(_ topic: Topic, depth: Int = 0, team: TeamFold? = nil) -> some View {
         let choice = selecting
             ? ChatListRow.Choice(selected: selected.contains(topic.id)) {
                 Haptics.select()
                 if let index = selected.firstIndex(of: topic.id) { selected.remove(at: index) } else { selected.append(topic.id) }
             }
             : nil
-        return ChatListRow(topic: topic, title: topic.title, nested: nested, team: team, choice: choice) { stopping = $0 }
+        return ChatListRow(topic: topic, title: topic.title, depth: depth, team: team, choice: choice) { stopping = $0 }
     }
 
     /// The chosen chats still listed, in the order chosen.
@@ -390,26 +392,36 @@ struct TopicListView: View {
         selected.compactMap { model.listing.topics[$0] }.filter { !$0.master }
     }
 
+    /// The managers releasing dismisses: those in no team. One in a team
+    /// leaves it instead, keeping its own.
+    private func dismissing(_ topics: [Topic]) -> [Topic] {
+        topics.filter { $0.manager && $0.managedBy == nil }
+    }
+
     private var releaseTitle: String {
-        let names = (releasing ?? []).compactMap { model.listing.topics[$0] }.filter(\.manager).map(\.title)
+        let names = dismissing((releasing ?? []).compactMap { model.listing.topics[$0] }).map(\.title)
         return names.count == 1 ? "Stop managing \(names[0])'s team?" : "Stop managing \(names.count) teams?"
     }
 
     private var releaseMessage: String {
         let topics = (releasing ?? []).compactMap { model.listing.topics[$0] }
-        let managers = topics.filter(\.manager)
+        let managers = dismissing(topics)
         let members = topics.count - managers.count
         var text = managers.count == 1
             ? "Its members keep running, each on its own. Muxscope tells \(managers[0].title)."
             : "Their members keep running, each on its own. Muxscope tells the managers."
-        if members > 0 { text += members == 1 ? " The chosen member leaves its team too." : " The chosen members leave their teams too." }
+        if members > 0 {
+            text += members == 1
+                ? " The chosen member leaves its team too, keeping any of its own."
+                : " The chosen members leave their teams too, keeping any of their own."
+        }
         return text
     }
 
     /// Takes the chosen members out of their teams; ending a manager's team asks first.
     private func release(_ topics: [Topic]) {
         guard !topics.isEmpty else { return }
-        if topics.contains(where: \.manager) {
+        if !dismissing(topics).isEmpty {
             releasing = topics.map(\.id)
         } else {
             Task {
@@ -633,14 +645,15 @@ struct ChatListRow: View {
     @Environment(AppModel.self) private var model
     var topic: Topic
     var title: String
-    var nested = false
+    /// How deep beneath a top-level chat it is drawn.
+    var depth = 0
     /// A manager's team, which the row folds and unfolds.
     var team: TeamFold? = nil
     var choice: Choice? = nil
     var stop: (Topic) -> Void
 
     var body: some View {
-        let row = TopicRow(topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id), nested: nested, team: team)
+        let row = TopicRow(topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id), depth: depth, team: team)
             .modifier(TeamFoldActions(team: team))
         if choice == nil {
             content(row).modifier(ChatActions(topic: topic, title: title, stop: stop))
@@ -658,14 +671,14 @@ struct ChatListRow: View {
                 link(row)
                 TeamFoldButton(team: team)
             }
-            .listRowInsets(TopicRow.insets(nested: nested))
+            .listRowInsets(TopicRow.insets(depth: depth))
             // On wide screens the whole row shows the selection, as a link's does.
             .listRowBackground(
                 model.wide && choice == nil
                     ? (model.selection == .topic(topic.id) ? Color.app.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground))
                     : nil)
         } else {
-            link(row).listRowInsets(TopicRow.insets(nested: nested))
+            link(row).listRowInsets(TopicRow.insets(depth: depth))
         }
     }
 
@@ -702,8 +715,8 @@ struct SelectionBar: View {
     var remove: () -> Void
 
     var body: some View {
-        // A manager is never a member, so it cannot join a team.
-        let joinable = !selected.isEmpty && !selected.contains(where: \.manager)
+        // A manager joins a team as a sub-manager, keeping its own.
+        let joinable = !selected.isEmpty
         let inTeams = selected.contains { $0.manager || $0.managedBy != nil }
         VStack(spacing: 6) {
             Text(status)
@@ -733,8 +746,7 @@ struct SelectionBar: View {
         switch selected.count {
         case 0: return "Choose agents"
         case let count:
-            let chosen = count == 1 ? "1 agent selected" : "\(count) agents selected"
-            return selected.contains(where: \.manager) ? chosen + " · a manager can't join a team" : chosen
+            return count == 1 ? "1 agent selected" : "\(count) agents selected"
         }
     }
 
@@ -1261,16 +1273,19 @@ struct TopicRow: View {
     var icon: String?
     var colors: (Color, Color)? = nil
     var pinned = false
-    /// A member under its manager: indented, with a smaller avatar.
-    var nested = false
+    /// How deep beneath a top-level chat: a member is indented under its
+    /// manager, with a smaller avatar, and a sub-manager's members further.
+    var depth = 0
+    private var nested: Bool { depth > 0 }
     /// A manager's team, whose control beside the row stands for the manager's mark.
     var team: TeamFold? = nil
     /// Close to Telegram's rows: the avatar nearly fills the row's height.
     static let insets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
 
-    static func insets(nested: Bool) -> EdgeInsets {
+    static func insets(depth: Int) -> EdgeInsets {
         var insets = insets
-        if nested { insets.leading += 34 }
+        // Each level deeper by less, up to four, so a phone keeps room for names.
+        if depth > 0 { insets.leading += 34 + 20 * CGFloat(min(depth, 4) - 1) }
         return insets
     }
 
@@ -1484,9 +1499,10 @@ struct TeamTagMark: View {
     var followed = false
 
     var body: some View {
-        if let topic, let tag = TeamTag.of(topic, in: model.listing.topics, nested: nested), shows(tag) {
+        let tags = topic.map { TeamTag.tags(of: $0, in: model.listing.topics, nested: nested).filter(shows) } ?? []
+        if !tags.isEmpty {
             if separated { Text("·").foregroundStyle(.secondary) }
-            TeamTagLabel(tag: tag, size: size)
+            ForEach(Array(tags.enumerated()), id: \.offset) { TeamTagLabel(tag: $0.element, size: size) }
             if followed { Text("·").foregroundStyle(.secondary) }
         }
     }
@@ -1505,9 +1521,17 @@ struct ManagerLink: View {
     var topic: Topic
     /// After other text on its line, behind a dot.
     var separated = false
+    /// Which of a sub-manager's two tags: its own `Manager`, or its manager's.
+    var part = TeamTagMark.Part.all
 
     var body: some View {
-        if let tag = TeamTag.of(topic, in: model.listing.topics) {
+        let tag = TeamTag.tags(of: topic, in: model.listing.topics).first { tag in
+            switch (part, tag) {
+            case (.all, _), (.manager, .manager), (.member, .member): true
+            default: false
+            }
+        }
+        if let tag {
             if case .member = tag, let manager = topic.managedBy {
                 if separated { Text("·") }
                 Button { model.push(.topic(manager)) } label: { TeamTagLabel(tag: tag) }

@@ -36,6 +36,17 @@ final class TeamTagTests: XCTestCase {
         XCTAssertEqual(TeamTag.member("Lead").spoken, "Managed by Lead")
     }
 
+    /// A manager in another's team carries both tags away from its manager,
+    /// and only `Manager` beneath it.
+    func testASubManagerCarriesBothTags() {
+        var topics = topics
+        topics["near"]?.manager = true
+        XCTAssertEqual(TeamTag.tags(of: topics["near"]!, in: topics), [.manager, .member("Review team agents")])
+        XCTAssertEqual(TeamTag.tags(of: topics["near"]!, in: topics, nested: true), [.manager])
+        XCTAssertEqual(TeamTag.of(topics["near"]!, in: topics), .manager)
+        XCTAssertEqual(TeamTag.tags(of: topics["m"]!, in: topics), [])
+    }
+
     /// The tag shows the manager's current name: a rename shows at once.
     func testTheTagFollowsTheManagersName() {
         var renamed = topics
