@@ -6900,9 +6900,6 @@ button.task__body:hover {
 .declared-row .row__id {
   font-size: var(--text-2xs);
 }
-.declared-row .row__bottom .declared-mark {
-  margin-right: var(--space-xs);
-}
 /* A project row's muxscope.toml waiting on the owner: asked, like a question; broken, in the alarm tone. */
 .file-need {
   padding: 2px 5px;

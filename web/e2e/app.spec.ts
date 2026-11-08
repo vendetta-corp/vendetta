@@ -5355,8 +5355,8 @@ test("shows a project's declared team with each agent's state, nested by its dec
   await expect(declaredRow(card, "backend")).toContainText("Paused");
   await expect(declaredRow(card, "tests")).toContainText("Failed: kept exiting soon after starting");
   // Failure alone takes colour.
-  await expect(declaredRow(card, "tests").locator(".declared-mark")).toHaveClass(/is-failed/);
-  await expect(declaredRow(card, "backend").locator(".declared-mark")).not.toHaveClass(/is-failed/);
+  await expect(declaredRow(card, "tests").locator(".row__subtitle")).toHaveClass(/is-alarm/);
+  await expect(declaredRow(card, "backend").locator(".row__subtitle")).not.toHaveClass(/is-alarm/);
   // A running one opens its chat; Start where paused or failed; Approve where it waits.
   await expect(declaredRow(card, "lead").locator('a[href="#/topic/t16"]')).toBeVisible();
   await expect(declaredRow(card, "lead").getByRole("button")).toHaveCount(0);
