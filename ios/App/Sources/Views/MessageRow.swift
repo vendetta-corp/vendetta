@@ -404,6 +404,7 @@ struct OriginCard: View {
         case .agent: "apple.terminal"
         case .schedule: "calendar.badge.clock"
         case .dictation: "mic.fill"
+        case .person: "person.fill"
         }
     }
 }

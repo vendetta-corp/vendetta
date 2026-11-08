@@ -35,6 +35,8 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         deletes_ms: None,
         machine: None,
         declared: None,
+        shared: None,
+        shares: Vec::new(),
     }
 }
 
@@ -79,6 +81,8 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             groups: vec![Group {
                 id: "g1".into(),
                 name: "muxscope".into(),
+                shared_by: None,
+                machine: None,
             }],
             topics,
             messages,

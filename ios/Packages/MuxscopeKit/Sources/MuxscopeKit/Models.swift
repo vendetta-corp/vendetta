@@ -688,7 +688,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             // A prompt someone else sent is not the owner's to track.
             origin = WireOrigin(
                 kind: sender.kind, name: sender.name.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 },
-                topic: sender.topic.flatMap { $0.isEmpty ? nil : $0 })
+                topic: sender.topic.flatMap { $0.isEmpty ? nil : $0 }, via: sender.via)
             self.delivery = nil
             receipt = nil
         }
@@ -799,6 +799,7 @@ extension WireOrigin {
         case .agent: return name.map { ("From", $0) } ?? ("From another agent", nil)
         case .schedule: return ("Schedule", name)
         case .dictation: return ("Dictation", nil)
+        case .person: return name.map { ("From", $0) } ?? ("From someone else", nil)
         }
     }
 

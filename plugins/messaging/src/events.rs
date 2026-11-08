@@ -144,7 +144,11 @@ impl Router {
                 | Event::Teams
                 | Event::Actions
                 | Event::Machines
-                | Event::ProjectFiles => {}
+                | Event::ProjectFiles
+                | Event::People
+                | Event::Shares
+                | Event::Jobs
+                | Event::ClaudeLogin => {}
             }
         }
     }

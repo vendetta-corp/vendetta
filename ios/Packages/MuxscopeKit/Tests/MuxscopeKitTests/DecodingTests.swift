@@ -148,12 +148,12 @@ final class DecodingTests: XCTestCase {
         let message = #"{"id":"9","topic":"t1","from":"owner","ts":1793000000000,"kind":"text","text":"**Done**: see [it](muxscope://conversation/abc)","format":"plain""#
         XCTAssertNil(decoded(WireMessage.self, message + "}")?.origin)
         for (json, expected) in [
-            (#"{"kind":"worker","name":"Team update"}"#, WireOrigin(kind: .worker, name: "Team update", topic: nil)),
-            (#"{"kind":"agent","name":"Release lead","topic":"t-lead"}"#, WireOrigin(kind: .agent, name: "Release lead", topic: "t-lead")),
-            (#"{"kind":"agent","name":"Gone"}"#, WireOrigin(kind: .agent, name: "Gone", topic: nil)),
-            (#"{"kind":"schedule","name":"weekly-report"}"#, WireOrigin(kind: .schedule, name: "weekly-report", topic: nil)),
-            (#"{"kind":"dictation"}"#, WireOrigin(kind: .dictation, name: nil, topic: nil)),
-            (#"{"kind":"dictation","name":null,"topic":null}"#, WireOrigin(kind: .dictation, name: nil, topic: nil)),
+            (#"{"kind":"worker","name":"Team update"}"#, WireOrigin(kind: .worker, name: "Team update", topic: nil, via: nil)),
+            (#"{"kind":"agent","name":"Release lead","topic":"t-lead"}"#, WireOrigin(kind: .agent, name: "Release lead", topic: "t-lead", via: nil)),
+            (#"{"kind":"agent","name":"Gone"}"#, WireOrigin(kind: .agent, name: "Gone", topic: nil, via: nil)),
+            (#"{"kind":"schedule","name":"weekly-report"}"#, WireOrigin(kind: .schedule, name: "weekly-report", topic: nil, via: nil)),
+            (#"{"kind":"dictation"}"#, WireOrigin(kind: .dictation, name: nil, topic: nil, via: nil)),
+            (#"{"kind":"dictation","name":null,"topic":null}"#, WireOrigin(kind: .dictation, name: nil, topic: nil, via: nil)),
         ] {
             let read = decoded(WireMessage.self, message + #","origin":"# + json + "}")
             XCTAssertEqual(read?.origin, expected, json)

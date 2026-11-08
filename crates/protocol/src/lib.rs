@@ -14,13 +14,17 @@ mod provider;
 mod questions;
 pub mod reference;
 mod session;
+pub mod sharing;
 mod shortcuts;
 mod state;
 mod titles;
 mod watchdog;
 mod wire;
 
-pub use agent::{AgentInfo, Machine, MachineState, Placement, State};
+pub use agent::{
+    AgentInfo, Machine, MachineState, Placement, ShareGiven, ShareKind, ShareRole, Shared,
+    SharedState, State,
+};
 
 /// Marks a provider process Muxscope itself runs for a utility task, such as
 /// rewriting a reply for listening. Agent discovery skips such processes and
@@ -31,8 +35,8 @@ pub use config::{CONFIG_ENV, config_path};
 pub use dictation::{Dictation, MAX_DICTATION_TEXT};
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
-    conversation_key, key_provider, machine_identity, machine_key, process_identity, process_key,
-    serialized_key, valid_machine_name,
+    conversation_key, key_provider, machine_identity, machine_key, peer_identity, peer_key,
+    process_identity, process_key, serialized_key, valid_machine_name, valid_person_name,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{

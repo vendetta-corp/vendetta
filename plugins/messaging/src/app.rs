@@ -785,6 +785,8 @@ impl State {
             deletes_ms: self.deletes.get(&topic.id).copied(),
             machine: self.machines.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
+            shared: None,
+            shares: Vec::new(),
         }
     }
 
@@ -875,6 +877,7 @@ impl State {
                     .get(&muxscope_protocol::reference::conversation_hash(key))
                     .cloned()
             }),
+            via: None,
         }
     }
 
@@ -1215,6 +1218,8 @@ impl State {
                 .map(|(id, name)| wire::Group {
                     id: id.clone(),
                     name: name.clone(),
+                    shared_by: None,
+                    machine: None,
                 })
                 .collect(),
             topics: self

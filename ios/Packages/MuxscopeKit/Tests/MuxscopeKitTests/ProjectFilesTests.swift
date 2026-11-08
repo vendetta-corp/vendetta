@@ -81,7 +81,7 @@ final class ProjectFilesTests: XCTestCase {
             HistoryEntry(
                 wire: WireHistoryEntry(
                     id: "h", title: "Lead", provider: "claude", project: "shop", state: .running, updated_ms: 0, topic: "t-lead",
-                    conversation_key: "claude:1", kept: false, deletes_ms: nil, machine: nil, declared: nil)))
+                    conversation_key: "claude:1", kept: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil)))
         let placed = files.placing(section, project: "shop", history: history)!
         XCTAssertEqual(placed.rows.map(\.id), ["t-lead", "t-solo"])
         let team = placed.rows[0].team

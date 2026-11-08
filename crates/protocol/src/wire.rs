@@ -72,6 +72,16 @@ pub enum Event {
     /// A project file appeared, changed, or was trusted, or a declared agent's
     /// state changed; reread `project_files`.
     ProjectFiles,
+    /// The people this worker knows, or whether their workers answer,
+    /// changed; reread `people`.
+    People,
+    /// A share was given, changed, or ended, here or by another person;
+    /// reread `shares`. `agents` and `history` follow.
+    Shares,
+    /// A slow job (an instance, a container project) moved a step; reread `jobs`.
+    Jobs,
+    /// The Claude login copy's status changed; reread `claude_login`.
+    ClaudeLogin,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -93,6 +103,10 @@ impl Event {
             Self::Prompts => Topic::Prompts,
             Self::Machines => Topic::Machines,
             Self::ProjectFiles => Topic::ProjectFiles,
+            Self::People => Topic::People,
+            Self::Shares => Topic::Shares,
+            Self::Jobs => Topic::Jobs,
+            Self::ClaudeLogin => Topic::ClaudeLogin,
             Self::Resync => Topic::Resync,
         }
     }
@@ -115,6 +129,10 @@ pub enum Topic {
     Prompts,
     Machines,
     ProjectFiles,
+    People,
+    Shares,
+    Jobs,
+    ClaudeLogin,
     Resync,
 }
 

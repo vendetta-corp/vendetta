@@ -1,5 +1,5 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
@@ -341,7 +341,7 @@ function AlertBubble({ message, sound, onLink, highlighted }: { message: Message
   );
 }
 
-const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, agent: Bot, schedule: CalendarClock, dictation: Mic };
+const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, agent: Bot, schedule: CalendarClock, dictation: Mic, person: User };
 
 /**
  * A prompt someone else sent in the owner's place: a card labeled with its sender,

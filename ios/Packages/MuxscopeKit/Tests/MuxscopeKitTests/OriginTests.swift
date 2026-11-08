@@ -15,13 +15,13 @@ final class OriginTests: XCTestCase {
 
     func testAPromptSomeoneElseSentCarriesItsSenderAndIsNeverTracked() throws {
         let update = try XCTUnwrap(Message(json: owner(["origin": ["kind": "worker", "name": "Team update"], "receipt": "waiting"])))
-        XCTAssertEqual(update.origin, WireOrigin(kind: .worker, name: "Team update", topic: nil))
+        XCTAssertEqual(update.origin, WireOrigin(kind: .worker, name: "Team update", topic: nil, via: nil))
         XCTAssertNil(update.delivery)
         XCTAssertNil(update.receipt)
         XCTAssertFalse(update.isOwn)
         XCTAssertNil(update.resendText.flatMap { _ in update.receipt })
         let brief = try XCTUnwrap(Message(json: owner(["origin": ["kind": "agent", "name": "Release lead", "topic": "t-lead"]])))
-        XCTAssertEqual(brief.origin, WireOrigin(kind: .agent, name: "Release lead", topic: "t-lead"))
+        XCTAssertEqual(brief.origin, WireOrigin(kind: .agent, name: "Release lead", topic: "t-lead", via: nil))
         // The owner's own prompt is still tracked.
         let mine = try XCTUnwrap(Message(json: owner(["receipt": "waiting"])))
         XCTAssertNil(mine.origin)
@@ -34,7 +34,7 @@ final class OriginTests: XCTestCase {
 
     func testOnlyAnOwnerSideMessageWithAKnownKindHasAnOrigin() throws {
         XCTAssertNil(Message(json: owner(["from": "agent", "origin": ["kind": "worker"]]))?.origin)
-        XCTAssertEqual(Message(json: owner(["origin": ["kind": "schedule", "name": "  "]]))?.origin, WireOrigin(kind: .schedule, name: nil, topic: nil))
+        XCTAssertEqual(Message(json: owner(["origin": ["kind": "schedule", "name": "  "]]))?.origin, WireOrigin(kind: .schedule, name: nil, topic: nil, via: nil))
         XCTAssertEqual(Message(json: owner(["origin": ["kind": "agent", "name": "A", "topic": ""]]))?.origin?.topic, nil)
         // A kind this app does not know yet leaves the message, as the owner's.
         let unknown = try XCTUnwrap(Message(json: owner(["origin": ["kind": "robot", "name": "R2"]])))
@@ -44,14 +44,14 @@ final class OriginTests: XCTestCase {
     }
 
     func testCardsAreLabeledWithTheirSender() {
-        XCTAssertTrue(WireOrigin(kind: .worker, name: "Team update", topic: nil).label == ("Team update", nil))
-        XCTAssertTrue(WireOrigin(kind: .worker, name: nil, topic: nil).label == ("Muxscope", nil))
-        XCTAssertTrue(WireOrigin(kind: .agent, name: "Review agent", topic: "t9").label == ("From", "Review agent"))
-        XCTAssertTrue(WireOrigin(kind: .agent, name: nil, topic: nil).label == ("From another agent", nil))
-        XCTAssertTrue(WireOrigin(kind: .schedule, name: "daily-seo", topic: nil).label == ("Schedule", "daily-seo"))
-        XCTAssertTrue(WireOrigin(kind: .schedule, name: nil, topic: nil).label == ("Schedule", nil))
-        XCTAssertTrue(WireOrigin(kind: .dictation, name: "x", topic: nil).label == ("Dictation", nil))
-        XCTAssertEqual(WireOrigin(kind: .schedule, name: "daily-seo", topic: nil).title, "Schedule daily-seo")
+        XCTAssertTrue(WireOrigin(kind: .worker, name: "Team update", topic: nil, via: nil).label == ("Team update", nil))
+        XCTAssertTrue(WireOrigin(kind: .worker, name: nil, topic: nil, via: nil).label == ("Muxscope", nil))
+        XCTAssertTrue(WireOrigin(kind: .agent, name: "Review agent", topic: "t9", via: nil).label == ("From", "Review agent"))
+        XCTAssertTrue(WireOrigin(kind: .agent, name: nil, topic: nil, via: nil).label == ("From another agent", nil))
+        XCTAssertTrue(WireOrigin(kind: .schedule, name: "daily-seo", topic: nil, via: nil).label == ("Schedule", "daily-seo"))
+        XCTAssertTrue(WireOrigin(kind: .schedule, name: nil, topic: nil, via: nil).label == ("Schedule", nil))
+        XCTAssertTrue(WireOrigin(kind: .dictation, name: "x", topic: nil, via: nil).label == ("Dictation", nil))
+        XCTAssertEqual(WireOrigin(kind: .schedule, name: "daily-seo", topic: nil, via: nil).title, "Schedule daily-seo")
     }
 
     func testAnOriginSurvivesSavingAndEdits() throws {

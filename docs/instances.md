@@ -49,3 +49,7 @@ ranges, the user, and the home with their conversations, login, and containers.
 
 Only users `add` made are touched; the record is `instances.json` in your state
 directory.
+
+Your app and web devices can do all of this too (People, in Settings), so a paired
+device of yours can cause `sudo` actions. Revoke a lost device at once:
+`muxscope-messaging app devices`, then `muxscope-messaging app revoke ID`.

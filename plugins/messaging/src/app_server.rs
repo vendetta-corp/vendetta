@@ -105,6 +105,7 @@ impl Shared {
                 .voice_max_seconds
                 .load(std::sync::atomic::Ordering::Relaxed),
             web_push_key: self.web_push_key.clone(),
+            admin: false,
         }
     }
 }
@@ -2475,6 +2476,7 @@ fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 deletes_ms: entry["deletes_ms"].as_i64(),
                 machine: wire::AgentMachine::from_entry(entry),
                 declared: wire::Declared::from_entry(entry),
+                shared: None,
             })
         })
         .collect();
@@ -2648,6 +2650,7 @@ fn overview(value: &Value) -> wire::Overview {
                     deletes_ms: agent["deletes_ms"].as_i64(),
                     machine: wire::AgentMachine::from_entry(agent),
                     declared: wire::Declared::from_entry(agent),
+                    shared: None,
                     peek: peek(&agent["peek"]),
                 }
             })
