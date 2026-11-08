@@ -66,6 +66,10 @@ const topics: Record<string, J> = {
   t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute, offBoard: true },
   // Muted, as agents a manager starts are: its unread messages never join a total.
   t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managed_by: "t11", read: "0", created_ms: now - 19 * 60 * minute, offBoard: true, muted: true },
+  // A sub-manager in Docs lead's team, with a team of its own: three levels, as teams nest.
+  t13: { id: "t13", title: "API reference lead", state: "idle", group: "g-docs", master: false, manager: true, managed_by: "t11", read: "0", created_ms: now - 14 * 60 * minute, offBoard: true, muted: true },
+  t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managed_by: "t13", read: "0", created_ms: now - 13 * 60 * minute, offBoard: true, muted: true },
+  t15: { id: "t15", title: "Error codes table", state: "idle", group: "g-docs", master: false, managed_by: "t13", read: "0", created_ms: now - 12 * 60 * minute, offBoard: true, muted: true },
 };
 
 /** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
@@ -556,6 +560,9 @@ add({ topic: "t12", from: "agent", ts: now - 18 * 60 * minute, text: "Read the l
 add({ topic: "t12", from: "agent", ts: now - 17 * 60 * minute, text: "Grouped them by area.", format: "plain" });
 add({ topic: "t12", from: "agent", ts: now - 16 * 60 * minute, text: "The changelog draft is ready for Docs lead.", format: "plain" });
 add({ topic: "t11", from: "agent", ts: now - 15 * 60 * minute, text: "The changelog is drafted; it needs your review.", format: "plain" });
+add({ topic: "t13", from: "agent", ts: now - 11 * 60 * minute, text: "Split the reference into endpoints and error codes.", format: "plain" });
+add({ topic: "t15", from: "agent", ts: now - 10 * 60 * minute, text: "The error codes table covers every 4xx the API returns.", format: "plain" });
+add({ topic: "t14", from: "agent", ts: now - 9 * 60 * minute, text: "Writing a curl example for each endpoint.", format: "plain" });
 topics.t7.pins = [
   { page: "2026-10-31-weekly-plan", title: "Weekly plan", blob: pageBlobId("2026-10-31-weekly-plan") },
   { page: "2026-10-31-training-log", title: "Training log", blob: pageBlobId("2026-10-31-training-log") },
@@ -1700,11 +1707,13 @@ function withReferences(text: string, mentions: J[]): string {
 /** Why the worker refuses this team change, nothing changed; none when it goes ahead. */
 function teamRefusal(manager: J | undefined, members: J[]): string | undefined {
   if (manager?.master) return "The Master never manages a team";
-  if (manager?.managed_by && topics[manager.managed_by]) return "A member of a team cannot manage one; release it from its manager first";
+  // The manager's own managers, at any depth: none of them may join its team.
+  const above = new Set<string>();
+  for (let at = manager?.managed_by; at && topics[at] && !above.has(at); at = topics[at].managed_by) above.add(at);
   for (const member of members) {
     if (member.master) return "The Master is never in a team";
     if (manager && member.id === manager.id) return "An agent cannot manage itself";
-    if (member.manager) return "A manager cannot join another team; release its own members first";
+    if (above.has(member.id)) return "An agent cannot join the team of a manager in its own team, at any depth";
   }
   return undefined;
 }
@@ -2387,7 +2396,8 @@ function handle(ws: any, frame: J) {
           const dismissed: string[] = [];
           const told = new Map<string, string[]>();
           for (const t of chosen) {
-            if (t.manager) {
+            // A sub-manager leaves its team and keeps its own; a manager in no team stops managing.
+            if (t.manager && !(t.managed_by && topics[t.managed_by])) {
               for (const member of Object.values(topics).filter((m) => m.managed_by === t.id)) {
                 delete member.managed_by;
                 emit({ type: "topic", topic: member });

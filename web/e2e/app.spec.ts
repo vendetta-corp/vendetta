@@ -4483,7 +4483,7 @@ test("tags managers wherever their names show, and members wherever they are not
   const sweep = titled(projectGroup(page, "docs-site"), "Changelog sweep");
   await expect(sweep).toHaveClass(/row--member/);
   await expect(sweep.locator(".team-tag")).toHaveCount(0);
-  await expect(page.locator(".sidebar .row--member .team-tag")).toHaveCount(0);
+  await expect(page.locator(".sidebar .row--member .team-tag--member")).toHaveCount(0);
   await expect(titled(projectGroup(page, "acme-art.shop"), "Changelog sweep")).toHaveCount(0);
   // A search that leaves its manager out lists it alone, tagged with its manager's name.
   await page.getByLabel("Search chats").fill("sweep");
@@ -4614,6 +4614,108 @@ test("folds a manager's team beneath it, says what it hides, remembers it, and a
   await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);
 });
 
+/** An agent in the Add to Manager dialog by its exact title, not by a member tag naming it. */
+const choice = (page: Page, title: string) => page.getByRole("dialog", { name: "Add to Manager" }).locator(".project-option").filter({ has: page.locator(".project-option__title", { hasText: new RegExp(`^${title}$`) }) });
+
+/** The rows of a project in the chat list: title, depth, and left edge. */
+const listedRows = (page: Page, project: string) =>
+  projectGroup(page, project)
+    .locator(".row")
+    .evaluateAll((rows) => rows.map((r) => ({ title: r.querySelector(".row__title")?.textContent ?? "", depth: Number((r as HTMLElement).dataset.depth ?? 0), x: Math.round(r.getBoundingClientRect().x) })));
+
+test("nests a sub-manager's team beneath it, three levels deep, in the chat list and the project's page", async ({ page }) => {
+  await open(page);
+  const rows = await listedRows(page, "docs-site");
+  const titles = rows.map((r) => `${"  ".repeat(r.depth)}${r.title}`);
+  // Docs lead manages API reference lead and Changelog sweep; API reference lead manages two of its own.
+  const lead = titles.indexOf("Docs lead");
+  expect(titles.slice(lead, lead + 5)).toEqual(["Docs lead", "  API reference lead", "    Endpoint examples", "    Error codes table", "  Changelog sweep"]);
+  const x = (title: string) => rows.find((r) => r.title === title)!.x;
+  expect(x("API reference lead")).toBeGreaterThan(x("Docs lead"));
+  expect(x("Endpoint examples")).toBeGreaterThan(x("API reference lead"));
+  expect(x("Endpoint examples")).toBe(x("Error codes table"));
+  expect(x("Changelog sweep")).toBe(x("API reference lead"));
+  // The sub-manager wears Manager and folds; nested beneath its manager, no member tag.
+  const sub = titled(projectGroup(page, "docs-site"), "API reference lead");
+  await expect(sub.locator(".team-tag--manager")).toHaveAttribute("title", "Manager of 2 agents");
+  await expect(sub.locator(".team-tag--member")).toHaveCount(0);
+  await expect(sub.getByRole("button", { name: "Hide API reference lead’s team" })).toBeVisible();
+  await expect(row(page, "Docs lead").locator(".team-tag--manager").first()).toHaveAttribute("title", "Manager of 2 agents");
+  // A member stands alone in a search, tagged with its direct manager.
+  await page.getByLabel("Search chats").fill("error codes");
+  const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Error codes table$/ }) });
+  await expect(alone).not.toHaveClass(/row--member/);
+  await expect(alone.locator(".team-tag--member")).toContainText("↳ API reference lead");
+  // The sub-manager alone wears both tags.
+  await page.getByLabel("Search chats").fill("API reference");
+  const subAlone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^API reference lead$/ }) });
+  await expect(subAlone.locator(".team-tag--manager")).toHaveText("Manager");
+  await expect(subAlone.locator(".team-tag--member")).toContainText("↳ Docs lead");
+  await page.getByLabel("Search chats").fill("");
+  // The project's own page nests them the same way, and its search keeps the chain above a match.
+  await page.locator(".project__toggle", { hasText: "docs-site" }).click();
+  const main = page.getByRole("main", { name: "docs-site" });
+  const agents = main.getByRole("region", { name: "Agents" });
+  await expect(agents.locator('.row[data-depth="2"]')).toHaveCount(2);
+  await expect(agents.locator('.row[data-depth="1"]')).toHaveCount(2);
+  await main.getByLabel("Search docs-site").fill("endpoint");
+  await expect(agents.locator(".row .row__title")).toHaveText(["Docs lead", "API reference lead", "Endpoint examples"]);
+});
+
+test("folding a manager hides its whole subtree, folding a sub-manager only its own team", async ({ page }) => {
+  await open(page);
+  const docs = projectGroup(page, "docs-site");
+  const sub = titled(docs, "API reference lead");
+  await sub.getByRole("button", { name: "Hide API reference lead’s team" }).click();
+  await expect(titled(docs, "Endpoint examples")).toHaveCount(0);
+  await expect(titled(docs, "Error codes table")).toHaveCount(0);
+  await expect(titled(docs, "Changelog sweep")).toHaveClass(/row--member/);
+  await expect(sub.locator(".row__folded")).toHaveText("2 hidden");
+  // The manager above hides everything beneath it, and counts it all.
+  const lead = titled(docs, "Docs lead");
+  await lead.getByRole("button", { name: "Hide Docs lead’s team" }).click();
+  await expect(docs.locator(".row--member")).toHaveCount(0);
+  await expect(lead.locator(".row__folded")).toHaveText("4 hidden");
+  // Unfolded again, the sub-manager's own fold still holds.
+  await lead.getByRole("button", { name: "Show Docs lead’s team" }).click();
+  await expect(titled(docs, "API reference lead")).toHaveClass(/row--member/);
+  await expect(titled(docs, "Endpoint examples")).toHaveCount(0);
+  await titled(docs, "API reference lead").getByRole("button", { name: "Show API reference lead’s team" }).click();
+  await expect(titled(docs, "Endpoint examples")).toHaveAttribute("data-depth", "2");
+});
+
+test("a sub-manager leaves its team keeping its own, and a manager never joins a team beneath it", async ({ page }) => {
+  // Every row of a project shows, as the HUD manager's team joins docs-site.
+  await open(page, "#/", { projectLimit: "0" });
+  const docs = projectGroup(page, "docs-site");
+  // A manager joins another's team: the HUD manager and its team go beneath Docs lead.
+  await page.getByRole("button", { name: "Select agents" }).click();
+  await page.getByRole("checkbox", { name: "Select Docs lead" }).click();
+  await selectionBar(page).getByRole("button", { name: "Add to Manager…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add to Manager" });
+  const choices = dialog.locator(".project-option");
+  await expect(choices.first()).toBeVisible();
+  // Nothing in its own team, at any depth, can take it.
+  for (const title of ["Docs lead", "API reference lead", "Endpoint examples", "Error codes table", "Changelog sweep", "Master"]) await expect(choice(page, title)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("checkbox", { name: "Select Docs lead" }).click();
+  await page.getByRole("checkbox", { name: "Select Fix the HUD resize" }).click();
+  await selectionBar(page).getByRole("button", { name: "Add to Manager…" }).click();
+  await choice(page, "Docs lead").click();
+  await expect(page.locator(".toast")).toHaveText("Added 1 agent to Docs lead");
+  await expect(titled(docs, "Fix the HUD resize")).toHaveAttribute("data-depth", "1");
+  await expect(titled(docs, "Web client parity")).toHaveAttribute("data-depth", "2");
+  // A sub-manager's menu offers leaving its team, never dissolving its own.
+  await titled(docs, "API reference lead").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Stop Managing" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Remove from Manager" }).click();
+  await expect(page.locator(".toast")).toHaveText("Removed 1 agent from its manager");
+  const sub = titled(docs, "API reference lead");
+  await expect(sub).not.toHaveClass(/row--member/);
+  await expect(sub.locator(".team-tag--manager")).toHaveText("Manager");
+  await expect(titled(docs, "Endpoint examples")).toHaveAttribute("data-depth", "1");
+});
+
 test("selects agents and starts a manager for them with a request", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Select agents" }).click();
@@ -4656,11 +4758,12 @@ test("adds agents to a manager from another project, and warns when it was not t
   await selectionBar(page).getByRole("button", { name: "Add to Manager…" }).click();
   const dialog = page.getByRole("dialog", { name: "Add to Manager" });
   const choices = dialog.locator(".project-option");
-  // Managers first; never the Master, a member of a team, or the chosen.
+  // Managers first; never the Master or the chosen. A member of a team may manage one.
   await expect(choices.first()).toContainText("Fix the HUD resize");
   await expect(choices.first()).toContainText("manages 2 agents");
-  for (const title of ["Master", "Web client parity", "Resumed audit", "Checkout copy"]) await expect(choices.filter({ hasText: title })).toHaveCount(0);
-  await choices.filter({ hasText: "Fix the HUD resize" }).click();
+  for (const title of ["Master", "Checkout copy"]) await expect(choices.filter({ hasText: title })).toHaveCount(0);
+  await expect(choices.filter({ hasText: "Web client parity" })).toHaveCount(1);
+  await choice(page, "Fix the HUD resize").click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".toast")).toHaveText("Added 1 agent to Fix the HUD resize");
   await expect(selectionBar(page)).toHaveCount(0);
@@ -4673,7 +4776,7 @@ test("adds agents to a manager from another project, and warns when it was not t
   await page.getByRole("button", { name: "Select agents" }).click();
   await page.getByRole("checkbox", { name: "Select Product photos" }).click();
   await selectionBar(page).getByRole("button", { name: "Add to Manager…" }).click();
-  await page.getByRole("dialog", { name: "Add to Manager" }).locator(".project-option", { hasText: "Fix the HUD resize" }).click();
+  await choice(page, "Fix the HUD resize").click();
   await expect(page.locator(".toast--warning")).toContainText("was not told: It is waiting on an approval");
   await expect(row(page, "Fix the HUD resize").locator(`.team-tag--manager[title="Manager of 4 agents"]`)).toBeVisible();
 });
@@ -4686,12 +4789,12 @@ test("removes agents from their manager, and confirms before dissolving a team",
   await expect(page.locator(".toast")).toHaveText("Removed 1 agent from its manager");
   await expect(row(page, "Resumed audit")).not.toHaveClass(/row--member/);
   await expect(row(page, "Fix the HUD resize").locator(`.team-tag--manager[title="Manager of 1 agent"]`)).toBeVisible();
-  // A selection with a manager: it cannot join a team, and its team ends only once confirmed.
+  // A selection with a manager: it may join a team, and its team ends only once confirmed.
   await page.getByRole("button", { name: "Select agents" }).click();
   await page.getByRole("checkbox", { name: "Select Fix the HUD resize" }).click();
   const bar = selectionBar(page);
-  await expect(bar.getByRole("button", { name: "New Manager" })).toBeDisabled();
-  await expect(bar.getByRole("button", { name: "Add to Manager…" })).toBeDisabled();
+  await expect(bar.getByRole("button", { name: "New Manager" })).toBeEnabled();
+  await expect(bar.getByRole("button", { name: "Add to Manager…" })).toBeEnabled();
   await bar.getByRole("button", { name: "Remove from Manager" }).click();
   const confirm = page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" });
   await expect(confirm.locator(".confirm__items li")).toHaveText(["Fix the HUD resize: 1 agent"]);
@@ -5064,8 +5167,8 @@ test("lists projects with their agents by state, remembered, and opens one to it
   // Only exited conversations: a chat, or history alone.
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
   await expect(countsOf(projectRow(page, "recipes"))).toHaveAttribute("aria-label", "1 exited");
-  // A manager's member counts with its manager, as the tree lists it.
-  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "2 ready");
+  // A manager's members count with it, as the tree lists them, at every level: Docs lead, its two, and its sub-manager's two.
+  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "5 ready");
   // Unread messages stay visible on the project.
   await expect(projectRow(page, "muxscope").locator(".unread-badge, .badge").first()).toBeVisible();
   await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
