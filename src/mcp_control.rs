@@ -3322,6 +3322,11 @@ impl Control {
     /// what the peers route builds on.
     pub(crate) fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value> {
         if !self.local_only {
+            match crate::admin::route(self, name, &arguments) {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error) => return Err(error),
+            }
             match crate::machines::route::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}

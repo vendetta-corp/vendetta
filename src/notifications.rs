@@ -598,6 +598,8 @@ fn run(
                 crate::machines::link::start(config_path.clone(), server.publisher());
                 // People on this computer: links to their workers, and theirs to this one.
                 crate::peers::start(server.peer_context(config.tmux_socket()));
+                // Jobs the apps start: instances and container projects.
+                crate::admin::start(server.publisher());
             }
             if let Some(transcription) = &config.transcription {
                 server.serve_transcription(

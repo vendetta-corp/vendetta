@@ -524,6 +524,23 @@ impl Session {
             "directory" => self.take_directory(params),
             "projects" => self.projects(),
             "claude_target" => self.claude_target(params),
+            "pair" => {
+                ensure!(
+                    self.person.admin,
+                    "admin_only: only the admin pairs another person's devices"
+                );
+                crate::admin::pair_here()
+            }
+            "jobs"
+            | "container_projects"
+            | "container_project_create"
+            | "container_project_remove_plan"
+            | "container_project_remove"
+            | "machine_start"
+            | "machine_stop"
+            | "machine_recreate"
+            | "machine_fetch"
+            | "machine_update" => self.admin_call(method, params),
             _ if allowed(method) => self.by_id(method, params),
             _ => bail!("peer_unsupported: {method} is not offered across a share"),
         }
@@ -833,6 +850,23 @@ impl Session {
             (self.peers.context.publish)(&Event::ClaudeProxyTargets);
         }
         Ok(json!({ "dir": dir }))
+    }
+
+    /// The admin's container project and machine calls, carried out here as
+    /// this person: names, URLs, and choices only, an existing folder in
+    /// this home.
+    fn admin_call(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        ensure!(
+            self.person.admin,
+            "admin_only: only the admin manages another person's container projects"
+        );
+        if let Some(map) = params.as_object_mut() {
+            map.remove("instance");
+            if method == "container_project_create" {
+                map.insert("remote".into(), json!(true));
+            }
+        }
+        self.control.call(method, params)
     }
 
     /// The admin's view of this person's projects: names and machine states,
