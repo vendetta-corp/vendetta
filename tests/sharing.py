@@ -288,6 +288,9 @@ sys.exit(1)
             assert error.split(':')[0] in ('peer_unsupported', 'admin_only'), (method, error)
         error = call('read_agent_messages', {'id': 'not-a-handle'})['error']
         assert error.startswith('share_none'), error
+        # A page of the machine is only one a reply it was shown links.
+        error = call('read_agent_page', {'id': listed[0]['id'], 'page': 'plan'}).get('error', '')
+        assert error.startswith('share_none'), error
         connection.close()
         call, connection = raw(sockets_of['ana'], 'georgi')
         projects = call('projects')['result']['projects']
