@@ -4,6 +4,7 @@
 // Pair with code MOCKMOCKMOCKMOCKMOCK, or reuse token "mock-token".
 // MOCK_DEMO=1 replaces the test fixtures with the demo world in the README's
 // screenshots; add MOCK_QUIET=1 so its running agents keep running.
+// MOCK_SHARING=1 (or GET /sharing?on) adds people and shares (mock/sharing.ts).
 
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
 const TOKEN = "mock-token";
@@ -16,6 +17,7 @@ import { goneBlob, keep as keepMedia, mediaFixtures, mediaResult, resetMedia, se
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { createMarks } from "./marks";
 import { keepIntroTracks, subtitledVideo } from "./subs";
+import { createSharing } from "./sharing";
 
 type J = Record<string, any>;
 
@@ -766,6 +768,7 @@ function reset() {
   pushFrames.length = 0;
   for (const k of Object.keys(features)) delete features[k];
   Object.assign(features, INITIAL_FEATURES);
+  sharing.install();
   drops.clear();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
@@ -793,11 +796,17 @@ const demoEnded: J[] = [
   { id: "history-a11y", provider: "codex", project: "atlas-web", title: "Accessibility pass", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-a11y" },
 ];
 
+/** A history entry's or overview agent's `shared` and `machine`, for a received chat. */
+const sharedEntry = (t: J): J => {
+  const { shared, machine } = sharing.topicFields(t);
+  return shared ? { shared, machine } : {};
+};
+
 /** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
 const historyEntries = (): J[] => {
   const live = Object.values(topics)
     .filter((t) => !t.master || masterInHistory)
-    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: stoppedMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id }))
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: stoppedMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id, ...sharedEntry(t) }))
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
   const ended = process.env.MOCK_DEMO ? demoEnded : [
     // An agent still starting: no activity yet.
@@ -961,7 +970,7 @@ function peekOf(e: J): J[] {
 /** The overview as the server derives it from the same agents, schedules, and tasks. */
 function overview(): J {
   const entries = historyEntries();
-  const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key, ...machineOf(e.topic) });
+  const agent = (e: J) => ({ id: e.id, title: e.title, provider: e.provider, project: e.project, state: e.state, detail: details[e.state] ?? "", updated_ms: e.updated_ms, topic: e.topic, conversation_key: e.conversation_key, ...machineOf(e.topic), ...(e.shared ? { shared: e.shared, machine: e.machine } : {}) });
   const peek = peekOf;
   const live = entries.filter((e) => e.state !== "exited");
   const pick = (states: string[]) => live.filter((e) => states.includes(e.state)).map((e) => ({ ...agent(e), peek: peek(e) }));
@@ -1495,7 +1504,7 @@ const sockets = new Set<any>();
 
 /** A chat as the server sends it: `manager`, `muted`, and `kept` always, `managed_by` only while that manager has a chat, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
-  const { managed_by, offBoard: _offBoard, ...rest } = t;
+  const { managed_by, offBoard: _offBoard, peerMachine: _peerMachine, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const project = groups.find((g) => g.id === t.group)?.name ?? "";
   return {
@@ -1506,6 +1515,7 @@ function wireTopic(t: J): J {
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...(managed_by && topics[managed_by] ? { managed_by } : {}),
     ...machineOf(t.id),
+    ...sharing.topicFields(t),
   };
 }
 
@@ -1621,6 +1631,9 @@ const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrit
 const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
 const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
+/** People, shares, container projects, jobs, and the Claude login (mock/sharing.ts). */
+const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, machines });
+sharing.install();
 
 /** The full state, without transcript history the client already holds by content key. */
 function snapshot(known: Set<string> = new Set()): J {
@@ -1929,6 +1942,7 @@ function finishQuestion(d: Draft, cancelled: boolean, toast?: (text: string) => 
 
 function handle(ws: any, frame: J) {
   if (handlePush(frame, (text) => out(ws, text))) return;
+  if (sharing.handle(ws, frame)) return;
   switch (frame.type) {
     case "ping":
       return out(ws, JSON.stringify({ type: "pong" }));
@@ -1944,7 +1958,7 @@ function handle(ws: any, frame: J) {
       // `/fail?request=send` refuses sends, as the server does an attachment it cannot take.
       if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message, ...(failures.send.reason && { reason: failures.send.reason }) }));
       // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
-      const refused = machineRefusal(topic ?? undefined);
+      const refused = sharing.refusal(topic, "collaborator") ?? machineRefusal(topic ?? undefined);
       if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
       if (marks.send(ws, frame)) return;
       const atts = frame.attachments ?? [];
@@ -2225,6 +2239,9 @@ function handle(ws: any, frame: J) {
     case "agents": {
       const ok = (value: J) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value })), 400);
       const fail = (message: string) => setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message })), 400);
+      // A received chat takes only what its share's role allows.
+      const shareRefused = sharing.agentsRefusal(frame);
+      if (shareRefused) return void setTimeout(() => out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, uncertain: false, ...shareRefused })), 400);
       switch (frame.action) {
         case "delete_plan": {
           const entry = historyEntries().find((e) => e.id === frame.args?.id);
@@ -2462,8 +2479,10 @@ function handle(ws: any, frame: J) {
           const refused = teamRefusal(undefined, team);
           if (refused) return fail(refused);
           launches.push(structuredClone(args));
-          const project = args.project ?? "project";
-          const g = groups.find((x) => x.name === project) ?? { id: "g-" + newId(), name: project };
+          // `group` names a received shared project's group: the agent starts there, at its sharer's.
+          const sharedGroup = typeof args.group === "string" ? groups.find((x) => x.id === args.group && x.shared_by) : undefined;
+          const project = sharedGroup?.name ?? args.project ?? "project";
+          const g = sharedGroup ?? groups.find((x) => x.name === project && !x.shared_by) ?? { id: "g-" + newId(), name: project };
           if (!groups.includes(g)) {
             groups.push(g);
             emit({ type: "group", group: g });
@@ -2473,6 +2492,7 @@ function handle(ws: any, frame: J) {
           const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
           later(() => {
             topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
+            if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
             if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
             emit({ type: "topic", topic: topics[topicId] });
             if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
@@ -2756,6 +2776,11 @@ Bun.serve({
     }
     const marked = marks.route(url);
     if (marked) return marked;
+    const shared = sharing.route(url, () => {
+      reset();
+      resetLink();
+    });
+    if (shared) return shared;
     // A file edited since the owner was shown it: trusting or approving with the old hash is refused.
     if (url.pathname === "/project-file") {
       const file = projectFiles.find((f) => f.folder === url.searchParams.get("folder"));
@@ -2965,6 +2990,10 @@ Bun.serve({
       if (transcription) features.transcription = transcription === "true";
       // `web_push=off`: a server with Web Push turned off.
       if (url.searchParams.get("web_push") === "off") delete features.web_push_key;
+      // `admin=false`: a device of a person who is not the admin, with the sharing world on.
+      const admin = url.searchParams.get("admin");
+      if (admin === "false") delete features.admin;
+      else if (admin) features.admin = true;
       return Response.json(features);
     }
     if (url.pathname === "/voices") {

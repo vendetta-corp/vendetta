@@ -592,7 +592,7 @@ request with `make_git: true`), `sudo_password`, and `admin_only`.
 `people {request, action, args?}` replies `people_result {request, action, ok, value?,
 message?, reason?, uncertain?}` as `schedule` does. `list` (every device) replies
 `{people: [{name, display_name, admin, me, state}]}`, `state` `linked`, `unreachable`, or
-`squatted`: whom a share can name. The rest are the admin's devices' only (`admin_only`
+`squatted`: whom a share can name; a `people {people}` event follows each change. The rest are the admin's devices' only (`admin_only`
 elsewhere), the worker's [instance methods](protocol.md#instances):
 
 - `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
@@ -648,14 +648,15 @@ history copies stay with them.
 
 ### Claude login
 
-`claude_login {request}` (admin devices) replies `claude_login_result {request, ok,
+`claude_login {request}` (admin devices; `admin_only` elsewhere) replies `claude_login_result {request, ok,
 value?}`, `value` the worker's `claude_login` ([protocol](protocol.md#claude-proxy)):
 `{plugin: "running"|"unavailable", source: {present, expires_ms, refreshed_ms, refresh:
 "ok"|"running"|"failed"|null} | null, targets: [{id, kind: "machine"|"instance",
 instance, machine, state, last_used_ms, requests, input_tokens, output_tokens, error}]}`,
 `state` `waiting`, `ready`, `active`, `refused`, or `error`. Status only; it never
 carries a token. Settings shows the login's expiry, a failed refresh as "run /login in
-your Claude", and one row per target.
+your Claude", and one row per target. A `claude_login {}` event says it
+changed: ask again.
 
 ### Queue
 
@@ -700,7 +701,8 @@ what `create` may take), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (`create_agent`; an optional
-`model` and `effort` from `options` start it on them), `resume`
+`model` and `effort` from `options` start it on them; `group`, a received shared
+project's group, starts it there, at its sharer's, for a Collaborator of a project share), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
