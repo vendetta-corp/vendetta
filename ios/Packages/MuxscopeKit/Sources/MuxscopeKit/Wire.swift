@@ -1572,12 +1572,19 @@ public struct WireOverviewProject: Codable, Equatable, Sendable {
 	public let attention: UInt32
 	public let running: UInt32
 	public let ready: UInt32
+	/// Another person's project shared with the owner: their name, apart
+	/// from a project of the owner's own of the same name.
+	public let person: String?
+	/// That person's display name.
+	public let shared_by: String?
 
-	public init(name: String, attention: UInt32, running: UInt32, ready: UInt32) {
+	public init(name: String, attention: UInt32, running: UInt32, ready: UInt32, person: String?, shared_by: String?) {
 		self.name = name
 		self.attention = attention
 		self.running = running
 		self.ready = ready
+		self.person = person
+		self.shared_by = shared_by
 	}
 }
 

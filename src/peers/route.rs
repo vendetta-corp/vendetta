@@ -507,6 +507,7 @@ fn overview(control: &mut Control, args: &Value) -> Result<Value> {
             }
         }
     }
+    shared_projects(&mut board);
     let by = |entry: &Value| entry["updated_ms"].as_i64().unwrap_or_default();
     if let Some(list) = board["attention"].as_array_mut() {
         list.sort_by_key(by);
@@ -517,6 +518,46 @@ fn overview(control: &mut Control, args: &Value) -> Result<Value> {
         }
     }
     Ok(board)
+}
+
+/// Adds each shared project with live agents to the overview's `projects`,
+/// counted as the worker counts its own, with `person` and `shared_by`: a
+/// person's project is apart from a same-named one of this person's.
+fn shared_projects(board: &mut Value) {
+    let mut counts: std::collections::BTreeMap<(String, String), (String, [u64; 3])> =
+        std::collections::BTreeMap::new();
+    for (slot, section) in ["attention", "running", "ready"].into_iter().enumerate() {
+        for entry in board[section].as_array().into_iter().flatten() {
+            let shared = &entry["shared"];
+            let (Some(person), Some(project)) =
+                (shared["person"].as_str(), entry["project"].as_str())
+            else {
+                continue;
+            };
+            let by = shared["by"].as_str().unwrap_or(person);
+            counts
+                .entry((person.to_owned(), project.to_owned()))
+                .or_insert_with(|| (by.to_owned(), [0; 3]))
+                .1[slot] += 1;
+        }
+    }
+    let Some(projects) = board["projects"].as_array_mut() else {
+        return;
+    };
+    for ((person, name), (by, [attention, running, ready])) in counts {
+        projects.push(
+            json!({"name": name, "attention": attention, "running": running,
+            "ready": ready, "person": person, "shared_by": by}),
+        );
+    }
+    let count = |project: &Value, field: &str| project[field].as_u64().unwrap_or_default();
+    projects.sort_by(|a, b| {
+        count(b, "attention")
+            .cmp(&count(a, "attention"))
+            .then(count(b, "running").cmp(&count(a, "running")))
+            .then(text(a, "name").cmp(text(b, "name")))
+            .then(text(a, "person").cmp(text(b, "person")))
+    });
 }
 
 /// Mutes of shared agents are this person's own: they silence only this
@@ -783,5 +824,28 @@ mod tests {
             &json!({"agents": [conversation("a")]}),
             &["agents"]
         ));
+    }
+
+    #[test]
+    fn shared_projects_count_apart_from_this_persons() {
+        let shared = |state: &str| {
+            json!({"project": "groceries", "state": state,
+            "shared": {"person": "georgi", "by": "Georgi"}})
+        };
+        let mut board = json!({
+            "attention": [shared("question")],
+            "running": [shared("running"), shared("running")],
+            "ready": [{"project": "groceries", "state": "idle"}],
+            "projects": [{"name": "groceries", "attention": 0, "running": 0, "ready": 1}],
+        });
+        shared_projects(&mut board);
+        assert_eq!(
+            board["projects"],
+            json!([
+                {"name": "groceries", "attention": 1, "running": 2, "ready": 0,
+                    "person": "georgi", "shared_by": "Georgi"},
+                {"name": "groceries", "attention": 0, "running": 0, "ready": 1},
+            ])
+        );
     }
 }

@@ -786,7 +786,8 @@ shows: `as_of_ms`; `attention`, `running`, `ready`, and `ended` agents
 as `{owner,response,text,ts_ms}` with `text` one plain paragraph
 (questions and approvals the longest waiting first, the rest the newest first,
 `ended` those that exited in the last day, whose `id` `resume` takes);
-`projects` `{name,attention,running,ready}`; `schedules`
+`projects` `{name,attention,running,ready,person?,shared_by?}`, `person` and `shared_by`
+on another person's project shared with the owner; `schedules`
 `{available,worker_running,paused,next,problems}` of `{id,provider,project,prompt,reminder,next_ms?,problem?,at_ms?}`,
 `problem` `failed`, `uncertain`, or `recovery`, and `file` on a project file's schedule;
 `project_files` `{folder,project,state,trusted,error?,pending}`, the files waiting for trust
