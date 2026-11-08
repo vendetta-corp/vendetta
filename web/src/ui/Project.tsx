@@ -50,6 +50,12 @@ export function Project({ project }: { project: string }) {
   const sharedBy = group?.sharedBy;
   const received = useReceived(undefined, group?.id);
   const folder = useApp((s) => s.projects?.find((p) => p.name === name)?.cwd);
+  // A container project: its group says so, or a chat in its machine, or the person's list of them.
+  const listed = useApp((s) => (sharedBy ? undefined : s.container(name)));
+  const machine = group?.machine ?? all.find((r) => r.topic.machine && !r.topic.shared)?.topic.machine ?? (listed && listed.state !== "absent" ? { name: listed.name, state: listed.state } : undefined);
+  useEffect(() => {
+    if (online && !sharedBy) void store.refreshContainers();
+  }, [online, sharedBy]);
   useEffect(() => {
     if (online && !sharedBy && !store.projects) void store.refreshProjects();
   }, [online, sharedBy]);
@@ -89,7 +95,7 @@ export function Project({ project }: { project: string }) {
       <header className="screen__head">
         <h1>{project}</h1>
         <span className="screen__spacer" />
-        <ProjectSharing project={name} folder={folder} group={group?.id} machine={group?.machine} sharedBy={sharedBy} />
+        <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
         <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
           {pinned ? "Unpin project" : "Pin project"}
         </Button>
