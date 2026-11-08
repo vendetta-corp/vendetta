@@ -76,6 +76,22 @@ with open(temp / ("input-" + session), "ab", buffering=0) as log:
         log.write(data)
 '''
 
+# A control client run in a window detached from any agent's ancestry.
+PROBE = r'''
+import json, socket, sys
+path, result, method, params = sys.argv[1:5]
+connection = socket.socket(socket.AF_UNIX); connection.connect(path)
+stream = connection.makefile()
+def call(id, method, params):
+    connection.sendall((json.dumps({"type": "request", "id": id, "method": method, "params": params}) + "\n").encode())
+    while True:
+        frame = json.loads(stream.readline())
+        if frame.get("id") == id:
+            return frame
+call(1, "hello", {"plugin": "probe", "protocol": 1})
+open(result, "w").write(json.dumps(call(2, method, json.loads(params))))
+'''
+
 FILE = '''
 [agents.lead]
 name = "Lead"
@@ -222,14 +238,23 @@ def run(temp, env, shop, sessions):
     assert 'waiting for trust' in status.stdout and 'agent lead (Lead)' in status.stdout, status
     print('PASS project status shows the file and its agents waiting for trust')
 
-    # An agent may not trust it.
+    # An agent may not trust it, even from a window detached from its ancestry.
     by = bystander_pid(temp)
-    (temp / f'run-{by}').write_text(json.dumps([str(BINARY), 'project', 'trust', folder]))
-    ran = json.loads(wait_for(lambda: (temp / f'ran-{by}').exists() and (temp / f'ran-{by}').read_text(),
-                              'The bystander did not run its command'))
-    assert ran['code'] != 0 and 'Only the owner' in ran['stderr'], ran
+    control = owned_worker.control_socket(env)
+    detached = ['tmux', '-S', str(temp / 'tmux.sock'), 'new-window', '-d', '-t', 'other:',
+                sys.executable, str(temp / 'probe.py'), str(control), str(temp / 'probe.json'),
+                'trust_project', json.dumps({'folder': folder, 'trusted': True})]
+    (temp / 'probe.py').write_text(PROBE)
+    (temp / f'run-{by}').write_text(json.dumps(detached))
+    wait_for(lambda: (temp / f'ran-{by}').exists(), 'The bystander did not run its command')
+    probe = json.loads(wait_for(lambda: (temp / 'probe.json').exists() and (temp / 'probe.json').read_text(),
+                                'The detached probe did not answer'))
+    assert 'owner_only' in (probe.get('error') or ''), probe
+    cli = subprocess.run([str(BINARY), 'project', 'trust', folder], env=env, capture_output=True, text=True)
+    assert cli.returncode != 0, 'The CLI still offers trust'
+    time.sleep(2)
     assert ours()['state'] == 'untrusted'
-    print('PASS an agent cannot trust a project folder')
+    print('PASS an agent cannot trust a project folder, even from a detached tmux window, nor a shell')
 
     owner.call('trust_project', {'folder': folder, 'trusted': True})
     wait_for(lambda: all(a['state'] == 'running' for a in agent_states().values()) and len(agent_states()) == 3,

@@ -208,7 +208,7 @@ untrusted and invalid ones.
 | Method | Notes |
 |---|---|
 | `project_files {}` | `{files: [{folder, project, state, error?, agents: [{id, name?, state, reason?, conversation_key?}], schedules: [id]}]}`: `state` `untrusted`, `invalid`, or `trusted`; an agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, or `untrusted`. Any client. |
-| `trust_project {folder, trusted}` | Trusts or stops trusting a folder, by canonical path. The chooser, supervised plugins, and callers no agent runs; refused to agents. `{folder, trusted}`. |
+| `trust_project {folder, trusted}` | Trusts or stops trusting a folder, by canonical path. The chooser and supervised plugins only (`owner_only` otherwise). `{folder, trusted}`. |
 | `start_declared {folder, id}` | Starts a paused or failed declared agent again, resetting its backoff. Same callers. |
 
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
