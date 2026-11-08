@@ -29,4 +29,12 @@ describe("a chat's menu", () => {
   test("Master's is never renamed, kept, or deleted, and an agent no longer there is not stopped", () => {
     expect(chatMenu({ window: true, interrupt: true, master: true, live: false })).toEqual(["open", "voice", RULE, "interrupt", RULE, "pin", "mute", RULE, "status", "usage", "terminal", "voiceMode", "picture", RULE]);
   });
+
+  test("a declared agent's file names it and keeps its team: no rename, no leaving it, no stop managing; Start while paused or failed", () => {
+    expect(chatMenu({ declared: true, member: true, manager: true })).toEqual(["voice", "pin", "mute", "keep", RULE, "status", "usage", "terminal", "voiceMode", "picture", RULE, "teamChoices", RULE, "stop", "delete"]);
+    expect(chatMenu({ declared: true, manager: true })).not.toContain("stopManaging");
+    expect(chatMenu({ declared: true, startable: true, live: false }).slice(-3)).toEqual([RULE, "start", "delete"]);
+    // Only a declared agent starts here.
+    expect(chatMenu({ startable: true })).not.toContain("start");
+  });
 });

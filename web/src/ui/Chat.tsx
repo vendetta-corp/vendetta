@@ -1,13 +1,13 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, RotateCw, Search, Share, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, Empty, KeptMark, MachineMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, KeptMark, MachineMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -16,7 +16,7 @@ import { chatMedia } from "../model/viewer";
 import { MessageRow } from "./MessageRow";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
-import { renameConfirmation } from "./Sidebar";
+import { renameConfirmation, stopConfirmation } from "./Sidebar";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
@@ -84,6 +84,10 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const all = useApp((s) => s.state.messages[topic ?? ""]);
   const synced = useApp((s) => !!s.state.epoch);
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
+  const starting = useApp((s) => {
+    const declared = topic ? s.state.topics[topic]?.declared : undefined;
+    return !!declared && s.fileBusy.has(`${declared.folder} agent:${declared.id}`);
+  });
   const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) ? "Stopping" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : s.keeping.has(topic) ? (s.state.topics[topic]?.kept ? "No longer keeping" : "Keeping") : undefined));
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
@@ -321,7 +325,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic) },
           { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
           { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic) },
-          ...(info?.master ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
+          // A declared agent's file names it.
+          ...(info?.master || info?.declared ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
           { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) },
           // What the agents a manager starts run on.
           ...(info?.manager && !info.master ? [{ label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) }] : []),
@@ -343,13 +348,14 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                 },
               ]),
           separator,
+          ...(info?.declared && startable(info.declared) ? [{ label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => void store.startDeclared(info.declared!.folder, info.declared!.id, name) }] : []),
           {
-            label: "Stop agent",
+            label: info?.declared ? "Pause agent" : "Stop agent",
             icon: <StopCircle size={15} />,
             danger: true,
             disabled: info?.state === "exited" || busy === "Stopping",
             onSelect: () =>
-              setConfirm({
+              info?.declared ? setConfirm(stopConfirmation(info)) : setConfirm({
                 title: "Stop this agent?",
                 message: "The agent process exits; its conversation is kept and resumes with your next prompt or from History.",
                 confirm: "Stop agent",
@@ -432,6 +438,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             <MachineMark machine={info?.machine} />
             {info?.muted && <MutedMark />}
             {info?.kept && <KeptMark />}
+            <DeclaredMark declared={info?.declared} />
             {busy && <Spinner size={13} label={busy} className="chat__busy" />}
           </div>
           <p>
@@ -449,6 +456,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           </p>
         </div>
         <div className="chat__actions">
+          {info?.declared && startable(info.declared) && (
+            <Button size="sm" icon={<Play size={14} />} busy={starting} onClick={() => void store.startDeclared(info.declared!.folder, info.declared!.id, name)}>
+              Start
+            </Button>
+          )}
           {voiceOn && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />
           {topic && !inspector && <Button variant="ghost" label="Check status" icon={<Info size={18} />} onClick={() => store.inspect("status", topic)} />}

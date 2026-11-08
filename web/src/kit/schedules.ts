@@ -71,6 +71,24 @@ export interface Schedule {
   nextRun?: Date;
   /** Its cron in words, for common patterns. */
   description?: string;
+  /** From a project's muxscope.toml: read-only but for pause and run now. */
+  file?: ScheduleFile;
+}
+
+/** Where a file schedule is declared: its folder, its id in the file, and the declared agent it prompts. */
+export interface ScheduleFile {
+  folder: string;
+  id: string;
+  agent?: string;
+}
+
+function parseSource(value: unknown): ScheduleFile | undefined {
+  const source = obj(value);
+  const folder = str(source.folder);
+  const id = str(source.id);
+  if (source.kind !== "file" || !folder || !id) return undefined;
+  const agent = str(source.agent);
+  return { folder, id, ...(agent ? { agent } : {}) };
 }
 
 export function parseSchedule(record: unknown): Schedule | undefined {
@@ -84,6 +102,7 @@ export function parseSchedule(record: unknown): Schedule | undefined {
   const remembered = obj(r.conversation);
   const sessionId = str(remembered.session_id);
   const key = str(remembered.conversation_key);
+  const file = parseSource(s.source ?? r.source);
   return {
     id: scheduleId,
     cron: str(s.cron),
@@ -108,6 +127,7 @@ export function parseSchedule(record: unknown): Schedule | undefined {
     consumed: !!str(s.at) && str(r.last_claimed_at) === str(s.at),
     nextRun: parseInstant(r.next_run),
     description: str(r.description),
+    ...(file ? { file } : {}),
   };
 }
 

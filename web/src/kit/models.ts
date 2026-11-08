@@ -93,7 +93,25 @@ export interface Topic {
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */
   machine?: AgentMachine;
+  /** The project file that declares the agent: it always runs, a stop pauses it. */
+  declared?: Declared;
 }
+
+export type Declared = Wire.Declared;
+
+/** A topic's `declared`; one this client cannot read is none. */
+export function parseDeclared(value: unknown): Declared | undefined {
+  if (value === undefined || value === null) return undefined;
+  const fields = obj(value);
+  const folder = str(fields.folder);
+  const id = str(fields.id);
+  if (!folder || !id) return undefined;
+  const failed = str(fields.failed);
+  return { folder, id, paused: fields.paused === true, ...(failed ? { failed } : {}) };
+}
+
+/** A declared agent the owner can start: paused, or failed after a crash loop or an uncertain start. */
+export const startable = (declared?: Declared): boolean => !!declared && (declared.paused || !!declared.failed);
 
 export type AgentMachine = Wire.AgentMachine;
 export type MachineState = Wire.MachineState;
@@ -199,6 +217,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
   const tools = parseTools(topic.tools);
   const pins = parsePins(topic.pins);
   const machine = parseMachine(topic.machine);
+  const declared = parseDeclared(topic.declared);
   return {
     id: topic.id,
     title: topic.title,
@@ -213,6 +232,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     kept: topic.kept === true,
     ...(topic.state === "exited" && !topic.kept && typeof topic.deletes_ms === "number" ? { deletesMs: topic.deletes_ms } : {}),
     ...(machine ? { machine } : {}),
+    ...(declared ? { declared } : {}),
     ...(avatar ? { avatar } : {}),
     ...(tools.length ? { tools } : {}),
     ...(pins.length ? { pins } : {}),

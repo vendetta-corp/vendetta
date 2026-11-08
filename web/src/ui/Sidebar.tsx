@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
-import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, stateLabel } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, startable, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
@@ -17,7 +17,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -73,13 +73,23 @@ function ChatPreview({ topic }: { topic: string }) {
   );
 }
 
-export const stopConfirmation = (topic: Topic): Confirmation => ({
-  title: `Stop ${chat.displayName(store.state, topic.id)}?`,
-  message: "The agent process exits; its conversation is kept and can be resumed from History.",
-  confirm: "Stop agent",
-  danger: true,
-  onConfirm: () => void store.stopAgent(topic.id),
-});
+export const stopConfirmation = (topic: Topic): Confirmation =>
+  topic.declared
+    ? {
+        // Its file keeps it running: the owner's stop pauses it until Start.
+        title: `Pause ${chat.displayName(store.state, topic.id)}?`,
+        message: "Its project’s muxscope.toml keeps it running, so stopping it pauses it: the process exits, its conversation is kept, and it stays stopped until you start it again.",
+        confirm: "Pause agent",
+        danger: true,
+        onConfirm: () => void store.stopAgent(topic.id),
+      }
+    : {
+        title: `Stop ${chat.displayName(store.state, topic.id)}?`,
+        message: "The agent process exits; its conversation is kept and can be resumed from History.",
+        confirm: "Stop agent",
+        danger: true,
+        onConfirm: () => void store.stopAgent(topic.id),
+      };
 
 export const deleteConfirmation = (topic: Topic): Confirmation => ({
   title: `Delete ${chat.displayName(store.state, topic.id)}?`,
@@ -166,6 +176,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const interrupting = useApp((s) => s.interrupting.has(topic.id));
   const muting = useApp((s) => s.muting.has(topic.id));
   const keeping = useApp((s) => s.keeping.has(topic.id));
+  const starting = useApp((s) => !!topic.declared && s.fileBusy.has(`${topic.declared.folder} agent:${topic.declared.id}`));
   const menu = useMenu();
   /** Recording a voice note for this chat, without opening it. */
   const [recording, setRecording] = useState(false);
@@ -215,8 +226,10 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) };
       case "stopManaging":
         return { label: "Stop Managing", icon: <UsersRound size={15} />, onSelect: () => onConfirm(stopManagingConfirmation(topic)) };
+      case "start":
+        return { label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => topic.declared && void store.startDeclared(topic.declared.folder, topic.declared.id, title) };
       case "stop":
-        return { label: "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
+        return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
       case "delete":
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
     }
@@ -226,12 +239,12 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
       ...(!topic.master ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => onConfirm(deleteConfirmation(topic)) }] : []),
-      ...(topic.state !== "exited" ? [{ label: "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
       { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) },
       ...(voiceOn ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared) }).map((action) => (action === RULE ? separator : item(action)));
   return {
     swipes,
     onContextMenu: menu.fromContext,
@@ -343,6 +356,7 @@ export const TopicRow = memo(function TopicRow({
           <MachineMark machine={topic.machine} className="row__machine" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && <KeptMark className="row__kept" />}
+          <DeclaredMark declared={topic.declared} />
           {busy && <Spinner size={12} label={busy} className="row__busy" />}
           {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           {latest && <span className="row__time num">{relative(latest.ts)}</span>}
