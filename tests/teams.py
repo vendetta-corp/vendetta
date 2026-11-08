@@ -6,8 +6,11 @@ and released from a team, with the manager told; refusals; the `teams` event;
 joining its team, muted, on `[harnesses.omp] team`'s effort unless it names
 one; muting: who may mute whom, refusals, `muted` on every listing, and the
 change events; and a manager deleting members it no longer needs, only its
-own and never a kept one. Every agent is a harmless fixture that logs its
-input."""
+own and never a kept one. Nested teams: a manager's create --manager starts a
+sub-manager in its team, muted, briefed with its manager, with its own members;
+cycles and the Master refuse; releasing a sub-manager keeps its team; a manager
+deletes a sub-manager only once its team is empty. Every agent is a harmless
+fixture that logs its input."""
 import json
 import os
 from pathlib import Path
@@ -124,7 +127,7 @@ def main():
         (config_home / 'muxscope').mkdir(parents=True)
         (config_home / 'muxscope/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         (config_home / 'muxscope/config.toml').write_text(
-            '[harnesses.omp]\nteam = { effort = "high" }\n')
+            '[harnesses.omp]\nteam = { effort = "high" }\n\n[master]\nproject = "boss"\n')
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
         fake = bin_dir / 'omp'
@@ -141,7 +144,10 @@ def main():
 
         def start(name):
             command = (['-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160', '-y', '40']
-                       if name == 'a' else ['new-window', '-d', '-t', 'work:'])
+                       if name == 'a' else
+                       # The Master: the configured Master project's agent.
+                       ['new-session', '-d', '-s', 'boss'] if name == 'boss' else
+                       ['new-window', '-d', '-t', 'work:'])
             pane = subprocess.check_output([*tmux, *command, '-n', name, '-P', '-F', '#{pane_id}',
                                             '-c', str(workdir), str(fake)], env=env, text=True).strip()
             pid = int(wait_for(lambda: (temp / f'pid-{pane}').exists() and (temp / f'pid-{pane}').read_text(),
@@ -153,13 +159,13 @@ def main():
             return path.read_bytes().decode(errors='replace') if path.exists() else ''
 
         try:
-            fixtures = {name: start(name) for name in ('a', 'b', 'c', 'd')}
+            fixtures = {name: start(name) for name in ('a', 'b', 'c', 'd', 'boss')}
             rpc = tmux_control.Worker(socket, env)
 
             def agents():
                 return {agent['pid']: agent for agent in rpc.call('list_agents')['agents']}
 
-            listed = wait_for(lambda: (lambda found: len(found) == 4 and found)(
+            listed = wait_for(lambda: (lambda found: len(found) == len(fixtures) and found)(
                 {pid: agent for pid, agent in agents().items()
                  if pid in {p for _, p in fixtures.values()} and agent['session_id']}),
                 'The fixture agents were not listed')
@@ -203,8 +209,9 @@ def main():
             print('PASS a new manager starts with its team and is briefed with the request once')
 
             for refused, reason in (
-                ({'manager': key['a'], 'members': [key['c']]}, 'member of a team cannot manage'),
-                ({'manager': key['c'], 'members': [lead]}, 'manager cannot join'),
+                ({'manager': key['a'], 'members': [lead]}, 'cannot join the team of a manager'),
+                ({'manager': key['c'], 'members': [key['boss']]}, 'The Master'),
+                ({'manager': key['boss'], 'members': [key['c']]}, 'The Master'),
                 ({'manager': key['c'], 'members': [key['c']]}, 'cannot manage itself'),
                 ({'manager': key['c'], 'members': [key['d'], key['d']]}, 'named twice'),
                 ({'manager': key['c'], 'members': ['muxscope:conversation:v1/3:omp/7:unknown']},
@@ -225,8 +232,8 @@ def main():
             assert 'not a terminal window' in rpc.call('create_agent', {
                 'provider': 'omp', 'cwd': str(workdir), 'placement': 'terminal',
                 'manager': True}, error=True)
-            print('PASS refusals change nothing: a member managing, a manager joining, '
-                  'itself, twice, unknown, and members without a manager')
+            print('PASS refusals change nothing: a cycle, the Master either way, itself, twice, '
+                  'unknown, and members without a manager')
 
             before = typed(fixtures['c'][0])
             title = {a['conversation_key']: a for a in agents().values()}[key['c']]['title']
@@ -338,7 +345,7 @@ def main():
                 error=True)
             muted = {agent['conversation_key']: agent['muted'] for agent in agents().values()}
             assert muted == {lead: False, key['a']: False, key['b']: False, key['c']: True,
-                             key['d']: True, new: False}, muted
+                             key['d']: True, new: False, key['boss']: False}, muted
             history = {entry['conversation_key']: entry['muted']
                        for entry in rpc.call('list_history', {'limit': 50})['entries']}
             assert history[key['c']] is True and history[key['a']] is False, history
@@ -430,6 +437,102 @@ def main():
             assert found()['title'] == 'Plan the launch.', found()
             rpc.call('release_agents', {'agents': [bare['conversation_key']]})
             print('PASS a manager with no request is named from the first prompt sent it, once')
+
+            # Nested teams: the manager starts a sub-manager in its team.
+            def run_as(pid, *arguments, code=0):
+                (temp / f'run-{pid}').write_text(json.dumps([str(BINARY), 'agent', *arguments]))
+                ran = wait_for(lambda: (temp / f'ran-{pid}').exists()
+                               and json.loads((temp / f'ran-{pid}').read_text()),
+                               f'{pid} did not run {arguments}', timeout=90)
+                (temp / f'ran-{pid}').unlink()
+                assert ran['code'] == code, ran
+                return json.loads(ran['stdout']) if code == 0 else ran
+
+            def placed():
+                return {agent['conversation_key']: agent for agent in agents().values()}
+
+            sub_receipt = run_as(manager_pid, 'create', '--manager', '--provider', 'omp',
+                                 '--project', 'work', '--cwd', str(workdir), '--task', 'Fix the API')
+            assert sub_receipt['manager'] is True and sub_receipt['briefed'] is True, sub_receipt
+            assert sub_receipt['muted'] is True, sub_receipt
+            sub = sub_receipt['conversation_key']
+            sub_agent = wait_for(lambda: placed().get(sub), 'The sub-manager was not listed')
+            assert sub_agent['manager'] is True and sub_agent['managed_by'] == lead, sub_agent
+            assert sub_agent['muted'] is True, sub_agent
+            # It runs as its manager's members do, with no team choices of its own.
+            assert '--thinking=high' in argv(sub_agent['pid']), argv(sub_agent['pid'])
+            sub_brief = wait_for(lambda: 'Fix the API' in typed(sub_receipt['pane'])
+                                 and typed(sub_receipt['pane']), 'The sub-manager got no brief')
+            for text in ('OWNED MANAGER INSTRUCTIONS', lead, 'never the owner',
+                         "Your manager's request:"):
+                assert text in sub_brief, (text, sub_brief)
+            assert "The owner's request" not in sub_brief, sub_brief
+            teams = {team['manager']: team for team in rpc.call('teams')['teams']}
+            assert teams[lead]['members'][-1] == sub and teams[sub] == {
+                'manager': sub, 'members': [], 'choices': {}}, teams
+            team = json.loads(cli('team', lead).stdout)
+            shown = {member['conversation_key']: member for member in team['members']}
+            assert shown[sub]['manager'] is True and shown[sub]['managed_by'] == lead, shown[sub]
+            assert not any(member['manager'] for key_, member in shown.items() if key_ != sub)
+            print('PASS a manager\'s create --manager starts a sub-manager in its team, muted, '
+                  'briefed with its manager; team marks it a manager')
+
+            # The sub-manager's own agents join its team, not its manager's.
+            created = run_as(sub_agent['pid'], 'create', '--provider', 'omp', '--project', 'work',
+                             '--cwd', str(workdir))
+            assert created['muted'] is True, created
+            deep = wait_for(lambda: next((agent for agent in agents().values()
+                                          if agent['pane'] == created['pane'] and agent['session_id']),
+                                         None), 'The sub-manager\'s agent was not listed')
+            deep_key = deep['conversation_key']
+            wait_for(lambda: placed()[deep_key]['managed_by'] == sub,
+                     lambda: f'Not in the sub-manager\'s team: {placed()[deep_key]}')
+            own = run_as(sub_agent['pid'], 'team')
+            assert own['manager']['conversation_key'] == sub
+            assert [member['conversation_key'] for member in own['members']] == [deep_key], own
+            assert sub not in [m['conversation_key'] for m in rpc.call('team', {'manager': sub})['members']]
+            print('PASS a sub-manager\'s agents join its own team, muted')
+
+            # Cycles refuse at any depth, from agents and the owner alike.
+            refused = run_as(sub_agent['pid'], 'adopt', lead, code=1)
+            assert 'cannot join the team of a manager' in refused['stderr'], refused
+            for refused, reason in (
+                ({'manager': deep_key, 'members': [lead]}, 'cannot join the team of a manager'),
+                ({'manager': sub, 'members': [lead]}, 'cannot join the team of a manager'),
+                ({'manager': sub, 'members': [key['boss']]}, 'The Master'),
+            ):
+                assert reason in rpc.call('assign_agents', refused, error=True), refused
+            assert {t['manager']: t['members'] for t in rpc.call('teams')['teams']}[sub] == [deep_key]
+            print('PASS a cycle refuses at any depth, and the Master never joins a sub-manager')
+
+            # Released, a sub-manager leaves its manager and keeps its own team.
+            before = typed(receipt['pane'])
+            released = rpc.call('release_agents', {'agents': [sub]})
+            assert released['released'] == [sub] and released['dismissed'] == [], released
+            assert released['notified'] is True, released
+            wait_for(lambda: 'left your team' in typed(receipt['pane'])[len(before):],
+                     'The manager was not told')
+            assert placed()[sub]['managed_by'] is None and placed()[deep_key]['managed_by'] == sub
+            assert rpc.call('assign_agents', {'manager': lead, 'members': [sub]})['members'] == [sub]
+            assert placed()[sub]['managed_by'] == lead
+            print('PASS a released sub-manager leaves its manager, keeping its own team')
+
+            # A manager deletes a sub-manager only once its team is empty.
+            refused = run_as(manager_pid, 'delete', sub, code=1)
+            assert 'still has members' in json.loads(refused['stdout'])['reason'], refused
+            assert sub in placed()
+            refused = run_as(manager_pid, 'delete', deep_key, code=1)
+            assert 'own team' in json.loads(refused['stdout'])['reason'], refused
+            deleted = run_as(sub_agent['pid'], 'delete', deep_key)
+            assert deleted['deleted'] is True, deleted
+            wait_for(lambda: rpc.call('team', {'manager': sub})['members'] == [],
+                     'The deleted agent stayed in the sub-manager\'s team')
+            deleted = run_as(manager_pid, 'delete', sub)
+            assert deleted['deleted'] is True and deleted['agent'] == sub, deleted
+            assert sub not in placed()
+            assert sub not in {t['manager'] for t in rpc.call('teams')['teams']}
+            print('PASS a manager deletes its sub-manager once the sub-manager deleted its own '
+                  'members, never before')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)

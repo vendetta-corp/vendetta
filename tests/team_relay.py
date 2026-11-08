@@ -7,7 +7,9 @@ while an unmuted agent alerts as usual. A reply the manager already read is not
 relayed, and a manager that does not take a notice leaves its events to the
 owner. The manager's turn a notice starts is quiet unless it flags it, and a
 turn the owner starts is not. The CLI prints each agent's and reply's link, and `muxscope open LINK`
-switches an owned tmux client to the agent. Every agent is a harmless fixture
+switches an owned tmux client to the agent. Nested: a muted sub-manager's member
+reaches the sub-manager only; the sub-manager's quiet turn reaches nobody, and
+its flagged turn reaches the manager above it. Every agent is a harmless fixture
 that logs its input."""
 import fcntl
 import hashlib
@@ -108,7 +110,7 @@ def main():
         for key in ('TMUX', 'TMUX_PANE'):
             env.pop(key, None)
         tmux = ['tmux', '-S', socket]
-        names = ('manager', 'finisher', 'asker', 'approver', 'leaver', 'loud', 'quiet')
+        names = ('manager', 'finisher', 'asker', 'approver', 'leaver', 'loud', 'quiet', 'sub', 'deep')
 
         def start(name):
             command = (['-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160', '-y', '40']
@@ -228,14 +230,17 @@ def main():
             # A reply the manager read already is not relayed again.
             manager_pid = fixtures['manager'][1]
 
-            def run_as_manager(*arguments):
-                (temp / f'run-{manager_pid}').write_text(json.dumps([str(BINARY), 'agent', *arguments]))
-                ran = wait_for(lambda: (temp / f'ran-{manager_pid}').exists()
-                               and json.loads((temp / f'ran-{manager_pid}').read_text()),
-                               f'The manager did not run {arguments}', timeout=60)
-                (temp / f'ran-{manager_pid}').unlink()
+            def run_as(pid, *arguments):
+                (temp / f'run-{pid}').write_text(json.dumps([str(BINARY), 'agent', *arguments]))
+                ran = wait_for(lambda: (temp / f'ran-{pid}').exists()
+                               and json.loads((temp / f'ran-{pid}').read_text()),
+                               f'{pid} did not run {arguments}', timeout=60)
+                (temp / f'ran-{pid}').unlink()
                 assert ran['code'] == 0, ran
                 return json.loads(ran['stdout'])
+
+            def run_as_manager(*arguments):
+                return run_as(manager_pid, *arguments)
 
             # What an agent sends another is the agent's, named by its title.
             sent = run_as_manager('send', key['loud'], 'ORIGIN_CHECK from the manager')
@@ -251,13 +256,15 @@ def main():
             def quiet():
                 return agents()[manager_pid]['quiet']
 
-            def manager_turn(flag=False):
-                set_state('manager', state='running', detail='Working')
-                wait_for(lambda: state_of('manager') == 'running', 'The manager did not run')
+            def manager_turn(flag=False, name='manager', text=None):
+                set_state(name, state='running', detail='Working')
+                wait_for(lambda: state_of(name) == 'running', f'{name} did not run')
                 time.sleep(1.5)  # The worker scans every 250 ms; let it see the turn.
-                flagged = run_as_manager('notify') if flag else None
-                set_state('manager', state='idle', detail='Done')
-                wait_for(lambda: state_of('manager') == 'idle', 'The manager did not finish')
+                flagged = run_as(fixtures[name][1], 'notify') if flag else None
+                if text is not None:
+                    reply(name, text)
+                set_state(name, state='idle', detail='Done')
+                wait_for(lambda: state_of(name) == 'idle', f'{name} did not finish')
                 return flagged
 
             # The manager's turn the notice started is quiet, after it ends too.
@@ -390,6 +397,50 @@ def main():
             viewer.wait(timeout=10)
             print('PASS muxscope open switches a client to the linked live agent, and explains '
                   'an exited, unknown, or foreign link')
+
+            # Nested: sub, a muted member of the manager, manages deep.
+            set_state('manager', state='idle', question_pending=False, detail='Done')
+            wait_for(lambda: state_of('manager') == 'idle', 'The manager did not settle')
+            sub_pane = fixtures['sub'][0]
+            assert rpc.call('assign_agents', {'manager': key['manager'], 'members': [key['sub']]})[
+                'notified'] is True
+            rpc.call('mute_agents', {'agents': [key['sub'], key['deep']], 'muted': True})
+            assert rpc.call('assign_agents', {'manager': key['sub'], 'members': [key['deep']]})[
+                'notified'] is True
+            sub_brief = wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(sub_pane)
+                                 and typed(sub_pane), 'The sub-manager got no brief')
+            assert f"team ({key['manager']})" in sub_brief and 'never the owner' in sub_brief, sub_brief
+            print('PASS a muted member made a manager is briefed as a sub-manager, naming its manager')
+
+            # Deep's turn reaches sub, never the manager above it.
+            manager_before = typed(manager_pane)
+            sub_before = typed(sub_pane)
+            manager_turn(name='deep', text='DEEP_REPLY: the API is fixed.')
+            notice = wait_for(lambda: NOTICE in typed(sub_pane)[len(sub_before):]
+                              and typed(sub_pane)[len(sub_before):], 'The sub-manager got no notice',
+                              timeout=40)
+            assert 'DEEP_REPLY' in notice and key['deep'] in notice, notice
+            assert 'which sends it to your manager' in notice, notice
+            # Its quiet turn reaches nobody; with the next notice, its flagged one
+            # reaches the manager, alone.
+            assert agents()[fixtures['sub'][1]]['quiet'] is True
+            manager_turn(name='sub', text='SUB_QUIET: nothing for the manager.')
+            sub_before = typed(sub_pane)
+            manager_turn(name='deep', text='DEEP_REPLY_TWO: tests pass.')
+            wait_for(lambda: NOTICE in typed(sub_pane)[len(sub_before):], 'No second sub notice',
+                     timeout=40)
+            flagged = manager_turn(flag=True, name='sub', text='SUB_FLAGGED: the API is done.')
+            assert flagged == {'conversation_key': key['sub'], 'flagged': True}, flagged
+            upward = wait_for(lambda: 'SUB_FLAGGED' in typed(manager_pane)[len(manager_before):]
+                              and typed(manager_pane)[len(manager_before):],
+                              'The flagged sub-manager turn did not reach the manager', timeout=40)
+            for text in ('SUB_QUIET', 'DEEP_REPLY', key['deep']):
+                assert text not in upward, (text, upward)
+            assert f'{key["sub"]}) [chat]({link(key["sub"])}) finished its turn' in upward, upward
+            for name in ('sub', 'deep'):
+                assert not alerted(name), (name, notifications())
+            print('PASS a sub-manager\'s member reaches it alone; its quiet turn reaches nobody, '
+                  'and its flagged turn reaches the manager above it, never the owner')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)
