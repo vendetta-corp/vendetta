@@ -1032,11 +1032,14 @@ impl Screen {
             return;
         }
         self.canvas.hold_color(&picker.project, picker.selected);
-        self.save(
-            "canvas_color",
-            json!({"project": picker.project, "color": picker.selected}),
-            Change::Color(picker.project),
-        );
+        // Another person's shared project goes by its own name and theirs.
+        let arguments = match self.canvas.shared(&picker.project) {
+            Some((person, project)) => {
+                json!({"project": project, "person": person, "color": picker.selected})
+            }
+            None => json!({"project": picker.project, "color": picker.selected}),
+        };
+        self.save("canvas_color", arguments, Change::Color(picker.project));
     }
 
     /// Arrows move between the colors, a row of six up or down, Enter

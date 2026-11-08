@@ -79,9 +79,8 @@ class Sharer:
         self.ended_process = key('machine', self.MACHINE, key('process', 'boot', 'claude', '160', '1'))
 
     def share(self):
-        # A project share is full access; the role and kind stay only while
-        # the receiving worker still reads them.
-        return {'id': 's-1', 'role': 'collaborator', 'kind': 'project'}
+        # A whole project, in full: a share has no kind or role.
+        return {'id': 's-1'}
 
     def machine(self):
         return {'name': self.MACHINE, 'state': self.machine_state, 'pid': 170, 'pane': '%3',
@@ -116,9 +115,8 @@ class Sharer:
             if method == 'list_history':
                 return {'entries': [self.ended()]}
             if method == 'shares_with_me':
-                return {'by': 'Georgi', 'shares': [{'id': 's-1', 'by': 'Georgi', 'person': 'georgi',
-                                                   'role': 'collaborator', 'kind': 'project',
-                                                   'project': self.MACHINE, 'state': 'linked'}]}
+                return {'by': 'Georgi', 'person': 'georgi',
+                        'shares': [{'id': 's-1', 'project': self.MACHINE, 'created_ms': 1}]}
             if method == 'overview':
                 agent = self.agent()
                 agent['peek'] = [
@@ -393,7 +391,9 @@ def main():
             press('w')
             shown(lambda s: 'Carol: Buy milk too' in s and 'Muxscope: from' not in s,
                   'the overview to label the prompt with its sender')
-            print('PASS the overview names who sent a prompt in a shared conversation')
+            shown(lambda s: 'groceries ⇄ Georgi' in s and 'Shopping list' in s,
+                  'the board to show the shared project as its own frame')
+            print('PASS the overview names who sent a prompt; the board frames the shared project apart')
             close_chooser()
 
             # A stopped machine, then the sharer gone.

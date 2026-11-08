@@ -157,7 +157,11 @@ impl Window {
                 .map(str::to_owned),
             title: text("title"),
             provider: text("provider"),
-            project: text("project"),
+            // Another person's project, as the tree names it: apart from one's own.
+            project: match value["shared"]["by"].as_str() {
+                Some(by) => crate::machines_ui::received_project(&text("project"), by),
+                None => text("project"),
+            },
             state: text("state"),
             updated_ms: number("updated_ms", 0),
             pane: text("pane"),
@@ -271,6 +275,9 @@ pub(crate) struct Group {
     /// The project of the frame above it in the board's tree.
     pub parent: Option<String>,
     pub cells: Cells,
+    /// Another person's shared project: theirs and its name as they call it,
+    /// which `canvas_color` takes.
+    pub shared: Option<(String, String)>,
 }
 
 impl Group {
@@ -329,7 +336,19 @@ impl Board {
                 .into_iter()
                 .flatten()
                 .map(|frame| Group {
-                    project: frame["project"].as_str().unwrap_or_default().to_owned(),
+                    project: match (frame["person"].as_str(), frame["shared_by"].as_str()) {
+                        (Some(_), Some(by)) => crate::machines_ui::received_project(
+                            frame["project"].as_str().unwrap_or_default(),
+                            by,
+                        ),
+                        _ => frame["project"].as_str().unwrap_or_default().to_owned(),
+                    },
+                    shared: frame["person"].as_str().map(|person| {
+                        (
+                            person.to_owned(),
+                            frame["project"].as_str().unwrap_or_default().to_owned(),
+                        )
+                    }),
                     tone: Tone::parse(frame["state"].as_str().unwrap_or_default()),
                     color: frame["color"]
                         .as_u64()
@@ -776,6 +795,14 @@ impl Canvas {
         }
         self.windows = windows;
         self.frames = frames;
+    }
+
+    /// Whose shared project a frame is, and its name as they call it.
+    pub(crate) fn shared(&self, project: &str) -> Option<&(String, String)> {
+        self.frames
+            .iter()
+            .find(|frame| frame.project == project)
+            .and_then(|frame| frame.shared.as_ref())
     }
 
     /// The color a project's frame shows, when it has one.
@@ -2796,6 +2823,48 @@ mod tests {
             ],
             "frames": [{"project":"work","state":"running","color":3,"x":-2,"y":-3,"w":168,"h":55}],
         })
+    }
+
+    #[test]
+    fn a_shared_project_is_its_own_frame_named_with_its_sharer() {
+        let shared = muxscope_protocol::peer_key(
+            "georgi",
+            &muxscope_protocol::machine_key(
+                "groceries",
+                &muxscope_protocol::process_key("boot", "claude", 170, "1"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let board = Board::parse(&json!({
+            "windows": [
+                {"key":"mine","title":"Mine","provider":"claude","project":"groceries","state":"idle",
+                 "pane":"%1","pid":11,"process_key":"pm","x":0,"y":3,"w":80,"h":24},
+                {"key":"theirs","title":"Theirs","provider":"claude","project":"groceries","state":"running",
+                 "pane":"","pid":0,"process_key":shared,"machine":{"name":"groceries","state":"running"},
+                 "shared":{"by":"Georgi","person":"georgi","key":"k","state":"linked"},
+                 "peek":[{"owner":true,"response":false,"text":"Muxscope: from \"Ana\". Buy milk","ts_ms":0}],
+                 "x":90,"y":3,"w":80,"h":24},
+            ],
+            "frames": [
+                {"project":"groceries","state":"ready","color":1,"x":-2,"y":0,"w":84,"h":28},
+                {"project":"groceries","person":"georgi","shared_by":"Georgi","state":"running",
+                 "color":4,"x":88,"y":0,"w":84,"h":28},
+            ],
+        }))
+        .unwrap();
+        assert_eq!(board.windows[0].project, "groceries");
+        assert_eq!(board.windows[1].project, "groceries ⇄ Georgi");
+        assert!(crate::machines_ui::is_handle(board.windows[1].pid));
+        let mut canvas = Canvas::new();
+        canvas.update(board);
+        assert_eq!(canvas.frames.len(), 2);
+        assert_eq!(canvas.color("groceries ⇄ Georgi"), Some(4));
+        assert_eq!(canvas.shared("groceries"), None);
+        assert_eq!(
+            canvas.shared("groceries ⇄ Georgi"),
+            Some(&("georgi".to_owned(), "groceries".to_owned()))
+        );
     }
 
     #[test]
