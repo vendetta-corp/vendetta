@@ -19,6 +19,10 @@ public enum Effect: Equatable, Sendable {
     /// length in seconds; its `narration_result` follows the last.
     case narrationPart(request: String, index: Int, data: Data, length: Double?)
     case pushRegistered
+    /// A connection came online, with a `welcome` or a `snapshot`: lists
+    /// pushed only as they change, such as project files, are asked for again.
+    case connected
+    /// A `snapshot` replaced the state held.
     case resynced
     /// A `progress` event did not apply to the copy held: ask for the
     /// message's current copy, once, as `get_message`.
@@ -230,17 +234,17 @@ public struct ChatState: Codable, Equatable, Sendable {
             // A new connection: copies asked for on the last one never come.
             awaiting = [:]
             applySnapshot(frame)
-            return [.resynced]
+            return [.connected, .resynced]
         case "message_copy":
             applyMessageCopy(frame)
             return []
         case "welcome":
             awaiting = [:]
-            guard let welcome = try? frame.decode(WireWelcome.self) else { return [] }
+            guard let welcome = try? frame.decode(WireWelcome.self) else { return [.connected] }
             epoch = welcome.epoch
             device = welcome.device
             apply(welcome.features)
-            return []
+            return [.connected]
         case "error":
             let code = frame["code"].string ?? "error"
             let message = frame["message"].string ?? "Request failed"

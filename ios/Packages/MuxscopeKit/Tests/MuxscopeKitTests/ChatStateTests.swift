@@ -97,8 +97,22 @@ final class ChatStateTests: XCTestCase {
 
     func loaded() -> ChatState {
         var state = ChatState()
-        XCTAssertEqual(state.apply(snapshot()), [.resynced])
+        XCTAssertEqual(state.apply(snapshot()), [.connected, .resynced])
         return state
+    }
+
+    /// A reconnect with a cursor gets a `welcome` and the missed events, never
+    /// a snapshot; it still says the connection came online, so lists pushed
+    /// only as they change, such as project files, are asked for again.
+    func testWelcomeSaysConnectedWithoutResyncing() {
+        var state = loaded()
+        let welcome: JSON = [
+            "type": "welcome", "epoch": "e", "seq": 4, "device": "d",
+            "features": ["personal_hub": false, "narration": false, "narration_rewrite": false, "voice_max_seconds": 900],
+        ]
+        XCTAssertEqual(state.apply(welcome), [.connected])
+        XCTAssertEqual(state.apply(["type": "welcome", "epoch": "e"]), [.connected])
+        XCTAssertEqual(state.tree().sections.map(\.title), ["shop", "muxscope"])
     }
 
     func testSnapshotBuildsTreeWithMasterFirstAndAttentionSorted() {

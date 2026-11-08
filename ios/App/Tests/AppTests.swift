@@ -1107,6 +1107,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.schedules?.schedules.filter(\.readOnly).map(\.file?.id), ["nightly-review", "restock"])
     }
 
+    /// A reconnect that resumes gets a `welcome` and the missed events, no
+    /// snapshot; project files, pushed only as they change, are read again.
+    func testAResumedConnectionReadsProjectFilesAgain() async throws {
+        let seeded = MockSocket.projectFiles
+        let welcomes = MockSocket.welcomes
+        defer {
+            MockSocket.projectFiles = seeded
+            MockSocket.resumes = false
+        }
+        let paths = FakePaths()
+        let model = model(paths: paths)
+        model.start()
+        let listed = await wait { model.isOnline && model.projectFiles.files.count == 4 }
+        XCTAssertTrue(listed)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["en0"]))
+        // Changed while away, with no event the app hears.
+        MockSocket.projectFiles = Array(seeded.prefix(2))
+        MockSocket.resumes = true
+        let first = try XCTUnwrap(MockSocket.live)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0"]))
+        let reread = await wait { MockSocket.live !== first && model.isOnline && model.projectFiles.files.count == 2 }
+        XCTAssertTrue(reread, "read again on a connection that came online with a welcome")
+        XCTAssertEqual(MockSocket.welcomes, welcomes + 1, "resumed, not resynced")
+    }
+
     func testANewManagersTeamModelAndEffortGoWithItsCreateOnlyWhenChosen() async throws {
         let seeded = (MockSocket.teams, MockSocket.teamChoices)
         defer {
