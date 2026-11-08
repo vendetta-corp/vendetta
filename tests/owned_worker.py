@@ -46,6 +46,20 @@ def tmux_table(socket):
     return f'[plugins.host-tmux]\nsocket = {json.dumps(str(socket))}\n'
 
 
+def container_projects(env, projects):
+    """Lists container projects in the worker's state, as `muxscope machine
+    project add` would: `projects` maps each name to its repository."""
+    directory = Path(env['XDG_STATE_HOME']) / 'muxscope' / 'machines'
+    directory.mkdir(parents=True, exist_ok=True)
+    for folder in (directory.parent.parent, directory.parent, directory):
+        folder.chmod(0o700)
+    path = directory / 'projects.json'
+    listed = {name: {'repo': str(repo), 'origin': 'existing', 'created_ms': 0}
+              for name, repo in projects.items()}
+    path.write_text(json.dumps(listed))
+    path.chmod(0o600)
+
+
 def tmux_bindings(env, config=None):
     """The tmux bindings the owned worker's host wrote and its server loaded,
     run with `config` instead when given."""

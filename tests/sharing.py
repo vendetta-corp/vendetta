@@ -111,13 +111,11 @@ image = "muxscope-test-machine"
 prefix = "{prefix}"
 memory = "1g"
 
-[machines.projects.{name}]
-repo = "{repo}"
-
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
+    owned_worker.container_projects(envs['georgi'], {name: repo})
     for person in ('ana', 'carol'):
         configs[person] = scratch / f'{person}.toml'
         configs[person].write_text(owned_worker.tmux_table(tmux[person]))

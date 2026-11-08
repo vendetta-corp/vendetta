@@ -1,0 +1,156 @@
+//! The container projects: `machines/projects.json` in the state directory,
+//! `{NAME: {repo, memory?, origin, created_ms}}`, written only by the worker's
+//! methods and `muxscope machine project`, under a lock.
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const FILE: &str = "projects.json";
+const LOCK: &str = "projects.lock";
+const MAX_BYTES: u64 = 1024 * 1024;
+/// The most container projects one person keeps.
+const LIMIT: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    Existing,
+    New,
+    Clone,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub repo: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    pub origin: Origin,
+    pub created_ms: i64,
+}
+
+pub type Projects = BTreeMap<String, Entry>;
+
+/// The folder machines' files live in, made private: one made before it was
+/// is closed again, when it is this user's own folder.
+pub fn directory(state: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let directory = state.join("machines");
+    muxscope_protocol::private_state_directory(state)?;
+    if let Ok(meta) = std::fs::symlink_metadata(&directory)
+        && meta.is_dir()
+        && meta.uid() == muxscope_protocol::process::uid()
+        && meta.mode() & 0o077 != 0
+    {
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
+    }
+    muxscope_protocol::private_state_directory(&directory)?;
+    Ok(directory)
+}
+
+/// Every container project; none when the file does not exist yet.
+pub fn read(state: &Path) -> Result<Projects> {
+    let directory = state.join("machines");
+    let file = match muxscope_protocol::open_state_file(&directory, FILE, false) {
+        Ok(file) => file,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(Projects::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut raw = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
+    ensure!(
+        raw.len() as u64 <= MAX_BYTES,
+        "machines/projects.json exceeds its size limit"
+    );
+    serde_json::from_slice(&raw).context("Invalid machines/projects.json")
+}
+
+/// Changes the list under its lock and saves it when it changed.
+pub fn update<T>(state: &Path, change: impl FnOnce(&mut Projects) -> Result<T>) -> Result<T> {
+    let directory = directory(state)?;
+    let lock = muxscope_protocol::open_state_file(&directory, LOCK, true)?;
+    lock.lock()?;
+    let before = read(state)?;
+    let mut projects = before.clone();
+    let result = change(&mut projects)?;
+    if projects != before {
+        ensure!(projects.len() <= LIMIT, "Too many container projects");
+        crate::instances::setup::write_replacing(
+            &directory.join(FILE),
+            &format!("{}\n", serde_json::to_string_pretty(&projects)?),
+            0o600,
+        )?;
+    }
+    Ok(result)
+}
+
+/// The settings' projects, as machines are made from them.
+pub fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
+    projects
+        .iter()
+        .map(|(name, entry)| {
+            (
+                name.clone(),
+                super::Project {
+                    repo: entry.repo.clone(),
+                    memory: entry.memory.clone(),
+                },
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_list_is_private_and_kept_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        assert!(read(&state).unwrap().is_empty());
+        // A folder an earlier version left open is closed.
+        std::fs::create_dir_all(state.join("machines")).unwrap();
+        std::fs::set_permissions(
+            state.join("machines"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        update(&state, |projects| {
+            projects.insert(
+                "groceries".into(),
+                Entry {
+                    repo: "/home/a/projects/groceries".into(),
+                    memory: None,
+                    origin: Origin::New,
+                    created_ms: 1,
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        let read_back = read(&state).unwrap();
+        assert_eq!(read_back["groceries"].origin, Origin::New);
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&state.join("machines")), 0o700);
+        assert_eq!(mode(&state.join("machines/projects.json")), 0o600);
+        let settings = as_settings(&read_back);
+        assert_eq!(
+            settings["groceries"].repo,
+            Path::new("/home/a/projects/groceries")
+        );
+    }
+}

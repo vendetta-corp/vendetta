@@ -1,0 +1,607 @@
+//! Container projects: making a project of this person's run in a machine, and
+//! ending that (docs/machines.md). Each step checks before it acts, so running
+//! the same request again after a failure finishes it; `muxscope machine
+//! project` prints each step as `== NAME: STEP`, which the worker's jobs read.
+
+use super::{
+    cli::{self, Machines},
+    projects::{self, Entry, Origin},
+    runtime::{Kind, Status},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::Command as Process,
+};
+
+pub const CREATE_STEPS: [&str; 6] = ["config", "image", "clone", "create", "restart", "ready"];
+pub const REMOVE_STEPS: [&str; 3] = ["shares", "container", "forget"];
+
+/// Where a container project's repository comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A folder of this person's: its git root.
+    Existing(PathBuf),
+    /// An empty repository in `~/projects/NAME`.
+    New(String),
+    /// `git clone URL ~/projects/NAME`.
+    Clone { url: String, name: Option<String> },
+}
+
+/// A request, checked and resolved: the name and repository it makes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub name: String,
+    pub repo: PathBuf,
+    pub origin: Origin,
+    pub source: Source,
+    /// The folder is not a git repository yet, and the person said to make it one.
+    pub make_git: bool,
+    pub memory: Option<String>,
+}
+
+fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        std::env::var_os("HOME").context("HOME is not set")?,
+    ))
+}
+
+/// Git as this person, in their own folders.
+fn git() -> Process {
+    let mut command = Process::new("git");
+    command
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .stdin(std::process::Stdio::null());
+    command
+}
+
+fn run(mut command: Process, what: &str) -> Result<String> {
+    let output = command
+        .output()
+        .with_context(|| format!("Run git for {what}"))?;
+    ensure!(
+        output.status.success(),
+        "{what} failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The git root `folder` is in, if it is in one.
+fn git_root(folder: &Path) -> Option<PathBuf> {
+    let mut command = git();
+    command
+        .arg("-C")
+        .arg(folder)
+        .args(["rev-parse", "--show-toplevel"]);
+    let output = command.output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+}
+
+fn has_commit(repo: &Path) -> bool {
+    let mut command = git();
+    command
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+    command.output().is_ok_and(|output| output.status.success())
+}
+
+/// A URL `git clone` may take: no option, no command-running transport.
+pub fn valid_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    !url.is_empty()
+        && url.len() <= 2048
+        && !url.starts_with('-')
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+        && !lower.starts_with("ext::")
+        && !lower.starts_with("fd::")
+        && !lower.contains("::")
+}
+
+/// The name a clone takes from its URL: the last path part, without `.git`.
+fn name_from_url(url: &str) -> Option<String> {
+    let last = url
+        .trim_end_matches('/')
+        .rsplit(['/', ':'])
+        .next()?
+        .trim_end_matches(".git");
+    (!last.is_empty()).then(|| last.to_owned())
+}
+
+/// Checks a request and names what it makes. `remote` is the admin acting in
+/// this person's Muxscope, whose existing folder must be in this home.
+pub fn resolve(
+    config: Option<PathBuf>,
+    source: Source,
+    make_git: bool,
+    memory: Option<String>,
+    remote: bool,
+) -> Result<Plan> {
+    ensure!(
+        std::env::var_os(super::INSIDE_ENV).is_none(),
+        "machine_unsupported: a machine has no container projects of its own"
+    );
+    let home = home()?;
+    let projects = home.join("projects");
+    let (name, repo, origin, make_git) = match &source {
+        Source::Existing(folder) => {
+            let folder = std::fs::canonicalize(folder)
+                .with_context(|| format!("{} does not exist", folder.display()))?;
+            ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+            if remote {
+                ensure!(
+                    folder.starts_with(std::fs::canonicalize(&home)?),
+                    "The folder must be in their home"
+                );
+            }
+            let (repo, make) = match git_root(&folder) {
+                Some(root) => (root, false),
+                None if make_git => (folder.clone(), true),
+                None => bail!(
+                    "not_git: {} is not a git repository; make it one to run it in a container",
+                    folder.display()
+                ),
+            };
+            let name = repo
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("The folder has no name")?
+                .to_owned();
+            (name, repo, Origin::Existing, make)
+        }
+        Source::New(name) => (name.clone(), projects.join(name), Origin::New, false),
+        Source::Clone { url, name } => {
+            ensure!(valid_url(url), "Not a URL git clones from: {url}");
+            let name = match name {
+                Some(name) => name.clone(),
+                None => name_from_url(url).context("Name the project: its URL has no name")?,
+            };
+            (name.clone(), projects.join(&name), Origin::Clone, false)
+        }
+    };
+    let config_loaded = crate::config::Config::load(config)?;
+    let mut settings = config_loaded.machines.clone();
+    settings.projects.insert(
+        name.clone(),
+        super::Project {
+            repo: repo.clone(),
+            memory: memory.clone(),
+        },
+    );
+    super::validate(&settings, &config_loaded.master.project)?;
+    let state = muxscope_protocol::state_directory();
+    match projects::read(&state)?.get(&name) {
+        // The same request again finishes it.
+        Some(entry) if entry.repo == repo && entry.origin == origin => {}
+        Some(_) => bail!("{name} is already a container project"),
+        None => {
+            if origin != Origin::Existing {
+                ensure!(
+                    !repo.exists(),
+                    "{} already exists: run it from there as an existing project",
+                    repo.display()
+                );
+            }
+        }
+    }
+    Ok(Plan {
+        name,
+        repo,
+        origin,
+        source,
+        make_git,
+        memory,
+    })
+}
+
+fn step(name: &str, step: &str) {
+    println!("== {name}: {step}");
+}
+
+/// Commits need a name and address: the person's own, else their user's.
+fn identity(command: &mut Process, repo: &Path) {
+    let mut email = git();
+    email.arg("-C").arg(repo).args(["config", "user.email"]);
+    let configured = email
+        .output()
+        .is_ok_and(|output| output.status.success() && !output.stdout.is_empty());
+    if !configured {
+        let user = crate::peers::identity::own_name();
+        for (key, value) in [
+            ("GIT_AUTHOR_NAME", user.clone()),
+            ("GIT_COMMITTER_NAME", user.clone()),
+            ("GIT_AUTHOR_EMAIL", format!("{user}@localhost")),
+            ("GIT_COMMITTER_EMAIL", format!("{user}@localhost")),
+        ] {
+            command.env(key, value);
+        }
+    }
+}
+
+fn commit(repo: &Path, message: &str, all: bool) -> Result<()> {
+    if all {
+        let mut add = git();
+        add.arg("-C").arg(repo).args(["add", "-A"]);
+        run(add, "Adding the folder's files")?;
+    }
+    let mut command = git();
+    command.arg("-C").arg(repo).args([
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "--no-verify",
+        "-m",
+        message,
+    ]);
+    identity(&mut command, repo);
+    run(command, "The first commit")?;
+    Ok(())
+}
+
+fn init(repo: &Path) -> Result<()> {
+    let mut command = git();
+    command.args(["init", "--quiet", "--"]).arg(repo);
+    run(command, "git init")?;
+    Ok(())
+}
+
+/// Prepares the repository: made, cloned, or made a git repository.
+fn prepare(plan: &Plan) -> Result<()> {
+    match &plan.source {
+        Source::Existing(_) => {
+            if git_root(&plan.repo).is_none() {
+                ensure!(
+                    plan.make_git,
+                    "not_git: {} is not a git repository",
+                    plan.repo.display()
+                );
+                init(&plan.repo)?;
+            }
+            if plan.make_git && !has_commit(&plan.repo) {
+                commit(&plan.repo, "Start", true)?;
+            }
+        }
+        Source::New(_) => {
+            if !(plan.repo.exists() && has_commit(&plan.repo)) {
+                ensure!(
+                    !plan.repo.exists() || git_root(&plan.repo).as_deref() == Some(&plan.repo),
+                    "{} exists and is not this project's repository",
+                    plan.repo.display()
+                );
+                std::fs::create_dir_all(&plan.repo)?;
+                init(&plan.repo)?;
+                commit(&plan.repo, &format!("Start {}", plan.name), false)?;
+            }
+        }
+        Source::Clone { url, .. } => {
+            if git_root(&plan.repo).as_deref() != Some(&plan.repo) {
+                ensure!(
+                    !plan.repo.exists(),
+                    "{} exists and is not a clone",
+                    plan.repo.display()
+                );
+                if let Some(parent) = plan.repo.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let mut command = git();
+                command
+                    .args([
+                        "-c",
+                        "protocol.ext.allow=never",
+                        "-c",
+                        "protocol.fd.allow=never",
+                        "clone",
+                        "--quiet",
+                        "--",
+                        url,
+                    ])
+                    .arg(&plan.repo)
+                    .env("GIT_TERMINAL_PROMPT", "0");
+                run(command, "Cloning")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Podman restarts machines after a reboot only with this user's restart unit.
+fn enable_restart(kind: Kind) -> Result<()> {
+    if kind != Kind::Podman {
+        return Ok(());
+    }
+    let enabled = Process::new("systemctl")
+        .args(["--user", "is-enabled", "podman-restart.service"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "enabled");
+    if enabled {
+        return Ok(());
+    }
+    let output = Process::new("systemctl")
+        .args(["--user", "enable", "podman-restart.service"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .context("Run systemctl")?;
+    ensure!(
+        output.status.success(),
+        "Enabling podman-restart.service failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
+}
+
+/// Makes the project a container project, step by step.
+pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
+    let name = &plan.name;
+    let state = muxscope_protocol::state_directory();
+    step(name, "config");
+    projects::update(&state, |list| {
+        match list.get(name) {
+            Some(entry) if entry.repo == plan.repo && entry.origin == plan.origin => {}
+            Some(_) => bail!("{name} is already a container project"),
+            None => {
+                list.insert(
+                    name.clone(),
+                    Entry {
+                        repo: plan.repo.clone(),
+                        memory: plan.memory.clone(),
+                        origin: plan.origin,
+                        created_ms: chrono::Utc::now().timestamp_millis(),
+                    },
+                );
+            }
+        }
+        Ok(())
+    })?;
+    let context = Machines::load(config)?;
+    step(name, "image");
+    if !cli::image_current(&context)? {
+        cli::build(&context, None)?;
+    }
+    step(name, "clone");
+    prepare(plan)?;
+    step(name, "create");
+    let machine = context.machine(name)?;
+    cli::ensure_created(&context, &machine)?;
+    step(name, "restart");
+    enable_restart(context.runtime.kind)?;
+    step(name, "ready");
+    println!("{name} runs in a container: start agents in it as usual");
+    Ok(())
+}
+
+/// What removing a container project does, and the plan naming it.
+pub struct Removal {
+    pub plan: String,
+    pub lines: Vec<String>,
+    pub unfetched: Vec<String>,
+}
+
+/// The plan names its project, the purge choice, and a digest of the lines:
+/// removal goes ahead only while they are the same.
+pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Removal> {
+    let state = muxscope_protocol::state_directory();
+    let entry = projects::read(&state)?
+        .get(name)
+        .cloned()
+        .with_context(|| format!("{name} is not a container project"))?;
+    let context = Machines::load(config)?;
+    let machine = context.machine(name)?;
+    let mut lines = Vec::new();
+    match context.owned(&machine)? {
+        Some(container) => lines.push(format!(
+            "The container {} ({}): every agent in it ends",
+            machine.container,
+            match container.status {
+                Status::Running => "running",
+                Status::Stopped => "stopped",
+                Status::Busy => "busy",
+            }
+        )),
+        None => lines.push(format!("No container {} yet", machine.container)),
+    }
+    let mut unfetched = Vec::new();
+    if purge {
+        lines.push(format!(
+            "Its volumes {} and {}: its Claude login, transcripts, and history",
+            machine.claude_volume, machine.state_volume
+        ));
+        lines.push(format!("Its clone, {}", machine.clone.display()));
+        unfetched = cli::unfetched(&machine).unwrap_or_default();
+        if !unfetched.is_empty() {
+            lines.push(format!(
+                "Branches not fetched yet, lost unless forced: {}",
+                unfetched.join(", ")
+            ));
+        }
+    }
+    let directory = crate::peers::identity::directory(&state, None).ok();
+    for share in crate::peers::shares::current()
+        .shares
+        .iter()
+        .filter(|share| share.project == name)
+    {
+        let who = directory
+            .as_ref()
+            .and_then(|directory| directory.display_name(&share.person))
+            .unwrap_or(&share.person)
+            .to_owned();
+        lines.push(format!(
+            "The share with {who} ({}{}) ends",
+            match share.role {
+                muxscope_protocol::ShareRole::Viewer => "viewer",
+                muxscope_protocol::ShareRole::Collaborator => "collaborator",
+            },
+            match share.kind {
+                muxscope_protocol::ShareKind::Project => ", the project",
+                muxscope_protocol::ShareKind::Chat => ", one chat",
+            }
+        ));
+    }
+    lines.push(format!("Your checkout {} stays", entry.repo.display()));
+    Ok(Removal {
+        plan: format!("{name}:{}:{}", u8::from(purge), digest(&lines)),
+        lines,
+        unfetched,
+    })
+}
+
+pub fn digest(lines: &[String]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(lines.join("\n").as_bytes());
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// A plan's project and purge choice.
+pub fn parse_plan(plan: &str) -> Result<(String, bool)> {
+    let mut parts = plan.splitn(3, ':');
+    let (Some(name), Some(purge), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
+        bail!("Not a removal plan");
+    };
+    ensure!(
+        muxscope_protocol::valid_machine_name(name),
+        "Not a removal plan"
+    );
+    Ok((name.to_owned(), purge == "1"))
+}
+
+/// Ends the container project as `expected` planned: its shares, then its
+/// container (and with purge its volumes and clone), then its entry.
+pub fn remove(config: Option<PathBuf>, expected: &str, force: bool) -> Result<()> {
+    let (name, purge) = parse_plan(expected)?;
+    let current = removal(config.clone(), &name, purge)?;
+    ensure!(
+        current.plan == expected,
+        "The plan changed: look at it again before removing {name}"
+    );
+    ensure!(
+        current.unfetched.is_empty() || force,
+        "Not fetched yet: {}. Fetch them first, or remove with force",
+        current.unfetched.join(", ")
+    );
+    let context = Machines::load(config)?;
+    let machine = context.machine(&name)?;
+    step(&name, "shares");
+    let ended =
+        crate::peers::shares::update(|shares| Ok(shares.retain(|share| share.project != name)))?;
+    if ended && let Some(peers) = crate::peers::peers() {
+        for event in [
+            muxscope_protocol::Event::Shares,
+            muxscope_protocol::Event::Agents,
+            muxscope_protocol::Event::History,
+        ] {
+            (peers.context.publish)(&event);
+        }
+    }
+    step(&name, "container");
+    cli::remove(&context, &machine, purge, force)?;
+    step(&name, "forget");
+    let state = muxscope_protocol::state_directory();
+    projects::update(&state, |list| {
+        list.remove(&name);
+        Ok(())
+    })?;
+    println!("{name} no longer runs in a container");
+    Ok(())
+}
+
+/// The container projects with what the apps show of each.
+pub fn listing(machines: &Value) -> Result<Value> {
+    let state = muxscope_protocol::state_directory();
+    let shares = crate::peers::shares::current();
+    let projects: Vec<Value> = projects::read(&state)?
+        .into_iter()
+        .map(|(name, entry)| {
+            let machine = machines["machines"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|machine| machine["name"] == name.as_str());
+            let given: Vec<Value> = shares
+                .shares
+                .iter()
+                .filter(|share| share.project == name)
+                .map(|share| {
+                    json!({"id": share.id, "person": share.person, "role": share.role,
+                        "kind": share.kind})
+                })
+                .collect();
+            json!({
+                "name": name,
+                "state": machine.map_or(json!("absent"), |m| m["state"].clone()),
+                "repo": entry.repo,
+                "origin": entry.origin,
+                "image_current": machine.is_some_and(|m| m["image_current"] == true),
+                "memory": machine.map_or(json!(entry.memory), |m| m["memory"].clone()),
+                "agents": machine.map_or(json!(0), |m| m["agents"].clone()),
+                "error": machine.map_or(Value::Null, |m| m["error"].clone()),
+                "shares": given,
+            })
+        })
+        .collect();
+    Ok(json!({ "projects": projects }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clone_urls_run_no_commands() {
+        for good in [
+            "https://example.com/a/b.git",
+            "git@example.com:a/b.git",
+            "file:///srv/git/b",
+            "ssh://git@example.com/a/b",
+        ] {
+            assert!(valid_url(good), "{good}");
+        }
+        for bad in [
+            "",
+            "--upload-pack=touch /tmp/x",
+            "ext::sh -c touch% /tmp/x",
+            "EXT::sh",
+            "fd::3",
+            "https://a b",
+            "https://a\n",
+        ] {
+            assert!(!valid_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_clone_is_named_after_its_url() {
+        assert_eq!(
+            name_from_url("https://example.com/a/groceries.git").as_deref(),
+            Some("groceries")
+        );
+        assert_eq!(
+            name_from_url("git@example.com:groceries").as_deref(),
+            Some("groceries")
+        );
+        assert_eq!(
+            name_from_url("file:///srv/git/list/").as_deref(),
+            Some("list")
+        );
+    }
+
+    #[test]
+    fn plans_name_their_project_and_purge() {
+        let lines = vec!["a".to_owned()];
+        let plan = format!("groceries:1:{}", digest(&lines));
+        assert_eq!(parse_plan(&plan).unwrap(), ("groceries".into(), true));
+        assert!(parse_plan("groceries").is_err());
+        assert!(parse_plan("../x:1:00").is_err());
+        assert_ne!(digest(&lines), digest(&["b".to_owned()]));
+    }
+}

@@ -64,13 +64,11 @@ image = "muxscope-test-machine"
 prefix = "{prefix}"
 memory = "1g"
 
-[machines.projects.{name}]
-repo = "{repo}"
-
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
+    owned_worker.container_projects(env, {name: repo})
     chooser_config = scratch / 'chooser.toml'
     chooser_config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
     cli = [str(BINARY), '--config', str(config), 'machine']

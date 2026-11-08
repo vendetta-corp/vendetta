@@ -536,9 +536,14 @@ mod tests {
     use super::*;
 
     fn machine() -> Machine {
-        let settings: super::super::Settings =
-            toml::from_str("[projects.groceries]\nrepo = \"/r/groceries\"\nmemory = \"1g\"")
-                .unwrap();
+        let mut settings = super::super::Settings::default();
+        settings.projects.insert(
+            "groceries".into(),
+            super::super::Project {
+                repo: "/r/groceries".into(),
+                memory: Some("1g".into()),
+            },
+        );
         Machine::new(&settings, "groceries", Path::new("/state")).unwrap()
     }
 

@@ -36,6 +36,9 @@ pub(crate) enum Command {
         /// The tailnet host (default: your own public_url's).
         #[arg(long)]
         tailnet_host: Option<String>,
+        /// What people see them called (default: NAME).
+        #[arg(long)]
+        display_name: Option<String>,
         /// Do not show a pairing code at the end.
         #[arg(long)]
         no_pair: bool,
@@ -76,10 +79,18 @@ pub(crate) enum Command {
         /// Confirm without a terminal, as typing NAME would.
         #[arg(long, value_name = "NAME")]
         confirm: Option<String>,
+        /// Print what goes as JSON, with the plan naming it, and remove nothing.
+        #[arg(long)]
+        plan: bool,
+        /// Remove only while the plan is this one (as --plan printed it).
+        #[arg(long, value_name = "PLAN")]
+        expect: Option<String>,
         /// Print every step and run nothing.
         #[arg(long)]
         dry_run: bool,
     },
+    /// Change what people see an instance called.
+    Rename { name: String, display_name: String },
     /// Run as the person: write their config, Mod, skills, and service.
     #[command(hide = true)]
     Setup {
@@ -156,6 +167,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     | Command::Login { name, .. }
     | Command::Pair { name }
     | Command::Remove { name, .. }
+    | Command::Rename { name, .. }
     | Command::Update {
         name: Some(name), ..
     } = &command
@@ -168,18 +180,29 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             name,
             port,
             tailnet_host,
+            display_name,
             no_pair,
             dry_run,
-        } => add(
-            &system,
-            &store,
-            config,
-            &name,
-            port,
-            tailnet_host.as_deref(),
-            no_pair,
-            dry_run,
-        ),
+        } => {
+            if let Some(display) = &display_name {
+                ensure!(
+                    muxscope_protocol::sharing::valid_display_name(display),
+                    "A display name is 1 to 40 characters with no quote, newline, or control character"
+                );
+            }
+            add(
+                &system,
+                &store,
+                config,
+                &name,
+                port,
+                tailnet_host.as_deref(),
+                display_name,
+                no_pair,
+                dry_run,
+            )
+        }
+        Command::Rename { name, display_name } => rename(&store, &name, &display_name),
         Command::Login { name, admin } => {
             let (_, user) = registered(&system, &store, &name)?;
             let claude = if admin {
@@ -235,8 +258,18 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             name,
             keep_home,
             confirm,
+            plan,
+            expect,
             dry_run,
-        } => remove(&system, &store, &name, keep_home, confirm, dry_run),
+        } => remove(
+            &system,
+            &store,
+            &name,
+            keep_home,
+            confirm,
+            Removal { plan, expect },
+            dry_run,
+        ),
         Command::List { .. }
         | Command::Setup { .. }
         | Command::Place { .. }
@@ -1168,6 +1201,7 @@ fn add(
     name: &str,
     port: Option<u16>,
     tailnet_host: Option<&str>,
+    display_name: Option<String>,
     no_pair: bool,
     dry: bool,
 ) -> Result<()> {
@@ -1242,7 +1276,7 @@ fn add(
                     failed_step: None,
                     created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     installed: Default::default(),
-                    display_name: None,
+                    display_name: display_name.clone(),
                     claude: Default::default(),
                 });
                 store.save(&registry)
@@ -1370,12 +1404,91 @@ fn update(
     Ok(())
 }
 
+/// `remove --plan` and `--expect`: the plan names what goes, and removal
+/// goes ahead only while it names the same.
+struct Removal {
+    plan: bool,
+    expect: Option<String>,
+}
+
+/// What removing an instance takes, as lines, and a digest of them without
+/// the home's size, which changes while nothing else does.
+fn removal_lines(
+    name: &str,
+    entry: &Instance,
+    uid: Option<u32>,
+    seen: &Seen,
+    archive: Option<&str>,
+    size: &str,
+) -> (Vec<String>, String) {
+    let home = format!("/home/{name}");
+    let display = entry.display_name.as_deref().unwrap_or(name);
+    let own = |ranges: &[Range]| {
+        ranges
+            .iter()
+            .filter(|r| r.owner == name)
+            .map(Range::span)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut lines = Vec::new();
+    let mut stable = Vec::new();
+    let mut both = |line: String, kept: String| {
+        lines.push(line);
+        stable.push(kept);
+    };
+    match archive {
+        Some(archive) => both(
+            format!("{display}'s home {home} ({size}) is kept as {archive}, owned by root"),
+            format!("home kept {archive}"),
+        ),
+        None => both(
+            format!(
+                "{display}'s home goes: their conversations, chats, paired devices, Claude login, \
+                 and their container projects with their clones ({home}, {size})"
+            ),
+            format!("home {home}"),
+        ),
+    }
+    let user = match uid {
+        Some(uid) => {
+            format!("The Linux user {name} (uid {uid}), its processes, linger, and user services")
+        }
+        None => format!("The Linux user {name} (not created)"),
+    };
+    both(user.clone(), user);
+    let subids = format!(
+        "subuid {}, subgid {}",
+        none_if_empty(own(&seen.subuid)),
+        none_if_empty(own(&seen.subgid))
+    );
+    both(subids.clone(), subids);
+    let target = format!("http://127.0.0.1:{}", entry.port);
+    if seen.serve.proxies.get(&entry.port) == Some(&target) {
+        let line = format!("tailscale serve https:{} → {target}", entry.port);
+        both(line.clone(), line);
+    }
+    for path in &seen.temporary {
+        both(path.clone(), path.clone());
+    }
+    let digest = {
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(format!("{name}\n{}", stable.join("\n")).as_bytes());
+        digest[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    (lines, format!("{name}:{digest}"))
+}
+
 fn remove(
     system: &System,
     store: &Store,
     name: &str,
     keep_home: bool,
     confirm: Option<String>,
+    removal: Removal,
     dry: bool,
 ) -> Result<()> {
     let entry = store
@@ -1415,7 +1528,7 @@ fn remove(
         print_plan(name, &plan.remove(&seen, &HashSet::new()));
         return Ok(());
     }
-    if confirm.is_none() {
+    if confirm.is_none() && !removal.plan {
         ensure!(
             std::io::stdin().is_terminal(),
             "Removing an instance needs a terminal to confirm, or --confirm {name}"
@@ -1432,38 +1545,23 @@ fn remove(
     } else {
         "already gone".into()
     };
-    let own = |ranges: &[Range]| {
-        ranges
-            .iter()
-            .filter(|r| r.owner == name)
-            .map(Range::span)
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let (lines, digest) = removal_lines(name, &entry, uid, &seen, archive.as_deref(), &size);
+    if removal.plan {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"plan": digest, "lines": lines}))?
+        );
+        return Ok(());
+    }
+    if let Some(expected) = &removal.expect {
+        ensure!(
+            *expected == digest,
+            "What removing {name} takes changed: look at the plan again"
+        );
+    }
     println!("Removing instance {name}:");
-    match uid {
-        Some(uid) => {
-            println!("  Linux user {name} (uid {uid}), its processes, linger, and user services")
-        }
-        None => println!("  Linux user {name} (not created)"),
-    }
-    match &archive {
-        Some(archive) => println!("  {home} ({size}) kept as {archive}, owned by root"),
-        None => println!(
-            "  {home} ({size}): conversations, Claude login, Muxscope state, paired devices, containers"
-        ),
-    }
-    println!(
-        "  subuid {}, subgid {}",
-        none_if_empty(own(&seen.subuid)),
-        none_if_empty(own(&seen.subgid))
-    );
-    let target = format!("http://127.0.0.1:{}", entry.port);
-    if seen.serve.proxies.get(&entry.port) == Some(&target) {
-        println!("  tailscale serve https:{} → {target}", entry.port);
-    }
-    for path in &seen.temporary {
-        println!("  {path}");
+    for line in &lines {
+        println!("  {line}");
     }
     match confirm {
         Some(typed) => ensure!(typed == name, "--confirm must be {name}"),
@@ -1502,11 +1600,66 @@ fn remove(
     Ok(())
 }
 
+fn rename(store: &Store, name: &str, display_name: &str) -> Result<()> {
+    ensure!(
+        muxscope_protocol::sharing::valid_display_name(display_name),
+        "A display name is 1 to 40 characters with no quote, newline, or control character"
+    );
+    ensure!(
+        store.load()?.get(name).is_some(),
+        "{name} is not an instance Muxscope added"
+    );
+    store.update(name, |entry| {
+        entry.display_name = Some(display_name.to_owned());
+        true
+    })?;
+    println!("{name} is now shown as {display_name}");
+    Ok(())
+}
+
 fn none_if_empty(text: String) -> String {
     if text.is_empty() { "none".into() } else { text }
 }
 
 fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> {
+    let rows = rows(system, directory)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    if rows.is_empty() {
+        println!("No instances. Add one with `muxscope instance add NAME`.");
+    }
+    for row in rows {
+        println!(
+            "{}  uid {}  port {}  {}  {}  worker {}, endpoint {}  {}",
+            row["name"].as_str().unwrap_or_default(),
+            row["uid"],
+            row["port"],
+            row["web"].as_str().unwrap_or_default(),
+            row["state"].as_str().unwrap_or_default(),
+            row["worker"].as_str().unwrap_or_default(),
+            row["endpoint"].as_str().unwrap_or_default(),
+            row["version"].as_str().unwrap_or_default(),
+        );
+    }
+    Ok(())
+}
+
+/// The registry's instances, as `instance list --json` shows them.
+pub(crate) fn list_rows() -> Result<Vec<serde_json::Value>> {
+    rows(
+        &System::from_environment()?,
+        &muxscope_protocol::state_directory(),
+    )
+}
+
+/// Whether `sudo` runs without asking, as the worker needs it to.
+pub(crate) fn sudo_without_password() -> Result<bool> {
+    System::from_environment()?.sudo_without_password()
+}
+
+fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::Value>> {
     let registry = Store::peek(directory)?;
     let artifacts = Artifacts::find(&system.source).ok();
     let passwd = system.passwd()?;
@@ -1543,8 +1696,12 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             (None, Some(build)) => build.clone(),
             (_, None) => "not installed".into(),
         };
+        let current = artifacts
+            .as_ref()
+            .is_some_and(|artifacts| instance.installed == artifacts.hashes);
         rows.push(serde_json::json!({
             "name": instance.name,
+            "display_name": instance.display_name.as_deref().unwrap_or(&instance.name),
             "uid": instance.uid,
             "port": instance.port,
             "web": system::web_url(&instance.public_url),
@@ -1552,29 +1709,10 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             "worker": if worker { "running" } else { "stopped" },
             "endpoint": if endpoint { "up" } else { "down" },
             "version": version,
+            "current": current,
         }));
     }
-    if json {
-        println!("{}", serde_json::to_string_pretty(&rows)?);
-        return Ok(());
-    }
-    if rows.is_empty() {
-        println!("No instances. Add one with `muxscope instance add NAME`.");
-    }
-    for row in rows {
-        println!(
-            "{}  uid {}  port {}  {}  {}  worker {}, endpoint {}  {}",
-            row["name"].as_str().unwrap_or_default(),
-            row["uid"],
-            row["port"],
-            row["web"].as_str().unwrap_or_default(),
-            row["state"].as_str().unwrap_or_default(),
-            row["worker"].as_str().unwrap_or_default(),
-            row["endpoint"].as_str().unwrap_or_default(),
-            row["version"].as_str().unwrap_or_default(),
-        );
-    }
-    Ok(())
+    Ok(rows)
 }
 
 #[cfg(test)]
