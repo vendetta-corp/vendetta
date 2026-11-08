@@ -957,23 +957,17 @@ fn machine_state(machine: &crate::machines_ui::MachineAgent) -> Option<Icon> {
 /// A share's marks.
 const SHARED: Color = Color::Rgb(245, 194, 231);
 
-/// What a machine agent's preview header says of its shares: who shares it,
-/// with this person's role, and whether their Muxscope answers; or who this
-/// person shares it with.
+/// What a machine agent's preview header says of its shares, after its
+/// title: who shares it, with this person's role; or who this person shares
+/// it with.
 fn share_line(machine: &crate::machines_ui::MachineAgent, icons: &IconSet) -> String {
     if let Some(shared) = &machine.shared {
         let role = match shared.role {
             muxscope_protocol::ShareRole::Viewer => "viewer",
             muxscope_protocol::ShareRole::Collaborator => "collaborator",
         };
-        let reach = match shared.state {
-            muxscope_protocol::SharedState::Linked => String::new(),
-            muxscope_protocol::SharedState::Unreachable => {
-                format!(" · {}'s Muxscope is not reachable", shared.by)
-            }
-        };
         return format!(
-            " · {} shared by {} · {role}{reach}",
+            "  {} shared by {} · {role}",
             icons.get(Icon::Received),
             shared.by
         );
@@ -982,7 +976,7 @@ fn share_line(machine: &crate::machines_ui::MachineAgent, icons: &IconSet) -> St
         return String::new();
     }
     format!(
-        " · {} shared with {}",
+        "  {} shared with {}",
         icons.get(Icon::Given),
         machine.shares.join(", ")
     )
@@ -6695,6 +6689,19 @@ impl App {
         {
             let agent = &found.agent;
             let state = match machine.state {
+                // The sharer's Muxscope, not the machine, is what does not answer.
+                _ if machine.shared.as_ref().is_some_and(|shared| {
+                    shared.state == muxscope_protocol::SharedState::Unreachable
+                }) =>
+                {
+                    format!(
+                        " · {}'s Muxscope is not reachable",
+                        machine
+                            .shared
+                            .as_ref()
+                            .map_or("", |shared| shared.by.as_str())
+                    )
+                }
                 muxscope_protocol::MachineState::Running => String::new(),
                 muxscope_protocol::MachineState::Stopped => " · stopped".into(),
                 muxscope_protocol::MachineState::Unreachable => " · unreachable".into(),
@@ -6702,15 +6709,15 @@ impl App {
             };
             frame.render_widget(
                 Paragraph::new(clean(&format!(
-                    "{}\n{} machine {}{state}{}",
+                    "{}{}\n{} machine {}{state}",
                     if agent.title.is_empty() {
                         agent.provider.as_str()
                     } else {
                         &agent.title
                     },
+                    share_line(machine, &self.icons),
                     self.icons.get(Icon::Machine),
                     machine.name,
-                    share_line(machine, &self.icons),
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
