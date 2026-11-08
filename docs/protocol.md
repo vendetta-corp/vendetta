@@ -585,7 +585,9 @@ Muxscope: from "Ana" (agent "Shopper").
 The line is the sender's durable record: history reads it back from the first line
 only, in exactly this form, and clients show the text below it. In every prompt to a
 machine agent, shared or not, any line of the text that starts, after spaces, with
-`Muxscope: from` in any case is sent as a quote, `> ` before it, so no text passes for
+`Muxscope: from` in any case (zero-width characters left out) is sent as a quote, `> `
+before it; a line ends at a line feed, a carriage return, a vertical tab, a form feed,
+U+0085, U+2028, or U+2029. So no text passes for
 the worker's line. A slash command's first line goes as typed, with no line, and the
 lines after it are escaped the same way. Across a share a collaborator sends only
 `/compact`, `/context`, `/cost`, and `/usage`; any other slash command, `/clear`, `/new`,
