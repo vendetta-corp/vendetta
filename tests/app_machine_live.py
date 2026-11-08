@@ -5,7 +5,7 @@ After cargo build --release --locked:
     python3 tests/app_machine_live.py [--runtime docker|podman] [--keep]
 An owned worker on an owned tmux server links an owned machine
 (`muxscope-test-*` container, volumes, and image, as tests/machines.py builds
-them) whose Claude talks to the synthetic loopback model inside it, and
+them) whose Claude talks to the synthetic loopback model through the Claude proxy, and
 supervises the real messaging plugin's app endpoint. A paired device sees the
 machine agent's chat with its machine, a prompt and its reply, a reply's image
 inline, a `/photo` of a file inside the machine, a reply's page copied here as
@@ -28,7 +28,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_transport import Client, free_port  # noqa: E402
-from machines import BINARY, KEY, MODEL, RELAY, Owner, run, tiny_png, wait  # noqa: E402
+from machines import BINARY, RELAY, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
 
 PAGES = '/home/agent/.local/state/muxscope/pages'
 
@@ -148,6 +148,7 @@ def main():
     relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
     port = free_port()
+    model, proxy_table = proxy_fixture(scratch)
     config = scratch / 'config.toml'
     # A runtime that cannot be used, for while the machine is stopped.
     broken = scratch / 'broken-runtime'
@@ -155,7 +156,7 @@ def main():
     broken.chmod(0o755)
 
     def write_config(runtime_path=None):
-        config.write_text(owned_worker.tmux_table(tmux_socket) + f'''
+        config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
 {f'runtime_path = "{runtime_path}"' if runtime_path else ''}
@@ -188,35 +189,13 @@ public_url = "wss://example.invalid:{port}/v1"
         tag = json.loads((scratch / 'state/muxscope/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
         clone = scratch / 'state/muxscope/machines' / name / name
-        inbox = clone.parent / 'inbox'
-        shutil.copy(MODEL, inbox / 'model.py')
         inside = [runtime, 'exec', container]
         wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the machine\'s tmux session')
-
-        def serve_model():
-            run([*inside, 'sh', '-c', f'nohup python3 {inbox}/model.py 127.0.0.1 8765 >/tmp/model.log 2>&1 &'])
-            for variable, value in (('ANTHROPIC_API_KEY', KEY), ('ANTHROPIC_BASE_URL', 'http://127.0.0.1:8765'),
-                                    ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1')):
-                run([*inside, 'tmux', '-L', 'muxscope', 'set-environment', '-g', variable, value])
-        serve_model()
-        run([*inside, 'python3', '-c', f'''
-import json, os
-path = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json")
-data = json.load(open(path))
-data["customApiKeyResponses"] = {{"approved": ["{KEY[-20:]}"], "rejected": []}}
-json.dump(data, open(path, "w"))
-# The model's address in Claude's own settings, in the volume: it outlives a restart.
-path = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json")
-settings = json.load(open(path)) if os.path.exists(path) else {{}}
-settings.setdefault("env", {{}}).update({{"ANTHROPIC_API_KEY": "{KEY}",
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8765", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}})
-json.dump(settings, open(path, "w"))
-'''])
         png = tiny_png()
         run([*inside, 'python3', '-c', f'open("{clone}/plot.png", "wb").write(bytes.fromhex("{png.hex()}"))'])
         run([*inside, 'sh', '-c', f'mkdir -p {PAGES} && echo "<p>machine plan</p>" > {PAGES}/plan.html'])
-        print('PASS image build, machine create, and the model inside')
+        print('PASS image build and machine create, its Claude through the proxy')
 
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
@@ -302,10 +281,9 @@ json.dump(settings, open(path, "w"))
             wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped',
                  'the runtime back', timeout=60)
             since = device.send(topic, 'back again')
-            # The prompt starts the machine; the model is the test's, so it comes back too.
+            # The prompt starts the machine; its Claude reaches the model on the host again.
             wait(lambda: run([runtime, 'inspect', '--format', '{{.State.Running}}', container],
                              check=False).stdout.strip() == 'true', 'the machine to start', timeout=60)
-            run([*inside, 'sh', '-c', f'nohup python3 {inbox}/model.py 127.0.0.1 8765 >/tmp/model.log 2>&1 &'])
             try:
                 device.until(lambda: next((m for m in device.agent_messages(topic, since)
                                            if 'SYNTHETIC REPLY' in m['text']), None),
@@ -323,6 +301,8 @@ json.dump(settings, open(path, "w"))
             print(log.read_text()[-6000:])
         raise
     finally:
+        model.terminate()
+        model.wait()
         run([runtime, 'rm', '--force', container], check=False)
         for volume in (f'{container}-claude', f'{container}-state'):
             run([runtime, 'volume', 'rm', volume], check=False)

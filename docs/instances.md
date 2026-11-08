@@ -1,12 +1,15 @@
 # Instances
 
 An instance is a full Muxscope for another person on this machine: their own Linux
-user, worker, Master, schedules, app/web endpoint, paired devices, and Claude login.
-They are its owner; it never sees your agents, and yours never see theirs.
+user, worker, Master, schedules, app/web endpoint, and paired devices. Their Claude uses
+your Claude login through your [Claude proxy](machines.md#your-claude-login), or an
+account of their own. They are its owner; it never sees your agents, and yours never see
+theirs.
 
 ```sh
 muxscope instance add ana          # their user, install, worker, tailnet port, pairing code
-muxscope instance login ana        # their Claude Code, to /login with their own account
+muxscope instance login ana        # their own Claude account instead of yours: /login as them
+muxscope instance login ana --admin # back to your login, through the Claude proxy
 muxscope instance pair ana         # a new pairing code for their app or browser
 muxscope instance list             # each instance's port, worker, and version
 muxscope instance update           # after you deploy: your installed version, workers restarted
@@ -29,7 +32,17 @@ Every step checks before it acts, so rerunning a command that failed finishes it
 - A config with the next free app port from 8744 and a `public_url` on your tailnet host
   (from your own `[plugins.messaging.app] public_url`, or `--tailnet-host`), the Master
   (with `--dangerously-skip-permissions`, as yours), the Claude Mod, and the skills.
+- `/var/lib/muxscope-claude/ana`, yours, in their group, mode 2750: where your Claude
+  proxy makes their sockets. Their Claude gets the socket mode's variables from
+  `~/.config/environment.d/60-muxscope-claude.conf` (Claude reads them only from its
+  environment), so their worker, its tmux, and every Claude they start use your login.
+  Their own `~/.claude/.credentials.json` is removed. Run `[plugins.claude-proxy]` on your
+  side.
 - `sudo tailscale serve --bg --https=PORT http://127.0.0.1:PORT`, and a pairing code.
+
+A consumer Claude subscription is for one person: serving another person's Claude from
+yours is account sharing under Anthropic's terms. It is your call; `instance login`
+gives them their own account instead.
 
 Their phone needs tailnet access to this machine: invite them or share the machine.
 Messaging bots for them are not set up; they can add their own to their config.
@@ -39,12 +52,14 @@ Local users can read each other's `/proc/*/cmdline` unless `/proc` is mounted
 Their scheduler and notify worker (which serves the app endpoint) are
 `muxscope-schedule.service` and `muxscope-notify.service` in their user manager.
 `update` copies only what changed, refreshes the Mod, skills, and units, keeps their
-config, and restarts both workers; their agents keep running. `--claude` also copies your
+config, makes their Claude proxy folder if it is missing (instances made before it need
+one `update`), and restarts both workers; their agents keep running. `--claude` also copies your
 current Claude Code.
 
 `remove` lists what goes and asks you to type the name (`--confirm NAME` without a
-terminal): the serve port, linger, their processes, their files in `/tmp`, their subid
-ranges, the user, and the home with their conversations, login, and containers.
+terminal): the serve port, linger, their processes, their Claude proxy folder in
+`/var/lib/muxscope-claude`, their files in `/tmp`, their subid ranges, the user, and the
+home with their conversations and containers.
 `--keep-home` keeps the home as `/home/NAME.removed-DATE`, owned by root.
 
 Only users `add` made are touched; the record is `instances.json` in your state

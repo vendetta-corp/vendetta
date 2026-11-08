@@ -29,7 +29,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from machines import BINARY, KEY, MODEL, RELAY, Owner, machine_agents, run, wait  # noqa: E402
+from machines import BINARY, RELAY, Owner, machine_agents, proxy_fixture, run, wait  # noqa: E402
 
 
 def main():
@@ -56,7 +56,8 @@ def main():
     relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
     config = scratch / 'config.toml'
-    config.write_text(owned_worker.tmux_table(tmux_socket) + f'''
+    model, proxy_table = proxy_fixture(scratch)
+    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -158,22 +159,9 @@ listen = "{relay_socket}"
         tag = json.loads((scratch / 'state/muxscope/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
         clone = scratch / 'state/muxscope/machines' / name / name
-        inbox = clone.parent / 'inbox'
-        shutil.copy(MODEL, inbox / 'model.py')
         inside = [runtime, 'exec', container]
         wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the machine\'s tmux session')
-        run([*inside, 'sh', '-c', f'nohup python3 {inbox}/model.py 127.0.0.1 8765 >/tmp/model.log 2>&1 &'])
-        for variable, value in (('ANTHROPIC_API_KEY', KEY), ('ANTHROPIC_BASE_URL', 'http://127.0.0.1:8765'),
-                                ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1')):
-            run([*inside, 'tmux', '-L', 'muxscope', 'set-environment', '-g', variable, value])
-        run([*inside, 'python3', '-c', f'''
-import json, os
-path = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json")
-data = json.load(open(path))
-data["customApiKeyResponses"] = {{"approved": ["{KEY[-20:]}"], "rejected": []}}
-json.dump(data, open(path, "w"))
-'''])
         print('PASS owned machine created')
 
         tmux('-f', '/dev/null', 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(repo))
@@ -299,6 +287,8 @@ json.dump(data, open(path, "w"))
             try:
                 waited(lambda: any(a['machine']['state'] == 'unreachable' for a in listed()),
                        'the paused machine to read unreachable', timeout=60)
+                # The restored conversation's title, as it reads now.
+                title = next(iter(listed(resumed['process_key'])), {}).get('title') or 'claude'
                 open_chooser()
                 select_agent(title)
                 shown(lambda s: re.search(r'▣ ⌁ ' + re.escape(title), s) and f'machine {name} · unreachable' in s,
@@ -358,6 +348,8 @@ json.dump(data, open(path, "w"))
                 time.sleep(1)
             print('PASS x deletes the machine conversation through the worker\'s plan, inside its machine')
     finally:
+        model.terminate()
+        model.wait()
         if client:
             client.terminate()
         run([runtime, 'rm', '--force', container], check=False)

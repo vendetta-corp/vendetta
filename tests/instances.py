@@ -192,6 +192,14 @@ def scenario(fixture):
     check((home / '.claude/skills/muxscope/hooks/bridge.js').is_file(), 'Mod not installed')
     check('ana:' in (fixture.root / 'etc/subuid').read_text(), 'no subuid range')
     check(not (home / '.local/.muxscope-incoming').exists(), 'incoming left behind')
+    # The admin's Claude proxy: its folder for the instance, and the socket mode's variables.
+    proxy = fixture.root / 'var/lib/muxscope-claude/ana'
+    check(proxy.is_dir() and (proxy.stat().st_mode & 0o7777) == 0o2750, 'no Claude proxy folder')
+    variables = (home / '.config/environment.d/60-muxscope-claude.conf').read_text()
+    check('ANTHROPIC_UNIX_SOCKET=/var/lib/muxscope-claude/ana/host/claude.sock' in variables
+          and 'CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder' in variables
+          and 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1' in variables, variables)
+    check(not (home / '.claude/.credentials.json').exists(), 'a credentials file stayed')
 
     listed = fixture.listed()['ana']
     check(listed['state'] == 'ready' and listed['endpoint'] == 'up', listed)
@@ -232,6 +240,7 @@ def scenario(fixture):
     check('ana' not in (fixture.root / 'etc/passwd').read_text(), 'user left behind')
     check('ana' not in (fixture.root / 'etc/subuid').read_text(), 'subuid left behind')
     check(not (fixture.root / 'tmp/tmux-ana').exists(), 'tmp left behind')
+    check(not (fixture.root / 'var/lib/muxscope-claude/ana').exists(), 'Claude proxy folder left behind')
     check(fixture.entry('ana') is None, 'registry entry left behind')
     check(json.loads((fixture.base / 'serve.json').read_text())['Web'] == {}, 'serve left')
     fixture.stop_workers()  # the stand-in's processes are not in the fake /proc

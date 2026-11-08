@@ -6,9 +6,8 @@ for a machine's agents too: the chooser, the CLI, schedules, Telegram, Discord, 
 apps. Projects stay local unless you list them.
 
 Inside, Claude Code runs with `bypassPermissions`: it never asks for approval, and the
-container is the boundary. It is logged in with your subscription through `/login` inside
-the machine; the token stays in that machine's volume, where every agent of that machine
-can read it.
+container is the boundary. It uses your Claude login through the [Claude
+proxy](#your-claude-login): no token is ever inside the machine.
 
 ## Set up
 
@@ -22,10 +21,14 @@ memory = "2g"
 repo = "~/projects/groceries"
 ```
 
+```toml
+[plugins.claude-proxy]      # your Claude login for every machine, without a copy
+```
+
 ```sh
+muxscope notify stop; muxscope notify start   # after adding the plugin
 muxscope machine image build      # once, and after each Muxscope update
 muxscope machine create groceries # clone, volumes, container
-muxscope machine login groceries  # runs claude inside: type /login
 ```
 
 Then start agents in `groceries` as usual. Each one runs inside the machine. The
@@ -41,6 +44,7 @@ an agent shows it there.
 | `[machines] image` | `"muxscope-machine"` | Image name; builds are tagged with the Muxscope version. |
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |
 | `[machines] prefix` | `"muxscope-"` | Prefix of container and volume names. |
+| `[machines] claude_proxy` | `"socket"` | How Claude reaches the Claude proxy: `socket`, or `token` for a Claude version whose socket mode broke. |
 | `[machines.projects.NAME] repo` | required | Your checkout. It is cloned once and never mounted. |
 | `[machines.projects.NAME] memory` | `[machines] memory` | This machine's limit. |
 
@@ -59,10 +63,38 @@ its agents.
 | `muxscope machine recreate NAME [--stop]` | Moves a stopped machine onto the current image, keeping its login, history, and clone. |
 | `muxscope machine remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
 | `muxscope machine status [NAME] [--json]` | State, image, memory, link, agents, and unfetched branches. |
-| `muxscope machine login NAME` | Runs `claude` inside, for `/login`. |
+| `muxscope machine login NAME` | Runs `claude` inside, for `/login`: only for an instance with its own Claude account. |
 | `muxscope machine fetch NAME` | Brings the machine's branches into your repo as `refs/remotes/machine/*`. |
 | `muxscope machine update NAME [REF]` | Sends your `REF` (default: your current branch) into the machine. |
 | `muxscope machine shell NAME` | A shell in the clone. |
+
+## Your Claude login
+
+The `claude-proxy` plugin serves your Claude login to every machine without copying it.
+Each machine gets its own Unix socket, mounted at `/run/muxscope-claude` (from
+`~/.local/state/muxscope/machines/NAME/claude`). Claude inside runs its native socket
+mode (`ANTHROPIC_UNIX_SOCKET`, with `CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder` and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, set in the image), sends no credential, and
+contacts nothing else. The proxy adds your current token and forwards only Claude's model
+requests (`/v1/messages`, `count_tokens`, `/v1/models`, and your account's policy) to
+Anthropic, streamed. Everything else is refused.
+
+- Agents in a machine use your plan's limits, and the proxy counts what each machine
+  used, but they never see your token.
+- Only Claude refreshes your login. When it is about to expire and no Claude of yours is
+  running, the proxy runs your `claude auth status`, which refreshes it. If that fails,
+  machines' Claude says your login is unavailable: run `/login` in your own Claude.
+- `muxscope claude-proxy status` shows the login's expiry and each machine's state, last
+  use, requests, and tokens. The apps show the same in Settings.
+- A machine made before the proxy keeps its old `/login` until you run
+  `muxscope machine recreate NAME --stop`, which also deletes that copy.
+- `machine image build` checks that the image's Claude still works with the proxy: its
+  Claude, with no network, must answer through a stand-in socket. If a Claude version
+  breaks socket mode, the build fails and says so. Build with an older `--claude`, or set
+  `[machines] claude_proxy = "token"`, where Claude sends a fixed dummy token to a
+  forwarder inside the machine, which relays it to the same socket. In token mode
+  Claude does not fetch your account's policy.
+- Unix socket paths are at most 107 bytes: keep `XDG_STATE_HOME` short.
 
 ## Branches
 
@@ -83,12 +115,12 @@ and tmux host, all root's in `/usr/local/bin`. The worker runs inside with the C
 There is no sudo, so agents cannot become root inside.
 
 **There is no boundary inside a machine.** Every agent there runs as the same user, in
-bypass mode, with the login token readable: any one of them can act as any other, and as
-the machine's worker. The boundary is the container's edge. The host treats everything a
+bypass mode: any one of them can act as any other, and as the machine's worker, and use
+your Claude limits through the proxy's socket. The boundary is the container's edge. The host treats everything a
 machine says as untrusted, names only that machine's agents with its keys, and never opens
 a path of the machine's. The container gets the clone, two volumes (Claude's config and
-Muxscope's state), and nothing else of the host: no Docker socket, no runtime directory,
-no published ports. Its network reaches the internet.
+Muxscope's state), its Claude proxy socket, and nothing else of the host: no Docker
+socket, no runtime directory, no published ports. Its network reaches the internet.
 
 ## Docker or Podman
 

@@ -71,7 +71,8 @@ connections always scan afresh.
 | `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people`. |
 | `shares` | A share was given, changed, or ended, here or by another person; reread `shares`. `agents` and `history` follow. |
 | `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
-| `claude_login` | The [Claude login](#claude-login)'s status changed; reread `claude_login`. |
+| `claude_proxy` | The [Claude proxy](#claude-proxy)'s targets changed; it rereads `claude_proxy_targets`. |
+| `claude_login` | The Claude proxy reported; reread `claude_login`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -653,10 +654,8 @@ callers).
 
 ### Claude login
 
-Pending its design: instances and machines use the admin's Claude login without holding
-its tokens. `claude_login {}` (owner callers) reports status only: `{enabled, present,
-expires_ms?, targets: [{target, state, as_of_ms?, detail?}]}`, `target` an instance or
-`person/machine`, `state` `working`, `pending`, `failing`, `unreachable`, or `own`.
+Instances and machines use the admin's Claude login through the [Claude proxy](#claude-proxy),
+which `claude_login` reports.
 
 ### Testing people
 
@@ -665,3 +664,21 @@ distinct uids: JSON `{me, people: [{name, display_name?, admin, socket}]}`. With
 a worker takes the people and socket names from it, a link names its person in its
 `hello`'s `plugin` as `peer:NAME`, and only this user may connect; the worker logs
 that it is set. Never set it outside tests.
+
+## Claude proxy
+
+The `claude-proxy` plugin serves the admin's Claude login to each target (a machine, an
+instance's host Claude, an instance's machine) on a Unix socket of its own. These carry
+names, states, and counts, never a token.
+
+| Method | Callers | Result |
+|---|---|---|
+| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine"\|"instance", instance, machine, dir, uid}]}`: each target's socket folder and the uid its peer must have. Empty on an instance. |
+| `claude_proxy_report {source, targets}` | the supervised `claude-proxy` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
+| `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
+
+`source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
+the access token's expiry only. Each target: `{id, kind, instance, machine, state, last_used_ms,
+requests, input_tokens, output_tokens, error}`, `state` one of `waiting`, `ready`,
+`active` (used in the last two minutes), `refused` (a connection from another uid in the
+last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.

@@ -67,6 +67,7 @@ messaging is explicitly configured.
 - `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
+- `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each machine, each instance's host Claude and machines) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -487,6 +488,14 @@ messaging is explicitly configured.
   manager runs, and nothing while the kept,
   team, or schedule state cannot be read. Keeping is the owner's alone; agents are
   refused. The dry run deletes nothing.
+- The admin's Claude login never leaves `muxscope-claude-proxy`: it reads only the access
+  token and expiry from Claude's credentials file, keeps it in memory, never writes the
+  file, logs a header value or body, or sends the token anywhere but the API. Each target
+  has its own socket, accepting only its uid (`SO_PEERCRED`), and forwards only the allow
+  list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`). Only Claude
+  refreshes the login (`claude auth status`, once per expiry). Every target's Claude runs
+  socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
+  file; machines keep their own network for the agents' work.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,
@@ -558,6 +567,12 @@ screen, focus, stop, resume, deletion, fetch and update, and the boundary; it ne
 Chooser changes for machines also run `python3 tests/tmux_machines.py`, the chooser in an owned
 client against such a machine: the badge, the read-only preview, Enter to the attach pane, stop,
 restore and delete from the history, an unreachable and a stopped machine, and refusals' sentences.
+Claude proxy changes also run `python3 tests/claude_proxy.py`, which has an owned worker supervise
+the real plugin on synthetic credentials, a stand-in `claude`, and a loopback stand-in API: the
+allow list, the token swap, real Claude in socket mode with the Mod in its own network
+namespace, refresh, a failed refresh, the plugin's restart, a target's removal, and no token in
+any log; machine changes run `tests/machines.py`, whose machines reach a host model only through
+the proxy, after the image build's check.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.

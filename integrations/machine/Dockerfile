@@ -10,7 +10,7 @@ ARG CLAUDE_VERSION=2.1.318
 ARG CLAUDE_PROXY=socket
 ARG CLAUDE_PROXY_SOCKET=/run/muxscope-claude/claude.sock
 ARG CLAUDE_PROXY_BASE=http://localhost
-ARG CLAUDE_PROXY_TOKEN=ssh-placeholder
+ARG CLAUDE_PROXY_PLACEHOLDER=ssh-placeholder
 # No sudo, no setuid helpers: agents run with bypassPermissions and must not get root.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git tmux procps less python3 \
@@ -39,7 +39,7 @@ RUN /usr/local/bin/claude --version
 # Claude's own API traffic goes through the proxy; it holds no login.
 ENV ANTHROPIC_UNIX_SOCKET=$CLAUDE_PROXY_SOCKET \
     ANTHROPIC_BASE_URL=$CLAUDE_PROXY_BASE \
-    CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_PROXY_TOKEN \
+    CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_PROXY_PLACEHOLDER \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     MUXSCOPE_CLAUDE_PROXY=$CLAUDE_PROXY
 LABEL muxscope.claude-proxy=$CLAUDE_PROXY

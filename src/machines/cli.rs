@@ -318,11 +318,19 @@ fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
             );
         }
         // Claude's socket mode (or token mode) must still reach the proxy.
-        let scratch = context
-            .state
-            .join(format!("machines/.check-{}", std::process::id()));
-        let checked = super::proxy_check::check(&context.runtime, &tag, mode, &scratch);
+        let scratch = super::proxy_check::scratch();
+        let stand = super::proxy_check::Stand::start(&scratch);
+        let checked = stand.map(|stand| stand.check(&context.runtime, &tag, mode, &scratch));
         let _ = std::fs::remove_dir_all(&scratch);
+        let checked = match checked {
+            Ok(checked) => checked,
+            Err(error) => {
+                let _ = context
+                    .runtime
+                    .output(&strings(&["image", "rm", &tag]), Duration::from_secs(60));
+                return Err(error.context("The Claude proxy check could not run"));
+            }
+        };
         if let Err(error) = checked {
             let _ = context
                 .runtime
