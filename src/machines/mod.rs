@@ -45,6 +45,8 @@ pub struct Settings {
     pub prefix: String,
     /// How machines' Claude reaches the admin's Claude proxy.
     pub claude_proxy: ProxyMode,
+    /// Where new and cloned container projects are made.
+    pub checkouts: PathBuf,
     /// The container projects, from the worker's state (`projects.json`),
     /// never the configuration.
     #[serde(skip)]
@@ -79,6 +81,7 @@ impl Default for Settings {
             memory: "2g".into(),
             prefix: "muxscope-".into(),
             claude_proxy: ProxyMode::Socket,
+            checkouts: "~/projects".into(),
             projects: BTreeMap::new(),
         }
     }
@@ -233,7 +236,7 @@ impl Machine {
     }
 }
 
-fn expand_home(path: &Path) -> PathBuf {
+pub fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
         Ok(rest) => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
         Err(_) => path.to_path_buf(),
