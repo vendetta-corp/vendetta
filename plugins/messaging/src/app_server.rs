@@ -2687,6 +2687,8 @@ fn overview(value: &Value) -> wire::Overview {
                 attention: count(&project["attention"]),
                 running: count(&project["running"]),
                 ready: count(&project["ready"]),
+                person: project["person"].as_str().map(str::to_owned),
+                shared_by: project["shared_by"].as_str().map(str::to_owned),
             })
             .collect(),
         schedules: wire::OverviewSchedules {

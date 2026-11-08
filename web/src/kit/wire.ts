@@ -945,6 +945,13 @@ export interface OverviewProject {
 	attention: number;
 	running: number;
 	ready: number;
+	/**
+	 * Another person's project shared with the owner: their name, apart
+	 * from a project of the owner's own of the same name.
+	 */
+	person?: string;
+	/** That person's display name. */
+	shared_by?: string;
 }
 
 /** Why a schedule needs attention. */

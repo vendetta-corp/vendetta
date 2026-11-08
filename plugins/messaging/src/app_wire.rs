@@ -1595,6 +1595,13 @@ pub struct OverviewProject {
     pub attention: u32,
     pub running: u32,
     pub ready: u32,
+    /// Another person's project shared with the owner: their name, apart
+    /// from a project of the owner's own of the same name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// That person's display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_by: Option<String>,
 }
 
 #[typeshare]
