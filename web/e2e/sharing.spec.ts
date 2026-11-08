@@ -1,7 +1,7 @@
 // People, container projects, and shares against the mock's sharing world
 // (mock/sharing.ts): this device's person is the admin, Georgi; Ana shares
-// "recipes" as Collaborator, Boris a chat as Viewer while unreachable;
-// groceries is shared out to Ana and the garden chat to Boris.
+// "recipes", Boris is unreachable;
+// groceries is shared out to Ana. Only whole projects are shared, in full.
 import { type Page, expect, test } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -161,26 +161,32 @@ test.describe("container projects", () => {
 });
 
 test.describe("shares", () => {
-  test("the share sheet lists who sees a chat, shares it, changes a role, and removes it", async ({ page }) => {
-    await open(page, "#/topic/t9");
-    await expect(page.locator(".chat__head").getByText("Shared with Ana")).toBeVisible();
-    await page.locator(".chat__head").getByRole("button", { name: "Share" }).click();
+  test("a project's share sheet: person and Share, then who has it with Remove, and no role or chat choice", async ({ page }) => {
+    await open(page, "#/project/groceries");
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await expect(dialog(page).getByRole("radio")).toHaveCount(0);
+    await expect(dialog(page).getByText(/Viewer|Collaborator|this chat/)).toHaveCount(0);
     const list = dialog(page).getByRole("list", { name: "Shared with" });
-    await expect(list.getByText("Ana")).toBeVisible();
-    await expect(list.getByText("the whole project")).toBeVisible();
-    await dialog(page).getByLabel("Person", { exact: true }).selectOption("boris");
-    await dialog(page).getByRole("radio", { name: "Collaborator" }).click();
+    await expect(list.locator("li", { hasText: "Ana" })).toBeVisible();
+    // Ana has it already, so Boris is the one left to give it to.
+    await expect(dialog(page).getByLabel("Person", { exact: true }).locator("option")).toHaveText(["Boris (not reachable)"]);
     await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
+    await expect(page.getByText("Shared groceries with Boris")).toBeVisible();
     await expect(list.locator("li", { hasText: "Boris" })).toBeVisible();
-    await list.getByLabel("Boris’s role").selectOption("viewer");
-    await expect(page.getByText("Boris is now a Viewer")).toBeVisible();
     await list.getByRole("button", { name: "Stop sharing with Boris" }).click();
     await expect(list.locator("li", { hasText: "Boris" })).toHaveCount(0);
   });
 
+  test("a chat in a shared project says who has the project, and opens the project's sheet", async ({ page }) => {
+    await open(page, "#/topic/t9");
+    await expect(page.locator(".chat__head").getByText("Shared with Ana")).toBeVisible();
+    await page.locator(".chat__head").getByRole("button", { name: "Share project" }).click();
+    await expect(dialog(page).getByRole("heading", { name: "Share groceries" })).toBeVisible();
+  });
+
   test("a host chat has no Share", async ({ page }) => {
     await open(page, "#/topic/t4");
-    await expect(page.locator(".chat__head").getByRole("button", { name: "Share" })).toHaveCount(0);
+    await expect(page.locator(".chat__head").getByRole("button", { name: "Share project" })).toHaveCount(0);
   });
 
   test("a person's prompt in a given chat is a card with their name", async ({ page }) => {
@@ -191,12 +197,12 @@ test.describe("shares", () => {
     await expect(card).toContainText("Ana");
   });
 
-  test("a received project is its own group with its sharer; a Collaborator sends and starts agents", async ({ page }) => {
+  test("a received project is its own group with its sharer; its chats take prompts and new agents", async ({ page }) => {
     await open(page, "#/topic/ts1");
     await expect(page.locator(".sidebar").getByText("recipes · Ana")).toBeVisible();
     const head = page.locator(".chat__head");
     await expect(head.getByText("Shared by Ana")).toBeVisible();
-    await expect(head.getByText("Collaborator")).toBeVisible();
+    await expect(head.getByText(/Collaborator|Viewer/)).toHaveCount(0);
     await expect(page.locator(".chat__column .bubble--origin").first()).toContainText("Ana");
     await expect(page.getByPlaceholder("Message")).toBeVisible();
     // Stopping, deleting, and renaming stay the sharer's.
@@ -211,25 +217,18 @@ test.describe("shares", () => {
     await expect.poll(async () => (await (await fetch(`${MOCK}/launches`)).json()).at(-1)?.group).toBe("g-peer-ana-recipes");
   });
 
-  test("a Viewer gets no composer, and an unreachable sharer says so", async ({ page }) => {
-    await open(page, "#/topic/ts3");
-    await expect(page.getByText("Boris’s Muxscope is not reachable.")).toBeVisible();
+  test("an unreachable sharer's chats take no input and say why", async ({ page }) => {
+    await open(page, "#/topic/ts1", ["/sharing/peer?name=ana&state=unreachable"]);
+    await expect(page.getByText("Ana’s Muxscope is not reachable.")).toBeVisible();
     await expect(page.getByPlaceholder("Message")).toHaveCount(0);
-    await fetch(`${MOCK}/sharing/peer?name=boris&state=linked`);
-    await expect(page.getByText("Only collaborators can send")).toBeVisible();
-    await expect(page.getByPlaceholder("Message")).toHaveCount(0);
-  });
-
-  test("a lowered role takes the composer away", async ({ page }) => {
-    await open(page, "#/topic/ts1");
+    await fetch(`${MOCK}/sharing/peer?name=ana&state=linked`);
     await expect(page.getByPlaceholder("Message")).toBeVisible();
-    await fetch(`${MOCK}/sharing/role?id=r-ana-recipes&role=viewer`);
-    await expect(page.getByText("Only collaborators can send")).toBeVisible();
-    await expect(page.getByPlaceholder("Message")).toHaveCount(0);
   });
 
   test("a revoked share's chats go, with a toast", async ({ page }) => {
     await open(page, "#/topic/ts1");
+    // The shares list is in once the chat offers Leave: what goes is told against it.
+    await expect(page.locator(".chat__head").getByRole("button", { name: "Leave Ana’s project" })).toBeVisible();
     await fetch(`${MOCK}/sharing/revoke?id=r-ana-recipes`);
     await expect(page.getByText("Ana stopped sharing recipes with you.")).toBeVisible();
     await expect(row(page, "Meal plan")).toHaveCount(0);
@@ -245,9 +244,9 @@ test.describe("shares", () => {
     await expect(page.getByText(/stopped sharing/)).toHaveCount(0);
   });
 
-  test("a revoked chat share is named by its chat, said once, whatever Muxscope's own toast says", async ({ page }) => {
+  test("a revoked project is said once, by the app itself", async ({ page }) => {
     const toasts: string[] = [];
-    await open(page, "#/topic/ts3");
+    await open(page, "#/topic/ts1");
     await page.exposeFunction("sawToast", (text: string) => toasts.push(text));
     await page.evaluate(() => {
       new MutationObserver(() => {
@@ -260,10 +259,12 @@ test.describe("shares", () => {
         }
       }).observe(document.body, { subtree: true, childList: true, characterData: true });
     });
-    await fetch(`${MOCK}/sharing/revoke?id=r-boris-trip`);
-    await expect(page.getByText("Boris stopped sharing Trip notes with you.")).toBeVisible();
+    // The shares list is in once the chat offers Leave: what goes is told against it.
+    await expect(page.locator(".chat__head").getByRole("button", { name: "Leave Ana’s project" })).toBeVisible();
+    await fetch(`${MOCK}/sharing/revoke?id=r-ana-recipes`);
+    await expect(page.getByText("Ana stopped sharing recipes with you.")).toBeVisible();
     await page.waitForTimeout(2500);
-    expect(toasts.filter((t) => t.includes("stopped sharing"))).toEqual(["Boris stopped sharing Trip notes with you."]);
+    expect(toasts.filter((t) => t.includes("stopped sharing"))).toEqual(["Ana stopped sharing recipes with you."]);
   });
 
   test("the overview marks a shared agent with its sharer", async ({ page }) => {
