@@ -27,6 +27,11 @@ public enum Effect: Equatable, Sendable {
     /// A `progress` event did not apply to the copy held: ask for the
     /// message's current copy, once, as `get_message`.
     case getMessage(topic: String?, id: String)
+    /// A chat another person shared is gone here: the share ended, its role
+    /// no longer covers it, or its sharer deleted it.
+    case unshared(title: String, by: String)
+    /// The Claude login's status changed; ask for it again.
+    case claudeLoginChanged
 }
 
 /// The reply to a schedule or task request.
@@ -159,6 +164,15 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Every project file, as the server last listed or pushed them; asked
     /// for again on each connection, so never saved.
     public var projectFiles = ProjectFiles()
+    /// This device's person is the admin, whose devices manage people.
+    public var admin = false
+    /// The people on this computer, as the server last pushed them; never saved.
+    public var people: People?
+    /// The shares this person gave and received, as last pushed; never saved.
+    public var shares: WireShares?
+    /// Slow steps' progress: instances and container projects being made,
+    /// updated, or removed; never saved.
+    public var jobs = Jobs()
     /// Messages whose copy was asked for with `get_message`, by `awaitingKey`,
     /// with the `progress` events held back meanwhile. Only for this connection.
     var awaiting: [String: Awaiting] = [:]
@@ -321,7 +335,8 @@ public struct ChatState: Codable, Equatable, Sendable {
                         message: ok ? nil : frame["message"].string ?? "Request failed",
                         refusal: WireRefusal(frame: frame)))
             ]
-        case "schedule_result", "task_result", "agents_result":
+        case "schedule_result", "task_result", "agents_result", "people_result", "projects_result", "shares_result",
+            "claude_login_result":
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true
             return [
@@ -331,6 +346,13 @@ public struct ChatState: Codable, Equatable, Sendable {
                         message: ok ? nil : frame["message"].string ?? "Request failed",
                         uncertain: frame["uncertain"].bool == true, refusal: WireRefusal(frame: frame)))
             ]
+        case "jobs", "shares", "people", "claude_login":
+            // Pushed whole, so a replayed one only repeats what is held.
+            if let seq = frame["seq"].number.map({ UInt64($0) }) {
+                if seq <= self.seq { return [] }
+                self.seq = seq
+            }
+            return applySharing(frame)
         case "push_registered":
             return [.pushRegistered]
         case "pong":
@@ -355,6 +377,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         narrationRewrite = features.narration_rewrite
         transcription = features.transcription ?? false
         if features.voice_max_seconds > 0 { voiceMaxSeconds = Int(features.voice_max_seconds) }
+        admin = features.admin ?? false
     }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
@@ -379,8 +402,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         device = frame["device"].string ?? device
         if let features = try? frame["features"].decode(WireFeatures.self) { apply(features) }
         groups = Dictionary(
-            Self.each(frame["groups"], WireGroup.self).map { ($0.id, ProjectGroup(id: $0.id, name: $0.name)) },
-            uniquingKeysWith: { $1 })
+            Self.each(frame["groups"], WireGroup.self).map { ($0.id, ProjectGroup(wire: $0)) }, uniquingKeysWith: { $1 })
         var topics: [String: Topic] = [:]
         for wire in Self.each(frame["topics"], WireTopic.self) {
             var topic = Topic(wire: wire)
@@ -406,7 +428,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             }
         case "group":
             if let group = try? frame["group"].decode(WireGroup.self) {
-                groups[group.id] = ProjectGroup(id: group.id, name: group.name)
+                groups[group.id] = ProjectGroup(wire: group)
             }
         case "topic":
             if let wire = try? frame["topic"].decode(WireTopic.self) {
@@ -418,8 +440,9 @@ public struct ChatState: Codable, Equatable, Sendable {
             projectFiles = ProjectFiles(json: frame)
         case "topic_deleted":
             if let id = frame["topic"].string {
-                topics[id] = nil
+                let gone = topics.removeValue(forKey: id)
                 messages[id] = nil
+                if let gone, let shared = gone.shared { return [.unshared(title: gone.title, by: shared.by)] }
             }
         case "message":
             guard let message = Message(json: frame["message"]) else { return [] }
@@ -469,6 +492,18 @@ public struct ChatState: Codable, Equatable, Sendable {
             }
         default:
             break
+        }
+        return []
+    }
+
+    /// The sharing events: pushed whole, each replacing what was held.
+    mutating func applySharing(_ frame: JSON) -> [Effect] {
+        switch frame["type"].string {
+        case "jobs": jobs = Jobs(json: frame)
+        case "shares": shares = WireShares(json: frame)
+        case "people": people = People(json: frame)
+        case "claude_login": return [.claudeLoginChanged]
+        default: break
         }
         return []
     }

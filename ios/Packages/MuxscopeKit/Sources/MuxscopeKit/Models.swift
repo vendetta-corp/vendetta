@@ -28,10 +28,33 @@ public enum AgentState: String, Codable, Sendable, CaseIterable {
 public struct ProjectGroup: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
+    /// A project another person shares: their display name. Its own group,
+    /// never merged into one of this person's.
+    public var sharedBy: String?
+    /// The project's machine, when it is a container project.
+    public var machine: WireAgentMachine?
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, sharedBy: String? = nil, machine: WireAgentMachine? = nil) {
         self.id = id
         self.name = name
+        self.sharedBy = sharedBy
+        self.machine = machine
+    }
+
+    public init(wire: WireGroup) {
+        self.init(id: wire.id, name: wire.name, sharedBy: wire.shared_by, machine: wire.machine)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, sharedBy, machine
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(String.self, forKey: .id), name: try values.decode(String.self, forKey: .name),
+            sharedBy: try values.decodeIfPresent(String.self, forKey: .sharedBy),
+            machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine))
     }
 }
 
@@ -126,17 +149,23 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var machine: WireAgentMachine?
     /// The project file that declares the agent: always running, paused by a stop.
     public var declared: WireDeclared?
+    /// Another person shares this chat: who, in what role, and whether their
+    /// Muxscope answers. Nil for this person's own.
+    public var shared: WireSharedFrom?
+    /// Whom this person shares the chat with, its project's shares included.
+    public var shares: [WireShareTo] = []
 
     enum CodingKeys: String, CodingKey {
         case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted, kept, deletesMs
-        case machine, declared
+        case machine, declared, shared, shares
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil
+        kept: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
+        shared: WireSharedFrom? = nil, shares: [WireShareTo] = []
     ) {
         self.id = id
         self.title = title
@@ -155,6 +184,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.deletesMs = state == .exited && !kept ? deletesMs : nil
         self.machine = machine
         self.declared = declared
+        self.shared = shared
+        self.shares = shares
     }
 
     public init(wire: WireTopic) {
@@ -164,7 +195,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept,
-            deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared)
+            deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
+            shares: wire.shares ?? [])
     }
 
     /// Saved chats keep their pins and teams, so a resumed connection, which
@@ -186,7 +218,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             kept: try values.decodeIfPresent(Bool.self, forKey: .kept) ?? false,
             deletesMs: try values.decodeIfPresent(Int64.self, forKey: .deletesMs),
             machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine),
-            declared: try? values.decodeIfPresent(WireDeclared.self, forKey: .declared))
+            declared: try? values.decodeIfPresent(WireDeclared.self, forKey: .declared),
+            shared: try? values.decodeIfPresent(WireSharedFrom.self, forKey: .shared),
+            shares: (try? values.decodeIfPresent([WireShareTo].self, forKey: .shares)) ?? [])
     }
 
     /// The newest call in flight while the agent runs, and how many others are;
