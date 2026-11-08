@@ -8,7 +8,7 @@
 //   /sharing/peer?name=ana&state=unreachable|linked
 //                                 a person's link: their chats follow
 //   /sharing/revoke?id=r-ana-recipes
-//                                 a sharer ends a share: its chats go, with a toast
+//                                 a sharer ends a share: its chats go (topic_deleted)
 //   /sharing/role?id=r-ana-recipes&role=viewer
 //                                 a sharer changes a role
 //   /sharing/prompt?topic=t9&text=…
@@ -395,9 +395,11 @@ export function createSharing(d: SharingDeps) {
               origin = "clone";
             } else return fail("invalid", "Say what to make it from: existing, new, or clone."), true;
             if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return fail("invalid", "That is not a project name."), true;
-            if (list.some((p) => p.name === name)) return fail("exists", `${name} is already a container project.`), true;
-            const entry: J = { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0 };
-            list.push(entry);
+            // Retry reruns a create whose job failed: each step checks before it acts.
+            const earlier = list.find((p) => p.name === name);
+            if (earlier && earlier.state !== "absent") return fail("exists", `${name} is already a container project.`), true;
+            const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0 };
+            if (!earlier) list.push(entry);
             const steps = PROJECT_STEPS.filter((s) => s !== "clone" || origin === "clone");
             const job = startJob("project_create", owner, name, steps, () => {
               entry.state = "running";
@@ -574,7 +576,8 @@ export function createSharing(d: SharingDeps) {
       case "/sharing/revoke": {
         const share = received.find((s) => s.id === q("id"));
         if (!share) return new Response("no such share", { status: 404 });
-        endReceived(share.id, `${share.by} stopped sharing ${share.kind === "project" ? share.project : "a chat"} with you.`);
+        // Clients toast a received share's chats going themselves, as the server sends no toast.
+        endReceived(share.id);
         return new Response("revoked");
       }
       case "/sharing/role": {
