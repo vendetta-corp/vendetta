@@ -1,5 +1,6 @@
 use crate::wire::{
-    Event, Frame, Hello, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame, write_frame,
+    Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome,
+    read_frame_within, write_frame,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
@@ -11,8 +12,8 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -41,7 +42,13 @@ struct Shared {
     writer: Mutex<UnixStream>,
     pending: Mutex<Option<HashMap<u64, Sender<Reply>>>>,
     next: AtomicU64,
+    /// Events came faster than they were taken, and some were dropped.
+    overflowed: AtomicBool,
 }
+
+/// Events queued before the oldest are dropped for one `Resync`: events
+/// only say what to reread.
+const EVENTS: usize = 1024;
 
 /// A blocking control-socket client. Calls may come from several threads;
 /// events arrive in order on one queue.
@@ -70,27 +77,39 @@ impl Client {
     /// Speak the protocol over a connected stream, such as another person's
     /// worker's link socket, whose peer the caller has already checked.
     pub fn over(stream: UnixStream, plugin: &str) -> Result<Self> {
-        Self::over_within(stream, plugin, None)
+        Self::over_within(stream, plugin, None, MAX_FRAME)
     }
 
-    /// As [`Client::over`], with the hello answered within `timeout`.
-    pub fn over_timeout(stream: UnixStream, plugin: &str, timeout: Duration) -> Result<Self> {
-        Self::over_within(stream, plugin, Some(timeout))
+    /// As [`Client::over`] to a peer that is not trusted: the hello answered
+    /// within `timeout`, and no frame from it longer than `max_frame`.
+    pub fn over_bounded(
+        stream: UnixStream,
+        plugin: &str,
+        timeout: Duration,
+        max_frame: usize,
+    ) -> Result<Self> {
+        Self::over_within(stream, plugin, Some(timeout), max_frame)
     }
 
-    fn over_within(stream: UnixStream, plugin: &str, timeout: Option<Duration>) -> Result<Self> {
+    fn over_within(
+        stream: UnixStream,
+        plugin: &str,
+        timeout: Option<Duration>,
+        max_frame: usize,
+    ) -> Result<Self> {
         let reader_stream = stream.try_clone()?;
         let shared = Arc::new(Shared {
             writer: Mutex::new(stream),
             pending: Mutex::new(Some(HashMap::new())),
             next: AtomicU64::new(1),
+            overflowed: AtomicBool::new(false),
         });
-        let (events_tx, events) = mpsc::channel();
+        let (events_tx, events) = mpsc::sync_channel(EVENTS);
         let reader = {
             let shared = shared.clone();
             thread::Builder::new()
                 .name("muxscope-control".into())
-                .spawn(move || read_loop(reader_stream, &shared, &events_tx))?
+                .spawn(move || read_loop(reader_stream, &shared, &events_tx, max_frame))?
         };
         let mut client = Self {
             shared,
@@ -204,7 +223,11 @@ impl Client {
     /// Wait up to `timeout` for the next event. `Ok(None)` means none arrived;
     /// an error means the connection is gone.
     pub fn next_event(&self, timeout: Duration) -> Result<Option<Event>> {
-        match self.events.lock().unwrap().recv_timeout(timeout) {
+        let events = self.events.lock().unwrap();
+        if self.resynced(&events) {
+            return Ok(Some(Event::Resync));
+        }
+        match events.recv_timeout(timeout) {
             Ok(event) => Ok(Some(event)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => bail!("Control connection is closed"),
@@ -215,6 +238,9 @@ impl Client {
     pub fn drain_events(&self) -> Result<Vec<Event>> {
         let events = self.events.lock().unwrap();
         let mut drained = Vec::new();
+        if self.resynced(&events) {
+            drained.push(Event::Resync);
+        }
         loop {
             match events.try_recv() {
                 Ok(event) => drained.push(event),
@@ -225,6 +251,17 @@ impl Client {
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(drained),
             }
         }
+    }
+}
+
+impl Client {
+    /// After an overflow, the queue's events are dropped for one `Resync`.
+    fn resynced(&self, events: &Receiver<Event>) -> bool {
+        if !self.shared.overflowed.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        while events.try_recv().is_ok() {}
+        true
     }
 }
 
@@ -242,10 +279,10 @@ impl Drop for Client {
     }
 }
 
-fn read_loop(stream: UnixStream, shared: &Shared, events: &Sender<Event>) {
+fn read_loop(stream: UnixStream, shared: &Shared, events: &SyncSender<Event>, max_frame: usize) {
     let mut reader = BufReader::new(stream);
     let mut last_seq = 0;
-    while let Ok(Some(frame)) = read_frame(&mut reader) {
+    while let Ok(Some(frame)) = read_frame_within(&mut reader, max_frame) {
         match frame {
             Frame::Response { id, result, error } => {
                 let reply = match (result, error) {
@@ -271,8 +308,12 @@ fn read_loop(stream: UnixStream, shared: &Shared, events: &Sender<Event>) {
                     event
                 };
                 last_seq = seq;
-                if events.send(event).is_err() {
-                    break;
+                match events.try_send(event) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => {
+                        shared.overflowed.store(true, Ordering::Release);
+                    }
+                    Err(TrySendError::Disconnected(_)) => break,
                 }
             }
             Frame::Request { .. } => break,
@@ -322,6 +363,59 @@ mod tests {
             Some(Frame::Request { id, method, .. }) => (id, method),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn events_not_taken_collapse_to_one_resync() {
+        let (_directory, path, server) = serve(|reader, writer| {
+            for seq in 1..=(EVENTS as u64 * 4) {
+                write_frame(
+                    writer,
+                    &Frame::Event {
+                        seq,
+                        event: Event::Agents,
+                    },
+                )
+                .unwrap();
+            }
+            let (id, _) = request(reader);
+            write_frame(
+                writer,
+                &Frame::Response {
+                    id,
+                    result: Some(json!({})),
+                    error: None,
+                },
+            )
+            .unwrap();
+        });
+        let client = Client::connect(&path, "test").unwrap();
+        // The reply follows every event: they have all been read by now.
+        client.call("ping", json!({})).unwrap();
+        server.join().unwrap();
+        let events = client.drain_events().unwrap();
+        assert_eq!(events, [Event::Resync]);
+    }
+
+    #[test]
+    fn a_bounded_client_refuses_a_frame_over_its_limit() {
+        let (_directory, path, server) = serve(|reader, writer| {
+            let (id, _) = request(reader);
+            write_frame(
+                writer,
+                &Frame::Response {
+                    id,
+                    result: Some(json!({"big": "x".repeat(4096)})),
+                    error: None,
+                },
+            )
+            .unwrap();
+        });
+        let stream = UnixStream::connect(&path).unwrap();
+        let client = Client::over_bounded(stream, "test", Duration::from_secs(5), 1024).unwrap();
+        let error = client.call("list_agents", json!({})).unwrap_err();
+        assert!(uncertain(&error), "{error}");
+        server.join().unwrap();
     }
 
     #[test]

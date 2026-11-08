@@ -25,6 +25,11 @@ const MAX_HISTORY: usize = 2000;
 /// A link thread beats at least this often: its longest wait is a refresh,
 /// four calls of [`REFRESH_CALL`] and the directory's, or the backoff.
 const WATCH: Duration = Duration::from_secs(120);
+/// The longest frame another person's worker may send: a reply with its
+/// images fits.
+const MAX_FRAME: usize = 24 * 1024 * 1024;
+/// The largest listing entry kept; a larger one is left out.
+const MAX_ENTRY: usize = 64 * 1024;
 /// Idle call connections kept per link.
 const POOL: usize = 4;
 
@@ -145,7 +150,7 @@ impl Link {
         if uid != expected {
             return Err(State::Squatted);
         }
-        Client::over_timeout(stream, &format!("peer:{me}"), REFRESH_CALL)
+        Client::over_bounded(stream, &format!("peer:{me}"), REFRESH_CALL, MAX_FRAME)
             .map_err(|_| State::Unreachable)
     }
 
@@ -393,9 +398,12 @@ fn send_directory(peers: &Peers, link: &Link, client: &Client) -> Result<()> {
     Ok(())
 }
 
-fn bounded(mut list: Vec<Value>, limit: usize) -> Vec<Value> {
-    list.truncate(limit);
-    list
+/// At most `limit` entries, none larger than [`MAX_ENTRY`] serialized.
+fn bounded(list: Vec<Value>, limit: usize) -> Vec<Value> {
+    list.into_iter()
+        .filter(|entry| serde_json::to_vec(entry).is_ok_and(|raw| raw.len() <= MAX_ENTRY))
+        .take(limit)
+        .collect()
 }
 
 fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result<()> {
@@ -421,7 +429,9 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result
         history: bounded(list(&history, "entries"), MAX_HISTORY),
         by,
         shares: bounded(list(&shares, "shares"), 1024),
-        overview,
+        overview: overview.filter(|overview| {
+            serde_json::to_vec(overview).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64)
+        }),
     };
     let (agents_changed, history_changed, shares_changed) = {
         let snapshot = link.snapshot.lock().unwrap();
@@ -474,4 +484,23 @@ pub fn handle(client: &Client, key: &str, history: bool) -> Result<String> {
         });
     };
     Ok(id.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_listing_keeps_no_entry_over_its_size() {
+        let list = vec![
+            json!({"title": "Buy milk"}),
+            json!({"title": "x".repeat(MAX_ENTRY)}),
+            json!({"title": "Oat milk"}),
+        ];
+        assert_eq!(
+            bounded(list, 10),
+            [json!({"title": "Buy milk"}), json!({"title": "Oat milk"})]
+        );
+        assert_eq!(bounded(vec![json!(1), json!(2)], 1), [json!(1)]);
+    }
 }

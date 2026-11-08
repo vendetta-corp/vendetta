@@ -560,7 +560,10 @@ deletions apply, and a deleted conversation leaves every receiver.
 A person makes at most 4 calls into one of the sharer's machines at once, and all
 people together 8, so the owner keeps the rest of its link; more are refused
 (`machine_busy`), as is a call while every channel of the link is busy, which leaves the
-calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds.
+calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds. A link
+takes frames of at most 24 MiB from another person's worker and keeps no listing entry
+larger than 64 KiB; a `Client`'s queue holds 1024 events, and on overflow the queued
+ones give way to one `resync`.
 
 ### Who sent a prompt
 
