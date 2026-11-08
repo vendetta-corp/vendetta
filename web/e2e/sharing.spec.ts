@@ -236,9 +236,39 @@ test.describe("shares", () => {
     await expect(page.locator(".sidebar").getByText("recipes · Ana")).toHaveCount(0);
   });
 
-  test("leaving a received share removes it", async ({ page }) => {
+  test("leaving a received share removes it, with no toast that it was stopped", async ({ page }) => {
     await open(page, "#/topic/ts1");
     await page.locator(".chat__head").getByRole("button", { name: "Leave Ana’s project" }).click();
     await expect(row(page, "Meal plan")).toHaveCount(0);
+    await expect(page.getByText("Left Ana’s recipes")).toBeVisible();
+    await page.waitForTimeout(2000);
+    await expect(page.getByText(/stopped sharing/)).toHaveCount(0);
+  });
+
+  test("a revoked chat share is named by its chat, said once, whatever Muxscope's own toast says", async ({ page }) => {
+    const toasts: string[] = [];
+    await open(page, "#/topic/ts3");
+    await page.exposeFunction("sawToast", (text: string) => toasts.push(text));
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        for (const el of document.querySelectorAll(".toast")) {
+          const text = el.textContent ?? "";
+          if (text && (el as HTMLElement).dataset.seen !== text) {
+            (el as HTMLElement).dataset.seen = text;
+            (window as unknown as { sawToast: (t: string) => void }).sawToast(text);
+          }
+        }
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await fetch(`${MOCK}/sharing/revoke?id=r-boris-trip`);
+    await expect(page.getByText("Boris stopped sharing Trip notes with you.")).toBeVisible();
+    await page.waitForTimeout(2500);
+    expect(toasts.filter((t) => t.includes("stopped sharing"))).toEqual(["Boris stopped sharing Trip notes with you."]);
+  });
+
+  test("the overview marks a shared agent with its sharer", async ({ page }) => {
+    await open(page, "#/overview");
+    const agent = page.locator(".overview__text", { hasText: "Shopping list" }).first();
+    await expect(agent.locator(".shared-mark")).toContainText("Ana");
   });
 });

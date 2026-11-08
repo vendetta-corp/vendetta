@@ -51,7 +51,7 @@ import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
+import { type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
 
 const FETCH_PREFIX = "fetch:";
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
@@ -800,6 +800,7 @@ export class AppStore {
     const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
     for (const event of events) this.observeInspection(event);
     if (frame.type === "welcome") this.replayTo = Number(frame.seq) || 0;
+    const sharesBefore = this.state.shares;
     const [next, effects] = chat.apply(this.state, frame);
     this.state = next;
     this.applySuppression();
@@ -861,6 +862,14 @@ export class AppStore {
           if (effect.code !== "unauthorized" && effect.code !== "pairing") this.showToast(effect.message, true);
           break;
         case "toast":
+          // A share's end this app already said is not said twice.
+          if (repeatsEnded(effect.text, this.endedRecently())) break;
+          // Muxscope may say it before its shares list arrives: held a moment, so this app's own, which names the chat, goes alone.
+          if (/ stopped sharing /.test(effect.text)) {
+            const text = effect.text;
+            setTimeout(() => !repeatsEnded(text, this.endedRecently()) && this.showToast(text), 1500);
+            break;
+          }
           this.showToast(effect.text);
           break;
         case "sendFailed":
@@ -912,7 +921,12 @@ export class AppStore {
           this.requests.get(effect.request)?.part?.(effect);
           break;
         case "shareEnded":
-          // Muxscope's own toast says whose share ended; the chat it showed is gone.
+          // A shared chat went: its share ended. The shares list usually says which first;
+          // if it has not within a moment, the chat's own deletion says so.
+          setTimeout(() => {
+            if (this.endedRecently().some((r) => r.by === effect.by)) return;
+            this.announceEnded([{ id: `topic:${effect.title}`, by: effect.by, what: effect.title }]);
+          }, 600);
           if (this.route.kind === "topic" && this.route.topic && !this.state.topics[this.route.topic]) this.show({ kind: "home" });
           break;
         case "result": {
@@ -929,6 +943,10 @@ export class AppStore {
         default:
           break;
       }
+    }
+    if (this.state.shares !== sharesBefore) {
+      this.sharesEvents += 1;
+      this.sharesChanged(sharesBefore);
     }
     // Missed events are in: what Muxscope has not confirmed by now never reached it, as far as anyone knows.
     if (frame.type === "snapshot" || (this.replayTo !== undefined && this.state.seq >= this.replayTo)) {
@@ -1858,10 +1876,47 @@ export class AppStore {
   }
 
   async refreshShares(): Promise<void> {
+    const asked = this.sharesEvents;
     const outcome = await this.call("shares", "list", undefined, 20);
-    if (outcome.kind !== "done") return;
+    // A shares event since it was asked for is newer than this reply.
+    if (outcome.kind !== "done" || this.sharesEvents !== asked) return;
+    const before = this.state.shares;
     this.state = { ...this.state, shares: parseShares(outcome.value) };
+    this.sharesChanged(before);
     this.changed();
+  }
+
+  /** Shares events taken, so a list reply older than one is dropped. */
+  private sharesEvents = 0;
+  /** Shares this person is leaving, whose going is theirs and needs no toast. */
+  private leaving = new Set<string>();
+  /** Received chat shares' chat titles, kept while they are listed, for the toast when one ends. */
+  private receivedTitles: Record<string, string> = {};
+  /** Share ends this app said, for 15 s, so Muxscope's own toast for one is dropped. */
+  private ended: { by: string; at: number }[] = [];
+
+  private endedRecently(): { by: string }[] {
+    const now = Date.now();
+    this.ended = this.ended.filter((e) => now - e.at < 15_000);
+    return this.ended;
+  }
+
+  private announceEnded(list: EndedShare[]) {
+    for (const e of list) {
+      this.ended.push({ by: e.by, at: Date.now() });
+      this.showToast(endedText(e));
+    }
+  }
+
+  /** Says which received shares went since `before`, unless this person left them. */
+  private sharesChanged(before: Wire.Shares | undefined) {
+    const after = this.state.shares?.received ?? [];
+    // Only a list that was read before can tell what went.
+    if (before) this.announceEnded(endedShares(before.received, after, this.leaving, this.receivedTitles));
+    for (const s of after) {
+      const title = s.topic ? this.state.topics[s.topic]?.title : undefined;
+      if (title) this.receivedTitles[s.id] = title;
+    }
   }
 
   async refreshInstances(): Promise<void> {
@@ -1919,6 +1974,12 @@ export class AppStore {
 
   /** A share change; the lists are reread after, whatever happened. */
   async changeShare(action: "share" | "set_role" | "unshare" | "leave", args: Record<string, unknown>, success?: string): Promise<RequestOutcome> {
+    if (action === "leave") {
+      // Leaving is this person's own doing: no "stopped sharing" toast for it, from here or from Muxscope.
+      this.leaving.add(String(args.id));
+      const by = this.state.shares?.received.find((r) => r.id === args.id)?.by;
+      if (by) this.ended.push({ by, at: Date.now() });
+    }
     const outcome = await this.sharing("shares", action, args, `share:${action}:${String(args.id ?? args.topic ?? args.project ?? "")}`, success);
     void this.refreshShares();
     return outcome;

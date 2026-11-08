@@ -1,6 +1,7 @@
 // The overview the server prepares: agents by what they need, recent ends,
 // the next scheduled runs, and today's tasks. The client only formats times.
 import { obj, parseMachine } from "./models";
+import { parseShared } from "./sharing";
 import type * as Wire from "./wire";
 
 export type Overview = Wire.Overview;
@@ -15,9 +16,10 @@ export function parseOverview(value: unknown): Overview | undefined {
   const parsed = overview as unknown as Overview;
   const agents = (list: OverviewAgent[]) =>
     list.map((agent) => {
-      const { machine: raw, ...rest } = agent;
+      const { machine: raw, shared: rawShared, ...rest } = agent;
       const machine = parseMachine(raw);
-      return machine ? { ...rest, machine } : rest;
+      const shared = parseShared(rawShared);
+      return { ...rest, ...(machine ? { machine } : {}), ...(shared ? { shared } : {}) };
     });
   return { ...parsed, attention: agents(parsed.attention), running: agents(parsed.running), ready: agents(parsed.ready), ended: agents(parsed.ended) };
 }
