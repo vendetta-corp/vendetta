@@ -211,6 +211,11 @@ prompt, so you are the owner's news of them:
   owner, rather than flagging every turn.
 - Link each agent and reply you mention (see References). Team updates carry the links.
 - `muxscope agent unmute KEY` lets a member alert the owner itself; `mute` stops it.
+- Keep the work moving; the owner must never have to ask what happened. On each team
+  update, check `muxscope agent team` and read each idle member's latest full reply
+  (`transcript`), not the excerpt; never assume a sent message is still queued. Act on
+  finished work in the same turn, and end a turn only when every open task is running
+  in a member, waiting on the owner, or reported as blocked.
 
 Teams nest. `muxscope agent create --manager --task …` makes a sub-manager in your team:
 it leads its own agents and reports to you as a muted member. If your brief says you are
