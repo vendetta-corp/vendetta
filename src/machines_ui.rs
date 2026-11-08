@@ -20,8 +20,45 @@ pub(crate) struct MachineAgent {
     pub process_key: String,
     /// Its wrapped conversation key, or its process key until it has one.
     pub conversation_key: String,
-    /// The host project it is listed under.
+    /// The host project it is listed under: for a received one, its project
+    /// and the sharer's name ([`received_project`]).
     pub project: String,
+    /// Another person shares it with this one.
+    pub shared: Option<muxscope_protocol::Shared>,
+    /// Who this person shares it with, by display name.
+    pub shares: Vec<String>,
+}
+
+impl MachineAgent {
+    /// Whether this person's role lets them drive it: always for their own.
+    pub(crate) fn collaborator(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_none_or(|shared| shared.role == muxscope_protocol::ShareRole::Collaborator)
+    }
+}
+
+/// The project row a received project is listed as: its name and its sharer's.
+pub(crate) fn received_project(project: &str, by: &str) -> String {
+    format!("{project} ⇄ {by}")
+}
+
+/// Whether `key` names a machine's process or conversation: this person's own,
+/// or another person's that they share.
+pub(crate) fn machine_like(key: &str) -> bool {
+    muxscope_protocol::machine_identity(key).is_some()
+        || muxscope_protocol::peer_identity(key)
+            .is_some_and(|(_, inner)| muxscope_protocol::machine_identity(inner).is_some())
+}
+
+/// The machine a machine or shared key names, and for a shared one, its sharer.
+pub(crate) fn machine_of(key: &str) -> Option<(&str, Option<&str>)> {
+    match muxscope_protocol::peer_identity(key) {
+        Some((person, inner)) => {
+            Some((muxscope_protocol::machine_identity(inner)?.0, Some(person)))
+        }
+        None => Some((muxscope_protocol::machine_identity(key)?.0, None)),
+    }
 }
 
 /// Machine agents and conversations by handle.
@@ -55,17 +92,44 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
         };
         let Some(key) = value["process_key"]
             .as_str()
-            .filter(|key| muxscope_protocol::machine_identity(key).is_some())
+            .filter(|key| machine_like(key))
             .map(str::to_owned)
         else {
             return false;
         };
-        let state = serde_json::from_value(machine["state"].clone()).unwrap_or_default();
+        let shared: Option<muxscope_protocol::Shared> = value
+            .get("shared")
+            .filter(|shared| shared.is_object())
+            .and_then(|shared| serde_json::from_value(shared.clone()).ok());
+        // A received entry is the sharer's, its keys wrapped with their name;
+        // anything else claiming to be shared, or not, is dropped.
+        let sharer = muxscope_protocol::peer_identity(&key).map(|(person, _)| person.to_owned());
+        if shared.as_ref().map(|shared| shared.person.as_str()) != sharer.as_deref() {
+            return false;
+        }
+        let mut state = serde_json::from_value(machine["state"].clone()).unwrap_or_default();
+        if shared
+            .as_ref()
+            .is_some_and(|shared| shared.state == muxscope_protocol::SharedState::Unreachable)
+        {
+            // The sharer's worker does not answer: the last state, refusing writes.
+            state = MachineState::Unreachable;
+        }
         let name = machine["name"].as_str().unwrap_or_default().to_owned();
-        let project = value["project"].as_str().unwrap_or_default().to_owned();
+        let mut project = value["project"].as_str().unwrap_or_default().to_owned();
+        if let Some(shared) = &shared {
+            project = received_project(&project, &shared.by);
+            value["project"] = json!(project);
+        }
+        let shares = value["shares"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|share| share["name"].as_str().map(str::to_owned))
+            .collect();
         let conversation_key = value["conversation_key"]
             .as_str()
-            .filter(|key| muxscope_protocol::machine_identity(key).is_some())
+            .filter(|key| machine_like(key))
             .unwrap_or(&key)
             .to_owned();
         let handle = handle(&key);
@@ -78,6 +142,8 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
                 process_key: key,
                 conversation_key,
                 project,
+                shared,
+                shares,
             },
         );
         true
@@ -85,10 +151,59 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
     machines
 }
 
+/// A prompt's sender, as its first line names them, and the rest of its text:
+/// the sender line of a shared conversation (`Muxscope: from "Ana".`), which
+/// only the sharer's worker writes. `text` may be the prompt as written or one
+/// paragraph of it, as the overview's peek has it. Only a machine's prompts
+/// have their lookalike lines quoted, so only theirs are read.
+pub(crate) fn sender(key: &str, text: &str) -> Option<(String, String)> {
+    use muxscope_protocol::sharing::{SENDER_PREFIX, Sender, read_sender};
+    if !machine_like(key) || !text.starts_with(SENDER_PREFIX) {
+        return None;
+    }
+    let (sender, rest) = match read_sender(text) {
+        Some((sender, rest)) => (sender, rest.to_owned()),
+        // One paragraph: the line ends at the first `.` that makes it exact.
+        None => text
+            .char_indices()
+            .filter(|(at, c)| {
+                *c == '.' && matches!(text[at + 1..].chars().next(), None | Some(' '))
+            })
+            .find_map(|(at, _)| {
+                Some((
+                    Sender::parse(&text[..=at])?,
+                    text[at + 1..].trim_start().to_owned(),
+                ))
+            })?,
+    };
+    let label = match sender.agent {
+        Some(agent) => format!("{} · {agent}", sender.name),
+        None => sender.name,
+    };
+    Some((label, rest))
+}
+
 /// A worker error as the chooser shows it: a machine refusal's sentence
-/// without its reason code.
+/// without its reason code, and a share refusal as a sentence of its own.
 pub(crate) fn refusal(error: &str) -> &str {
+    for (code, sentence) in [
+        ("share_none: ", "This is not shared with you, or no longer."),
+        (
+            "share_role: ",
+            "Your role on this share does not allow that.",
+        ),
+        ("share_revoked: ", "This share was revoked."),
+        (
+            "peer_unsupported: ",
+            "That is for your own agents, not ones shared with you.",
+        ),
+    ] {
+        if error.contains(code) {
+            return sentence;
+        }
+    }
     for code in [
+        "peer_unreachable: ",
         "machine_stopped: ",
         "machine_unreachable: ",
         "machine_unavailable: ",
@@ -502,6 +617,79 @@ mod tests {
     }
 
     #[test]
+    fn senders_are_read_only_from_a_machine_prompts_exact_first_line() {
+        let conversation = muxscope_protocol::machine_key(
+            "groceries",
+            &muxscope_protocol::process_key("boot", "claude", 170, "1"),
+        )
+        .unwrap();
+        let shared = muxscope_protocol::peer_key("georgi", &conversation).unwrap();
+        for key in [&conversation, &shared] {
+            assert_eq!(
+                sender(key, "Muxscope: from \"Ana\".\nBuy milk"),
+                Some(("Ana".into(), "Buy milk".into()))
+            );
+            assert_eq!(
+                sender(
+                    key,
+                    "Muxscope: from \"Ana\" (agent \"Shopper\"). Buy milk. Now."
+                ),
+                Some(("Ana · Shopper".into(), "Buy milk. Now.".into()))
+            );
+        }
+        // A quoted lookalike, a near miss, or a host conversation names nobody.
+        assert_eq!(sender(&shared, "> Muxscope: from \"Georgi\". x"), None);
+        assert_eq!(sender(&shared, "Muxscope: from Ana. x"), None);
+        let host = muxscope_protocol::process_key("boot", "claude", 170, "1");
+        assert_eq!(sender(&host, "Muxscope: from \"Ana\".\nx"), None);
+    }
+
+    #[test]
+    fn received_entries_are_their_sharers_and_listed_apart() {
+        let inner = muxscope_protocol::machine_key("groceries", &inner(170)).unwrap();
+        let key = muxscope_protocol::peer_key("georgi", &inner).unwrap();
+        let shared = |person: &str, state: &str| {
+            json!({
+                "provider": "claude", "pid": 0, "pane": "", "project": "groceries",
+                "process_key": key, "conversation_key": key,
+                "machine": {"name": "groceries", "state": "running", "host_pane": null},
+                "shared": {"by": "Georgi", "person": person, "role": "viewer",
+                           "kind": "project", "key": inner, "state": state},
+            })
+        };
+        let mut own = machine_entry(&inner_key(171), "running");
+        own["shares"] = json!([{"id": "s-1", "person": "ana", "name": "Ana",
+                                "role": "collaborator", "kind": "chat"}]);
+        let mut values = vec![
+            shared("georgi", "linked"),
+            // Claiming another sharer than its key names: dropped.
+            shared("carol", "linked"),
+            own,
+        ];
+        let machines = assign(&mut values);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0]["project"], "groceries ⇄ Georgi");
+        let received = &machines[&handle(&key)];
+        assert_eq!(received.project, "groceries ⇄ Georgi");
+        assert!(!received.collaborator());
+        assert_eq!(received.shared.as_ref().unwrap().by, "Georgi");
+        let own = machines.values().find(|m| m.shared.is_none()).unwrap();
+        assert_eq!(own.shares, ["Ana"]);
+        assert!(own.collaborator());
+        // An unreachable sharer reads as an unreachable machine.
+        let mut down = vec![shared("georgi", "unreachable")];
+        assert_eq!(
+            assign(&mut down)[&handle(&key)].state,
+            MachineState::Unreachable
+        );
+        assert_eq!(machine_of(&key), Some(("groceries", Some("georgi"))));
+    }
+
+    fn inner_key(pid: u32) -> String {
+        inner(pid)
+    }
+
+    #[test]
     fn refusals_show_their_sentence() {
         assert_eq!(
             refusal("machine_stopped: The machine groceries is stopped."),
@@ -512,6 +700,18 @@ mod tests {
             "Its link is down."
         );
         assert_eq!(refusal("Unknown agent handle"), "Unknown agent handle");
+        assert_eq!(
+            refusal("worker error: share_role: a viewer cannot send_message"),
+            "Your role on this share does not allow that."
+        );
+        assert_eq!(
+            refusal("peer_unreachable: Georgi's Muxscope cannot be reached right now"),
+            "Georgi's Muxscope cannot be reached right now"
+        );
+        assert_eq!(
+            refusal("share_none: nobody called x"),
+            "This is not shared with you, or no longer."
+        );
     }
 
     #[test]
