@@ -35,8 +35,10 @@ pub const ALLOWED: [(&str, &str); 4] = [
 ];
 
 /// Headers never forwarded: the client's credentials, the host, and
-/// hop-by-hop headers. `x-forwarded-*` go too.
-const DROPPED: [&str; 12] = [
+/// hop-by-hop headers. `x-forwarded-*` go too. `accept-encoding` is set to
+/// identity, so the usage of each response can be read as it passes.
+const DROPPED: [&str; 13] = [
+    "accept-encoding",
     "authorization",
     "x-api-key",
     "proxy-authorization",
@@ -98,6 +100,7 @@ pub fn rewrite(headers: &[(String, Vec<u8>)], host: &str, token: &str) -> Vec<(S
     if !beta {
         out.push(("anthropic-beta".into(), OAUTH_BETA.as_bytes().to_vec()));
     }
+    out.push(("Accept-Encoding".into(), b"identity".to_vec()));
     out.push(("Host".into(), host.as_bytes().to_vec()));
     out.push((
         "Authorization".into(),
@@ -790,6 +793,7 @@ mod tests {
             ("anthropic-version", "2023-06-01"),
             ("User-Agent", "claude-cli/2.1.319 (external, cli)"),
             ("content-length", "2"),
+            ("Accept-Encoding", "gzip, deflate, br, zstd"),
         ]);
         let out = rewrite(&input, "api.anthropic.com", "TOKEN");
         let get = |name: &str| {
@@ -813,6 +817,7 @@ mod tests {
         assert_eq!(get("anthropic-version"), ["2023-06-01"]);
         assert_eq!(get("user-agent"), ["claude-cli/2.1.319 (external, cli)"]);
         assert_eq!(get("content-length"), ["2"]);
+        assert_eq!(get("accept-encoding"), ["identity"]);
         let kept = rewrite(
             &headers(&[("anthropic-beta", "oauth-2025-04-20")]),
             "h",
