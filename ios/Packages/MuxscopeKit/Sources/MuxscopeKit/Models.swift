@@ -124,17 +124,19 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var deletesMs: Int64?
     /// The project machine the agent runs in; nil for the computer's own.
     public var machine: WireAgentMachine?
+    /// The project file that declares the agent: always running, paused by a stop.
+    public var declared: WireDeclared?
 
     enum CodingKeys: String, CodingKey {
         case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted, kept, deletesMs
-        case machine
+        case machine, declared
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil
+        kept: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil
     ) {
         self.id = id
         self.title = title
@@ -152,6 +154,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.kept = kept
         self.deletesMs = state == .exited && !kept ? deletesMs : nil
         self.machine = machine
+        self.declared = declared
     }
 
     public init(wire: WireTopic) {
@@ -161,7 +164,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept,
-            deletesMs: wire.deletes_ms, machine: wire.machine)
+            deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared)
     }
 
     /// Saved chats keep their pins and teams, so a resumed connection, which
@@ -182,7 +185,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             muted: try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false,
             kept: try values.decodeIfPresent(Bool.self, forKey: .kept) ?? false,
             deletesMs: try values.decodeIfPresent(Int64.self, forKey: .deletesMs),
-            machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine))
+            machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine),
+            declared: try? values.decodeIfPresent(WireDeclared.self, forKey: .declared))
     }
 
     /// The newest call in flight while the agent runs, and how many others are;

@@ -152,6 +152,9 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Queued messages a server restart dropped before they were sent, kept so
     /// the owner can choose to queue them again.
     public var droppedQueues: [String: [MessageQueue.Item]] = [:]
+    /// Every project file, as the server last listed or pushed them; asked
+    /// for again on each connection, so never saved.
+    public var projectFiles = ProjectFiles()
     /// Messages whose copy was asked for with `get_message`, by `awaitingKey`,
     /// with the `progress` events held back meanwhile. Only for this connection.
     var awaiting: [String: Awaiting] = [:]
@@ -407,6 +410,8 @@ public struct ChatState: Codable, Equatable, Sendable {
                 topic.read = max(topic.read, topics[topic.id]?.read ?? 0)
                 topics[topic.id] = topic
             }
+        case "project_files":
+            projectFiles = ProjectFiles(json: frame)
         case "topic_deleted":
             if let id = frame["topic"].string {
                 topics[id] = nil

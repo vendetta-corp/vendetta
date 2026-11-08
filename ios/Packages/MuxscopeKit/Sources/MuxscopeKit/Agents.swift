@@ -21,6 +21,8 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public var deletesMs: Int64?
     /// The project machine the agent runs in; nil for the computer's own.
     public var machine: WireAgentMachine?
+    /// The project file that declares the agent.
+    public var declared: WireDeclared?
 
     public init(wire: WireHistoryEntry) {
         id = wire.id
@@ -35,6 +37,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         kept = wire.kept
         deletesMs = exited && !wire.kept ? wire.deletes_ms : nil
         machine = wire.machine
+        declared = wire.declared
     }
 
     /// The entry as shown beside its chat: the chat's topic events are newer
@@ -46,6 +49,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
             entry.kept = chat.kept
             entry.deletesMs = chat.deletesMs
             entry.machine = chat.machine
+            entry.declared = chat.declared
             if chat.state != .exited { entry.deletesMs = nil }
         }
         if !exited || resuming { entry.deletesMs = nil }
