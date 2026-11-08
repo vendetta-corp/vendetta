@@ -213,7 +213,8 @@ muxscope machine project remove NAME --confirm NAME           # the checkout sta
 
 Each prints its steps; running a failed one again finishes it. The owner's
 instances (other people's Muxscope on this computer) are theirs to manage
-from the apps or `muxscope instance` in a terminal.
+from the apps or `muxscope instance` in a terminal. For the admin, `--instance PERSON`
+runs the same in that person's Muxscope, as them.
 
 ### References
 

@@ -15,7 +15,9 @@ use std::{
     process::Command as Process,
 };
 
-pub const CREATE_STEPS: [&str; 6] = ["config", "image", "clone", "create", "restart", "ready"];
+pub const CREATE_STEPS: [&str; 7] = [
+    "config", "image", "clone", "claude", "create", "restart", "ready",
+];
 pub const REMOVE_STEPS: [&str; 3] = ["shares", "container", "forget"];
 
 /// Where a container project's repository comes from.
@@ -374,8 +376,12 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     }
     step(name, "clone");
     prepare(plan)?;
-    step(name, "create");
+    // The Claude proxy's target for this machine: its folder, asked of the
+    // admin over the link in an instance, and its socket waited for.
+    step(name, "claude");
     let machine = context.machine(name)?;
+    cli::claude_ready(&machine)?;
+    step(name, "create");
     cli::ensure_created(&context, &machine)?;
     step(name, "restart");
     enable_restart(context.runtime.kind)?;

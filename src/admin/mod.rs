@@ -140,10 +140,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         return remote(control, name, &instance, args).map(Some);
     }
     let result = match name {
-        "jobs" => {
-            require_owner(control, name)?;
-            Ok(json!({ "jobs": jobs::list() }))
-        }
+        // Host agents too: a job says what it does and how far, nothing secret.
+        "jobs" => Ok(json!({ "jobs": jobs::list() })),
         "instances" => {
             require_owner(control, name)?;
             require_admin(name)?;

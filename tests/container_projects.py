@@ -151,7 +151,7 @@ checkouts = "{checkouts}"
             job = control.call('container_project_create',
                                {'from': {'existing': str(plain)}, 'make_git': True})['job']
             assert job['kind'] == 'project_create' and job['target'] == 'plain', job
-            assert job['steps'] == ['config', 'image', 'clone', 'create', 'restart', 'ready'], job
+            assert job['steps'] == ['config', 'image', 'clone', 'claude', 'create', 'restart', 'ready'], job
             ended, seen = wait_job(control, job, timeout=300)
             assert ended['state'] == 'done', ended
             assert 'create' in seen, seen
@@ -167,8 +167,17 @@ checkouts = "{checkouts}"
             stored = json.loads((machines / 'projects.json').read_text())
             assert stored['plain']['origin'] == 'existing', stored
             restart = (scratch / 'systemctl.log').read_text() if (scratch / 'systemctl.log').exists() else ''
+            policy = run([runtime, 'inspect', '--format', '{{.HostConfig.RestartPolicy.Name}}',
+                          f'{prefix}plain']).stdout.strip()
+            assert policy in ('always', 'unless-stopped'), policy
             if runtime == 'podman':
+                # The enable goes to a stand-in, so the owner's user manager is never
+                # changed; the real unit it names must exist for it to work.
+                assert '--user is-enabled podman-restart.service' in restart, restart
                 assert '--user enable podman-restart.service' in restart, restart
+                unit = run(['/usr/bin/systemctl', '--user', 'cat', 'podman-restart.service'],
+                           check=False)
+                assert unit.returncode == 0 and 'restart policy' in unit.stdout.lower(), unit
             else:
                 assert restart == '', restart
             print('PASS make_git makes it a repository with one commit, then a running machine')

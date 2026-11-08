@@ -47,8 +47,13 @@ state directory, changed only through `muxscope machine project` and the apps:
 | `muxscope machine project remove NAME [--purge [--force]]` | Lists what goes, then the container; with `--purge` its volumes and clone. Shares of it end first. Your checkout stays. |
 | `muxscope machine project list` | The container projects as JSON. |
 
-Each step checks before it acts (`config`, `image`, `clone`, `create`, `restart`,
-`ready`), so running a command that failed again finishes it. With Podman, `add` enables
+The admin adds `--instance PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and
+`update`: that person's Muxscope does it as them, and the steps show here.
+
+Each step checks before it acts (`config`, `image`, `clone`, `claude`, `create`,
+`restart`, `ready`), so running a command that failed again finishes it. `claude` makes
+the machine's [Claude proxy](#your-claude-login) folder, in an instance by asking the
+admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podman, `add` enables
 `podman-restart.service` for you, so machines come back after a reboot.
 
 ## Configuration
