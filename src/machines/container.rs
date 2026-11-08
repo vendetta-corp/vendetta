@@ -526,6 +526,8 @@ pub fn remove(config: Option<PathBuf>, expected: &str, force: bool) -> Result<()
 pub fn listing(machines: &Value) -> Result<Value> {
     let state = muxscope_protocol::state_directory();
     let shares = crate::peers::shares::current();
+    let settings = super::settings(crate::master_start::config_path().map(ToOwned::to_owned))
+        .unwrap_or_default();
     let projects: Vec<Value> = projects::read(&state)?
         .into_iter()
         .map(|(name, entry)| {
@@ -552,6 +554,10 @@ pub fn listing(machines: &Value) -> Result<Value> {
                 "memory": machine.map_or(json!(entry.memory), |m| m["memory"].clone()),
                 "agents": machine.map_or(json!(0), |m| m["agents"].clone()),
                 "error": machine.map_or(Value::Null, |m| m["error"].clone()),
+                "unfetched": super::Machine::new(&settings, &name, &state)
+                    .ok()
+                    .and_then(|machine| cli::unfetched(&machine).ok())
+                    .unwrap_or_default(),
                 "shares": given,
             })
         })

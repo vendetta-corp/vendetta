@@ -16,9 +16,6 @@ proxy](#your-claude-login): no token is ever inside the machine.
 [machines]
 runtime = "docker"          # or "podman"
 memory = "2g"
-
-[machines.projects.groceries]
-repo = "~/projects/groceries"
 ```
 
 ```toml
@@ -27,13 +24,32 @@ repo = "~/projects/groceries"
 
 ```sh
 muxscope notify stop; muxscope notify start   # after adding the plugin
-muxscope machine image build      # once, and after each Muxscope update
-muxscope machine create groceries # clone, volumes, container
+muxscope machine project add --existing ~/projects/groceries  # or --new NAME, --clone URL
 ```
 
-Then start agents in `groceries` as usual. Each one runs inside the machine. The
-project's `Agents` window gets one pane attached to the machine's own tmux, and selecting
-an agent shows it there.
+`project add` builds the image when it is missing or older than this install, clones the
+project into the machine's folder, creates its volumes and container, and starts it. The
+apps do the same from a project's settings ("Run in a container") and "New container
+project". Then start agents in `groceries` as usual. Each one runs inside the machine.
+The project's `Agents` window gets one pane attached to the machine's own tmux, and
+selecting an agent shows it there.
+
+## Container projects
+
+Which projects run in a machine is the worker's list, `machines/projects.json` in the
+state directory, changed only through `muxscope machine project` and the apps:
+
+| Command | Does |
+|---|---|
+| `muxscope machine project add --existing DIR` | DIR's git repository. A folder that is not one is refused unless `--make-git`, which runs `git init` and commits what is there. |
+| `muxscope machine project add --new NAME` | An empty repository with one commit in `[machines] checkouts`/NAME. |
+| `muxscope machine project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
+| `muxscope machine project remove NAME [--purge [--force]]` | Lists what goes, then the container; with `--purge` its volumes and clone. Shares of it end first. Your checkout stays. |
+| `muxscope machine project list` | The container projects as JSON. |
+
+Each step checks before it acts (`config`, `image`, `clone`, `create`, `restart`,
+`ready`), so running a command that failed again finishes it. With Podman, `add` enables
+`podman-restart.service` for you, so machines come back after a reboot.
 
 ## Configuration
 
@@ -45,20 +61,17 @@ an agent shows it there.
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |
 | `[machines] prefix` | `"muxscope-"` | Prefix of container and volume names. |
 | `[machines] claude_proxy` | `"socket"` | How Claude reaches the Claude proxy: `socket`, or `token` for a Claude version whose socket mode broke. |
-| `[machines.projects.NAME] repo` | required | Your checkout. It is cloned once and never mounted. |
-| `[machines.projects.NAME] memory` | `[machines] memory` | This machine's limit. |
+| `[machines] checkouts` | `"~/projects"` | Where new and cloned container projects are made. |
 
 `NAME` is the host project (its git root's name) and the machine's name: `a-z 0-9 _ . -`,
 starting with a letter or digit, at most 63. The Master's project cannot be a machine.
-Removing a project from the config leaves its container as it is; Muxscope stops listing
-its agents.
 
 ## Commands
 
 | Command | Does |
 |---|---|
 | `muxscope machine image build [--claude VERSION]` | Builds the image with this install's Muxscope. |
-| `muxscope machine create NAME` | Clones the repo, creates the volumes, and starts the container. |
+| `muxscope machine create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container. |
 | `muxscope machine start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
 | `muxscope machine recreate NAME [--stop]` | Moves a stopped machine onto the current image, keeping its login, history, and clone. |
 | `muxscope machine remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
