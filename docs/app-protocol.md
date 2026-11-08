@@ -117,7 +117,7 @@ Events (`type`):
   `kind` `chat` or `project`, `state` `linked` or `unreachable` (the last state
   reported, and no input). Clients show "Shared by NAME" and the role on its rows and
   header, hide what the role does not allow, and give a viewer no composer. History
-  entries and overview agents carry the same `shared`. `shares` `[{id,name,role,kind}]`,
+  entries, overview agents, and canvas windows carry the same `shared`. `shares` `[{id,name,role,kind}]`,
   on a chat this person shares, lists who sees it; clients show "Shared with …".
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
@@ -800,11 +800,11 @@ the unfinished tasks overdue, due, or starting today. Clients reread it on
 `canvas` (the core's `canvas`) replies with the board the desktop clients
 draw: every live agent as a window, in one frame per project, positions and
 sizes in terminal cells. `{as_of_ms, windows, frames}`: windows
-`{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,exited?,kept,deletes_ms?,peek?}`,
+`{key,title,provider,project,state,detail,updated_ms,topic?,conversation_key,parent?,x,y,w,h,terminal,exited?,kept,deletes_ms?,peek?,shared?}`,
 `parent` the `key` of the window whose agent launched this one, `terminal`
 whether `screens` has its screen, read by its `topic` (without either, show
 `peek`, as in the overview);
-frames `{project,state,color,parent?,x,y,w,h}`, `state` the most urgent of
+frames `{project,state,color,parent?,x,y,w,h,person?,shared_by?}`, `state` the most urgent of
 its windows, shown as a dot in its header: `attention` (a question or
 approval), `running`, `ready`, or `unknown`; `color` the project's own, 0 to
 11, hue `45 + 30 × color` degrees at the client's lightness for its theme,
@@ -816,7 +816,9 @@ beneath the windows and their launch lines. The worker lays the board out as
 that tree, the Master's project on top (`docs/protocol.md`). A frame is its
 windows' bounds widened by 2 columns on each side, 3 rows above for its
 header, and 1 below; recompute it, and its lines, the same way while
-dragging.
+dragging. Agents another person shares are windows too, with `shared`, in a
+frame of that person's project apart from the owner's own: `person` their name and
+`shared_by` their display name, which clients show in its header ("groceries · Georgi").
 Windows also carry `exited`: an ended conversation, shown dimmed, with no
 screen. An ended agent that started a live window is always on the board,
 so its whole chain is; `canvas {exited:true}` adds every recent ended
@@ -838,7 +840,8 @@ of a project, and no two frames, ever overlap: a window dropped on another
 moves the least it can to clear it, as does a frame dropped on another.
 `canvas_move {moves:[{key,x,y}],sizes?,exited?}` saves where windows were dropped
 (moving a frame moves all its windows), `canvas_tidy` lays every window out
-again, and `canvas_color {project,color}` gives a project another of the 12
+again, and `canvas_color {project,color,person?}` (`person` for a shared project's
+frame) gives a project another of the 12
 colors; each replies `{}`, ignoring keys and projects no longer on the
 board. Clients reread `canvas` after their own changes, on `topic` events,
 and every 10 seconds while it shows.

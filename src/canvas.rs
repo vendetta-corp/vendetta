@@ -657,6 +657,20 @@ fn prune(saved: &mut Saved, members: &[Member]) -> bool {
 /// `key` and `parent`: each window with its place and size, and each
 /// project's frame with its most urgent state, its color, and the project
 /// above it.
+/// The board's own name for a project another person shares: apart from a
+/// same-named project of the owner's, and from anyone else's. A NUL is in no
+/// project name; [`build`] shows it as the project and its person again.
+pub(crate) fn shared_project(person: &str, project: &str) -> String {
+    format!("{project}\0{person}")
+}
+
+fn split_shared(project: &str) -> (&str, Option<&str>) {
+    match project.split_once('\0') {
+        Some((name, person)) => (name, Some(person)),
+        None => (project, None),
+    }
+}
+
 pub(crate) fn build(
     mut agents: Vec<Value>,
     mut notes: Vec<Value>,
@@ -674,6 +688,8 @@ pub(crate) fn build(
     })?;
     let places = shown(&saved, members, &tree).places;
     let mut frames: HashMap<String, (Vec<Rect>, u8)> = HashMap::new();
+    // Who shares each shared project, by their display name.
+    let mut shared_by: HashMap<String, String> = HashMap::new();
     for agent in &mut agents {
         let key = agent["key"].as_str().unwrap_or_default();
         let place = places.get(key).copied().context("Unplaced canvas window")?;
@@ -688,9 +704,15 @@ pub(crate) fn build(
             "idle" => 1,
             _ => 0,
         };
-        let entry = frames
-            .entry(agent["project"].as_str().unwrap_or_default().to_owned())
-            .or_default();
+        let project = agent["project"].as_str().unwrap_or_default().to_owned();
+        if let Some(by) = agent["shared"]["by"].as_str() {
+            shared_by.insert(project.clone(), by.to_owned());
+        }
+        let (name, person) = split_shared(&project);
+        if person.is_some() {
+            agent["project"] = json!(name);
+        }
+        let entry = frames.entry(project).or_default();
         entry.0.push(rect);
         entry.1 = entry.1.max(urgency);
     }
@@ -716,9 +738,17 @@ pub(crate) fn build(
             let rect = frame(windows)?;
             let state = ["unknown", "ready", "running", "attention"][usize::from(urgency)];
             let color = saved.projects.get(project).map_or(0, |saved| saved.color);
-            let mut value = json!({"project": project, "state": state, "color": color,
+            let (name, person) = split_shared(project);
+            let mut value = json!({"project": name, "state": state, "color": color,
                 "x": rect.x, "y": rect.y, "w": rect.w, "h": rect.h});
-            if let Some(parent) = tree.parents.get(project) {
+            if let Some(person) = person {
+                value["person"] = json!(person);
+                value["shared_by"] = json!(shared_by.get(project).map_or(person, String::as_str));
+            }
+            // A shared project's frame is never another's parent.
+            if let Some(parent) = tree.parents.get(project)
+                && let (parent, None) = split_shared(parent)
+            {
                 value["parent"] = json!(parent);
             }
             Some(value)
@@ -945,6 +975,14 @@ fn write(dir: &Path, saved: &Saved) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_project_is_named_apart() {
+        let shared = shared_project("georgi", "groceries");
+        assert_ne!(shared, "groceries");
+        assert_eq!(split_shared(&shared), ("groceries", Some("georgi")));
+        assert_eq!(split_shared("groceries"), ("groceries", None));
+    }
 
     fn member(key: &str, project: &str) -> Member {
         Member {

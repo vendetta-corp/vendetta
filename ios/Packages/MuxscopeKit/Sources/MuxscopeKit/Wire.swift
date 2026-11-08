@@ -1741,8 +1741,10 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 	/// The project machine the agent runs in; absent for the computer's own.
 	public let machine: WireAgentMachine?
 	public let peek: [WireOverviewMessage]?
+	/// Another person shares this agent; its frame is their project's.
+	public let shared: WireSharedFrom?
 
-	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?) {
+	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?, shared: WireSharedFrom?) {
 		self.key = key
 		self.title = title
 		self.provider = provider
@@ -1763,6 +1765,7 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.peek = peek
+		self.shared = shared
 	}
 }
 
@@ -1787,8 +1790,13 @@ public struct WireCanvasFrame: Codable, Equatable, Sendable {
 	public let y: Int32
 	public let w: UInt32
 	public let h: UInt32
+	/// Another person's project shared with the owner: their name, which
+	/// `canvas_color` takes with the project, apart from a same-named one.
+	public let person: String?
+	/// That person's display name.
+	public let shared_by: String?
 
-	public init(project: String, state: WireFrameState, color: UInt32, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32) {
+	public init(project: String, state: WireFrameState, color: UInt32, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, person: String?, shared_by: String?) {
 		self.project = project
 		self.state = state
 		self.color = color
@@ -1797,6 +1805,8 @@ public struct WireCanvasFrame: Codable, Equatable, Sendable {
 		self.y = y
 		self.w = w
 		self.h = h
+		self.person = person
+		self.shared_by = shared_by
 	}
 }
 

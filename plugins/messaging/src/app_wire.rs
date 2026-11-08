@@ -1752,6 +1752,9 @@ pub struct CanvasWindow {
     pub machine: Option<AgentMachine>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peek: Vec<OverviewMessage>,
+    /// Another person shares this agent; its frame is their project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedFrom>,
 }
 
 /// What a project's frame shows: its most urgent window.
@@ -1781,6 +1784,13 @@ pub struct CanvasFrame {
     pub y: i32,
     pub w: u32,
     pub h: u32,
+    /// Another person's project shared with the owner: their name, which
+    /// `canvas_color` takes with the project, apart from a same-named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// That person's display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_by: Option<String>,
 }
 
 #[typeshare]

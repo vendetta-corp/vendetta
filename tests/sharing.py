@@ -119,6 +119,14 @@ listen = "{relay_socket}"
     for person in ('ana', 'carol'):
         configs[person] = scratch / f'{person}.toml'
         configs[person].write_text(owned_worker.tmux_table(tmux[person]))
+    # The board is the chooser's and the apps': ana reaches it as a plugin.
+    ana_relay = runtime_dirs[1] / 'relay.sock'
+    with configs['ana'].open('a') as config:
+        config.write(f'''
+[plugins.relay]
+command = ["{sys.executable}", "{scratch / 'relay.py'}"]
+listen = "{ana_relay}"
+''')
     cli = [str(BINARY), '--config', str(configs['georgi']), 'machine']
     share_cli = [str(BINARY), '--config', str(configs['georgi']), 'share']
     tag = None
@@ -406,6 +414,20 @@ sys.exit(1)
         time.sleep(5)
         assert len(alerts(ana, 'finished')) == before[0], 'a shared agent ana muted alerted her'
         print('PASS ana\'s mute of a shared agent silences her alerts only')
+
+        ana_owner = Owner(ana_relay)
+        board = ana_owner.call('canvas', {})
+        windows = [w for w in board['windows'] if w.get('shared')]
+        assert {w['shared']['key'] for w in windows} == {first, second}, board['windows']
+        assert all(w['project'] == name and w['shared']['person'] == 'georgi' for w in windows), windows
+        frame = next(f for f in board['frames'] if f.get('person') == 'georgi')
+        assert (frame['project'], frame['shared_by']) == (name, 'Georgi'), frame
+        assert not any(f['project'] == name and not f.get('person') for f in board['frames']), board['frames']
+        ana_owner.call('canvas_color', {'project': name, 'person': 'georgi', 'color': 7})
+        frame = next(f for f in ana_owner.call('canvas', {})['frames'] if f.get('person') == 'georgi')
+        assert frame['color'] == 7, frame
+        assert all(w.get('shared') is None for w in owner.call('canvas', {})['windows']), 'georgi\'s own board'
+        print('PASS ana\'s board lays out the shared agents in a frame of georgi\'s project')
     finally:
         georgi_worker.close()
         workers.close()

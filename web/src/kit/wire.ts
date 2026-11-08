@@ -1064,6 +1064,8 @@ export interface CanvasWindow {
 	/** The project machine the agent runs in; absent for the computer's own. */
 	machine?: AgentMachine;
 	peek?: OverviewMessage[];
+	/** Another person shares this agent; its frame is their project's. */
+	shared?: SharedFrom;
 }
 
 /** What a project's frame shows: its most urgent window. */
@@ -1081,6 +1083,13 @@ export interface CanvasFrame {
 	y: number;
 	w: number;
 	h: number;
+	/**
+	 * Another person's project shared with the owner: their name, which
+	 * `canvas_color` takes with the project, apart from a same-named one.
+	 */
+	person?: string;
+	/** That person's display name. */
+	shared_by?: string;
 }
 
 export type NoteKind = "schedule";

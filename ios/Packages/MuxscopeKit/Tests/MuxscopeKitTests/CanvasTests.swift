@@ -40,7 +40,7 @@ final class CanvasFrameTests: XCTestCase {
     func testAFrameIsItsWindowsBoundsWithRoomForItsHeader() {
         let frame = Board.frame(around: "muxscope", [window("a", "muxscope", 10, 20), window("b", "muxscope", 94, 20)])
         XCTAssertEqual(
-            frame, WireCanvasFrame(project: "muxscope", state: .ready, color: 0, parent: nil, x: 8, y: 17, w: 168, h: 28))
+            frame, WireCanvasFrame(project: "muxscope", state: .ready, color: 0, parent: nil, x: 8, y: 17, w: 168, h: 28, person: nil, shared_by: nil))
         XCTAssertNil(Board.frame(around: "none", []))
     }
 
@@ -60,7 +60,7 @@ final class CanvasFrameTests: XCTestCase {
         // Drawn again around its windows, it keeps its color and its place in the tree.
         XCTAssertEqual(
             moved.frames.first { $0.project == "muxscope" },
-            WireCanvasFrame(project: "muxscope", state: .ready, color: 0, parent: nil, x: 0, y: 0, w: 168, h: 65))
+            WireCanvasFrame(project: "muxscope", state: .ready, color: 0, parent: nil, x: 0, y: 0, w: 168, h: 65, person: nil, shared_by: nil))
         let shop = canvas.moving(["c": CanvasCell(x: 210, y: 3)]).frames.first { $0.project == "shop" }
         XCTAssertEqual(shop?.color, 1)
         XCTAssertEqual(shop?.parent, "muxscope")
@@ -172,7 +172,7 @@ final class CanvasTreeTests: XCTestCase {
     func frame(_ project: String, parent: String? = nil, color: UInt32 = 0, x: Int32, y: Int32, w: UInt32 = 84, h: UInt32 = 28)
         -> WireCanvasFrame
     {
-        WireCanvasFrame(project: project, state: .ready, color: color, parent: parent, x: x, y: y, w: w, h: h)
+        WireCanvasFrame(project: project, state: .ready, color: color, parent: parent, x: x, y: y, w: w, h: h, person: nil, shared_by: nil)
     }
 
     func testEachProjectsColorIsAHueThirtyDegreesApartFrom45() {
@@ -793,7 +793,7 @@ final class CanvasLayoutTests: XCTestCase {
     }
 
     func testAHeaderSitsOverItsFirstWindows() {
-        let frame = WireCanvasFrame(project: "p", state: .ready, color: 0, parent: nil, x: 8, y: 17, w: 168, h: 28)
+        let frame = WireCanvasFrame(project: "p", state: .ready, color: 0, parent: nil, x: 8, y: 17, w: 168, h: 28, person: nil, shared_by: nil)
         XCTAssertEqual(CanvasLayout.labelAnchor(frame), CanvasPoint(x: 80, y: 320))
     }
 
