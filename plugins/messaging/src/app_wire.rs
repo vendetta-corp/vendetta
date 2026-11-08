@@ -666,28 +666,6 @@ pub struct Group {
     pub machine: Option<AgentMachine>,
 }
 
-/// What a share lets its person do.
-#[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ShareRole {
-    /// Reads chats, replies, progress, images, and pages.
-    Viewer,
-    /// Also prompts, answers, interrupts, and starts agents.
-    Collaborator,
-}
-
-/// What a share covers.
-#[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ShareKind {
-    /// One conversation.
-    Chat,
-    /// Every conversation of one container project, now and later.
-    Project,
-}
-
 /// Whether another person's worker answers.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -700,26 +678,22 @@ pub enum PeerState {
     Squatted,
 }
 
-/// A chat or project another person shares with this one.
+/// A project another person shares with this one, in full.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedFrom {
     /// The sharer's display name.
     pub by: String,
-    pub role: ShareRole,
-    pub kind: ShareKind,
     pub state: PeerState,
 }
 
-/// Someone this person shares a chat or project with.
+/// Someone this person shares the project with.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareTo {
     pub id: String,
     /// Their display name.
     pub name: String,
-    pub role: ShareRole,
-    pub kind: ShareKind,
 }
 
 /// A share this person gave (`shares` `list`).
@@ -729,18 +703,11 @@ pub struct ShareTo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Share {
     pub id: String,
-    pub kind: ShareKind,
-    /// The container project: the one shared, or the chat's.
+    /// The container project shared.
     pub project: String,
-    /// The chat, for a chat share, when it has one here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_key: Option<String>,
     /// The person's name and display name.
     pub person: String,
     pub name: String,
-    pub role: ShareRole,
     pub created_ms: Millis,
 }
 
@@ -751,16 +718,12 @@ pub struct Share {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceivedShare {
     pub id: String,
-    pub kind: ShareKind,
     pub project: String,
-    /// The shared chat's or project's group here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
+    /// The shared project's group here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// The sharer's display name.
     pub by: String,
-    pub role: ShareRole,
     pub state: PeerState,
 }
 
@@ -1196,12 +1159,12 @@ pub enum Refusal {
     Unavailable,
     #[serde(rename = "machine_unsupported")]
     Unsupported,
-    /// The chat or project is not shared with this person.
+    /// The project is not shared with this person.
     #[serde(rename = "share_none")]
     ShareNone,
-    /// The share's role does not allow it.
-    #[serde(rename = "share_role")]
-    ShareRole,
+    /// Only the sharer does this: stop, delete, and the machine's own.
+    #[serde(rename = "sharer_only")]
+    SharerOnly,
     #[serde(rename = "share_revoked")]
     ShareRevoked,
     /// The sharer's worker cannot be reached.
@@ -1235,7 +1198,7 @@ impl Refusal {
             "machine_unavailable" => Self::Unavailable,
             "machine_unsupported" => Self::Unsupported,
             "share_none" => Self::ShareNone,
-            "share_role" => Self::ShareRole,
+            "sharer_only" => Self::SharerOnly,
             "share_revoked" => Self::ShareRevoked,
             "peer_unreachable" => Self::PeerUnreachable,
             "peer_unsupported" => Self::PeerUnsupported,
@@ -1264,7 +1227,7 @@ impl Refusal {
             Self::Unavailable => "The container runtime for this machine cannot be used.",
             Self::Unsupported => "Project machines do not support this.",
             Self::ShareNone => "This is not shared with you.",
-            Self::ShareRole => "Your share does not allow this.",
+            Self::SharerOnly => "Only the person who shares it can do this.",
             Self::ShareRevoked => "This is no longer shared with you.",
             Self::PeerUnreachable => "Their Muxscope cannot be reached right now.",
             Self::PeerUnsupported => "Shares do not support this.",
@@ -2229,13 +2192,12 @@ mod tests {
     #[test]
     fn sharing_types_keep_their_wire_shape() {
         let shares: Shares = serde_json::from_value(serde_json::json!({
-            "given": [{"id": "s-1", "kind": "project", "project": "groceries",
-                       "person": "ana", "name": "Ana", "role": "collaborator",
-                       "created_ms": 1}],
-            "received": [{"id": "s-2", "kind": "chat", "project": "site", "topic": "7",
-                          "by": "Georgi", "role": "viewer", "state": "unreachable"}]}))
+            "given": [{"id": "s-1", "project": "groceries",
+                       "person": "ana", "name": "Ana", "created_ms": 1}],
+            "received": [{"id": "s-2", "project": "site", "group": "7",
+                          "by": "Georgi", "state": "unreachable"}]}))
         .unwrap();
-        assert_eq!(shares.given[0].role, ShareRole::Collaborator);
+        assert_eq!(shares.given[0].project, "groceries");
         assert_eq!(shares.received[0].state, PeerState::Unreachable);
         let origin: Origin = serde_json::from_value(serde_json::json!({
             "kind": "person", "name": "Ana", "via": {"kind": "agent", "name": "Shopper"}}))
@@ -2253,7 +2215,7 @@ mod tests {
         .unwrap();
         assert_eq!(login.targets[0].state, LoginTargetState::Failing);
         for (code, reason) in [
-            ("share_role", Refusal::ShareRole),
+            ("sharer_only", Refusal::SharerOnly),
             ("not_git", Refusal::NotGit),
             ("sudo_password", Refusal::SudoPassword),
         ] {

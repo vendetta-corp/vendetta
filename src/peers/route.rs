@@ -3,8 +3,8 @@
 //! Only the worker routes: it holds the links. A call the worker makes while
 //! serving another (`Control`'s depth) stays local.
 //!
-//! The role is checked here before anything is sent, and again by the
-//! sharer's worker, which decides. What comes back is untrusted: every key is
+//! What a share allows is checked here before anything is sent, and again
+//! by the sharer's worker, which decides. What comes back is untrusted: every key is
 //! wrapped with the link's own person.
 
 use super::{
@@ -15,7 +15,7 @@ use super::{
 };
 use crate::mcp_control::Control;
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::{Event, ShareKind, ShareRole, machine_identity, peer_identity, peer_key};
+use muxscope_protocol::{Event, machine_identity, peer_identity, peer_key};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -145,7 +145,6 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "people" => return people().map(Some),
         "shares" => return list_shares().map(Some),
         "share" => return share(args).map(Some),
-        "set_share_role" => return set_role(args).map(Some),
         "unshare" => return unshare(args).map(Some),
         "leave_share" => return leave(args).map(Some),
         "list_agents" => return listing(control, name, args, "agents", false).map(Some),
@@ -176,7 +175,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             else {
                 return Ok(None);
             };
-            check_role(&peers, person, &[inner], name)?;
+            check_shared(&peers, person, &[inner], name)?;
             let link = link_of(&peers, person)?;
             let mut result = link.call(
                 &peers,
@@ -225,30 +224,34 @@ fn link_of(peers: &Peers, person: &str) -> Result<Arc<Link>> {
     Ok(link)
 }
 
-/// The role the person's last listing gave a conversation, by its keys.
-fn role_of(peers: &Peers, person: &str, keys: &[&str]) -> Option<ShareRole> {
-    let snapshot = peers.links.get(person)?.snapshot();
+/// Whether the person's last listing shows a conversation, by its keys.
+fn listed(peers: &Peers, person: &str, keys: &[&str]) -> bool {
+    let Some(link) = peers.links.get(person) else {
+        return false;
+    };
+    let snapshot = link.snapshot();
     snapshot
         .agents
         .iter()
         .chain(&snapshot.history)
-        .find(|entry| {
+        .any(|entry| {
             keys.iter().any(|key| {
                 text(entry, "process_key") == *key || text(entry, "conversation_key") == *key
             })
         })
-        .and_then(|entry| serde_json::from_value(entry["share"]["role"].clone()).ok())
 }
 
-/// Refuses, sending nothing, what the share's role does not allow.
-fn check_role(peers: &Peers, person: &str, keys: &[&str], method: &str) -> Result<()> {
-    let role = role_of(peers, person, keys)
-        .context("share_none: this is not shared with you, or no longer")?;
-    match serve::allowed(method, role) {
-        Some(true) => Ok(()),
-        Some(false) => bail!("share_role: a viewer cannot {method}"),
-        None => bail!("peer_unsupported: {method} is not offered across a share"),
-    }
+/// Refuses, sending nothing, what is not shared or not offered across a share.
+fn check_shared(peers: &Peers, person: &str, keys: &[&str], method: &str) -> Result<()> {
+    ensure!(
+        listed(peers, person, keys),
+        "share_none: this is not shared with you, or no longer"
+    );
+    ensure!(
+        serve::allowed(method),
+        "peer_unsupported: {method} is not offered across a share"
+    );
+    Ok(())
 }
 
 /// What of this person's sent a prompt, as the sharer's worker shows it.
@@ -276,7 +279,7 @@ fn forward(
     method: &str,
     args: &Value,
 ) -> Result<Value> {
-    check_role(peers, &target.person, &[&target.key], method)?;
+    check_shared(peers, &target.person, &[&target.key], method)?;
     ensure!(
         !target.history || method == "resume_agent" || method == "agent_info",
         "Unknown agent handle; call list_agents first"
@@ -311,13 +314,12 @@ fn create(control: &mut Control, peers: &Peers, args: &Value) -> Result<Value> {
     let person = text(args, "person");
     let project = text(args, "project");
     let link = link_of(peers, person)?;
-    let shared = link.snapshot().shares.iter().any(|share| {
-        share["kind"] == "project" && share["project"] == project && share["role"] == "collaborator"
-    });
-    ensure!(
-        shared,
-        "share_role: {project} is not shared with you as a collaborator"
-    );
+    let shared = link
+        .snapshot()
+        .shares
+        .iter()
+        .any(|share| share["project"] == project);
+    ensure!(shared, "share_none: {project} is not shared with you");
     let mut forwarded = json!({"project": project});
     for field in ["provider", "name", "model", "effort"] {
         if let Some(value) = args.get(field).filter(|value| value.is_string()) {
@@ -349,9 +351,7 @@ fn peer_entry(
     let process = text(&entry, "process_key").to_owned();
     let conversation = text(&entry, "conversation_key").to_owned();
     machine_identity(&conversation)?;
-    let share = entry["share"].clone();
-    let role: ShareRole = serde_json::from_value(share["role"].clone()).ok()?;
-    let kind: ShareKind = serde_json::from_value(share["kind"].clone()).ok()?;
+    entry["share"]["id"].as_str()?;
     wrap(person, &mut entry);
     let key = if history {
         conversation.clone()
@@ -393,8 +393,7 @@ fn peer_entry(
         map.remove("deletes_ms");
         map.remove("declared");
     }
-    entry["shared"] = json!({"by": by, "person": person, "role": role, "kind": kind,
-    "key": conversation, "state": match state {
+    entry["shared"] = json!({"by": by, "person": person, "key": conversation, "state": match state {
         State::Linked => "linked",
         _ => "unreachable",
     }});
@@ -423,8 +422,7 @@ fn annotate_given(entries: &mut [Value]) {
                     .as_ref()
                     .and_then(|directory| directory.display_name(&share.person))
                     .unwrap_or(&share.person);
-                json!({"id": share.id, "person": share.person, "name": name,
-                    "role": share.role, "kind": share.kind})
+                json!({"id": share.id, "person": share.person, "name": name})
             })
             .collect();
         if !list.is_empty() {
@@ -647,9 +645,8 @@ fn given_json(share: &Share) -> Value {
                 .map(str::to_owned)
         })
         .unwrap_or_else(|| share.person.clone());
-    json!({"id": share.id, "kind": share.kind, "project": share.project,
-        "conversation_key": share.conversation_key, "person": share.person, "name": name,
-        "role": share.role, "created_ms": share.created_ms})
+    json!({"id": share.id, "project": share.project, "person": share.person, "name": name,
+        "created_ms": share.created_ms})
 }
 
 fn list_shares() -> Result<Value> {
@@ -664,13 +661,8 @@ fn list_shares() -> Result<Value> {
                 _ => "unreachable",
             };
             for share in &snapshot.shares {
-                let conversation_key = share["conversation_key"]
-                    .as_str()
-                    .and_then(|key| peer_key(&person, key));
-                received.push(json!({"id": share["id"], "kind": share["kind"],
-                    "project": share["project"], "conversation_key": conversation_key,
-                    "by": snapshot.by, "person": person, "role": share["role"],
-                    "state": state}));
+                received.push(json!({"id": share["id"], "project": share["project"],
+                    "by": snapshot.by, "person": person, "state": state}));
             }
         }
     }
@@ -688,13 +680,8 @@ fn published() {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ShareArgs {
-    kind: ShareKind,
-    #[serde(default)]
-    project: Option<String>,
-    #[serde(default)]
-    conversation_key: Option<String>,
+    project: String,
     person: String,
-    role: ShareRole,
 }
 
 fn share(args: &Value) -> Result<Value> {
@@ -710,25 +697,7 @@ fn share(args: &Value) -> Result<Value> {
         "share_none: nobody called {}",
         args.person
     );
-    let project = match args.kind {
-        ShareKind::Project => args
-            .project
-            .clone()
-            .context("A project share names its project")?,
-        ShareKind::Chat => {
-            let key = args
-                .conversation_key
-                .as_deref()
-                .context("A chat share names its conversation_key")?;
-            ensure!(
-                peer_identity(key).is_none(),
-                "not_container: a chat shared with you is not yours to share"
-            );
-            machine_identity(key)
-                .map(|(name, _)| name.to_owned())
-                .context("not_container: only container projects and their chats can be shared")?
-        }
-    };
+    let project = args.project.clone();
     ensure!(
         crate::machines::link::links().is_some_and(|links| links.get(&project).is_some()),
         "not_container: {project} is not a container project"
@@ -736,29 +705,10 @@ fn share(args: &Value) -> Result<Value> {
     let share = shares::update(|store| {
         store.add(Share {
             id: shares::new_id()?,
-            kind: args.kind,
             project,
-            conversation_key: args.conversation_key.clone(),
             person: args.person.clone(),
-            role: args.role,
             created_ms: chrono::Utc::now().timestamp_millis(),
         })
-    })?;
-    published();
-    Ok(json!({ "share": given_json(&share) }))
-}
-
-fn set_role(args: &Value) -> Result<Value> {
-    let id = text(args, "id").to_owned();
-    let role: ShareRole = serde_json::from_value(args["role"].clone())?;
-    let share = shares::update(|store| {
-        let share = store
-            .shares
-            .iter_mut()
-            .find(|share| share.id == id)
-            .context("share_none: no such share")?;
-        share.role = role;
-        Ok(share.clone())
     })?;
     published();
     Ok(json!({ "share": given_json(&share) }))

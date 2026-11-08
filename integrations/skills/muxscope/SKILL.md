@@ -182,23 +182,20 @@ muxscope agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
 
 ### Sharing
 
-Container projects, and conversations in them, can be shared with other people
-on this computer, each as a viewer (reads) or a collaborator (also prompts and
-starts agents). Share only when the owner asks.
+A whole container project can be shared with another person on this computer, in
+full: they read, prompt, answer, interrupt, resume, and start agents in it; stopping
+and deleting stay with the sharer. Share only when the owner asks.
 
 ```sh
 muxscope share people                                # who can be shared with
-muxscope share project groceries --with ana --role collaborator
-muxscope share chat CONVERSATION_KEY --with ana      # one conversation, viewer
+muxscope share project groceries --with ana
 muxscope share list                                  # given and received, with ids
-muxscope share role ID viewer
 muxscope share remove ID                             # end one you gave
 muxscope share leave ID                              # leave one given to you
 ```
 
 Agents shared with this person appear in `muxscope agent list` with `shared`
-(who shares it and the role); use them within that role. Create one in a
-project shared with you with `--person NAME`.
+(who shares it). Create one in a project shared with you with `--person NAME`.
 
 ### References
 

@@ -101,30 +101,6 @@ pub struct AgentInfo {
     pub shares: Vec<ShareGiven>,
 }
 
-/// What a share lets its person do (docs/protocol.md, "Shares").
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ShareRole {
-    /// Reads chats, replies, progress, images, and pages.
-    #[default]
-    Viewer,
-    /// Also prompts, answers, interrupts, and starts agents.
-    Collaborator,
-}
-
-/// What a share covers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ShareKind {
-    /// One conversation.
-    #[default]
-    Chat,
-    /// Every conversation of one container project, now and later.
-    Project,
-}
-
 /// Whether the sharer's worker answers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -143,14 +119,13 @@ pub struct Shared {
     pub by: String,
     /// The sharer's person name, the one in this entry's peer keys.
     pub person: String,
-    pub role: ShareRole,
-    pub kind: ShareKind,
     /// The sharer's own conversation key, which reference links hash.
     pub key: String,
     pub state: SharedState,
 }
 
-/// A given share, on the sharer's own entry.
+/// A given share, on the sharer's own entry: its project shared with one
+/// person, in full.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShareGiven {
@@ -159,8 +134,6 @@ pub struct ShareGiven {
     pub person: String,
     /// Their display name.
     pub name: String,
-    pub role: ShareRole,
-    pub kind: ShareKind,
 }
 
 /// Whether a project machine can be reached, as its agents' entries say.
