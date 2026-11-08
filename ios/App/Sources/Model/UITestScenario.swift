@@ -2292,7 +2292,7 @@ extension MockSocket {
             "as_of_ms": .number(now), "attention": .array(attention), "running": .array(running), "ready": .array(ready),
             "ended": .array(ended), "projects": .array(projects),
             "project_files": .array(Self.projectFiles.filter { $0["state"] != "trusted" || !($0["pending"].array ?? []).isEmpty }.map {
-                ["folder": $0["folder"], "project": $0["project"], "hash": $0["hash"], "state": $0["state"],
+                ["folder": $0["folder"], "project": $0["project"], "hash": $0["hash"], "state": $0["state"], "trusted": $0["trusted"],
                  "error": $0["error"], "pending": $0["pending"]]
             }),
             "schedules": [
@@ -2562,7 +2562,7 @@ extension MockSocket {
 
     nonisolated(unsafe) static var projectFiles: [JSON] = [
         [
-            "folder": .string(shopFolder), "project": "shop", "hash": "shop-1", "state": "trusted",
+            "folder": .string(shopFolder), "project": "shop", "hash": "shop-1", "state": "trusted", "trusted": true,
             "agents": [
                 ["id": "lead", "name": "Storefront lead", "state": "running", "conversation_key": "conv-t-store",
                  "provider": "claude", "model": "opus", "effort": "medium", "manages": true],
@@ -2573,7 +2573,7 @@ extension MockSocket {
             ],
             "schedules": [
                 ["id": "nightly-review", "cron": "0 3 * * *", "timezone": "Europe/Athens", "agent": "lead", "provider": "claude"],
-                ["id": "restock", "cron": "0 9 * * 1", "provider": "codex", "reuse": true, "cwd": "backend"],
+                ["id": "restock", "cron": "0 9 * * 1", "provider": "codex", "reuse": true, "cwd": "/home/me/projects/shop/backend"],
             ],
             "pending": [
                 ["kind": "agent", "id": "reviews", "agent": reviews],
@@ -2582,7 +2582,7 @@ extension MockSocket {
             ],
         ],
         [
-            "folder": "/home/me/projects/blog", "project": "blog", "hash": "blog-1", "state": "untrusted",
+            "folder": "/home/me/projects/blog", "project": "blog", "hash": "blog-1", "state": "untrusted", "trusted": false,
             "agents": [
                 ["id": "writer", "name": "Writer", "state": "untrusted", "provider": "claude", "model": "opus",
                  "effort": "high", "manages": true],
@@ -2592,8 +2592,13 @@ extension MockSocket {
                            "provider": "claude"]],
         ],
         [
-            "folder": "/home/me/work/xdealer", "project": "xdealer", "hash": "xdealer-1", "state": "invalid",
+            "folder": "/home/me/work/xdealer", "project": "xdealer", "hash": "xdealer-1", "state": "invalid", "trusted": true,
             "error": "agents.sync: unknown key `nmae`",
+        ],
+        // An untrusted folder whose file doesn't check: nobody can trust it until it does.
+        [
+            "folder": "/home/me/notes", "project": "notes", "hash": "notes-1", "state": "untrusted", "trusted": false,
+            "error": "schedules.daily: give cron, at, or neither, not both",
         ],
     ]
 
@@ -2606,7 +2611,9 @@ extension MockSocket {
         if action != "start_declared" && args["hash"] != file["hash"] {
             return "changed: \(folder)'s muxscope.toml changed since it was shown; look at it again"
         }
-        if action != "start_declared" && file["state"] == "invalid" {
+        if action == "approve_project_item" && file["state"] == "invalid" || action == "trust_project" && args["trusted"] == true
+            && file["error"]?.string != nil
+        {
             return "\(folder)'s muxscope.toml doesn't check: \(file["error"]?.string ?? "")"
         }
         var agents = file["agents"]?.array ?? []
@@ -2623,6 +2630,7 @@ extension MockSocket {
         case "trust_project":
             let trusted = args["trusted"] == true
             file["state"] = trusted ? "trusted" : "untrusted"
+            file["trusted"] = .bool(trusted)
             for agent in agents { set(agent["id"].string ?? "", trusted ? "starting" : "untrusted") }
         case "approve_project_item":
             file["pending"] = .array((file["pending"]?.array ?? []).filter { $0["kind"] != args["kind"] || $0["id"] != args["id"] })

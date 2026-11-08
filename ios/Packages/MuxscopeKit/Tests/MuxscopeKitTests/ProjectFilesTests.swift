@@ -46,7 +46,7 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertEqual(shop.pending.map(shop.label), ["Agent docs", "Schedule weekly"])
         XCTAssertEqual(shop.pending.map(\.key), ["agent:docs", "schedule:weekly"])
         XCTAssertTrue(shop.needsOwner)
-        XCTAssertEqual(files.files[2].note, "line 3: unknown key `nmae`")
+        XCTAssertEqual(files.files[2].error, "line 3: unknown key `nmae`")
         XCTAssertEqual(files.files[2].hash, "")
         XCTAssertEqual(files.files(in: "blog").map(\.state), [.untrusted])
         // A later list replaces it whole.
@@ -190,8 +190,8 @@ final class ProjectFileSummaryTests: XCTestCase {
             ],
             "schedules": [
                 ["id": "nightly", "cron": "0 3 * * *", "timezone": "Europe/Athens", "agent": "lead", "provider": "claude"],
-                ["id": "deps", "cron": "0 9 * * 1", "provider": "codex", "reuse": true, "cwd": "backend"],
-                ["id": "hook", "provider": "claude", "cwd": "."],
+                ["id": "deps", "cron": "0 9 * * 1", "provider": "codex", "reuse": true, "cwd": "/src/shop/backend"],
+                ["id": "hook", "provider": "claude", "cwd": "/src/shop"],
             ],
             "pending": [
                 ["kind": "agent", "id": "docs", "agent": ["id": "docs", "name": "Docs", "state": "awaiting_approval", "provider": "omp",
@@ -205,11 +205,46 @@ final class ProjectFileSummaryTests: XCTestCase {
             "Agent Lead: claude · opus · medium · manages a team",
             "Agent api: codex · in Lead's team",
             "Schedule nightly: cron 0 3 * * * (Europe/Athens) · prompts lead",
-            "Schedule deps: cron 0 9 * * 1 · same agent each run · codex · in backend",
-            "Schedule hook: run by hand or webhook · new agent each run · claude",
+            "Schedule deps: cron 0 9 * * 1 · same agent each run · codex · in /src/shop/backend",
+            "Schedule hook: run by hand or webhook · new agent each run · claude · in /src/shop",
         ])
         XCTAssertEqual(file.summary(file.pending[0]), "Agent Docs: omp · in api's team")
         XCTAssertEqual(file.summary(file.pending[1]), "Schedule once: once at 2026-12-01T09:00:00+02:00 · new agent each run · claude")
         XCTAssertEqual(file.runLine(file.pending[2]), "codex · in Lead's team")
+    }
+}
+
+final class ProjectFileTrustTests: XCTestCase {
+    func file(_ fields: JSON) throws -> ProjectFile {
+        ProjectFile(wire: try fields.decode(WireProjectFile.self))
+    }
+
+    /// Trust only for an untrusted folder whose file checks; Untrust only for a
+    /// trusted folder, an invalid file's included; never both.
+    func testTrustAndUntrustFollowTheFoldersTrust() throws {
+        let fresh = try file(["folder": "/a", "project": "a", "hash": "h", "state": "untrusted", "trusted": false])
+        XCTAssertTrue(fresh.canTrust)
+        XCTAssertFalse(fresh.canUntrust)
+        // An untrusted file that doesn't check: shown with its error, not trusted until fixed.
+        let broken = try file([
+            "folder": "/b", "project": "b", "hash": "h", "state": "untrusted", "trusted": false, "error": "line 2: bad",
+        ])
+        XCTAssertFalse(broken.canTrust)
+        XCTAssertFalse(broken.canUntrust)
+        XCTAssertEqual(broken.note, "It doesn't check, so it can't be trusted yet. Fix the file first.")
+        // Invalid always means a trusted folder.
+        let invalid = try file([
+            "folder": "/c", "project": "c", "hash": "h", "state": "invalid", "trusted": true, "error": "line 3: bad",
+        ])
+        XCTAssertFalse(invalid.canTrust)
+        XCTAssertTrue(invalid.canUntrust)
+        XCTAssertEqual(invalid.note, "It doesn't check, so nothing changed from it. What it declared runs on as it was.")
+        let missing = try file(["folder": "/d", "project": "d", "state": "missing", "trusted": true])
+        XCTAssertTrue(missing.canUntrust)
+        XCTAssertFalse(missing.canTrust)
+        // `trusted` left out reads as false.
+        let bare = try file(["folder": "/e", "project": "e", "hash": "h", "state": "untrusted"])
+        XCTAssertFalse(bare.trusted)
+        XCTAssertTrue(bare.canTrust)
     }
 }
