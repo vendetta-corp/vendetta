@@ -1541,12 +1541,12 @@ function change(next: J): J {
 const projectFiles: J[] = [
   {
     folder: "/home/demo/shop", project: "shop", hash: "shop-1", state: "untrusted",
-    agents: [{ id: "lead", name: "Lead", state: "untrusted" }, { id: "backend", name: "Backend", state: "untrusted" }],
+    agents: [{ id: "lead", name: "Lead", state: "untrusted" }, { id: "backend", name: "Backend", state: "untrusted", manager: "lead" }],
     schedules: ["nightly-review"],
   },
   {
     folder: "/home/demo/api", project: "api", hash: "api-1", state: "trusted",
-    agents: [{ id: "lead", name: "Lead", state: "running" }, { id: "docs", name: "Docs", state: "awaiting_approval" }],
+    agents: [{ id: "lead", name: "Lead", state: "running" }, { id: "docs", name: "Docs", state: "awaiting_approval", manager: "lead" }],
     schedules: [],
     pending: [{ kind: "agent", id: "docs" }],
   },

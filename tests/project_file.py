@@ -256,6 +256,9 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert not [s for s in starts() if s['pid'] != bystander_pid(temp)], 'An untrusted file started agents'
     assert not file_schedules(), 'An untrusted file synced schedules'
     print('PASS an untrusted file shows waiting for trust and runs nothing')
+    managers = {id: agent.get('manager') for id, agent in agent_states().items()}
+    assert managers == {'lead': None, 'helper': 'lead', 'deep': 'helper'}, managers
+    print('PASS project_files names each agent\'s declared manager before any runs')
 
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'waiting for trust' in status.stdout and 'agent lead (Lead)' in status.stdout, status

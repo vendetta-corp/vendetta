@@ -225,7 +225,7 @@ otherwise); it never launches.
 
 | Method | Who | Notes |
 |---|---|---|
-| `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?}], schedules: [id], pending: [{kind, id}]}]}` |
+| `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?, manager?}], schedules: [id], pending: [{kind, id}]}]}` |
 | `trust_project {folder, trusted, hash}` | owner | The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
 | `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted; the next pass starts or schedules it. |
@@ -243,6 +243,7 @@ with items awaiting approval, `{folder, project, state, error?, pending}`.
 - `Declared {folder, id, paused, failed: Option<String>}`; `declared: Option<Declared>`
   on `Topic` and `OverviewAgent`.
 - `ProjectFile {folder, project, state, error, agents: Vec<DeclaredAgent>}` and
+  `DeclaredAgent.manager`, its declared manager's id, so clients nest agents not yet running;
   `Overview.project_files`.
 - `OverviewSchedule.file: bool`. App `schedule list` passes `source` through.
 - App requests `trust_project` and `start_declared`; typeshare outputs regenerated.

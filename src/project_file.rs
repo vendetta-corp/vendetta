@@ -1067,6 +1067,9 @@ pub(crate) struct AgentStatus {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
+    /// The id of its declared manager in the same file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
 }
 
 static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());
