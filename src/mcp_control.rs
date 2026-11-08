@@ -4835,9 +4835,11 @@ impl Control {
                 Ok(crate::project_file::listing())
             }
             "trust_project" | "start_declared" => {
+                // Not "no agent among the caller's ancestors": an agent escapes
+                // its ancestry with a detached tmux window, setsid, or a timer.
                 ensure!(
-                    self.is_owner() || self.launcher().is_none(),
-                    "Only the owner trusts a project folder or starts its agents; an agent may not"
+                    self.is_owner(),
+                    "owner_only: only the owner trusts a project folder or starts its agents, from the chooser or the Muxscope app"
                 );
                 let args: ProjectCall = serde_json::from_value(arguments)?;
                 match (name, args.trusted, args.id) {

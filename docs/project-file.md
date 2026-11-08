@@ -42,18 +42,18 @@ prompt = "Check for outdated dependencies."
 
 ```sh
 muxscope project status            # project files Muxscope found, and each agent's state
-muxscope project start ~/src/shop lead   # start a paused or failed agent
-muxscope project trust ~/src/shop
-muxscope project untrust ~/src/shop
 ```
+
+Trust or untrust a folder, and start a paused or failed agent, from the chooser or the
+Muxscope app.
 
 Muxscope finds `muxscope.toml` at the root of every project it knows: the git root
 of a folder an agent runs or ran in, or a tmux session's folder. An untrusted file
 shows as waiting for trust in the chooser, the apps, and `status`; nothing in it runs.
 
 Trust belongs to the folder: once trusted, edits to its file apply without asking.
-Only you trust a folder, from the chooser, the app, or a shell no agent runs;
-agents, the Master, schedules, Telegram, and Discord cannot. A git worktree is its
+Only you trust a folder, from the chooser or the app; a shell, agents, the Master,
+schedules, Telegram, and Discord cannot. A git worktree is its
 own folder and needs its own trust. Moving or recreating a trusted folder ends its
 trust.
 
@@ -199,7 +199,7 @@ otherwise); it never launches.
 | Method | Who | Notes |
 |---|---|---|
 | `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"untrusted", reason?, conversation_key?}], schedules: [id]}]}` |
-| `trust_project {folder, trusted}` | owner | The chooser, supervised plugins, a caller no agent runs, as `keep_agents`. Messaging offers it only to app devices. |
+| `trust_project {folder, trusted}` | owner | The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
 
 Event `project_files`: a file appeared, changed, or was trusted, or a declared

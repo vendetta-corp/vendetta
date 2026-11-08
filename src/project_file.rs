@@ -865,46 +865,21 @@ pub(crate) fn mark(entries: &mut [Value]) {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Project files Muxscope found, and each declared agent's state.
+    /// Project files Muxscope found, and each declared agent's state. Trust a
+    /// folder, or start a paused or failed agent, from the chooser or the
+    /// Muxscope app: only the owner may, and a shell cannot prove it is them.
     Status,
-    /// Trust a project folder: its muxscope.toml runs from now on.
-    Trust { folder: PathBuf },
-    /// Stop trusting a folder: its agents run on unmanaged, its schedules go.
-    Untrust { folder: PathBuf },
-    /// Start a paused or failed declared agent.
-    Start { folder: PathBuf, id: String },
 }
 
 pub fn command(command: Command) -> Result<()> {
     let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "project")
         .context("The worker is not running")?;
-    let absolute = |folder: &Path| -> Result<String> {
-        let folder = std::path::absolute(folder)?;
-        folder
-            .to_str()
-            .map(str::to_owned)
-            .context("The folder's path must be UTF-8")
-    };
-    let value = match command {
+    match command {
         Command::Status => {
             let value = client.call("project_files", json!({}))?;
             print!("{}", render(&value));
-            return Ok(());
         }
-        Command::Trust { folder } => client.call(
-            "trust_project",
-            json!({"folder": absolute(&folder)?, "trusted": true}),
-        )?,
-        Command::Untrust { folder } => client.call(
-            "trust_project",
-            json!({"folder": absolute(&folder)?, "trusted": false}),
-        )?,
-        Command::Start { folder, id } => client.call(
-            "start_declared",
-            json!({"folder": absolute(&folder)?, "id": id}),
-        )?,
-    };
-    println!("{}", serde_json::to_string_pretty(&value)?);
+    }
     Ok(())
 }
 
@@ -916,7 +891,7 @@ fn render(value: &Value) -> String {
     }
     for file in files {
         let state = match file["state"].as_str() {
-            Some("untrusted") => "waiting for trust: muxscope project trust FOLDER",
+            Some("untrusted") => "waiting for trust: trust it from the chooser or the Muxscope app",
             Some("invalid") => "invalid",
             _ => "trusted",
         };
