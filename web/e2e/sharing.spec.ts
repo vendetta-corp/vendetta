@@ -1,0 +1,244 @@
+// People, container projects, and shares against the mock's sharing world
+// (mock/sharing.ts): this device's person is the admin, Georgi; Ana shares
+// "recipes" as Collaborator, Boris a chat as Viewer while unreachable;
+// groceries is shared out to Ana and the garden chat to Boris.
+import { type Page, expect, test } from "@playwright/test";
+
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+
+async function open(page: Page, route = "#/", setup: string[] = []) {
+  await fetch(`${MOCK}/reset`);
+  await fetch(`${MOCK}/sharing?on`);
+  for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+}
+
+const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });
+const dialog = (page: Page) => page.getByRole("dialog");
+
+test.afterAll(async () => {
+  await fetch(`${MOCK}/sharing?off`);
+});
+
+test.describe("people", () => {
+  test("the admin's Settings opens People: each person's state, version, and projects", async ({ page }) => {
+    await open(page, "#/settings");
+    await expect(page.getByRole("region", { name: "Claude login" })).toBeVisible();
+    await page.locator(".setting", { hasText: "People" }).getByRole("button", { name: "Open" }).click();
+    const ana = page.getByRole("region", { name: "Ana" });
+    await expect(ana.getByText("Up")).toBeVisible();
+    await expect(ana.getByText("Current")).toBeVisible();
+    await expect(ana.getByRole("button", { name: "recipes machine" })).toBeVisible();
+    const boris = page.getByRole("region", { name: "Boris" });
+    await expect(boris.getByText("Down")).toBeVisible();
+    await expect(boris.getByText("Behind")).toBeVisible();
+    // A person's project opens its machine panel, never their chats.
+    await ana.getByRole("button", { name: "recipes machine" }).click();
+    await expect(dialog(page).getByText("Ana’s recipes")).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Stop" })).toBeVisible();
+  });
+
+  test("adds a person, shows each step, then the code, QR, and address to hand over", async ({ page }) => {
+    await open(page, "#/people");
+    await page.getByRole("button", { name: "Add person" }).click();
+    await dialog(page).getByLabel("Name", { exact: true }).fill("Cara");
+    await expect(dialog(page).getByText("A Linux user name")).toBeVisible();
+    await dialog(page).getByLabel("Name", { exact: true }).fill("cara");
+    await dialog(page).getByLabel("Display name", { exact: true }).fill("Cara");
+    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog(page).locator(".job__step").first()).toBeVisible();
+    await expect(dialog(page).getByText("Pairing code for Cara")).toBeVisible({ timeout: 15_000 });
+    await expect(dialog(page).getByRole("img", { name: "Pairing QR code" })).toBeVisible();
+    await expect(dialog(page).getByText("needs access to this tailnet")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("region", { name: "Cara" })).toBeVisible();
+  });
+
+  test("a sudo that needs a password refuses with the worker's sentence", async ({ page }) => {
+    await open(page, "#/people");
+    await page.getByRole("button", { name: "Add person" }).click();
+    await dialog(page).getByLabel("Name", { exact: true }).fill("nosudo");
+    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByText("sudo asks for a password")).toBeVisible();
+  });
+
+  test("removing a person shows the plan and needs their name typed", async ({ page }) => {
+    await open(page, "#/people");
+    await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "Remove" }).click();
+    await expect(dialog(page).getByText("Ana’s home goes")).toBeVisible();
+    const remove = dialog(page).getByRole("button", { name: "Remove Ana" });
+    await expect(remove).toBeDisabled();
+    await dialog(page).getByLabel("Type ana to confirm").fill("ana");
+    await remove.click();
+    await expect(dialog(page).locator(".job")).toBeVisible();
+    await dialog(page).getByRole("button", { name: /^(Done|Close, it keeps going)$/ }).click();
+    await expect(page.getByRole("region", { name: "Ana" })).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test("a new pairing code for a person", async ({ page }) => {
+    await open(page, "#/people");
+    await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "New pairing code" }).click();
+    await expect(dialog(page).getByText("Pairing code for Ana")).toBeVisible();
+  });
+
+  test("a device that is not the admin's has no People and no Claude login", async ({ page }) => {
+    await open(page, "#/settings", ["/features?admin=false"]);
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    await expect(page.locator(".setting", { hasText: "People" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Claude login" })).toHaveCount(0);
+  });
+
+  test("the Claude login lists its source and each target, never a token", async ({ page }) => {
+    await open(page, "#/settings");
+    const login = page.getByRole("region", { name: "Claude login" });
+    await expect(login.getByText(/Access expires in 3 h/)).toBeVisible();
+    const targets = login.getByRole("list", { name: "Claude login targets" });
+    await expect(targets.getByText("Ana / recipes")).toBeVisible();
+    await expect(targets.locator("li", { hasText: "Boris" }).getByText("Waiting")).toBeVisible();
+  });
+});
+
+test.describe("container projects", () => {
+  test("a container project's machine panel stops and starts it", async ({ page }) => {
+    await open(page, "#/project/groceries");
+    await page.getByRole("button", { name: "Machine" }).click();
+    await expect(dialog(page).getByText("Running")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Stop" }).click();
+    await expect(dialog(page).getByText("Stopped", { exact: true })).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Start" }).click();
+    await expect(dialog(page).getByText("Running")).toBeVisible();
+  });
+
+  test("removing a machine plans first; purging with unfetched branches names them", async ({ page }) => {
+    await open(page, "#/project/garden");
+    await page.getByRole("button", { name: "Machine" }).click();
+    await expect(dialog(page).getByText("watering-v2")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Remove" }).click();
+    const remove = page.getByRole("dialog", { name: /Remove garden/ });
+    await expect(remove.locator(".confirm__items li").first()).toBeVisible();
+    await remove.getByRole("switch", { name: "Purge" }).click();
+    await expect(remove.getByText("Branches not fetched yet are dropped")).toBeVisible();
+    await expect(remove.getByRole("button", { name: "Remove and drop branches" })).toBeEnabled();
+  });
+
+  test("a host project offers Run in a container; a folder that is not git asks first", async ({ page }) => {
+    await open(page, "#/project/muxscope");
+    await expect(page.getByRole("button", { name: "Share" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Run in a container" }).click();
+    await dialog(page).getByLabel("Folder").fill("/home/georgi/projects/plain-notes");
+    await dialog(page).getByRole("button", { name: "Run in a container" }).click();
+    await expect(dialog(page).getByText("is not a git repository")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Make it a git repository" }).click();
+    await expect(dialog(page).locator(".job")).toBeVisible();
+    await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("a new container project's failing step shows its output, and Retry runs it again", async ({ page }) => {
+    await open(page, "#/", ["/sharing/job-fail?step=image"]);
+    await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "New container project" }).click();
+    await dialog(page).getByRole("radio", { name: "Clone URL" }).click();
+    await dialog(page).getByLabel("Repository URL").fill("https://git.example.com/me/shop.git");
+    await expect(dialog(page).getByText("In ~/projects/shop")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Create" }).click();
+    await expect(dialog(page).locator(".job__step.is-failed")).toContainText("Build the machine image", { timeout: 15_000 });
+    await expect(dialog(page).locator(".job__error")).toContainText("no space left");
+    await dialog(page).getByRole("button", { name: "Retry" }).click();
+    await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("the admin picks whose new project it is", async ({ page }) => {
+    await open(page);
+    await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "New container project" }).click();
+    const whose = dialog(page).getByLabel("Whose project");
+    await expect(whose.locator("option")).toHaveText(["Georgi (you)", "Ana", "Boris"]);
+  });
+});
+
+test.describe("shares", () => {
+  test("the share sheet lists who sees a chat, shares it, changes a role, and removes it", async ({ page }) => {
+    await open(page, "#/topic/t9");
+    await expect(page.locator(".chat__head").getByText("Shared with Ana")).toBeVisible();
+    await page.locator(".chat__head").getByRole("button", { name: "Share" }).click();
+    const list = dialog(page).getByRole("list", { name: "Shared with" });
+    await expect(list.getByText("Ana")).toBeVisible();
+    await expect(list.getByText("the whole project")).toBeVisible();
+    await dialog(page).getByLabel("Person", { exact: true }).selectOption("boris");
+    await dialog(page).getByRole("radio", { name: "Collaborator" }).click();
+    await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
+    await expect(list.locator("li", { hasText: "Boris" })).toBeVisible();
+    await list.getByLabel("Boris’s role").selectOption("viewer");
+    await expect(page.getByText("Boris is now a Viewer")).toBeVisible();
+    await list.getByRole("button", { name: "Stop sharing with Boris" }).click();
+    await expect(list.locator("li", { hasText: "Boris" })).toHaveCount(0);
+  });
+
+  test("a host chat has no Share", async ({ page }) => {
+    await open(page, "#/topic/t4");
+    await expect(page.locator(".chat__head").getByRole("button", { name: "Share" })).toHaveCount(0);
+  });
+
+  test("a person's prompt in a given chat is a card with their name", async ({ page }) => {
+    await open(page, "#/topic/t9");
+    await fetch(`${MOCK}/sharing/prompt?topic=t9&text=${encodeURIComponent("Add rice too.")}`);
+    const card = page.locator(".chat__column .bubble--origin", { hasText: "Add rice too." });
+    await expect(card).toContainText("From");
+    await expect(card).toContainText("Ana");
+  });
+
+  test("a received project is its own group with its sharer; a Collaborator sends and starts agents", async ({ page }) => {
+    await open(page, "#/topic/ts1");
+    await expect(page.locator(".sidebar").getByText("recipes · Ana")).toBeVisible();
+    const head = page.locator(".chat__head");
+    await expect(head.getByText("Shared by Ana")).toBeVisible();
+    await expect(head.getByText("Collaborator")).toBeVisible();
+    await expect(page.locator(".chat__column .bubble--origin").first()).toContainText("Ana");
+    await expect(page.getByPlaceholder("Message")).toBeVisible();
+    // Stopping, deleting, and renaming stay the sharer's.
+    await head.getByRole("button", { name: "More" }).click();
+    await expect(page.getByRole("menuitem", { name: "Stop agent" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: /Delete/ })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.goto("/#/project/" + encodeURIComponent("recipes · Ana"));
+    await page.getByRole("main").getByRole("button", { name: "New agent" }).click();
+    await expect.poll(async () => (await (await fetch(`${MOCK}/launches`)).json()).at(-1)?.group).toBe("g-peer-ana-recipes");
+  });
+
+  test("a Viewer gets no composer, and an unreachable sharer says so", async ({ page }) => {
+    await open(page, "#/topic/ts3");
+    await expect(page.getByText("Boris’s Muxscope is not reachable.")).toBeVisible();
+    await expect(page.getByPlaceholder("Message")).toHaveCount(0);
+    await fetch(`${MOCK}/sharing/peer?name=boris&state=linked`);
+    await expect(page.getByText("Only collaborators can send")).toBeVisible();
+    await expect(page.getByPlaceholder("Message")).toHaveCount(0);
+  });
+
+  test("a lowered role takes the composer away", async ({ page }) => {
+    await open(page, "#/topic/ts1");
+    await expect(page.getByPlaceholder("Message")).toBeVisible();
+    await fetch(`${MOCK}/sharing/role?id=r-ana-recipes&role=viewer`);
+    await expect(page.getByText("Only collaborators can send")).toBeVisible();
+    await expect(page.getByPlaceholder("Message")).toHaveCount(0);
+  });
+
+  test("a revoked share's chats go, with a toast", async ({ page }) => {
+    await open(page, "#/topic/ts1");
+    await fetch(`${MOCK}/sharing/revoke?id=r-ana-recipes`);
+    await expect(page.getByText("Ana stopped sharing recipes with you.")).toBeVisible();
+    await expect(row(page, "Meal plan")).toHaveCount(0);
+    await expect(page.locator(".sidebar").getByText("recipes · Ana")).toHaveCount(0);
+  });
+
+  test("leaving a received share removes it", async ({ page }) => {
+    await open(page, "#/topic/ts1");
+    await page.locator(".chat__head").getByRole("button", { name: "Leave Ana’s project" }).click();
+    await expect(row(page, "Meal plan")).toHaveCount(0);
+  });
+});

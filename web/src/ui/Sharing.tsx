@@ -196,10 +196,11 @@ export function People() {
   useEffect(() => {
     if (online && admin) void store.refreshInstances();
   }, [online, admin]);
-  // A finished update shows the versions it brought.
+  // Any person's job that ends, here or on another device, changes the list: read it again.
+  const ended = useApp((s) => (s.state.jobs ?? []).filter((j) => j.kind.startsWith("instance_") && j.state !== "running").map((j) => j.id).join(" "));
   useEffect(() => {
-    if (job?.state === "done") void store.refreshInstances();
-  }, [job?.state]);
+    if (ended && online && admin) void store.refreshInstances();
+  }, [ended]);
   if (!admin) {
     return (
       <main className="screen" aria-label="People">
@@ -366,12 +367,12 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
         <>
           <label className="field">
             <span className="field__label">Name</span>
-            <input value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="ana" autoFocus spellCheck={false} autoComplete="off" />
+            <input value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="ana" aria-label="Name" autoFocus spellCheck={false} autoComplete="off" />
             <span className={cx("field__help", name && !nameOk && "is-error")}>{name && !nameOk ? "A Linux user name: lowercase letters, digits, dashes, and underscores." : "Their Linux user’s name. Their home and their own Muxscope go under it."}</span>
           </label>
           <label className="field">
             <span className="field__label">Display name</span>
-            <input value={display} onChange={(e) => setDisplay(e.target.value)} placeholder={name || "Ana"} spellCheck={false} autoComplete="off" />
+            <input value={display} onChange={(e) => setDisplay(e.target.value)} placeholder={name || "Ana"} aria-label="Display name" spellCheck={false} autoComplete="off" />
             <span className={cx("field__help", !displayOk && "is-error")}>{displayOk ? "What others see when they share with them." : "1–40 characters, no quotes."}</span>
           </label>
         </>
@@ -749,21 +750,21 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
           {from === "existing" && (
             <label className="field">
               <span className="field__label">Folder</span>
-              <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/projects/notes" spellCheck={false} autoComplete="off" autoFocus={!existing} className="mono" />
+              <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/projects/notes" aria-label="Folder" spellCheck={false} autoComplete="off" autoFocus={!existing} className="mono" />
               <span className="field__help">A git repository. Its host conversations stay on the computer; new agents start in the machine.</span>
             </label>
           )}
           {from === "clone" && (
             <label className="field">
               <span className="field__label">Repository URL</span>
-              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://git.example.com/me/shop.git" spellCheck={false} autoComplete="off" autoFocus className="mono" />
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://git.example.com/me/shop.git" aria-label="Repository URL" spellCheck={false} autoComplete="off" autoFocus className="mono" />
               <span className="field__help">Cloned with {instance ? "their" : "your"} git credentials.</span>
             </label>
           )}
           {from !== "existing" && (
             <label className="field">
               <span className="field__label">Name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder={from === "clone" ? cloneName(url) || "shop" : "groceries"} spellCheck={false} autoComplete="off" autoFocus={from === "new"} className="mono" />
+              <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder={from === "clone" ? cloneName(url) || "shop" : "groceries"} spellCheck={false} autoComplete="off" autoFocus={from === "new"} className="mono" />
               <span className={cx("field__help", name.trim() && !validProjectName(name.trim()) && "is-error")}>
                 {name.trim() && !validProjectName(name.trim()) ? "Lowercase letters, digits, dots, dashes, and underscores." : `In ~/projects/${target || "NAME"}, which must not exist yet.`}
               </span>
