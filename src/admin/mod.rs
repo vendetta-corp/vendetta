@@ -128,6 +128,10 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     if !METHODS.contains(&name) {
         return Ok(None);
     }
+    ensure!(
+        std::env::var_os(crate::machines::INSIDE_ENV).is_none(),
+        "machine_unsupported: {name} is the host's, never a machine's"
+    );
     if let Some(instance) = args.get("instance").filter(|value| !value.is_null()) {
         let instance = instance
             .as_str()
