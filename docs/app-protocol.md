@@ -45,7 +45,8 @@ about a fifth of its size. Shorter frames are text.
 transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
-[Web Push](#web-push) is on), `groups`, `topics`, recent
+[Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
+manage [people](#people)), `groups`, `topics`, recent
 `messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -62,7 +63,9 @@ and `seq` with the content of its last, so a new message is still a `message`.
 
 Events (`type`):
 
-- `group` `{group:{id,name}}`: a project.
+- `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
+  container project; `shared_by`, the sharer's display name, for a project another
+  person shares, which is its own group, never merged into one of this person's.
 - `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,deletes_ms?,machine?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
@@ -109,6 +112,13 @@ Events (`type`):
   and header, and the state when it is not `running`; a `topic` event follows
   each change. History entries, overview agents, and canvas windows carry the same
   `machine`.
+  `shared` `{by,role,kind,state}`, only for a chat another person shares (see
+  [Shares](#shares)): `by` their display name, `role` `viewer` or `collaborator`,
+  `kind` `chat` or `project`, `state` `linked` or `unreachable` (the last state
+  reported, and no input). Clients show "Shared by NAME" and the role on its rows and
+  header, hide what the role does not allow, and give a viewer no composer. History
+  entries and overview agents carry the same `shared`. `shares` `[{id,name,role,kind}]`,
+  on a chat this person shares, lists who sees it; clients show "Shared with …".
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, plan_unchanged?,
@@ -150,9 +160,12 @@ chat of that conversation when there is one, and `anchor` the reply it names.
 owner did not send, live and history copies alike, says who sent it in their
 place: `kind` `agent` (another agent's `muxscope agent send`), `worker`
 (Muxscope itself: a manager's brief and its team's updates), `schedule`, or
-`dictation`; `name` what to call the sender ("Team update", the sending
-agent's title, the schedule's ID); `topic` the sending agent's chat when it
-has one. Such a message is `markdown` with `links` and `refs` as an agent
+`dictation`, or `person` (another person a share lets prompt, `name` their display
+name, `via` `{kind,name?}` what of theirs sent it: `app`, `chooser`, `agent` with its
+title, `dictation`, or `schedule`); `name` what to call the sender ("Team update", the
+sending agent's title, the schedule's ID); `topic` the sending agent's chat when it
+has one. In a shared chat, history copies of prompts carry `origin` `person` too, read
+back from the worker's sender line, which the text leaves out. Such a message is `markdown` with `links` and `refs` as an agent
 reply has. Clients show it as a compact card labeled with its sender, not the
 owner's bubble: it has no delivery marks, receipt, or Resend, and is not among
 the owner's own messages. Without `origin`, the owner sent it, or no one knows.
@@ -567,6 +580,73 @@ or `machine_unsupported` (what machines do not do, such as the Master or termina
 placement). Nothing reached the machine, so it is never `uncertain`. `message` is
 the sentence to show. A prompt sent in a chat that the worker refuses this way is
 `rejected`, with a notice in the chat saying why.
+
+Sharing adds these `reason`s: `share_none`, `share_role`, `share_revoked`,
+`peer_unreachable` (the sharer's Muxscope cannot be reached), `peer_unsupported`,
+`not_container`, `not_git` (offer "Make it a git repository", which sends the same
+request with `make_git: true`), `sudo_password`, and `admin_only`.
+
+### People
+
+`people {request, action, args?}` replies `people_result {request, action, ok, value?,
+message?, reason?, uncertain?}` as `schedule` does. `list` (every device) replies
+`{people: [{name, display_name, admin, me, state}]}`, `state` `linked`, `unreachable`, or
+`squatted`: whom a share can name. The rest are the admin's devices' only (`admin_only`
+elsewhere), the worker's [instance methods](protocol.md#instances):
+
+- `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
+  worker_running, endpoint_up, current, link, projects: [{name, machine?}]}]}`: each
+  person's projects and machines, never their chats.
+- `add {name, display_name?}` → `{job}`; then `jobs` events until it is `done`, then
+  `pair`.
+- `pair {name}` → `{code, qr, web_url, expires_ms}`: show the code and a QR of `qr` to
+  hand over, with the web address and that their phone needs tailnet access.
+- `update {name?}` → `{job}`.
+- `remove_plan {name}` → `{plan, lines}`; show the lines (their home goes: their
+  conversations, chats, paired devices, and container projects), have the name typed,
+  then `remove {plan}` → `{job}`.
+- `rename {name, display_name}`.
+
+A paired admin device can cause `sudo` actions: revoke a lost one at once.
+
+### Container projects
+
+`projects {request, action, args?}` replies `projects_result` the same way; `args` takes
+`instance` for another person's (admin only):
+
+- `list` → `{projects: [{name, state, repo, origin, image_current, memory, agents,
+  unfetched?, shares?, error?}]}`, `state` `running`, `stopped`, `unreachable`,
+  `unavailable`, or `absent`; `origin` `existing`, `new`, or `clone`.
+- `create {from, make_git?}`: `from` `{existing: folder}` ("Run in a container"),
+  `{new: name}`, or `{clone: url, name?}` → `{job}`.
+- `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their machine methods.
+- `remove_plan {name, purge}` → `{plan, lines}`, then `remove {plan, force?}` → `{job}`.
+
+`jobs {jobs}` events carry every job's progress, `[{id, kind, instance, target, step,
+steps, state, error?, started_ms, ended_ms?}]`: show each step, the failing one's
+`error`, and offer Retry, the same request again.
+
+### Shares
+
+`shares {request, action, args?}` replies `shares_result` the same way:
+
+- `list` → `{given: [{id, kind, project, topic?, conversation_key?, person, name, role,
+  created_ms}], received: [{id, kind, project, topic?, group?, by, role, state}]}`.
+- `share {kind, project? | topic?, person, role}`: a container project, or a chat of
+  one (`not_container` otherwise; clients offer Share only for those).
+- `set_role {id, role}` and `unshare {id}`: the sharer's.
+- `leave {id}`: the receiver's.
+
+A `shares` event with the same lists follows every change. A share that ends removes
+its chats and groups with `topic_deleted` events on the receiver's devices; their own
+history copies stay with them.
+
+### Claude login
+
+`claude_login {request}` replies `claude_login_result {request, ok, value?}`, `value`
+`{enabled, present, expires_ms?, targets: [{target, state, as_of_ms?, detail?}]}`,
+`state` `working`, `pending`, `failing`, `unreachable`, or `own`. Status only; it
+never carries a token. Its design is pending.
 
 ### Queue
 

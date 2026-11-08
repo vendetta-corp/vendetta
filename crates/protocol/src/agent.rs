@@ -93,6 +93,74 @@ pub struct AgentInfo {
     /// The project machine it runs in; absent for the host's own agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Machine>,
+    /// Another person shares it with this one; absent for one's own agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<Shared>,
+    /// Who this person shares it with; empty for an unshared or received one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<ShareGiven>,
+}
+
+/// What a share lets its person do (docs/protocol.md, "Shares").
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareRole {
+    /// Reads chats, replies, progress, images, and pages.
+    #[default]
+    Viewer,
+    /// Also prompts, answers, interrupts, and starts agents.
+    Collaborator,
+}
+
+/// What a share covers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareKind {
+    /// One conversation.
+    #[default]
+    Chat,
+    /// Every conversation of one container project, now and later.
+    Project,
+}
+
+/// Whether the sharer's worker answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedState {
+    #[default]
+    Linked,
+    /// The entry shows the last state reported, and writes are refused.
+    Unreachable,
+}
+
+/// A received share, on the entry of an agent another person shares.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shared {
+    /// The sharer's display name.
+    pub by: String,
+    /// The sharer's person name, the one in this entry's peer keys.
+    pub person: String,
+    pub role: ShareRole,
+    pub kind: ShareKind,
+    /// The sharer's own conversation key, which reference links hash.
+    pub key: String,
+    pub state: SharedState,
+}
+
+/// A given share, on the sharer's own entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShareGiven {
+    pub id: String,
+    /// The person's name.
+    pub person: String,
+    /// Their display name.
+    pub name: String,
+    pub role: ShareRole,
+    pub kind: ShareKind,
 }
 
 /// Whether a project machine can be reached, as its agents' entries say.

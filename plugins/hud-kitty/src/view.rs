@@ -240,6 +240,8 @@ mod tests {
             manager: false,
             managed_by: None,
             machine: None,
+            shared: None,
+            shares: Vec::new(),
         }
     }
 

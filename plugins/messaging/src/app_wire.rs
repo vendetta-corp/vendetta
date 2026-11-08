@@ -560,6 +560,33 @@ pub struct Origin {
     /// The sending agent's chat, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// For a `person`: what of theirs sent it, as their worker says; shown,
+    /// never trusted for rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<OriginVia>,
+}
+
+/// What of a person's sent a prompt: their app or chooser, dictation, a
+/// schedule, or one of their agents, named.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OriginVia {
+    pub kind: OriginViaKind,
+    /// The agent's title, for `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginViaKind {
+    App,
+    Chooser,
+    Agent,
+    Dictation,
+    Schedule,
 }
 
 #[typeshare]
@@ -574,6 +601,9 @@ pub enum OriginKind {
     Schedule,
     /// The owner's dictation.
     Dictation,
+    /// Another person a share lets prompt (docs/protocol.md, "Shares"):
+    /// `name` is their display name.
+    Person,
 }
 
 /// A link to another agent's chat, or to one final reply in it.
@@ -628,6 +658,331 @@ pub enum AlertSound {
 pub struct Group {
     pub id: String,
     pub name: String,
+    /// A project another person shares: their display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_by: Option<String>,
+    /// The project's machine, when it is a container project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<AgentMachine>,
+}
+
+/// What a share lets its person do.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareRole {
+    /// Reads chats, replies, progress, images, and pages.
+    Viewer,
+    /// Also prompts, answers, interrupts, and starts agents.
+    Collaborator,
+}
+
+/// What a share covers.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareKind {
+    /// One conversation.
+    Chat,
+    /// Every conversation of one container project, now and later.
+    Project,
+}
+
+/// Whether another person's worker answers.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerState {
+    Linked,
+    /// What it shows is the last it reported, and it takes no input.
+    Unreachable,
+    /// Another user holds its socket name: nothing goes there.
+    Squatted,
+}
+
+/// A chat or project another person shares with this one.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedFrom {
+    /// The sharer's display name.
+    pub by: String,
+    pub role: ShareRole,
+    pub kind: ShareKind,
+    pub state: PeerState,
+}
+
+/// Someone this person shares a chat or project with.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareTo {
+    pub id: String,
+    /// Their display name.
+    pub name: String,
+    pub role: ShareRole,
+    pub kind: ShareKind,
+}
+
+/// A share this person gave (`shares` `list`).
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Share {
+    pub id: String,
+    pub kind: ShareKind,
+    /// The container project: the one shared, or the chat's.
+    pub project: String,
+    /// The chat, for a chat share, when it has one here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    /// The person's name and display name.
+    pub person: String,
+    pub name: String,
+    pub role: ShareRole,
+    pub created_ms: Millis,
+}
+
+/// A share another person gave this one.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReceivedShare {
+    pub id: String,
+    pub kind: ShareKind,
+    pub project: String,
+    /// The shared chat's or project's group here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The sharer's display name.
+    pub by: String,
+    pub role: ShareRole,
+    pub state: PeerState,
+}
+
+/// `shares` `list` and the `shares` event.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shares {
+    pub given: Vec<Share>,
+    pub received: Vec<ReceivedShare>,
+}
+
+/// A person on this computer: an instance, or the admin.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    /// Their Linux user's name; what shares name.
+    pub name: String,
+    pub display_name: String,
+    pub admin: bool,
+    /// This device's own person.
+    pub me: bool,
+    pub state: PeerState,
+}
+
+/// A slow step's job: an instance or a container project being made,
+/// updated, or removed.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: String,
+    pub kind: JobKind,
+    /// The person whose instance it acts in.
+    pub instance: String,
+    /// The instance or project it makes or removes.
+    pub target: String,
+    /// The step it is on, or ended on; one of `steps`.
+    pub step: String,
+    pub steps: Vec<String>,
+    pub state: JobState,
+    /// Why it failed: the step's command and output, for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub started_ms: Millis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_ms: Option<Millis>,
+}
+
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    InstanceAdd,
+    InstanceUpdate,
+    InstanceRemove,
+    ProjectCreate,
+    ProjectRemove,
+    MachineRecreate,
+}
+
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// One person's instance, as the admin's People screen lists it.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instance {
+    pub name: String,
+    pub display_name: String,
+    pub uid: Option<u32>,
+    pub port: u16,
+    /// Their web client's address.
+    pub web_url: String,
+    /// `ready`, or `incomplete: STEP`, or `user missing`.
+    pub state: String,
+    pub worker_running: bool,
+    pub endpoint_up: bool,
+    /// Their installed Muxscope matches the admin's.
+    pub current: bool,
+    pub link: PeerState,
+    /// Their projects' names and machines; never their chats.
+    pub projects: Vec<InstanceProject>,
+}
+
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceProject {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<AgentMachine>,
+}
+
+/// A new instance's pairing code, to hand over.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pairing {
+    pub code: String,
+    /// What the QR code holds.
+    pub qr: String,
+    pub web_url: String,
+    pub expires_ms: Millis,
+}
+
+/// A container project (`projects` `list`).
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerProject {
+    pub name: String,
+    pub state: ContainerState,
+    /// The person's checkout it was cloned from.
+    pub repo: String,
+    pub origin: ContainerOrigin,
+    /// It runs the image the person's Muxscope builds now.
+    pub image_current: bool,
+    pub memory: String,
+    /// Live agents in it.
+    pub agents: u32,
+    /// Its branches not yet fetched into `repo`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfetched: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<ShareTo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerState {
+    Running,
+    Stopped,
+    Unreachable,
+    Unavailable,
+    /// Listed, not made yet (a job may be making it).
+    Absent,
+}
+
+/// How a container project began.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerOrigin {
+    Existing,
+    New,
+    Clone,
+}
+
+/// How the admin's Claude login reaches instances and machines
+/// (`claude_login`), never its tokens. Pending its design (docs/protocol.md).
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaudeLogin {
+    pub enabled: bool,
+    /// The admin's own login is there.
+    pub present: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<Millis>,
+    pub targets: Vec<LoginTarget>,
+}
+
+/// An instance or machine whose Claude uses the admin's login.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginTarget {
+    /// An instance's name, or `person/machine`.
+    pub target: String,
+    pub state: LoginTargetState,
+    /// When its Claude last used or received the login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_ms: Option<Millis>,
+    /// A sentence for people when it is not `working`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginTargetState {
+    /// Its Claude works with the admin's login.
+    Working,
+    /// Set up, but not yet in use or not yet checked.
+    Pending,
+    /// Its Claude's requests through the login fail; `detail` says why.
+    Failing,
+    Unreachable,
+    /// It keeps its own login.
+    Own,
 }
 
 /// Whether a project machine can be reached (docs/machines.md).
@@ -841,6 +1196,32 @@ pub enum Refusal {
     Unavailable,
     #[serde(rename = "machine_unsupported")]
     Unsupported,
+    /// The chat or project is not shared with this person.
+    #[serde(rename = "share_none")]
+    ShareNone,
+    /// The share's role does not allow it.
+    #[serde(rename = "share_role")]
+    ShareRole,
+    #[serde(rename = "share_revoked")]
+    ShareRevoked,
+    /// The sharer's worker cannot be reached.
+    #[serde(rename = "peer_unreachable")]
+    PeerUnreachable,
+    /// What shares do not do: teams or schedules across people, and the like.
+    #[serde(rename = "peer_unsupported")]
+    PeerUnsupported,
+    /// Only container projects and their chats can be shared.
+    #[serde(rename = "not_container")]
+    NotContainer,
+    /// The folder is not a git repository; `make_git` makes it one.
+    #[serde(rename = "not_git")]
+    NotGit,
+    /// The admin's `sudo` asks for a password.
+    #[serde(rename = "sudo_password")]
+    SudoPassword,
+    /// Only the admin's devices manage instances.
+    #[serde(rename = "admin_only")]
+    AdminOnly,
 }
 
 impl Refusal {
@@ -853,6 +1234,15 @@ impl Refusal {
             "machine_unreachable" => Self::Unreachable,
             "machine_unavailable" => Self::Unavailable,
             "machine_unsupported" => Self::Unsupported,
+            "share_none" => Self::ShareNone,
+            "share_role" => Self::ShareRole,
+            "share_revoked" => Self::ShareRevoked,
+            "peer_unreachable" => Self::PeerUnreachable,
+            "peer_unsupported" => Self::PeerUnsupported,
+            "not_container" => Self::NotContainer,
+            "not_git" => Self::NotGit,
+            "sudo_password" => Self::SudoPassword,
+            "admin_only" => Self::AdminOnly,
             _ => return None,
         };
         let sentence = sentence.trim();
@@ -873,6 +1263,15 @@ impl Refusal {
             Self::Unreachable => "This agent's machine cannot be reached right now.",
             Self::Unavailable => "The container runtime for this machine cannot be used.",
             Self::Unsupported => "Project machines do not support this.",
+            Self::ShareNone => "This is not shared with you.",
+            Self::ShareRole => "Your share does not allow this.",
+            Self::ShareRevoked => "This is no longer shared with you.",
+            Self::PeerUnreachable => "Their Muxscope cannot be reached right now.",
+            Self::PeerUnsupported => "Shares do not support this.",
+            Self::NotContainer => "Only container projects and their chats can be shared.",
+            Self::NotGit => "This folder is not a git repository.",
+            Self::SudoPassword => "sudo asks for a password; run it in a terminal once.",
+            Self::AdminOnly => "Only the admin's devices can do this.",
         }
     }
 }
@@ -921,6 +1320,12 @@ pub struct Topic {
     /// The project file that declares the agent; absent for any other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<Declared>,
+    /// Another person shares this chat; absent for one's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedFrom>,
+    /// Who this chat is shared with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<ShareTo>,
 }
 
 /// A page pinned to a chat, as its file now is.
@@ -1002,6 +1407,9 @@ pub struct Features {
     /// with; absent while Web Push is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_push_key: Option<String>,
+    /// This device's person is the admin: it manages instances (People).
+    #[serde(default)]
+    pub admin: bool,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.
@@ -1056,6 +1464,9 @@ pub struct HistoryEntry {
     /// The project file that declares the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<Declared>,
+    /// Another person shares this conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedFrom>,
 }
 
 /// A project a new agent can start in. `projects` lists them most recently
@@ -1156,6 +1567,9 @@ pub struct OverviewAgent {
     /// The project file that declares the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<Declared>,
+    /// Another person shares this conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedFrom>,
     /// A live agent's newest prompts, replies, and in-between text, oldest
     /// first, when it has a transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1793,6 +2207,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn sharing_types_keep_their_wire_shape() {
+        let shares: Shares = serde_json::from_value(serde_json::json!({
+            "given": [{"id": "s-1", "kind": "project", "project": "groceries",
+                       "person": "ana", "name": "Ana", "role": "collaborator",
+                       "created_ms": 1}],
+            "received": [{"id": "s-2", "kind": "chat", "project": "site", "topic": "7",
+                          "by": "Georgi", "role": "viewer", "state": "unreachable"}]}))
+        .unwrap();
+        assert_eq!(shares.given[0].role, ShareRole::Collaborator);
+        assert_eq!(shares.received[0].state, PeerState::Unreachable);
+        let origin: Origin = serde_json::from_value(serde_json::json!({
+            "kind": "person", "name": "Ana", "via": {"kind": "agent", "name": "Shopper"}}))
+        .unwrap();
+        assert_eq!(origin.kind, OriginKind::Person);
+        let job: Job = serde_json::from_value(serde_json::json!({
+            "id": "j1", "kind": "project_create", "instance": "ana", "target": "groceries",
+            "step": "image", "steps": ["config", "image", "clone", "create", "ready"],
+            "state": "running", "started_ms": 1}))
+        .unwrap();
+        assert_eq!(job.state, JobState::Running);
+        let login: ClaudeLogin = serde_json::from_value(serde_json::json!({
+            "enabled": true, "present": true,
+            "targets": [{"target": "ana/groceries", "state": "failing", "detail": "x"}]}))
+        .unwrap();
+        assert_eq!(login.targets[0].state, LoginTargetState::Failing);
+        for (code, reason) in [
+            ("share_role", Refusal::ShareRole),
+            ("not_git", Refusal::NotGit),
+            ("sudo_password", Refusal::SudoPassword),
+        ] {
+            assert_eq!(Refusal::parse(&format!("{code}: x")), Some((reason, "x")));
+        }
+        let _ = (
+            Person {
+                name: "ana".into(),
+                display_name: "Ana".into(),
+                admin: false,
+                me: true,
+                state: PeerState::Linked,
+            },
+            ContainerState::Absent,
+            ContainerOrigin::Clone,
+            JobKind::InstanceAdd,
+        );
+        let _: Option<(Instance, InstanceProject, Pairing, ContainerProject)> = None;
     }
 
     #[test]

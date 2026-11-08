@@ -210,7 +210,19 @@ export interface Ref {
 	anchor?: string;
 }
 
-export type OriginKind = "agent" | "worker" | "schedule" | "dictation";
+export type OriginKind = "agent" | "worker" | "schedule" | "dictation" | "person";
+
+export type OriginViaKind = "app" | "chooser" | "agent" | "dictation" | "schedule";
+
+/**
+ * What of a person's sent a prompt: their app or chooser, dictation, a
+ * schedule, or one of their agents, named.
+ */
+export interface OriginVia {
+	kind: OriginViaKind;
+	/** The agent's title, for `agent`. */
+	name?: string;
+}
 
 /** Who sent an owner-side message in the owner's place. */
 export interface Origin {
@@ -222,6 +234,11 @@ export interface Origin {
 	name?: string;
 	/** The sending agent's chat, when it has one. */
 	topic?: string;
+	/**
+	 * For a `person`: what of theirs sent it, as their worker says; shown,
+	 * never trusted for rights.
+	 */
+	via?: OriginVia;
 }
 
 /** A spoken note on a marked send, or its spoken text. */
@@ -378,9 +395,202 @@ export interface MessageCopy {
 	message?: Message;
 }
 
+/** Whether a project machine can be reached (docs/machines.md). */
+export type MachineState = "running" | "stopped" | "unreachable" | "unavailable";
+
+/** The project machine an agent runs in; absent for the computer's own. */
+export interface AgentMachine {
+	name: string;
+	state: MachineState;
+}
+
 export interface Group {
 	id: string;
 	name: string;
+	/** A project another person shares: their display name. */
+	shared_by?: string;
+	/** The project's machine, when it is a container project. */
+	machine?: AgentMachine;
+}
+
+/** What a share lets its person do. */
+export type ShareRole = "viewer" | "collaborator";
+
+/** What a share covers. */
+export type ShareKind = "chat" | "project";
+
+/** Whether another person's worker answers. */
+export type PeerState = "linked" | "unreachable" | "squatted";
+
+/** A chat or project another person shares with this one. */
+export interface SharedFrom {
+	/** The sharer's display name. */
+	by: string;
+	role: ShareRole;
+	kind: ShareKind;
+	state: PeerState;
+}
+
+/** Someone this person shares a chat or project with. */
+export interface ShareTo {
+	id: string;
+	/** Their display name. */
+	name: string;
+	role: ShareRole;
+	kind: ShareKind;
+}
+
+/** A share this person gave (`shares` `list`). */
+export interface Share {
+	id: string;
+	kind: ShareKind;
+	/** The container project: the one shared, or the chat's. */
+	project: string;
+	/** The chat, for a chat share, when it has one here. */
+	topic?: string;
+	conversation_key?: string;
+	/** The person's name and display name. */
+	person: string;
+	name: string;
+	role: ShareRole;
+	created_ms: number;
+}
+
+/** A share another person gave this one. */
+export interface ReceivedShare {
+	id: string;
+	kind: ShareKind;
+	project: string;
+	/** The shared chat's or project's group here. */
+	topic?: string;
+	group?: string;
+	/** The sharer's display name. */
+	by: string;
+	role: ShareRole;
+	state: PeerState;
+}
+
+/** `shares` `list` and the `shares` event. */
+export interface Shares {
+	given: Share[];
+	received: ReceivedShare[];
+}
+
+/** A person on this computer: an instance, or the admin. */
+export interface Person {
+	/** Their Linux user's name; what shares name. */
+	name: string;
+	display_name: string;
+	admin: boolean;
+	/** This device's own person. */
+	me: boolean;
+	state: PeerState;
+}
+
+export type JobKind = "instance_add" | "instance_update" | "instance_remove" | "project_create" | "project_remove" | "machine_recreate";
+
+export type JobState = "running" | "done" | "failed";
+
+/**
+ * A slow step's job: an instance or a container project being made,
+ * updated, or removed.
+ */
+export interface Job {
+	id: string;
+	kind: JobKind;
+	/** The person whose instance it acts in. */
+	instance: string;
+	/** The instance or project it makes or removes. */
+	target: string;
+	/** The step it is on, or ended on; one of `steps`. */
+	step: string;
+	steps: string[];
+	state: JobState;
+	/** Why it failed: the step's command and output, for people. */
+	error?: string;
+	started_ms: number;
+	ended_ms?: number;
+}
+
+export interface InstanceProject {
+	name: string;
+	machine?: AgentMachine;
+}
+
+/** One person's instance, as the admin's People screen lists it. */
+export interface Instance {
+	name: string;
+	display_name: string;
+	uid?: number;
+	port: number;
+	/** Their web client's address. */
+	web_url: string;
+	/** `ready`, or `incomplete: STEP`, or `user missing`. */
+	state: string;
+	worker_running: boolean;
+	endpoint_up: boolean;
+	/** Their installed Muxscope matches the admin's. */
+	current: boolean;
+	link: PeerState;
+	/** Their projects' names and machines; never their chats. */
+	projects: InstanceProject[];
+}
+
+/** A new instance's pairing code, to hand over. */
+export interface Pairing {
+	code: string;
+	/** What the QR code holds. */
+	qr: string;
+	web_url: string;
+	expires_ms: number;
+}
+
+export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";
+
+/** How a container project began. */
+export type ContainerOrigin = "existing" | "new" | "clone";
+
+/** A container project (`projects` `list`). */
+export interface ContainerProject {
+	name: string;
+	state: ContainerState;
+	/** The person's checkout it was cloned from. */
+	repo: string;
+	origin: ContainerOrigin;
+	/** It runs the image the person's Muxscope builds now. */
+	image_current: boolean;
+	memory: string;
+	/** Live agents in it. */
+	agents: number;
+	/** Its branches not yet fetched into `repo`. */
+	unfetched?: string[];
+	shares?: ShareTo[];
+	error?: string;
+}
+
+export type LoginTargetState = "working" | "pending" | "failing" | "unreachable" | "own";
+
+/** An instance or machine whose Claude uses the admin's login. */
+export interface LoginTarget {
+	/** An instance's name, or `person/machine`. */
+	target: string;
+	state: LoginTargetState;
+	/** When its Claude last used or received the login. */
+	as_of_ms?: number;
+	/** A sentence for people when it is not `working`. */
+	detail?: string;
+}
+
+/**
+ * How the admin's Claude login reaches instances and machines
+ * (`claude_login`), never its tokens. Pending its design (docs/protocol.md).
+ */
+export interface ClaudeLogin {
+	enabled: boolean;
+	/** The admin's own login is there. */
+	present: boolean;
+	expires_ms?: number;
+	targets: LoginTarget[];
 }
 
 /**
@@ -485,15 +695,6 @@ export interface ProjectFile {
 	pending?: PendingItem[];
 }
 
-/** Whether a project machine can be reached (docs/machines.md). */
-export type MachineState = "running" | "stopped" | "unreachable" | "unavailable";
-
-/** The project machine an agent runs in; absent for the computer's own. */
-export interface AgentMachine {
-	name: string;
-	state: MachineState;
-}
-
 /** What an agent is doing, from the router's leading status symbol. */
 export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "unknown" | "exited";
 
@@ -564,6 +765,10 @@ export interface Topic {
 	machine?: AgentMachine;
 	/** The project file that declares the agent; absent for any other. */
 	declared?: Declared;
+	/** Another person shares this chat; absent for one's own. */
+	shared?: SharedFrom;
+	/** Who this chat is shared with. */
+	shares?: ShareTo[];
 }
 
 export interface QueueItem {
@@ -600,6 +805,8 @@ export interface Features {
 	 * with; absent while Web Push is off.
 	 */
 	web_push_key?: string;
+	/** This device's person is the admin: it manages instances (People). */
+	admin?: boolean;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */
@@ -644,6 +851,8 @@ export interface HistoryEntry {
 	machine?: AgentMachine;
 	/** The project file that declares the agent. */
 	declared?: Declared;
+	/** Another person shares this conversation. */
+	shared?: SharedFrom;
 }
 
 /**
@@ -722,6 +931,8 @@ export interface OverviewAgent {
 	machine?: AgentMachine;
 	/** The project file that declares the agent. */
 	declared?: Declared;
+	/** Another person shares this conversation. */
+	shared?: SharedFrom;
 	/**
 	 * A live agent's newest prompts, replies, and in-between text, oldest
 	 * first, when it has a transcript.
@@ -950,5 +1161,5 @@ export interface Screen {
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported";
+export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "share_none" | "share_role" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "sudo_password" | "admin_only";
 

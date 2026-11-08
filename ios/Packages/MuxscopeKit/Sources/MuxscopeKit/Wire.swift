@@ -402,6 +402,30 @@ public enum WireOriginKind: String, Codable, Equatable, Sendable {
 	case schedule
 	/// The owner's dictation.
 	case dictation
+	/// Another person a share lets prompt (docs/protocol.md, "Shares"):
+	/// `name` is their display name.
+	case person
+}
+
+public enum WireOriginViaKind: String, Codable, Equatable, Sendable {
+	case app
+	case chooser
+	case agent
+	case dictation
+	case schedule
+}
+
+/// What of a person's sent a prompt: their app or chooser, dictation, a
+/// schedule, or one of their agents, named.
+public struct WireOriginVia: Codable, Equatable, Sendable {
+	public let kind: WireOriginViaKind
+	/// The agent's title, for `agent`.
+	public let name: String?
+
+	public init(kind: WireOriginViaKind, name: String?) {
+		self.kind = kind
+		self.name = name
+	}
 }
 
 /// Who sent an owner-side message in the owner's place.
@@ -412,11 +436,15 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 	public let name: String?
 	/// The sending agent's chat, when it has one.
 	public let topic: String?
+	/// For a `person`: what of theirs sent it, as their worker says; shown,
+	/// never trusted for rights.
+	public let via: WireOriginVia?
 
-	public init(kind: WireOriginKind, name: String?, topic: String?) {
+	public init(kind: WireOriginKind, name: String?, topic: String?, via: WireOriginVia?) {
 		self.kind = kind
 		self.name = name
 		self.topic = topic
+		self.via = via
 	}
 }
 
@@ -619,13 +647,382 @@ public struct WireMessageCopy: Codable, Equatable, Sendable {
 	}
 }
 
+/// Whether a project machine can be reached (docs/machines.md).
+public enum WireMachineState: String, Codable, Equatable, Sendable {
+	case running
+	/// Its container is stopped: its conversations are exited until resumed.
+	case stopped
+	/// Its container runs but Muxscope cannot reach it: the state shown is the
+	/// last one reported, and the agent takes no input until it is back.
+	case unreachable
+	/// The container runtime cannot be used.
+	case unavailable
+}
+
+/// The project machine an agent runs in; absent for the computer's own.
+public struct WireAgentMachine: Codable, Equatable, Sendable {
+	public let name: String
+	public let state: WireMachineState
+
+	public init(name: String, state: WireMachineState) {
+		self.name = name
+		self.state = state
+	}
+}
+
 public struct WireGroup: Codable, Equatable, Sendable {
 	public let id: String
 	public let name: String
+	/// A project another person shares: their display name.
+	public let shared_by: String?
+	/// The project's machine, when it is a container project.
+	public let machine: WireAgentMachine?
 
-	public init(id: String, name: String) {
+	public init(id: String, name: String, shared_by: String?, machine: WireAgentMachine?) {
 		self.id = id
 		self.name = name
+		self.shared_by = shared_by
+		self.machine = machine
+	}
+}
+
+/// What a share lets its person do.
+public enum WireShareRole: String, Codable, Equatable, Sendable {
+	/// Reads chats, replies, progress, images, and pages.
+	case viewer
+	/// Also prompts, answers, interrupts, and starts agents.
+	case collaborator
+}
+
+/// What a share covers.
+public enum WireShareKind: String, Codable, Equatable, Sendable {
+	/// One conversation.
+	case chat
+	/// Every conversation of one container project, now and later.
+	case project
+}
+
+/// Whether another person's worker answers.
+public enum WirePeerState: String, Codable, Equatable, Sendable {
+	case linked
+	/// What it shows is the last it reported, and it takes no input.
+	case unreachable
+	/// Another user holds its socket name: nothing goes there.
+	case squatted
+}
+
+/// A chat or project another person shares with this one.
+public struct WireSharedFrom: Codable, Equatable, Sendable {
+	/// The sharer's display name.
+	public let by: String
+	public let role: WireShareRole
+	public let kind: WireShareKind
+	public let state: WirePeerState
+
+	public init(by: String, role: WireShareRole, kind: WireShareKind, state: WirePeerState) {
+		self.by = by
+		self.role = role
+		self.kind = kind
+		self.state = state
+	}
+}
+
+/// Someone this person shares a chat or project with.
+public struct WireShareTo: Codable, Equatable, Sendable {
+	public let id: String
+	/// Their display name.
+	public let name: String
+	public let role: WireShareRole
+	public let kind: WireShareKind
+
+	public init(id: String, name: String, role: WireShareRole, kind: WireShareKind) {
+		self.id = id
+		self.name = name
+		self.role = role
+		self.kind = kind
+	}
+}
+
+/// A share this person gave (`shares` `list`).
+public struct WireShare: Codable, Equatable, Sendable {
+	public let id: String
+	public let kind: WireShareKind
+	/// The container project: the one shared, or the chat's.
+	public let project: String
+	/// The chat, for a chat share, when it has one here.
+	public let topic: String?
+	public let conversation_key: String?
+	/// The person's name and display name.
+	public let person: String
+	public let name: String
+	public let role: WireShareRole
+	public let created_ms: Int64
+
+	public init(id: String, kind: WireShareKind, project: String, topic: String?, conversation_key: String?, person: String, name: String, role: WireShareRole, created_ms: Int64) {
+		self.id = id
+		self.kind = kind
+		self.project = project
+		self.topic = topic
+		self.conversation_key = conversation_key
+		self.person = person
+		self.name = name
+		self.role = role
+		self.created_ms = created_ms
+	}
+}
+
+/// A share another person gave this one.
+public struct WireReceivedShare: Codable, Equatable, Sendable {
+	public let id: String
+	public let kind: WireShareKind
+	public let project: String
+	/// The shared chat's or project's group here.
+	public let topic: String?
+	public let group: String?
+	/// The sharer's display name.
+	public let by: String
+	public let role: WireShareRole
+	public let state: WirePeerState
+
+	public init(id: String, kind: WireShareKind, project: String, topic: String?, group: String?, by: String, role: WireShareRole, state: WirePeerState) {
+		self.id = id
+		self.kind = kind
+		self.project = project
+		self.topic = topic
+		self.group = group
+		self.by = by
+		self.role = role
+		self.state = state
+	}
+}
+
+/// `shares` `list` and the `shares` event.
+public struct WireShares: Codable, Equatable, Sendable {
+	public let given: [WireShare]
+	public let received: [WireReceivedShare]
+
+	public init(given: [WireShare], received: [WireReceivedShare]) {
+		self.given = given
+		self.received = received
+	}
+}
+
+/// A person on this computer: an instance, or the admin.
+public struct WirePerson: Codable, Equatable, Sendable {
+	/// Their Linux user's name; what shares name.
+	public let name: String
+	public let display_name: String
+	public let admin: Bool
+	/// This device's own person.
+	public let me: Bool
+	public let state: WirePeerState
+
+	public init(name: String, display_name: String, admin: Bool, me: Bool, state: WirePeerState) {
+		self.name = name
+		self.display_name = display_name
+		self.admin = admin
+		self.me = me
+		self.state = state
+	}
+}
+
+public enum WireJobKind: String, Codable, Equatable, Sendable {
+	case instanceAdd = "instance_add"
+	case instanceUpdate = "instance_update"
+	case instanceRemove = "instance_remove"
+	case projectCreate = "project_create"
+	case projectRemove = "project_remove"
+	case machineRecreate = "machine_recreate"
+}
+
+public enum WireJobState: String, Codable, Equatable, Sendable {
+	case running
+	case done
+	case failed
+}
+
+/// A slow step's job: an instance or a container project being made,
+/// updated, or removed.
+public struct WireJob: Codable, Equatable, Sendable {
+	public let id: String
+	public let kind: WireJobKind
+	/// The person whose instance it acts in.
+	public let instance: String
+	/// The instance or project it makes or removes.
+	public let target: String
+	/// The step it is on, or ended on; one of `steps`.
+	public let step: String
+	public let steps: [String]
+	public let state: WireJobState
+	/// Why it failed: the step's command and output, for people.
+	public let error: String?
+	public let started_ms: Int64
+	public let ended_ms: Int64?
+
+	public init(id: String, kind: WireJobKind, instance: String, target: String, step: String, steps: [String], state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?) {
+		self.id = id
+		self.kind = kind
+		self.instance = instance
+		self.target = target
+		self.step = step
+		self.steps = steps
+		self.state = state
+		self.error = error
+		self.started_ms = started_ms
+		self.ended_ms = ended_ms
+	}
+}
+
+public struct WireInstanceProject: Codable, Equatable, Sendable {
+	public let name: String
+	public let machine: WireAgentMachine?
+
+	public init(name: String, machine: WireAgentMachine?) {
+		self.name = name
+		self.machine = machine
+	}
+}
+
+/// One person's instance, as the admin's People screen lists it.
+public struct WireInstance: Codable, Equatable, Sendable {
+	public let name: String
+	public let display_name: String
+	public let uid: UInt32?
+	public let port: UInt16
+	/// Their web client's address.
+	public let web_url: String
+	/// `ready`, or `incomplete: STEP`, or `user missing`.
+	public let state: String
+	public let worker_running: Bool
+	public let endpoint_up: Bool
+	/// Their installed Muxscope matches the admin's.
+	public let current: Bool
+	public let link: WirePeerState
+	/// Their projects' names and machines; never their chats.
+	public let projects: [WireInstanceProject]
+
+	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject]) {
+		self.name = name
+		self.display_name = display_name
+		self.uid = uid
+		self.port = port
+		self.web_url = web_url
+		self.state = state
+		self.worker_running = worker_running
+		self.endpoint_up = endpoint_up
+		self.current = current
+		self.link = link
+		self.projects = projects
+	}
+}
+
+/// A new instance's pairing code, to hand over.
+public struct WirePairing: Codable, Equatable, Sendable {
+	public let code: String
+	/// What the QR code holds.
+	public let qr: String
+	public let web_url: String
+	public let expires_ms: Int64
+
+	public init(code: String, qr: String, web_url: String, expires_ms: Int64) {
+		self.code = code
+		self.qr = qr
+		self.web_url = web_url
+		self.expires_ms = expires_ms
+	}
+}
+
+public enum WireContainerState: String, Codable, Equatable, Sendable {
+	case running
+	case stopped
+	case unreachable
+	case unavailable
+	/// Listed, not made yet (a job may be making it).
+	case absent
+}
+
+/// How a container project began.
+public enum WireContainerOrigin: String, Codable, Equatable, Sendable {
+	case existing
+	case new
+	case clone
+}
+
+/// A container project (`projects` `list`).
+public struct WireContainerProject: Codable, Equatable, Sendable {
+	public let name: String
+	public let state: WireContainerState
+	/// The person's checkout it was cloned from.
+	public let repo: String
+	public let origin: WireContainerOrigin
+	/// It runs the image the person's Muxscope builds now.
+	public let image_current: Bool
+	public let memory: String
+	/// Live agents in it.
+	public let agents: UInt32
+	/// Its branches not yet fetched into `repo`.
+	public let unfetched: [String]?
+	public let shares: [WireShareTo]?
+	public let error: String?
+
+	public init(name: String, state: WireContainerState, repo: String, origin: WireContainerOrigin, image_current: Bool, memory: String, agents: UInt32, unfetched: [String]?, shares: [WireShareTo]?, error: String?) {
+		self.name = name
+		self.state = state
+		self.repo = repo
+		self.origin = origin
+		self.image_current = image_current
+		self.memory = memory
+		self.agents = agents
+		self.unfetched = unfetched
+		self.shares = shares
+		self.error = error
+	}
+}
+
+public enum WireLoginTargetState: String, Codable, Equatable, Sendable {
+	/// Its Claude works with the admin's login.
+	case working
+	/// Set up, but not yet in use or not yet checked.
+	case pending
+	/// Its Claude's requests through the login fail; `detail` says why.
+	case failing
+	case unreachable
+	/// It keeps its own login.
+	case own
+}
+
+/// An instance or machine whose Claude uses the admin's login.
+public struct WireLoginTarget: Codable, Equatable, Sendable {
+	/// An instance's name, or `person/machine`.
+	public let target: String
+	public let state: WireLoginTargetState
+	/// When its Claude last used or received the login.
+	public let as_of_ms: Int64?
+	/// A sentence for people when it is not `working`.
+	public let detail: String?
+
+	public init(target: String, state: WireLoginTargetState, as_of_ms: Int64?, detail: String?) {
+		self.target = target
+		self.state = state
+		self.as_of_ms = as_of_ms
+		self.detail = detail
+	}
+}
+
+/// How the admin's Claude login reaches instances and machines
+/// (`claude_login`), never its tokens. Pending its design (docs/protocol.md).
+public struct WireClaudeLogin: Codable, Equatable, Sendable {
+	public let enabled: Bool
+	/// The admin's own login is there.
+	public let present: Bool
+	public let expires_ms: Int64?
+	public let targets: [WireLoginTarget]
+
+	public init(enabled: Bool, present: Bool, expires_ms: Int64?, targets: [WireLoginTarget]) {
+		self.enabled = enabled
+		self.present = present
+		self.expires_ms = expires_ms
+		self.targets = targets
 	}
 }
 
@@ -789,29 +1186,6 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	}
 }
 
-/// Whether a project machine can be reached (docs/machines.md).
-public enum WireMachineState: String, Codable, Equatable, Sendable {
-	case running
-	/// Its container is stopped: its conversations are exited until resumed.
-	case stopped
-	/// Its container runs but Muxscope cannot reach it: the state shown is the
-	/// last one reported, and the agent takes no input until it is back.
-	case unreachable
-	/// The container runtime cannot be used.
-	case unavailable
-}
-
-/// The project machine an agent runs in; absent for the computer's own.
-public struct WireAgentMachine: Codable, Equatable, Sendable {
-	public let name: String
-	public let state: WireMachineState
-
-	public init(name: String, state: WireMachineState) {
-		self.name = name
-		self.state = state
-	}
-}
-
 /// What an agent is doing, from the router's leading status symbol.
 public enum WireTopicState: String, Codable, Equatable, Sendable {
 	case approval
@@ -902,8 +1276,12 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let machine: WireAgentMachine?
 	/// The project file that declares the agent; absent for any other.
 	public let declared: WireDeclared?
+	/// Another person shares this chat; absent for one's own.
+	public let shared: WireSharedFrom?
+	/// Who this chat is shared with.
+	public let shares: [WireShareTo]?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -921,6 +1299,8 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.declared = declared
+		self.shared = shared
+		self.shares = shares
 	}
 }
 
@@ -966,14 +1346,17 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The VAPID public key (base64url) a browser subscribes to Web Push
 	/// with; absent while Web Push is off.
 	public let web_push_key: String?
+	/// This device's person is the admin: it manages instances (People).
+	public let admin: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
 		self.transcription = transcription
 		self.voice_max_seconds = voice_max_seconds
 		self.web_push_key = web_push_key
+		self.admin = admin
 	}
 }
 
@@ -1038,8 +1421,10 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let machine: WireAgentMachine?
 	/// The project file that declares the agent.
 	public let declared: WireDeclared?
+	/// Another person shares this conversation.
+	public let shared: WireSharedFrom?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -1052,6 +1437,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.declared = declared
+		self.shared = shared
 	}
 }
 
@@ -1156,11 +1542,13 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	public let machine: WireAgentMachine?
 	/// The project file that declares the agent.
 	public let declared: WireDeclared?
+	/// Another person shares this conversation.
+	public let shared: WireSharedFrom?
 	/// A live agent's newest prompts, replies, and in-between text, oldest
 	/// first, when it has a transcript.
 	public let peek: [WireOverviewMessage]?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, peek: [WireOverviewMessage]?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, peek: [WireOverviewMessage]?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -1174,6 +1562,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.declared = declared
+		self.shared = shared
 		self.peek = peek
 	}
 }
@@ -1537,4 +1926,21 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case unreachable = "machine_unreachable"
 	case unavailable = "machine_unavailable"
 	case unsupported = "machine_unsupported"
+	/// The chat or project is not shared with this person.
+	case shareNone = "share_none"
+	/// The share's role does not allow it.
+	case shareRole = "share_role"
+	case shareRevoked = "share_revoked"
+	/// The sharer's worker cannot be reached.
+	case peerUnreachable = "peer_unreachable"
+	/// What shares do not do: teams or schedules across people, and the like.
+	case peerUnsupported = "peer_unsupported"
+	/// Only container projects and their chats can be shared.
+	case notContainer = "not_container"
+	/// The folder is not a git repository; `make_git` makes it one.
+	case notGit = "not_git"
+	/// The admin's `sudo` asks for a password.
+	case sudoPassword = "sudo_password"
+	/// Only the admin's devices manage instances.
+	case adminOnly = "admin_only"
 }

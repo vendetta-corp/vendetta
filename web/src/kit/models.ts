@@ -493,6 +493,8 @@ export function originLabel(origin: Origin): { lead: string; name?: string } {
       return origin.name ? { lead: "Schedule", name: origin.name } : { lead: "Schedule" };
     case "dictation":
       return { lead: "Dictation" };
+    case "person":
+      return origin.name ? { lead: "From", name: origin.name } : { lead: "From someone else" };
   }
 }
 

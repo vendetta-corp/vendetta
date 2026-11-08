@@ -94,8 +94,36 @@ fn inner_key(key: &str) -> bool {
     process_identity(key).is_some() || serialized_parts::<2>(key, "conversation").is_some()
 }
 
-/// The provider a process, conversation, or machine key names.
+/// Whether `name` can name a person: an instance's Linux user name, or the
+/// admin's, as `muxscope instance` allows them.
+pub fn valid_person_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 32
+        && bytes[0].is_ascii_lowercase()
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
+}
+
+/// A key naming one of another person's keys, which a worker wraps around
+/// every key a peer reports. The inner key is the sharer's own: a process,
+/// conversation, or machine key. `None` for anything else.
+pub fn peer_key(person: &str, inner: &str) -> Option<String> {
+    (valid_person_name(person) && (inner_key(inner) || machine_identity(inner).is_some()))
+        .then(|| serialized_key("peer", &[person, inner]))
+}
+
+/// The person and their own key, for a [`peer_key`].
+pub fn peer_identity(key: &str) -> Option<(&str, &str)> {
+    let [person, inner] = serialized_parts::<2>(key, "peer")?;
+    (valid_person_name(person) && (inner_key(inner) || machine_identity(inner).is_some()))
+        .then_some((person, inner))
+}
+
+/// The provider a process, conversation, machine, or peer key names.
 pub fn key_provider(key: &str) -> Option<crate::Provider> {
+    let key = peer_identity(key).map_or(key, |(_, inner)| inner);
     let key = machine_identity(key).map_or(key, |(_, inner)| inner);
     let provider = match process_identity(key) {
         Some((_, provider, _, _)) => provider,
@@ -107,6 +135,23 @@ pub fn key_provider(key: &str) -> Option<crate::Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_keys_wrap_host_and_machine_keys_only() {
+        let conversation = serialized_key("conversation", &["claude", "abc"]);
+        let machine = machine_key("groceries", &conversation).unwrap();
+        let key = peer_key("ana", &machine).unwrap();
+        assert_eq!(peer_identity(&key), Some(("ana", machine.as_str())));
+        assert_eq!(key_provider(&key), Some(crate::Provider::Claude));
+        assert_eq!(process_identity(&key), None);
+        assert_eq!(machine_identity(&key), None);
+        assert!(peer_key("ana", &key).is_none(), "never nested");
+        assert!(peer_key("Ana", &machine).is_none());
+        assert!(peer_key("1ana", &machine).is_none());
+        assert!(peer_key("ana", "other").is_none());
+        assert!(valid_person_name("ana_b-2"));
+        assert!(!valid_person_name(&"a".repeat(33)));
+    }
 
     #[test]
     fn process_keys_round_trip_and_reject_ambiguity() {

@@ -48,6 +48,7 @@
       "device": "d1",
       "epoch": "a",
       "features": {
+        "admin": false,
         "narration": false,
         "narration_rewrite": false,
         "personal_hub": false,
@@ -128,6 +129,7 @@
       "device": "d1",
       "epoch": "b",
       "features": {
+        "admin": false,
         "narration": false,
         "narration_rewrite": false,
         "personal_hub": false,

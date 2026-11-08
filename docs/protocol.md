@@ -68,6 +68,10 @@ connections always scan afresh.
 | `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
 | `machines` | A [project machine](#project-machines) started, stopped, or its link or runtime changed; reread `list_machines`. `agents` and `history` follow. |
 | `project_files` | A [project file](#project-files) appeared, changed, or was trusted, or a declared agent's state changed; reread `project_files`. `agents` and `history` follow. |
+| `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people`. |
+| `shares` | A share was given, changed, or ended, here or by another person; reread `shares`. `agents` and `history` follow. |
+| `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
+| `claude_login` | The [Claude login](#claude-login)'s status changed; reread `claude_login`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -467,3 +471,167 @@ reach subscribers as the host's own, `transcript` with its key wrapped; a machin
 `resync`, or its link restarting, is `resync`. `machines` comes when a machine's state,
 link, or runtime changes, followed by `agents` and `history`. The host derives a machine
 agent's alerts from the merged list, as for its own, so mutes, holds, and the relay apply.
+
+## People and shares
+
+Each person on the computer runs a full Muxscope as their own Linux user: the **admin**,
+whose Muxscope is not an [instance](instances.md), and each instance. A person shares a
+conversation of a [container project](machines.md) (**chat**), or every conversation of
+one, now and later (**project**), with another person, as a **viewer** or a
+**collaborator**. Only container projects and their conversations can be shared.
+
+### Instance links
+
+Workers reach each other on this computer only, over one abstract Unix socket each,
+`@muxscope-peer-<uid>`, never a network or a file. Machines have network namespaces of
+their own and never reach it. Both ends check the other's uid with `SO_PEERCRED`: the
+listener takes only uids of people it knows, and the connector checks the listener is
+the uid it meant (another user holding the name makes the link `squatted`). A peer is
+named by its uid alone. The admin knows people from its `instances.json`; an instance
+knows the admin from its `instance.json` and everyone else from the admin's link.
+
+Every worker links to the admin, the admin to every instance, and two instances to each
+other while either shares with the other. A link speaks the frames above but answers
+only these, with the caller's shares applied:
+
+- `hello` `{name, protocol, version}`; `subscribe` to `agents`, `history`, `transcripts`,
+  `prompts`, `shares`, and `people`;
+- the agent methods a role allows (below), on what is shared with the caller only, the
+  listings filtered to it;
+- `leave_share {id}`;
+- from the admin only: `directory {people}` (to instances), `projects {}` (project names
+  and machine states, never chats), `pair {}` (a pairing code of this instance's app),
+  `display_name {}`, and the [container project](#container-projects) methods. The
+  instance runs them as itself; they take names, URLs, and choices, never commands.
+
+Everything a link says is untrusted input, as a machine's is: keys wrapped with the
+link's person, sizes bounded, events only rereads. A request written when a link ends is
+uncertain: the worker ends its caller's connection unanswered, as for a machine, and
+never repeats it.
+
+### Keys and entries
+
+```
+muxscope:peer:v1/<len>:<person>/<len>:<inner key>
+```
+
+The inner key is the sharer's own, a machine key. `muxscope-protocol` has `peer_key`,
+`peer_identity`, and `valid_person_name`; `key_provider` reads any key, and
+`process_identity` is `None` for a peer key. Entries of a shared agent or conversation
+(`list_agents`, `list_history`, `overview`, `team`) carry, where they are received:
+
+```json
+"shared": {"by": "Georgi", "person": "georgi", "role": "collaborator",
+           "kind": "project", "key": "<sharer's conversation_key>", "state": "linked"}
+```
+
+`state` is `linked` or `unreachable` (the entry shows the last state reported, history
+comes from a kept copy without replies, and writes are refused). `machine` is the
+sharer's; its `host_pane` is `null`, `pid` is 0, and host tmux fields are empty.
+`muxscope://conversation/HASH` links match either key. The sharer's own entries carry
+`shares: [{id, person, name, role, kind}]`.
+
+### Roles
+
+The sharer's worker checks the role on every call; the receiving worker checks it too,
+before sending.
+
+| On a shared agent or conversation | Viewer | Collaborator |
+|---|---|---|
+| Listings, `agent_info`, `read_agent_messages`, `read_agent_history`, `read_agent_progress`, `read_agent_todos`, `read_agent_question`, `read_final`, `read_agent_page`, `screen`, `prompts` | yes | yes |
+| `send_message`, `send_image`, `answer_agent_question`, `interrupt_agent`, `agent_commands`, `read_agent_file_image`, `resume_agent` | no | yes |
+| `create_agent` in the shared project | no | project shares |
+| Stopping, deleting, renaming, keeping, teams, approvals, machines, schedules, project files, the sharer's mutes | no | no |
+
+The receiver's own mutes of a shared agent are theirs and silence only their alerts.
+Their managers take no shared members, and their schedules target no shared agent or
+project. Each person's worker derives alerts for the shared agents it lists, as for its
+own; an agent's `alert` and `timer` reach the sharer only. The sharer's auto-delete and
+deletions apply, and a deleted conversation leaves every receiver.
+
+### Who sent a prompt
+
+A prompt over a link is recorded with `origin {kind: "person", name, via?}`: `name` the
+display name of the link's uid, `via` `{kind, name?}` what of theirs sent it (`app`,
+`chooser`, `agent` with its title, `dictation`, `schedule`), as their worker says, shown
+and never trusted for rights. A peer cannot claim any other origin.
+
+In a shared conversation the worker begins every prompt the agent gets, the sharer's
+own included, with its own line:
+
+```
+Muxscope: from "Ana".
+Muxscope: from "Ana" (agent "Shopper").
+```
+
+The line is the sender's durable record: history reads it back from the first line
+only, in exactly this form, and clients show the text below it. In every prompt to a
+machine agent, shared or not, any line of the text that starts, after spaces, with
+`Muxscope: from` in any case is sent as a quote, `> ` before it, so no text passes for
+the worker's line. Display names are 1 to 40 characters with no quote, newline, or
+control character. `muxscope-protocol::sharing` has the line, its parsing, and the
+escaping.
+
+### Methods
+
+"Owner callers" are the chooser, supervised plugins, and callers no agent runs; "host
+agents" adds the person's own agents (a machine's agents reach only their machine).
+Refusals start with a reason code and `: `, as machines' do: `share_none`, `share_role`,
+`share_revoked`, `peer_unreachable`, `peer_unsupported`, `not_container`, `not_git`,
+`sudo_password`, `admin_only`.
+
+| Method | Callers | Notes |
+|---|---|---|
+| `people {}` | any | `{me: {name, display_name, admin}, people: [{name, display_name, admin, state}]}`, `state` `linked`, `unreachable`, or `squatted`. Names only. |
+| `shares {}` | owner callers, host agents | `{given: [{id, kind, project, conversation_key?, person, name, role, created_ms}], received: [{id, kind, project, conversation_key?, by, person, role, state}]}`. |
+| `share {kind, project? \| conversation_key?, person, role}` | owner callers, host agents | A `project` share names a container project; a `chat` share a conversation of one. Refuses `not_container`, an unknown person, and oneself. `{share}`. Kept in `shares.json`. |
+| `set_share_role {id, role}`, `unshare {id}` | owner callers, host agents | The sharer's. |
+| `leave_share {id}` | owner callers, host agents | The receiver's: ends the share at the sharer's. |
+
+A share ends when its project stops being a container project, its conversation is
+deleted, or its person is removed.
+
+### Instances
+
+Admin only (`admin_only` elsewhere), owner callers. They run `muxscope instance`'s steps
+in the worker, without a terminal: `sudo` must not ask for a password (`sudo_password`
+otherwise, changing nothing). A paired app device of the admin can therefore cause
+`sudo` actions.
+
+| Method | Notes |
+|---|---|
+| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}]}]}`: the registry, with each person's project names and machine states over the link; never their chats. |
+| `instance_add {name, display_name?}` | A job (`instance_add`): `instance add`'s steps but `pair`. |
+| `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
+| `instance_update {name?}` | A job. |
+| `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
+| `instance_remove {plan}` | A job, only while the plan is unchanged. |
+| `instance_rename {name, display_name}` | |
+
+### Container projects
+
+The person's own, or with `instance` (admin only) another person's, carried out by that
+person's worker over the link. Owner callers and host agents, except removal (owner
+callers).
+
+| Method | Notes |
+|---|---|
+| `container_projects {instance?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares, error?}]}`, `state` as `list_machines`, or `absent`. |
+| `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `~/projects/NAME`; or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `create`, `restart`, `ready`. |
+| `machine_start`, `machine_stop`, `machine_recreate`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `muxscope machine`. |
+| `container_project_remove_plan {instance?, name, purge}` | `{plan, lines}`: the container, with `purge` its volumes and clone, its unfetched branches, and the shares that end. The checkout stays. |
+| `container_project_remove {plan, force?}` | A job, only while the plan is unchanged; unfetched branches need `force`. |
+
+### Jobs
+
+| Method | Notes |
+|---|---|
+| `jobs {}` | `{jobs: [{id, kind, instance, target, step, steps, state, error?, started_ms, ended_ms?}]}`, the newest 32, kept in memory: `kind` `instance_add`, `instance_update`, `instance_remove`, `project_create`, `project_remove`, or `machine_recreate`; `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers. |
+
+### Claude login
+
+Pending its design: instances and machines use the admin's Claude login without holding
+its tokens. `claude_login {}` (owner callers) reports status only: `{enabled, present,
+expires_ms?, targets: [{target, state, as_of_ms?, detail?}]}`, `target` an instance or
+`person/machine`, `state` `working`, `pending`, `failing`, `unreachable`, or `own`.
+
