@@ -1829,7 +1829,7 @@ impl Transport for Discord {
     }
 
     fn create_group(&mut self, project: &str) -> Result<String> {
-        let name = category_name(project)?;
+        let name = category_name(&crate::project_label(project))?;
         let (category, _) = self.pin_scope()?;
         let created = self.request(
             "POST",
@@ -3604,6 +3604,9 @@ mod tests {
             deletes_ms: None,
             machine: None,
             declared: None,
+            shared: None,
+            shared_key: None,
+            shares: Vec::new(),
         }]);
         client.send(&destination(), &text).unwrap();
         let image = Image::from_bytes(png()).unwrap();

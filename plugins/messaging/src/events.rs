@@ -70,6 +70,11 @@ pub(super) struct History {
     machines: HashMap<String, crate::app_wire::AgentMachine>,
     /// The project file that declares each declared conversation.
     declared: HashMap<String, crate::app_wire::Declared>,
+    /// Each conversation another person shares with this one, and the
+    /// sharer's own key for it.
+    shared: HashMap<String, (crate::app_wire::SharedFrom, String)>,
+    /// Who sees each conversation this person shares.
+    shares: HashMap<String, Vec<crate::app_wire::ShareTo>>,
 }
 
 impl Observed {
@@ -126,6 +131,7 @@ impl Router {
                 }
                 Event::Alerts => self.alerts.due = true,
                 Event::Prompts => self.receipts.due = true,
+                Event::Shares => self.shared.due = true,
                 Event::Transcript { process_key } => {
                     self.observed.current.remove(&process_key);
                     self.observed.written.insert(process_key.clone());
@@ -146,7 +152,6 @@ impl Router {
                 | Event::Machines
                 | Event::ProjectFiles
                 | Event::People
-                | Event::Shares
                 | Event::Jobs
                 | Event::ClaudeProxyTargets
                 | Event::ClaudeLogin => {}
@@ -191,7 +196,9 @@ impl Router {
             .chain(&history.kept)
             .chain(history.deletes.keys())
             .chain(history.machines.keys())
-            .chain(history.declared.keys());
+            .chain(history.declared.keys())
+            .chain(history.shared.keys())
+            .chain(history.shares.keys());
         Some(
             keys.map(|key| {
                 let flags = Flags {
@@ -200,6 +207,9 @@ impl Router {
                     deletes_ms: history.deletes.get(key).copied(),
                     machine: history.machines.get(key).cloned(),
                     declared: history.declared.get(key).cloned(),
+                    shared: history.shared.get(key).map(|(shared, _)| shared.clone()),
+                    shared_key: history.shared.get(key).map(|(_, key)| key.clone()),
+                    shares: history.shares.get(key).cloned().unwrap_or_default(),
                 };
                 (key.clone(), flags)
             })
@@ -248,6 +258,24 @@ impl Router {
                     .iter()
                     .filter_map(|entry| {
                         Some((key(entry)?, crate::app_wire::Declared::from_entry(entry)?))
+                    })
+                    .collect(),
+                shared: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let shared = crate::app_wire::SharedFrom::from_entry(entry)?;
+                        let own = entry["shared"]["key"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        Some((key(entry)?, (shared, own)))
+                    })
+                    .collect(),
+                shares: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let shares = crate::app_wire::ShareTo::from_entry(entry);
+                        (!shares.is_empty()).then(|| Some((key(entry)?, shares)))?
                     })
                     .collect(),
             });

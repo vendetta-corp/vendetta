@@ -43,6 +43,12 @@ pub(super) struct Flags {
     pub machine: Option<crate::app_wire::AgentMachine>,
     /// The project file that declares it.
     pub declared: Option<crate::app_wire::Declared>,
+    /// Another person shares it with this one.
+    pub shared: Option<crate::app_wire::SharedFrom>,
+    /// The sharer's own conversation key.
+    pub shared_key: Option<String>,
+    /// Who this person shares it with.
+    pub shares: Vec<crate::app_wire::ShareTo>,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -185,6 +191,16 @@ impl Router {
                     deletes_ms: agent.deletes_ms,
                     machine: agent.machine.clone(),
                     declared: agent.declared.clone(),
+                    shared: agent
+                        .shared
+                        .as_ref()
+                        .map(crate::app_wire::SharedFrom::from_info),
+                    shared_key: agent.shared.as_ref().map(|shared| shared.key.clone()),
+                    shares: agent
+                        .shares
+                        .iter()
+                        .map(crate::app_wire::ShareTo::from_given)
+                        .collect(),
                 },
             );
             let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
@@ -198,6 +214,9 @@ impl Router {
                 deletes_ms: listed.deletes_ms.filter(|_| !kept),
                 machine: listed.machine,
                 declared: listed.declared,
+                shared: listed.shared,
+                shared_key: listed.shared_key,
+                shares: listed.shares,
             });
         }
         for key in settled_mutes {

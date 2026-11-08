@@ -54,10 +54,15 @@ pub(super) fn refused(error: &anyhow::Error) -> Option<&MachineRefused> {
 
 /// The conversation a final reference names, as this computer keys it: a
 /// machine's reference carries the machine's own key and the machine's name.
+/// Another person's reference carries their own key, wrapped here with their name.
 pub(super) fn final_conversation(reference: &muxscope_protocol::FinalReference) -> Option<String> {
-    match &reference.machine {
-        Some(name) => muxscope_protocol::machine_key(name, &reference.conversation),
-        None => Some(reference.conversation.clone()),
+    let own = match &reference.machine {
+        Some(name) => muxscope_protocol::machine_key(name, &reference.conversation)?,
+        None => reference.conversation.clone(),
+    };
+    match &reference.peer {
+        Some(person) => muxscope_protocol::peer_key(person, &own),
+        None => Some(own),
     }
 }
 
@@ -188,6 +193,12 @@ pub(super) fn host_page(machine: &str, page: &str) -> String {
     format!("{machine}--{page}")
 }
 
+/// The file name a page of another person's shared machine agent takes here:
+/// each person's copy is their own, its state too.
+pub(super) fn shared_page(person: &str, machine: &str, page: &str) -> String {
+    format!("{person}--{machine}--{page}")
+}
+
 /// Writes a page into the pages folder, privately and whole.
 fn write_page(directory: &Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf> {
     std::fs::create_dir_all(directory)?;
@@ -286,7 +297,11 @@ impl Router {
         );
         let bytes = STANDARD.decode(data)?;
         ensure!(bytes.len() <= MAX_PAGE_BYTES, "Page exceeds bounds");
-        write_page(directory, &host_page(machine, page), &bytes)
+        let name = match &agent.shared {
+            Some(shared) => shared_page(&shared.person, machine, page),
+            None => host_page(machine, page),
+        };
+        write_page(directory, &name, &bytes)
     }
 
     /// `/photo PATH` for a machine agent: the image at PATH inside its

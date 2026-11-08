@@ -85,6 +85,8 @@ struct Shared {
     media_urls: Mutex<crate::app_media::Grants>,
     /// The VAPID public key browsers subscribe with, while Web Push is on.
     web_push_key: Option<String>,
+    /// This person is the admin, as the worker's `people` last said.
+    admin: AtomicBool,
     stop: Arc<AtomicBool>,
 }
 
@@ -105,7 +107,7 @@ impl Shared {
                 .voice_max_seconds
                 .load(std::sync::atomic::Ordering::Relaxed),
             web_push_key: self.web_push_key.clone(),
-            admin: false,
+            admin: self.admin.load(Ordering::Acquire),
         }
     }
 }
@@ -178,8 +180,12 @@ pub(crate) fn start(
         media_active: AtomicUsize::new(0),
         media_urls: Mutex::new(Default::default()),
         web_push_key,
+        admin: AtomicBool::new(false),
         stop,
     });
+    // Unit tests' stand-in workers record every call; the watcher's would be among them.
+    #[cfg(not(test))]
+    sharing::watch(shared.clone())?;
     if shared.personal_hub {
         watch_tasks(shared.clone())?;
     }
@@ -1329,6 +1335,15 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 }
                 Ok(Some(reply))
             }
+            "people" | "projects" | "shares" | "claude_login" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                sharing::request(shared, connection, kind, request, value)?;
+                Ok(None)
+            }
             "schedule" | "task" | "agents" => {
                 let request = value["request"]
                     .as_str()
@@ -1886,6 +1901,27 @@ fn create_args(shared: &Shared, args: &Value) -> Result<Value> {
     {
         arguments["members"] = json!(chat_conversations(shared, &members, "chats")?);
     }
+    // A project group: a received shared project starts the agent at its
+    // sharer's, which checks the share's role.
+    if let Some(group) = arguments
+        .as_object_mut()
+        .and_then(|args| args.remove("group"))
+    {
+        let group = group.as_str().context("Invalid project group")?;
+        let project = shared
+            .hub
+            .lock()
+            .group(group)
+            .map(str::to_owned)
+            .context("That project is no longer listed")?;
+        match crate::split_shared_project(&project) {
+            Some((name, person)) => {
+                arguments["person"] = json!(person);
+                arguments["project"] = json!(name);
+            }
+            None => arguments["project"] = json!(project),
+        }
+    }
     Ok(arguments)
 }
 
@@ -2388,7 +2424,11 @@ fn with_references(shared: &Shared, text: &str, mentions: &Value) -> Result<Stri
                 let hub = shared.hub.lock();
                 let meta = hub.topic(id).context("A mentioned chat no longer exists")?;
                 let topic = hub.wire_topic(meta);
-                let project = meta.group.as_ref().and_then(|group| hub.group(group));
+                let project = meta
+                    .group
+                    .as_ref()
+                    .and_then(|group| hub.group(group))
+                    .map(crate::project_label);
                 let binding = chats.get(id);
                 let field = |key: &str| {
                     binding
@@ -2397,6 +2437,7 @@ fn with_references(shared: &Shared, text: &str, mentions: &Value) -> Result<Stri
                 };
                 let mut reference = String::from("Muxscope agent");
                 if let Some(project) = project.filter(|project| !project.is_empty()) {
+                    let project = project.as_ref();
                     reference.push_str(&format!(" in project {project}"));
                 }
                 if let Some(provider) = field("provider") {
@@ -2849,5 +2890,6 @@ fn tasks(shared: &Shared) -> Value {
     }
 }
 
+mod sharing;
 #[cfg(test)]
 mod tests;

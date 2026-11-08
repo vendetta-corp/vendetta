@@ -645,6 +645,9 @@ neither a kind nor a role.
 A `shares` event with the same lists follows every change. A share that ends removes
 its project's chats and group with `topic_deleted` events on the receiver's devices; their own
 history copies stay with them.
+A page a shared reply links is copied here as `PERSON--MACHINE--PAGE`, its state this
+person's own; its images come inline, kept in this person's media store. A shared chat
+alerts this person's devices as their own chats do, with their own mutes.
 
 ### Claude login
 

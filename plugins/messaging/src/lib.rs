@@ -599,6 +599,32 @@ pub(crate) struct PromptOrigin {
     pub name: Option<String>,
     /// The sending agent's conversation.
     pub conversation_key: Option<String>,
+    /// For a `person`: what of theirs sent it, as their worker says.
+    pub via: Option<crate::app_wire::OriginVia>,
+}
+
+/// What separates a received shared project from its sharer in the router's
+/// project: each sharer's project is a group of its own, never merged into
+/// one of this person's.
+const SHARED_PROJECT: char = '\u{e000}';
+
+/// The router's project for an agent another person shares.
+pub(crate) fn shared_project(person: &str, project: &str) -> String {
+    format!("{project}{SHARED_PROJECT}{person}")
+}
+
+/// The sharer's project and person, for a [`shared_project`].
+pub(crate) fn split_shared_project(project: &str) -> Option<(&str, &str)> {
+    let (name, person) = project.rsplit_once(SHARED_PROJECT)?;
+    muxscope_protocol::valid_person_name(person).then_some((name, person))
+}
+
+/// A project's name as people see it: a shared one with its sharer.
+pub(crate) fn project_label(project: &str) -> std::borrow::Cow<'_, str> {
+    match split_shared_project(project) {
+        Some((name, person)) => format!("{name} · {person}").into(),
+        None => project.into(),
+    }
 }
 
 /// One bound agent chat, as the router last read it.
@@ -617,6 +643,12 @@ pub(crate) struct Chat {
     pub machine: Option<crate::app_wire::AgentMachine>,
     /// The project file that declares its agent.
     pub declared: Option<crate::app_wire::Declared>,
+    /// Another person shares it with this one.
+    pub shared: Option<crate::app_wire::SharedFrom>,
+    /// The sharer's own conversation key, which their reference links hash.
+    pub shared_key: Option<String>,
+    /// Who this person shares it with.
+    pub shares: Vec<crate::app_wire::ShareTo>,
 }
 
 pub(crate) trait Transport: Send {
@@ -1045,7 +1077,8 @@ impl Runtime {
                             );
                             // Subscribe before the first full read so no change is missed.
                             client.subscribe(&[Topic::Agents, Topic::Transcripts,
-                                Topic::History, Topic::Deletions, Topic::Alerts, Topic::Prompts])?;
+                                Topic::History, Topic::Deletions, Topic::Alerts, Topic::Prompts,
+                                Topic::Shares])?;
                             let backend = Backend::Client(client.clone());
                             let transcriber = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging")?
                                 .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);

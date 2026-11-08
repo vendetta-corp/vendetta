@@ -1187,6 +1187,48 @@ impl AgentMachine {
     }
 }
 
+impl SharedFrom {
+    /// A listing's received share, from its typed field.
+    pub(crate) fn from_info(shared: &muxscope_protocol::Shared) -> Self {
+        Self {
+            by: shared.by.clone(),
+            state: match shared.state {
+                muxscope_protocol::SharedState::Linked => PeerState::Linked,
+                muxscope_protocol::SharedState::Unreachable => PeerState::Unreachable,
+            },
+        }
+    }
+
+    /// A worker entry's `shared`, when it names its sharer.
+    pub(crate) fn from_entry(entry: &serde_json::Value) -> Option<Self> {
+        let shared: muxscope_protocol::Shared =
+            serde_json::from_value(entry.get("shared")?.clone()).ok()?;
+        (muxscope_protocol::valid_person_name(&shared.person) && !shared.by.is_empty())
+            .then(|| Self::from_info(&shared))
+    }
+}
+
+impl ShareTo {
+    /// A listing's given share.
+    pub(crate) fn from_given(share: &muxscope_protocol::ShareGiven) -> Self {
+        Self {
+            id: share.id.clone(),
+            name: share.name.clone(),
+        }
+    }
+
+    /// A worker entry's `shares`; those it cannot read are left out.
+    pub(crate) fn from_entry(entry: &serde_json::Value) -> Vec<Self> {
+        entry["shares"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|share| serde_json::from_value(share.clone()).ok())
+            .map(|share: muxscope_protocol::ShareGiven| Self::from_given(&share))
+            .collect()
+    }
+}
+
 /// Why the worker refused a request about a project machine, before
 /// anything reached it: `send_failed` and `*_result` carry it as `reason`
 /// beside a `message` for people.
@@ -2196,13 +2238,21 @@ mod tests {
         let mut swift = Swift {
             prefix: "Wire".into(),
             no_version_header: true,
-            type_mappings: mappings(&[("Millis", "Int64"), ("Seq", "UInt64"), ("Rev", "UInt64")]),
+            type_mappings: mappings(&[
+                ("Millis", "Int64"),
+                ("Seq", "UInt64"),
+                ("Rev", "UInt64"),
+            ]),
             default_decorators: vec!["Equatable".into(), "Sendable".into()],
             ..Default::default()
         };
         let mut typescript = TypeScript {
             no_version_header: true,
-            type_mappings: mappings(&[("Millis", "number"), ("Seq", "number"), ("Rev", "number")]),
+            type_mappings: mappings(&[
+                ("Millis", "number"),
+                ("Seq", "number"),
+                ("Rev", "number"),
+            ]),
             ..Default::default()
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
