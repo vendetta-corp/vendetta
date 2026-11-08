@@ -297,6 +297,8 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
 #[derive(Clone)]
 struct Shown {
     keys: Vec<String>,
+    /// From `list_history`, else `list_agents`.
+    history: bool,
 }
 
 struct Session {
@@ -425,6 +427,9 @@ impl Session {
         let shares = self.shares();
         let mut entries = Vec::new();
         let mut process_keys = HashSet::new();
+        // A listing names its kind's handles afresh: one it no longer shows
+        // is no longer this connection's.
+        self.allowed.retain(|_, shown| shown.history != history);
         for entry in listed[list].as_array().into_iter().flatten() {
             let Some(entry) = shared_entry(&shares, &self.person.name, entry) else {
                 continue;
@@ -434,6 +439,7 @@ impl Session {
                     id.to_owned(),
                     Shown {
                         keys: keys_of(&entry),
+                        history,
                     },
                 );
             }
@@ -538,13 +544,43 @@ impl Session {
             .context("share_revoked: this is no longer shared with you")
     }
 
+    /// What a handle names now: a live agent's process may have moved to
+    /// another conversation since it was listed, which its share need not
+    /// cover. A handle no current listing shows is dropped.
+    fn now(&mut self, id: &str, shown: &Shown) -> Result<Shown> {
+        let (method, list, params) = if shown.history {
+            ("list_history", "entries", json!({"limit": 2000}))
+        } else {
+            ("list_agents", "agents", json!({}))
+        };
+        let listed = self.control.read(|control| control.call(method, params))?;
+        let current = listed[list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["id"].as_str() == Some(id));
+        match current {
+            Some(entry) => Ok(Shown {
+                keys: keys_of(entry),
+                history: shown.history,
+            }),
+            None => {
+                self.allowed.remove(id);
+                bail!("share_none: that is no longer listed; list again")
+            }
+        }
+    }
+
     fn by_id(&mut self, method: &str, mut params: Value) -> Result<Value> {
         let shown = match params["id"].as_str() {
-            Some(id) => self
-                .allowed
-                .get(id)
-                .cloned()
-                .context("share_none: list first; this handle is not one you were given")?,
+            Some(id) => {
+                let shown = self
+                    .allowed
+                    .get(id)
+                    .cloned()
+                    .context("share_none: list first; this handle is not one you were given")?;
+                self.now(id, &shown)?
+            }
             // agent_info and agent_commands may name a conversation.
             None => {
                 let key = params["conversation_key"]
@@ -553,6 +589,7 @@ impl Session {
                     .context("share_none: name a shared agent by its handle")?;
                 Shown {
                     keys: vec![key.to_owned()],
+                    history: true,
                 }
             }
         };
