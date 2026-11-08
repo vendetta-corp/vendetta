@@ -1,0 +1,457 @@
+//! This worker's links to other people's workers: one supervised connection
+//! each for events and listings, kept as a snapshot the listings serve
+//! without waiting, and short-lived connections for calls. Everything a link
+//! reads is untrusted input from that person.
+
+use super::{Peers, identity::Person};
+use anyhow::{Result, bail};
+use muxscope_protocol::{Client, Event, Topic, peer_key};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Condvar, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Each listing refresh's calls take at most this long.
+const REFRESH_CALL: Duration = Duration::from_secs(10);
+/// Refreshes are at least this far apart, and come at least this often.
+const REFRESH_GAP: Duration = Duration::from_millis(300);
+const REFRESH_EVERY: Duration = Duration::from_secs(5);
+/// The most entries of a person's listing kept.
+const MAX_AGENTS: usize = 500;
+const MAX_HISTORY: usize = 2000;
+/// Idle call connections kept per link.
+const POOL: usize = 4;
+
+/// Whether a person's worker answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Linked,
+    #[default]
+    Unreachable,
+    /// Another user holds the socket name: nothing goes there.
+    Squatted,
+}
+
+/// What a person's worker last listed of what it shares with this one.
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub agents: Vec<Value>,
+    pub history: Vec<Value>,
+    /// Their display name, as their worker says it about itself.
+    pub by: String,
+    /// `shares_with_me`'s shares.
+    pub shares: Vec<Value>,
+    /// Their overview of what they share: attention, running, ready, ended.
+    pub overview: Option<Value>,
+}
+
+pub struct Link {
+    pub person: Mutex<Person>,
+    state: Mutex<State>,
+    snapshot: Mutex<Snapshot>,
+    pool: Mutex<Vec<Client>>,
+    dirty: (Mutex<bool>, Condvar),
+    /// The directory this link's supervisor last sent, so it sends again
+    /// only when it changes.
+    sent: Mutex<Option<Value>>,
+}
+
+#[derive(Default)]
+pub struct Links {
+    map: Mutex<HashMap<String, Arc<Link>>>,
+}
+
+impl Links {
+    pub fn get(&self, name: &str) -> Option<Arc<Link>> {
+        self.map.lock().unwrap().get(name).cloned()
+    }
+
+    pub fn all(&self) -> Vec<Arc<Link>> {
+        let mut links: Vec<_> = self.map.lock().unwrap().values().cloned().collect();
+        links.sort_by_key(|link| link.person.lock().unwrap().name.clone());
+        links
+    }
+
+    /// Links everyone in the directory, and drops anyone no longer in it.
+    pub fn sync(&self, peers: &Peers) {
+        let directory = peers.directory();
+        let mut map = self.map.lock().unwrap();
+        map.retain(|name, _| directory.by_name(name).is_some());
+        for person in &directory.people {
+            match map.get(&person.name) {
+                Some(link) => {
+                    *link.person.lock().unwrap() = person.clone();
+                    link.wake();
+                }
+                None => {
+                    map.insert(person.name.clone(), Arc::new(Link::new(person.clone())));
+                }
+            }
+        }
+    }
+}
+
+impl Link {
+    fn new(person: Person) -> Self {
+        Self {
+            person: Mutex::new(person),
+            state: Mutex::new(State::Unreachable),
+            snapshot: Mutex::new(Snapshot::default()),
+            pool: Mutex::new(Vec::new()),
+            dirty: (Mutex::new(true), Condvar::new()),
+            sent: Mutex::new(None),
+        }
+    }
+
+    pub fn name(&self) -> String {
+        self.person.lock().unwrap().name.clone()
+    }
+
+    pub fn state(&self) -> State {
+        *self.state.lock().unwrap()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot.lock().unwrap().clone()
+    }
+
+    fn wake(&self) {
+        *self.dirty.0.lock().unwrap() = true;
+        self.dirty.1.notify_all();
+    }
+
+    /// Refreshes the listings soon, after a call that changes them.
+    pub fn wake_now(&self) {
+        self.wake();
+    }
+
+    /// A new connection to this person's worker, checked to be theirs.
+    fn connect(&self, me: &str, claimed: bool) -> Result<Client, State> {
+        let person = self.person.lock().unwrap().clone();
+        let stream = super::serve::connect(&person.socket).map_err(|_| State::Unreachable)?;
+        let (_, uid) = muxscope_protocol::process::peer(&stream).map_err(|_| State::Unreachable)?;
+        let expected = if claimed {
+            super::identity::current_uid()
+        } else {
+            person.uid
+        };
+        if uid != expected {
+            return Err(State::Squatted);
+        }
+        Client::over(stream, &format!("peer:{me}")).map_err(|_| State::Unreachable)
+    }
+
+    /// Calls `method` on a connection of its own, for a caller; an outcome
+    /// lost after the call was written is uncertain, as `Client` says.
+    pub fn call(
+        &self,
+        peers: &Peers,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let client = self.lease(peers)?;
+        let result = client.call_timeout(method, params, timeout);
+        if !client.closed() && result.as_ref().is_ok_or_refused() {
+            let mut pool = self.pool.lock().unwrap();
+            if pool.len() < POOL {
+                pool.push(client);
+            }
+        }
+        result
+    }
+
+    /// Several calls on one connection, whose handles stay valid between them.
+    pub fn with<T>(&self, peers: &Peers, work: impl FnOnce(&Client) -> Result<T>) -> Result<T> {
+        let client = self.lease(peers)?;
+        let result = work(&client);
+        if !client.closed() && result.is_ok() {
+            let mut pool = self.pool.lock().unwrap();
+            if pool.len() < POOL {
+                pool.push(client);
+            }
+        }
+        result
+    }
+
+    fn lease(&self, peers: &Peers) -> Result<Client> {
+        if let Some(client) = self.pool.lock().unwrap().pop()
+            && !client.closed()
+        {
+            return Ok(client);
+        }
+        let directory = peers.directory();
+        self.connect(&directory.me.name, directory.claimed)
+            .map_err(|state| {
+                anyhow::anyhow!(
+                    "peer_unreachable: {}'s Muxscope cannot be reached{}",
+                    self.person.lock().unwrap().display_name,
+                    if state == State::Squatted {
+                        " (another user holds its socket)"
+                    } else {
+                        ""
+                    }
+                )
+            })
+    }
+}
+
+trait OkOrRefused {
+    fn is_ok_or_refused(&self) -> bool;
+}
+
+impl OkOrRefused for Result<&Value, &anyhow::Error> {
+    fn is_ok_or_refused(&self) -> bool {
+        match self {
+            Ok(_) => true,
+            Err(error) => !muxscope_protocol::uncertain(error),
+        }
+    }
+}
+
+/// Keeps every link up: connects, subscribes, refreshes on events and on a
+/// timer, and relinks with backoff.
+pub fn supervise(peers: Arc<Peers>) {
+    let spawned = thread::Builder::new()
+        .name("peer-links".into())
+        .spawn(move || {
+            let mut running: HashMap<String, thread::JoinHandle<()>> = HashMap::new();
+            let mut reloaded = Instant::now();
+            loop {
+                // A person added or removed, or renamed, joins or leaves here.
+                if reloaded.elapsed() >= Duration::from_secs(5) {
+                    peers.reload();
+                    reloaded = Instant::now();
+                }
+                running.retain(|_, thread| !thread.is_finished());
+                for link in peers.links.all() {
+                    let name = link.name();
+                    if running.contains_key(&name) {
+                        continue;
+                    }
+                    let peers = peers.clone();
+                    if let Ok(thread) = thread::Builder::new()
+                        .name("peer-link".into())
+                        .spawn(move || run(&peers, &link))
+                    {
+                        running.insert(name, thread);
+                    }
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("Instance links not started: {error}");
+    }
+}
+
+/// One link's life, until its person leaves the directory.
+fn run(peers: &Arc<Peers>, link: &Arc<Link>) {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        if peers
+            .links
+            .get(&link.name())
+            .is_none_or(|current| !Arc::ptr_eq(&current, link))
+        {
+            return;
+        }
+        let directory = peers.directory();
+        match link.connect(&directory.me.name, directory.claimed) {
+            Ok(client) => {
+                backoff = Duration::from_secs(1);
+                let result = linked(peers, link, &client);
+                if let Err(error) = result {
+                    eprintln!("Link to {} ended: {error:#}", link.name());
+                }
+            }
+            Err(state) => set_state(peers, link, state),
+        }
+        set_state(peers, link, link.state().min_down());
+        thread::sleep(backoff);
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+impl State {
+    /// What a link that just ended is: unreachable, unless squatted.
+    fn min_down(self) -> State {
+        if self == State::Squatted {
+            State::Squatted
+        } else {
+            State::Unreachable
+        }
+    }
+}
+
+fn set_state(peers: &Peers, link: &Link, state: State) {
+    let changed = {
+        let mut current = link.state.lock().unwrap();
+        let changed = *current != state;
+        *current = state;
+        changed
+    };
+    if changed {
+        for event in [Event::People, Event::Agents, Event::History] {
+            (peers.context.publish)(&event);
+        }
+    }
+}
+
+fn linked(peers: &Arc<Peers>, link: &Arc<Link>, client: &Client) -> Result<()> {
+    client.subscribe(&[
+        Topic::Agents,
+        Topic::History,
+        Topic::Transcripts,
+        Topic::Prompts,
+        Topic::Shares,
+        Topic::People,
+    ])?;
+    let hello = client.call_timeout("peer_hello", json!({}), REFRESH_CALL)?;
+    set_state(peers, link, State::Linked);
+    let person = link.name();
+    let mut last = Instant::now() - REFRESH_EVERY;
+    loop {
+        if peers
+            .links
+            .get(&person)
+            .is_none_or(|current| !Arc::ptr_eq(&current, link))
+        {
+            return Ok(());
+        }
+        send_directory(peers, link, client)?;
+        let due = { std::mem::take(&mut *link.dirty.0.lock().unwrap()) }
+            || last.elapsed() >= REFRESH_EVERY;
+        if due && last.elapsed() >= REFRESH_GAP {
+            refresh(peers, link, client, &hello)?;
+            last = Instant::now();
+        }
+        // Events say only what changed; each makes the next refresh due.
+        match client.next_event(REFRESH_GAP)? {
+            Some(Event::Transcript { process_key }) => {
+                if let Some(key) = peer_key(&person, &process_key) {
+                    (peers.context.publish)(&Event::Transcript { process_key: key });
+                }
+            }
+            Some(Event::Prompts) => (peers.context.publish)(&Event::Prompts),
+            Some(_) => link.wake(),
+            None => {}
+        }
+        for event in client.drain_events()? {
+            match event {
+                Event::Transcript { process_key } => {
+                    if let Some(key) = peer_key(&person, &process_key) {
+                        (peers.context.publish)(&Event::Transcript { process_key: key });
+                    }
+                }
+                _ => link.wake(),
+            }
+        }
+    }
+}
+
+/// The admin tells each instance who everyone is, when that changes.
+fn send_directory(peers: &Peers, link: &Link, client: &Client) -> Result<()> {
+    let directory = peers.directory();
+    if !directory.me.admin || link.person.lock().unwrap().admin {
+        return Ok(());
+    }
+    let people = json!(
+        std::iter::once(&directory.me)
+            .chain(&directory.people)
+            .collect::<Vec<_>>()
+    );
+    if link.sent.lock().unwrap().as_ref() == Some(&people) {
+        return Ok(());
+    }
+    client.call_timeout("directory", json!({ "people": people }), REFRESH_CALL)?;
+    *link.sent.lock().unwrap() = Some(people);
+    Ok(())
+}
+
+fn bounded(mut list: Vec<Value>, limit: usize) -> Vec<Value> {
+    list.truncate(limit);
+    list
+}
+
+fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result<()> {
+    let agents = client.call_timeout("list_agents", json!({}), REFRESH_CALL)?;
+    let history = client.call_timeout("list_history", json!({"limit": 2000}), REFRESH_CALL)?;
+    let shares = client.call_timeout("shares_with_me", json!({}), REFRESH_CALL)?;
+    let overview = client
+        .call_timeout("overview", json!({}), REFRESH_CALL)
+        .ok();
+    let list = |value: &Value, field: &str| -> Vec<Value> {
+        value[field].as_array().cloned().unwrap_or_default()
+    };
+    let by = shares["by"]
+        .as_str()
+        .or(hello["display_name"].as_str())
+        .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
+        .map_or_else(
+            || link.person.lock().unwrap().display_name.clone(),
+            str::to_owned,
+        );
+    let next = Snapshot {
+        agents: bounded(list(&agents, "agents"), MAX_AGENTS),
+        history: bounded(list(&history, "entries"), MAX_HISTORY),
+        by,
+        shares: bounded(list(&shares, "shares"), 1024),
+        overview,
+    };
+    let (agents_changed, history_changed, shares_changed) = {
+        let snapshot = link.snapshot.lock().unwrap();
+        (
+            snapshot.agents != next.agents,
+            snapshot.history != next.history,
+            snapshot.shares != next.shares,
+        )
+    };
+    *link.snapshot.lock().unwrap() = next;
+    if agents_changed {
+        (peers.context.publish)(&Event::Agents);
+    }
+    if history_changed {
+        (peers.context.publish)(&Event::History);
+    }
+    if shares_changed {
+        (peers.context.publish)(&Event::Shares);
+    }
+    Ok(())
+}
+
+/// Looks the person's own handle for `key` up on this connection.
+pub fn handle(client: &Client, key: &str, history: bool) -> Result<String> {
+    let (method, list, field, params) = if history {
+        (
+            "list_history",
+            "entries",
+            "conversation_key",
+            json!({"limit": 2000}),
+        )
+    } else {
+        ("list_agents", "agents", "process_key", json!({}))
+    };
+    // Only a listing: a failure here sent nothing the caller asked for.
+    let listing = client
+        .call_timeout(method, params, REFRESH_CALL)
+        .map_err(|error| anyhow::anyhow!("peer_unreachable: {error:#}"))?;
+    let Some(id) = listing[list]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry[field].as_str() == Some(key))
+        .and_then(|entry| entry["id"].as_str())
+    else {
+        bail!(if history {
+            "share_none: that conversation is no longer shared with you"
+        } else {
+            "Agent closed, restarted, or no longer shared; refresh list_agents"
+        });
+    };
+    Ok(id.to_owned())
+}

@@ -335,9 +335,72 @@ fn by_id(
         // host's own agents, and an agent's prompt is its own.
         let mut args = args.clone();
         args["origin"] = control.origin_for_machine(args.get("origin").cloned())?;
+        args["text"] = json!(attributed(
+            links,
+            &target,
+            &args["origin"],
+            text(&args, "text")
+        ));
+        return forward(links, &target, method, args).map(Some);
+    }
+    if method == "send_image" {
+        let mut args = args.clone();
+        let origin = control.origin_for_machine(None)?;
+        args["text"] = json!(attributed(links, &target, &origin, text(&args, "text")));
         return forward(links, &target, method, args).map(Some);
     }
     forward(links, &target, method, args.clone()).map(Some)
+}
+
+/// A prompt for a machine agent as the agent gets it: no line of its own text
+/// can pass for the worker's sender line, and in a shared conversation the
+/// worker's line comes first, naming who sent it (docs/protocol.md, "Who
+/// sent a prompt"). Slash commands go as typed.
+fn attributed(links: &Links, target: &Target, origin: &Value, prompt: &str) -> String {
+    use muxscope_protocol::sharing::{Sender, escape_sender_lines, with_sender};
+    if prompt.trim_start().starts_with('/') {
+        return prompt.to_owned();
+    }
+    let escaped = escape_sender_lines(prompt);
+    let conversation = links.get(&target.machine).and_then(|link| {
+        link.snapshot()
+            .agents
+            .iter()
+            .find(|entry| text(entry, "process_key") == target.key)
+            .and_then(|entry| machine_key(&target.machine, text(entry, "conversation_key")))
+    });
+    let process = machine_key(&target.machine, &target.key);
+    let keys: Vec<&str> = conversation
+        .iter()
+        .chain(&process)
+        .map(String::as_str)
+        .collect();
+    if crate::peers::shares::current().given(&keys).is_empty() {
+        return escaped;
+    }
+    let me = crate::peers::peers().map_or_else(crate::peers::identity::own_name, |peers| {
+        peers.directory().me.display_name
+    });
+    let sender = match text(origin, "kind") {
+        "person" => Sender {
+            name: text(origin, "name").to_owned(),
+            agent: (origin["via"]["kind"] == "agent").then(|| {
+                origin["via"]["name"]
+                    .as_str()
+                    .unwrap_or("an agent")
+                    .to_owned()
+            }),
+        },
+        "agent" => Sender {
+            name: me,
+            agent: Some(origin["name"].as_str().unwrap_or("an agent").to_owned()),
+        },
+        _ => Sender {
+            name: me,
+            agent: None,
+        },
+    };
+    with_sender(&sender, prompt).unwrap_or(escaped)
 }
 
 /// Calls naming agents by key, in `fields`: all of one machine, or none.

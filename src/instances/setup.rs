@@ -53,6 +53,26 @@ pub(crate) struct Stamp {
     /// a section the person removed stays removed.
     #[serde(default)]
     pub(crate) sections: Vec<String>,
+    /// This instance's person name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) name: Option<String>,
+    /// The admin, whose worker this one links to; the rest of the directory
+    /// comes over that link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) admin: Option<StampAdmin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct StampAdmin {
+    pub(crate) uid: u32,
+    pub(crate) name: String,
+}
+
+/// Who this instance is and who its admin is, as `setup` records them.
+pub(crate) struct Admin {
+    pub(crate) name: String,
+    pub(crate) uid: u32,
+    pub(crate) admin_name: String,
 }
 
 impl Stamp {
@@ -179,8 +199,13 @@ fn unit(template: &str, home: &Path) -> String {
     out
 }
 
-pub(crate) fn setup(home: &Path, port: u16, public_url: &str) -> Result<()> {
+pub(crate) fn setup(home: &Path, port: u16, public_url: &str, admin: &Admin) -> Result<()> {
     ensure!(home.is_absolute(), "--home must be absolute");
+    ensure!(
+        muxscope_protocol::valid_person_name(&admin.name)
+            && muxscope_protocol::valid_person_name(&admin.admin_name),
+        "Invalid instance or admin name"
+    );
     let config_dir = home.join(".config/muxscope");
     fs::create_dir_all(&config_dir)?;
     let mut stamp = Stamp::read(home)?;
@@ -239,6 +264,11 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str) -> Result<()> {
         install_skill(home, name, text)?;
     }
     stamp.sections.extend(added);
+    stamp.name = Some(admin.name.clone());
+    stamp.admin = Some(StampAdmin {
+        uid: admin.uid,
+        name: admin.admin_name.clone(),
+    });
     stamp.write(home)?;
     println!("Set up Muxscope in {}", home.display());
     Ok(())
@@ -383,6 +413,14 @@ pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> 
 mod tests {
     use super::*;
 
+    fn admin() -> Admin {
+        Admin {
+            name: "ana".into(),
+            uid: 1000,
+            admin_name: "georgi".into(),
+        }
+    }
+
     #[test]
     fn units_keep_agents_across_restarts_and_name_the_instance_path() {
         let units = units(Path::new("/home/ana"));
@@ -472,7 +510,7 @@ mod tests {
             0o755,
         )
         .unwrap();
-        setup(home, 8744, "wss://h.ts.net:8744/v1").unwrap();
+        setup(home, 8744, "wss://h.ts.net:8744/v1", &admin()).unwrap();
         let config = home.join(".config/muxscope/config.toml");
         assert!(
             fs::read_to_string(&config)
@@ -499,7 +537,7 @@ mod tests {
         assert_eq!(master.permissions().mode() & 0o777, 0o755);
         fs::write(&config, "[master]\nproject = \"mine\"\n").unwrap();
         fs::write(home.join(".config/muxscope/master-prompt.md"), "mine").unwrap();
-        setup(home, 8744, "wss://h.ts.net:8744/v1").unwrap();
+        setup(home, 8744, "wss://h.ts.net:8744/v1", &admin()).unwrap();
         assert_eq!(
             fs::read_to_string(&config).unwrap(),
             "[master]\nproject = \"mine\"\n"
@@ -507,6 +545,15 @@ mod tests {
         assert_eq!(
             fs::read_to_string(home.join(".config/muxscope/master-prompt.md")).unwrap(),
             "mine"
+        );
+        let stamp = Stamp::read(home).unwrap();
+        assert_eq!(stamp.name.as_deref(), Some("ana"));
+        assert_eq!(
+            stamp.admin,
+            Some(StampAdmin {
+                uid: 1000,
+                name: "georgi".into()
+            })
         );
         assert_eq!(
             Stamp::read(home).unwrap().sections,

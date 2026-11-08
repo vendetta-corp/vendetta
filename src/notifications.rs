@@ -596,6 +596,8 @@ fn run(
             // Project machines: linked here, listed and reached through this socket.
             if std::env::var_os(crate::machines::INSIDE_ENV).is_none() {
                 crate::machines::link::start(config_path.clone(), server.publisher());
+                // People on this computer: links to their workers, and theirs to this one.
+                crate::peers::start(server.peer_context(config.tmux_socket()));
             }
             if let Some(transcription) = &config.transcription {
                 server.serve_transcription(

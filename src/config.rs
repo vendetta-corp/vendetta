@@ -35,6 +35,15 @@ pub struct Config {
     pub(crate) launch: crate::terminal::Settings,
     /// Projects whose agents run in containers.
     pub machines: crate::machines::Settings,
+    /// The people on this computer: the admin's own display name.
+    pub instances: Instances,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Instances {
+    /// What other people see this person called; the login name when absent.
+    pub display_name: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]
@@ -253,6 +262,7 @@ impl Default for Config {
             harnesses: crate::harnesses::Settings::default(),
             launch: crate::terminal::Settings::default(),
             machines: crate::machines::Settings::default(),
+            instances: Instances::default(),
         }
     }
 }

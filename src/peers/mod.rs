@@ -1,0 +1,135 @@
+//! People and shares between instances on this computer (docs/protocol.md,
+//! "People and shares"). Each worker listens on one abstract Unix socket,
+//! answers other people's workers a fixed set of calls about what it shares
+//! with them (`serve`), links to theirs (`link`), and lists what they share
+//! beside its own (`route`). `shares` is what this person shares; `identity`
+//! is who is who.
+
+pub mod identity;
+pub mod link;
+pub mod route;
+pub mod serve;
+pub mod shares;
+
+use muxscope_protocol::{Event, Topic};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool, mpsc::Receiver},
+};
+
+/// Registers for the worker's events: the queue, and the flag its
+/// publisher sets when it overflowed.
+pub type Subscribe = Arc<dyn Fn(Vec<Topic>) -> (Receiver<Event>, Arc<AtomicBool>) + Send + Sync>;
+pub type Publish = Arc<dyn Fn(&Event) + Send + Sync>;
+
+/// What the worker gives this module.
+#[derive(Clone)]
+pub struct Context {
+    pub tmux_socket: PathBuf,
+    pub subscribe: Subscribe,
+    pub publish: Publish,
+    pub prompts: Arc<Mutex<crate::prompts::Prompts>>,
+    pub scans: crate::mcp_control::SharedScan,
+}
+
+/// The worker's people: its directory, and its links to the others.
+pub struct Peers {
+    pub context: Context,
+    pub state: PathBuf,
+    directory: Mutex<identity::Directory>,
+    pub links: link::Links,
+}
+
+static PEERS: OnceLock<Arc<Peers>> = OnceLock::new();
+
+/// The worker's people, in the worker's process once started.
+pub fn peers() -> Option<Arc<Peers>> {
+    PEERS.get().cloned()
+}
+
+impl Peers {
+    pub fn directory(&self) -> identity::Directory {
+        self.directory.lock().unwrap().clone()
+    }
+
+    /// Takes a directory the admin's link sent: an instance's only source of
+    /// people other than the admin.
+    pub fn take_directory(&self, sent: Vec<identity::Person>) {
+        if identity::save_sent(&self.state, &sent).is_err() {
+            eprintln!("People from the admin not saved");
+        }
+        self.reload();
+    }
+
+    /// Reads the directory again (the registry or the admin's last), and
+    /// links anyone new.
+    pub fn reload(&self) {
+        let display = display_name_setting();
+        match identity::directory(&self.state, display.as_deref()) {
+            Ok(directory) => {
+                let changed = *self.directory.lock().unwrap() != directory;
+                // Someone removed shares nothing any more.
+                let known: Vec<String> = directory
+                    .people
+                    .iter()
+                    .map(|person| person.name.clone())
+                    .collect();
+                let pruned =
+                    shares::update(|store| Ok(store.retain(|share| known.contains(&share.person))))
+                        .unwrap_or(false);
+                if pruned {
+                    (self.context.publish)(&Event::Shares);
+                }
+                *self.directory.lock().unwrap() = directory;
+                if changed {
+                    (self.context.publish)(&Event::People);
+                    self.links.sync(self);
+                }
+            }
+            Err(error) => eprintln!("People not read: {error:#}"),
+        }
+    }
+}
+
+/// `[instances] display_name`, the admin's own, from the configuration.
+fn display_name_setting() -> Option<String> {
+    let config = crate::config::Config::load(None).ok()?;
+    config.instances.display_name
+}
+
+/// Starts listening and linking. Inside a machine there are no people.
+pub fn start(context: Context) -> Option<Arc<Peers>> {
+    if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
+        return None;
+    }
+    if std::env::var_os(identity::TEST_ENV).is_some() {
+        eprintln!(
+            "{} is set: peers name themselves, as only tests may let them",
+            identity::TEST_ENV
+        );
+    }
+    let state = muxscope_protocol::state_directory();
+    let display = display_name_setting();
+    let directory = match identity::directory(&state, display.as_deref()) {
+        Ok(directory) => directory,
+        Err(error) => {
+            eprintln!("People unavailable: {error:#}");
+            return None;
+        }
+    };
+    let peers = Arc::new(Peers {
+        context,
+        state,
+        directory: Mutex::new(directory),
+        links: link::Links::default(),
+    });
+    if PEERS.set(peers.clone()).is_err() {
+        return PEERS.get().cloned();
+    }
+    if let Err(error) = serve::listen(peers.clone()) {
+        eprintln!("Instance link socket unavailable: {error:#}");
+    }
+    peers.links.sync(&peers);
+    link::supervise(peers.clone());
+    Some(peers)
+}
