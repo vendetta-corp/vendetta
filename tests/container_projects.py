@@ -86,15 +86,23 @@ def main():
     (stand_ins / 'systemctl').chmod(0o755)
     env['PATH'] = f'{stand_ins}:{env["PATH"]}'
     checkouts = scratch / 'projects'
+    # The runtime, through a wrapper whose image build fails while a flag file is there.
+    fail_build = scratch / 'fail-build'
+    wrapper = stand_ins / 'runtime'
+    wrapper.write_text(f'#!/bin/sh\nif [ "$1" = build ] && [ -e {fail_build} ]; then\n'
+                       f'  echo "stand-in: the image build failed" >&2; exit 1\nfi\n'
+                       f'exec {shutil.which(runtime)} "$@"\n')
+    wrapper.chmod(0o755)
     config = scratch / 'config.toml'
     config.write_text(f'''[machines]
 runtime = "{runtime}"
+runtime_path = "{wrapper}"
 image = "muxscope-test-machine"
 prefix = "{prefix}"
 memory = "1g"
 checkouts = "{checkouts}"
 ''')
-    names = ['plain', 'fresh', 'origin']
+    names = ['retry', 'plain', 'fresh', 'origin']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -107,6 +115,27 @@ checkouts = "{checkouts}"
             def listed(name):
                 return next((p for p in control.call('container_projects')['projects']
                              if p['name'] == name), None)
+
+            # A failed step leaves nothing that refuses the Retry, which finishes it.
+            fail_build.touch()
+            request = {'from': {'new': 'retry'}}
+            ended, seen = wait_job(control, control.call('container_project_create', request)['job'])
+            assert ended['state'] == 'failed' and ended['step'] == 'image', ended
+            assert 'image build failed' in ended['error'], ended
+            assert listed('retry')['state'] == 'absent', listed('retry')
+            fail_build.unlink()
+            job = control.call('container_project_create', request)['job']
+            ended, seen = wait_job(control, job, timeout=1500)
+            assert ended['state'] == 'done', ended
+            assert 'image' in seen, seen
+            tag = json.loads((machines / 'image.json').read_text())['tag']
+            assert run(['git', '-C', str(checkouts / 'retry'), 'log', '--format=%s']).stdout.strip() \
+                == 'Start retry'
+            plan = control.call('container_project_remove_plan', {'name': 'retry', 'purge': True})
+            ended, _ = wait_job(control, control.call('container_project_remove',
+                                                      {'plan': plan['plan']})['job'])
+            assert ended['state'] == 'done', ended
+            print('PASS a create failed at its image step is finished by Retry')
 
             # A folder that is not a git repository is refused until the person says.
             plain = scratch / 'plain'
@@ -123,10 +152,9 @@ checkouts = "{checkouts}"
                                {'from': {'existing': str(plain)}, 'make_git': True})['job']
             assert job['kind'] == 'project_create' and job['target'] == 'plain', job
             assert job['steps'] == ['config', 'image', 'clone', 'create', 'restart', 'ready'], job
-            ended, seen = wait_job(control, job, timeout=1500)
+            ended, seen = wait_job(control, job, timeout=300)
             assert ended['state'] == 'done', ended
-            assert 'image' in seen and 'create' in seen, seen
-            tag = json.loads((machines / 'image.json').read_text())['tag']
+            assert 'create' in seen, seen
             commits = run(['git', '-C', str(plain), 'log', '--format=%s']).stdout.split('\n')
             assert commits[0] == 'Start', commits
             assert run(['git', '-C', str(plain), 'ls-files']).stdout.split() == ['notes.txt']
