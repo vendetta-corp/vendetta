@@ -129,7 +129,8 @@ pub fn resolve(
         "machine_unsupported: a machine has no container projects of its own"
     );
     let home = home()?;
-    let projects = home.join("projects");
+    let config_loaded = crate::config::Config::load(config)?;
+    let projects = super::expand_home(&config_loaded.machines.checkouts);
     let (name, repo, origin, make_git) = match &source {
         Source::Existing(folder) => {
             let folder = std::fs::canonicalize(folder)
@@ -149,6 +150,13 @@ pub fn resolve(
                     folder.display()
                 ),
             };
+            let real_home = std::fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
+            ensure!(
+                !real_home.starts_with(&repo),
+                "{} is in the git repository {}, which holds your home: pick the project's own repository",
+                folder.display(),
+                repo.display()
+            );
             let name = repo
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -166,7 +174,6 @@ pub fn resolve(
             (name.clone(), projects.join(&name), Origin::Clone, false)
         }
     };
-    let config_loaded = crate::config::Config::load(config)?;
     let mut settings = config_loaded.machines.clone();
     settings.projects.insert(
         name.clone(),

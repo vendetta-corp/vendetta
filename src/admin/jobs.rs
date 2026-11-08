@@ -209,44 +209,38 @@ fn keep_tail(tail: &Mutex<String>, line: &str) {
 }
 
 /// Runs `argv` for job `id` in the background, its steps followed, ended
-/// after `limit`; `done` then runs with whether it succeeded.
+/// after `limit` or with the worker; `done` then runs with whether it
+/// succeeded.
 pub fn run(
     id: &str,
     argv: Vec<OsString>,
     limit: Duration,
     done: impl FnOnce(bool) -> Option<Value> + Send + 'static,
 ) -> Result<()> {
-    let mut child = command(&argv)?.spawn().context("Start the job's command")?;
-    let tail = Arc::new(Mutex::new(String::new()));
-    let stdout = child.stdout.take().context("No stdout")?;
-    let stderr = child.stderr.take().context("No stderr")?;
-    let readers = {
-        let (out_id, out_tail) = (id.to_owned(), tail.clone());
-        let out = thread::Builder::new()
-            .name("job-out".into())
-            .spawn(move || {
-                for line in BufReader::new(stdout.take(64 << 20)).lines() {
-                    let Ok(line) = line else { break };
-                    if let Some(step) = step_of(&line) {
-                        let step = step.to_owned();
-                        update(&out_id, |job| job.step = Some(step));
-                    }
-                    keep_tail(&out_tail, &line);
-                }
-            })?;
-        let err_tail = tail.clone();
-        let err = thread::Builder::new()
-            .name("job-err".into())
-            .spawn(move || {
-                for line in BufReader::new(stderr.take(64 << 20)).lines() {
-                    let Ok(line) = line else { break };
-                    keep_tail(&err_tail, &line);
-                }
-            })?;
-        [out, err]
-    };
+    let mut command = command(&argv)?;
+    // The command ends with the worker: a job is the worker's, kept in its
+    // memory, and run again from its checks. The death signal follows the
+    // thread that started the process, so this one, which outlives it, does.
+    let parent = std::process::id() as i32;
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                return Err(std::io::Error::other("The worker exited"));
+            }
+            Ok(())
+        });
+    }
     let id = id.to_owned();
     thread::Builder::new().name("job".into()).spawn(move || {
+        let tail = Arc::new(Mutex::new(String::new()));
+        let (mut child, readers) = match follow(&id, &mut command, &tail) {
+            Ok(started) => started,
+            Err(error) => return fail(&id, format!("{error:#}")),
+        };
         let deadline = Instant::now() + limit;
         let status = loop {
             match child.try_wait() {
@@ -280,6 +274,40 @@ pub fn run(
         });
     })?;
     Ok(())
+}
+
+/// Starts the command, with a reader of each of its outputs.
+fn follow(
+    id: &str,
+    command: &mut Command,
+    tail: &Arc<Mutex<String>>,
+) -> Result<(std::process::Child, [thread::JoinHandle<()>; 2])> {
+    let mut child = command.spawn().context("Start the job's command")?;
+    let stdout = child.stdout.take().context("No stdout")?;
+    let stderr = child.stderr.take().context("No stderr")?;
+    let (out_id, out_tail) = (id.to_owned(), tail.clone());
+    let out = thread::Builder::new()
+        .name("job-out".into())
+        .spawn(move || {
+            for line in BufReader::new(stdout.take(64 << 20)).lines() {
+                let Ok(line) = line else { break };
+                if let Some(step) = step_of(&line) {
+                    let step = step.to_owned();
+                    update(&out_id, |job| job.step = Some(step));
+                }
+                keep_tail(&out_tail, &line);
+            }
+        })?;
+    let err_tail = tail.clone();
+    let err = thread::Builder::new()
+        .name("job-err".into())
+        .spawn(move || {
+            for line in BufReader::new(stderr.take(64 << 20)).lines() {
+                let Ok(line) = line else { break };
+                keep_tail(&err_tail, &line);
+            }
+        })?;
+    Ok((child, [out, err]))
 }
 
 /// Runs `argv` to its end, for a quick command: its standard output, or

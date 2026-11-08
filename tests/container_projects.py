@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Container projects through the worker's methods, as the apps make them, on
+owned machines only (`muxscope-test-*` containers, volumes, and image).
+
+Checks: a folder that is not a git repository is refused `not_git` until the
+person says to make it one; existing, new, and cloned projects are jobs whose
+steps the worker follows, the image built once; a clone URL that would run a
+command is refused; removal goes as planned, keeps unfetched work unless forced,
+and never touches the checkout. Everything it creates is removed by exact name.
+
+Usage: tests/container_projects.py [--runtime docker|podman] [--keep]
+"""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / 'target/release/muxscope'
+
+
+def run(command, check=True, **options):
+    options.setdefault('timeout', 120)
+    result = subprocess.run(command, capture_output=True, text=True, **options)
+    if check and result.returncode != 0:
+        raise AssertionError(f'{command} failed:\n{result.stdout}\n{result.stderr}')
+    return result
+
+
+def wait(predicate, what, timeout=60):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, f'timed out waiting for {what}'
+        time.sleep(0.2)
+
+
+def wait_job(control, job, timeout=120):
+    seen = []
+    deadline = time.monotonic() + timeout
+    while True:
+        current = next(entry for entry in control.call('jobs')['jobs'] if entry['id'] == job['id'])
+        if current.get('step') and (not seen or seen[-1] != current['step']):
+            seen.append(current['step'])
+        if current['state'] != 'running':
+            return current, seen
+        assert time.monotonic() < deadline, f'job did not end: {current}'
+        time.sleep(0.1)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
+    options = parser.parse_args()
+    runtime = options.runtime
+    assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
+    assert shutil.which(runtime), f'{runtime} is not installed'
+    prefix = f'muxscope-test-{os.getpid()}-'
+    scratch = Path(tempfile.mkdtemp(prefix='muxscope-container-projects-',
+                                    dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    # Its folders are found by their git root: none may be above them.
+    assert run(['git', '-C', str(scratch), 'rev-parse', '--show-toplevel'],
+               check=False).returncode != 0, \
+        f'{scratch} is inside a git repository: set MUXSCOPE_TEST_TMP outside one'
+    runtime_dir = Path(tempfile.mkdtemp(prefix='mxc-'))
+    env = dict(os.environ)
+    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+        env.pop(variable, None)
+    env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir))
+    # Podman's restart unit is this user's: a stand-in systemctl keeps it off the owner's.
+    stand_ins = scratch / 'bin'
+    stand_ins.mkdir()
+    (stand_ins / 'systemctl').write_text(
+        f'#!/bin/sh\necho "$@" >> {scratch / "systemctl.log"}\n'
+        'case "$*" in *is-enabled*) echo disabled; exit 1;; esac\nexit 0\n')
+    (stand_ins / 'systemctl').chmod(0o755)
+    env['PATH'] = f'{stand_ins}:{env["PATH"]}'
+    checkouts = scratch / 'projects'
+    config = scratch / 'config.toml'
+    config.write_text(f'''[machines]
+runtime = "{runtime}"
+image = "muxscope-test-machine"
+prefix = "{prefix}"
+memory = "1g"
+checkouts = "{checkouts}"
+''')
+    names = ['plain', 'fresh', 'origin']
+    tag = None
+    base = 'docker.io/library/debian:trixie-slim'
+    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
+    machines = scratch / 'state/muxscope/machines'
+    try:
+        with owned_worker.worker(BINARY, runtime_dir / 'no-tmux.sock', config, env,
+                                 scratch / 'worker.log'):
+            control = owned_worker.Control(env, name='app')
+
+            def listed(name):
+                return next((p for p in control.call('container_projects')['projects']
+                             if p['name'] == name), None)
+
+            # A folder that is not a git repository is refused until the person says.
+            plain = scratch / 'plain'
+            plain.mkdir()
+            (plain / 'notes.txt').write_text('milk\n')
+            refused = control.call('container_project_create',
+                                   {'from': {'existing': str(plain)}}, error=True)
+            assert refused.startswith('not_git'), refused
+            assert not (plain / '.git').exists(), 'a refused request made a repository'
+            assert control.call('container_projects')['projects'] == []
+            print('PASS a folder that is not a git repository is refused not_git')
+
+            job = control.call('container_project_create',
+                               {'from': {'existing': str(plain)}, 'make_git': True})['job']
+            assert job['kind'] == 'project_create' and job['target'] == 'plain', job
+            assert job['steps'] == ['config', 'image', 'clone', 'create', 'restart', 'ready'], job
+            ended, seen = wait_job(control, job, timeout=1500)
+            assert ended['state'] == 'done', ended
+            assert 'image' in seen and 'create' in seen, seen
+            tag = json.loads((machines / 'image.json').read_text())['tag']
+            commits = run(['git', '-C', str(plain), 'log', '--format=%s']).stdout.split('\n')
+            assert commits[0] == 'Start', commits
+            assert run(['git', '-C', str(plain), 'ls-files']).stdout.split() == ['notes.txt']
+            assert (machines.stat().st_mode & 0o777) == 0o700, oct(machines.stat().st_mode)
+            assert ((machines / 'plain').stat().st_mode & 0o777) == 0o700
+            wait(lambda: (listed('plain') or {}).get('state') == 'running', 'plain running')
+            entry = listed('plain')
+            assert entry['origin'] == 'existing' and entry['repo'] == str(plain), entry
+            assert entry['image_current'] and entry['shares'] == [], entry
+            stored = json.loads((machines / 'projects.json').read_text())
+            assert stored['plain']['origin'] == 'existing', stored
+            restart = (scratch / 'systemctl.log').read_text() if (scratch / 'systemctl.log').exists() else ''
+            if runtime == 'podman':
+                assert '--user enable podman-restart.service' in restart, restart
+            else:
+                assert restart == '', restart
+            print('PASS make_git makes it a repository with one commit, then a running machine')
+
+            plan = control.call('container_project_remove_plan', {'name': 'plain', 'purge': True})
+            assert plan['lines'][0].startswith(f'The container {prefix}plain'), plan
+            assert plan['lines'][-1] == f'Your checkout {plain} stays', plan
+            ended, seen = wait_job(control, control.call('container_project_remove',
+                                                         {'plan': plan['plan']})['job'])
+            assert ended['state'] == 'done' and seen[-1] == 'forget', (ended, seen)
+            assert run([runtime, 'container', 'inspect', f'{prefix}plain'], check=False).returncode != 0
+            assert (plain / 'notes.txt').exists() and (plain / '.git').exists(), 'the checkout went'
+            assert listed('plain') is None
+            print('PASS removal as planned keeps the checkout')
+
+            # New: an empty repository with one commit; the image is built once.
+            (checkouts / 'taken').mkdir(parents=True)
+            refused = control.call('container_project_create', {'from': {'new': 'taken'}}, error=True)
+            assert 'already exists' in refused, refused
+            job = control.call('container_project_create', {'from': {'new': 'fresh'}})['job']
+            started = time.monotonic()
+            ended, seen = wait_job(control, job, timeout=300)
+            assert ended['state'] == 'done', ended
+            assert time.monotonic() - started < 120, 'the image was built again'
+            assert json.loads((machines / 'image.json').read_text())['tag'] == tag
+            fresh = checkouts / 'fresh'
+            assert run(['git', '-C', str(fresh), 'log', '--format=%s']).stdout.strip() == 'Start fresh'
+            # The same request again finishes nothing new.
+            ended, _ = wait_job(control, control.call('container_project_create',
+                                                      {'from': {'new': 'fresh'}})['job'])
+            assert ended['state'] == 'done', ended
+            assert listed('fresh')['origin'] == 'new'
+            plan = control.call('container_project_remove_plan', {'name': 'fresh', 'purge': True})
+            ended, _ = wait_job(control, control.call('container_project_remove',
+                                                      {'plan': plan['plan']})['job'])
+            assert ended['state'] == 'done', ended
+            print('PASS a new project is a repository with one commit; the image is reused')
+
+            # Clone: a local URL; one that would run a command is refused.
+            for url in ('--upload-pack=touch /tmp/x', 'ext::sh -c touch% /tmp/x'):
+                refused = control.call('container_project_create', {'from': {'clone': url}},
+                                       error=True)
+                assert 'Not a URL' in refused, refused
+            upstream = scratch / 'origin.git'
+            run(['git', 'init', '-q', '--bare', '-b', 'main', str(upstream)])
+            work = scratch / 'work'
+            run(['git', 'clone', '-q', str(upstream), str(work)])
+            run(['git', '-C', str(work), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+                 '--allow-empty', '-m', 'upstream'])
+            run(['git', '-C', str(work), 'push', '-q', 'origin', 'main'])
+            job = control.call('container_project_create',
+                               {'from': {'clone': f'file://{upstream}'}})['job']
+            assert job['target'] == 'origin', job
+            ended, _ = wait_job(control, job, timeout=300)
+            assert ended['state'] == 'done', ended
+            cloned = checkouts / 'origin'
+            assert run(['git', '-C', str(cloned), 'log', '--format=%s']).stdout.strip() == 'upstream'
+            assert listed('origin')['origin'] == 'clone'
+            print('PASS a clone is made from its URL; command-running URLs are refused')
+
+            # Removal with work not fetched: refused, then forced.
+            wait(lambda: (listed('origin') or {}).get('state') == 'running', 'origin running')
+            clone = machines / 'origin/origin'
+            inside = [runtime, 'exec', f'{prefix}origin', 'git', '-C', str(clone), '-c', 'user.name=a',
+                      '-c', 'user.email=a@x']
+            run([*inside, 'switch', '-q', '-c', 'agent/work'])
+            run([*inside, 'commit', '-q', '--allow-empty', '-m', 'unfetched'])
+            plan = control.call('container_project_remove_plan', {'name': 'origin', 'purge': True})
+            assert any('agent/work' in line for line in plan['lines']), plan
+            ended, _ = wait_job(control, control.call('container_project_remove',
+                                                      {'plan': plan['plan']})['job'])
+            assert ended['state'] == 'failed' and 'Not fetched yet' in ended['error'], ended
+            assert listed('origin') is not None and clone.exists(), 'a refused removal removed'
+            stale = plan['plan'].rsplit(':', 1)[0] + ':0000000000000000'
+            ended, _ = wait_job(control, control.call('container_project_remove',
+                                                      {'plan': stale, 'force': True})['job'])
+            assert ended['state'] == 'failed' and 'plan changed' in ended['error'], ended
+            ended, _ = wait_job(control, control.call('container_project_remove',
+                                                      {'plan': plan['plan'], 'force': True})['job'])
+            assert ended['state'] == 'done', ended
+            assert not clone.exists() and listed('origin') is None
+            assert run([runtime, 'volume', 'inspect', f'{prefix}origin-claude'],
+                       check=False).returncode != 0
+            assert (cloned / '.git').exists(), 'the checkout went'
+            print('PASS removal keeps unfetched work unless forced, and only as planned')
+
+            listing = json.loads(run([str(BINARY), '--config', str(config), 'machine', 'project',
+                                      'list'], env=env).stdout)
+            assert listing == {'projects': []}, listing
+            control.close()
+    finally:
+        for name in names:
+            container = prefix + name
+            run([runtime, 'rm', '--force', container], check=False)
+            for volume in (f'{container}-claude', f'{container}-state'):
+                run([runtime, 'volume', 'rm', volume], check=False)
+        if tag:
+            run([runtime, 'image', 'rm', tag], check=False)
+        if not had_base:
+            run([runtime, 'image', 'rm', base], check=False)
+        shutil.rmtree(runtime_dir, ignore_errors=True)
+        if not options.keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        assert not any(name.startswith(prefix) for name in left), f'left behind: {left}'
+    print('container_projects: ok')
+
+
+if __name__ == '__main__':
+    main()
