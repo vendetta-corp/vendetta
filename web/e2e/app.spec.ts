@@ -2316,7 +2316,8 @@ test("opens a project's schedules from its header", async ({ page }) => {
   await expect(page).toHaveURL(/#\/schedules\/muxscope\/daily-health-check$/);
   await expect(page.locator(".schedule-row")).toHaveCount(2);
   await page.getByRole("button", { name: "All schedules" }).click();
-  await expect(page.locator(".schedule-row")).toHaveCount(3);
+  // billing's file schedule among them.
+  await expect(page.locator(".schedule-row")).toHaveCount(4);
 });
 
 test("files tasks under projects and opens a project's tasks", async ({ page }) => {
@@ -5161,9 +5162,9 @@ test("lists projects with their agents by state, remembered, and opens one to it
   const layout = page.getByRole("radiogroup", { name: "Layout" });
   await expect(layout.getByRole("radio", { name: "Tree" })).toHaveAttribute("aria-checked", "true");
   await layout.getByRole("radio", { name: "Projects" }).click();
-  // The tree's order, then projects only history knows.
+  // The tree's order, then projects only history knows, then those only a muxscope.toml names.
   const names = page.locator(".sidebar .project-row .row__title");
-  await expect(names).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes"]);
+  await expect(names).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
   await expect(countsOf(projectRow(page, "muxscope"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
   // Only exited conversations: a chat, or history alone.
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
@@ -5426,7 +5427,9 @@ test("says which projects' files need the owner, in the projects view and the ov
   await expect(card).toContainText("Nothing changed from it");
   await open(page, "#/overview");
   const files = page.getByRole("region", { name: "Project files" });
-  await expect(files.locator(".overview__item")).toHaveCount(3);
+  // shop's and peak-coach's wait for trust, api's and billing's have items to approve, recipes' is invalid.
+  await expect(files.locator(".overview__item")).toHaveCount(5);
+  await expect(files.locator(".overview__item", { hasText: "api" })).toContainText("1 added to muxscope.toml waits for your approval");
   await expect(files.locator(".overview__item", { hasText: "peak-coach" })).toContainText("waits for you to trust its folder");
   await expect(files.locator(".overview__item", { hasText: "billing" })).toContainText("2 added to muxscope.toml wait for your approval");
   await files.locator(".overview__item", { hasText: "recipes" }).click();
@@ -5434,14 +5437,17 @@ test("says which projects' files need the owner, in the projects view and the ov
 });
 
 test("a declared agent's menu offers no rename or leaving its team, pauses instead of stopping, and starts it again", async ({ page }) => {
-  await open(page);
-  const lead = row(page, "Billing lead");
+  const started = agentsSent(page, "start_declared");
+  // Its exited members are listed on its project's page.
+  await open(page, "#/project/billing");
+  const main = page.getByRole("main", { name: "billing" });
+  const lead = main.locator(".row:not(.declared-row)").filter({ has: page.locator(".row__title", { hasText: /^Billing lead$/ }) });
   await expect(lead.locator(".declared-mark")).toHaveText("declared");
   await lead.getByRole("button", { name: "Actions for Billing lead" }).click();
   await expect(page.getByRole("menuitem", { name: "Pause agent" })).toBeVisible();
   for (const name of ["Rename", "Stop agent", "Stop Managing", "Start agent"]) await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  const failed = row(page, "Ledger tests");
+  const failed = main.getByRole("region", { name: "Exited" }).locator(".row:not(.declared-row)", { hasText: "Ledger tests" });
   await expect(failed.locator(".declared-mark")).toContainText("failed");
   await failed.getByRole("button", { name: "Actions for Ledger tests" }).click();
   await expect(page.getByRole("menuitem", { name: "Start agent" })).toBeVisible();
@@ -5458,7 +5464,6 @@ test("a declared agent's menu offers no rename or leaving its team, pauses inste
   await lead.locator(".row__link").first().click();
   const head = page.locator(".chat__head");
   await expect(head.locator(".declared-mark")).toContainText("paused");
-  const started = agentsSent(page, "start_declared");
   await head.getByRole("button", { name: "Start" }).click();
   await expect(page.locator(".toast")).toContainText("Starting Billing lead");
   expect(started).toEqual([{ folder: "/home/demo/billing", id: "lead" }]);
