@@ -117,7 +117,7 @@ struct ScheduleRow: View {
                 if schedule.recoveryNeeded {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
-                Text(schedule.id).font(.body.weight(.medium)).lineLimit(1)
+                Text(schedule.title).font(.body.weight(.medium)).lineLimit(1)
                 FileMark(file: schedule.file)
             }
             Text(ScheduleText.timing(schedule)).font(.subheadline).foregroundStyle(.secondary)
@@ -232,6 +232,8 @@ struct ScheduleDetailView: View {
     }
 
     private var schedule: Schedule? { model.schedules?.schedules.first { $0.id == id } }
+    /// A file schedule by its id in the file.
+    private var name: String { schedule?.title ?? id }
 
     var body: some View {
         Group {
@@ -243,7 +245,7 @@ struct ScheduleDetailView: View {
                 ContentUnavailableView("Schedule Removed", systemImage: "calendar.badge.minus")
             }
         }
-        .navigationTitle(id)
+        .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // A file's schedule changes only in its file.
@@ -301,8 +303,8 @@ struct ScheduleDetailView: View {
 
     private func title(_ kind: Confirmation?) -> String {
         switch kind {
-        case .run: return "Run \(id) now?"
-        case .delete: return "Delete \(id)?"
+        case .run: return "Run \(name) now?"
+        case .delete: return "Delete \(name)?"
         case .acknowledge: return "Did you check the last run?"
         case nil: return ""
         }
@@ -325,13 +327,13 @@ struct ScheduleDetailView: View {
             }
             if let file = schedule.file {
                 Section {
-                    InfoRow("From", "muxscope.toml · \(file.id)")
+                    InfoRow("From", "muxscope.toml")
                     InfoRow("Folder", file.folder, monospaced: true)
                     if let agent = file.agent { InfoRow("Prompts", "Declared agent \(agent)") }
                 } header: {
                     Text("Project File")
                 } footer: {
-                    Text("Kept in step with the file: edit the file to change or remove it. You can pause it and run it now here.")
+                    Text("Kept in step with the file: edit the file to change or remove it. You can pause it and run it now here.\n\nInternal id: \(schedule.id)")
                 }
             }
             Section("When") {
