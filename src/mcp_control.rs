@@ -37,6 +37,20 @@ struct Identity {
     executable: std::path::PathBuf,
 }
 
+/// A handle's agent is gone, or its pid runs another program now (a wrapper
+/// that exec'd its provider): nothing reached it, and a new listing names it
+/// again if it still runs.
+#[derive(Debug)]
+pub(crate) struct Stale;
+
+impl std::fmt::Display for Stale {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Agent closed or restarted; refresh list_agents")
+    }
+}
+
+impl std::error::Error for Stale {}
+
 /// A new handle or disappearing discovery result is not proof of process exit.
 /// Both keys must name the same provider, and the replacement must be live.
 pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
@@ -2263,16 +2277,16 @@ impl Control {
             .agents
             .get(id)
             .context("Unknown agent handle; call list_agents first")?;
-        ensure!(
-            !identity.start.is_empty()
-                && codex::process_start(identity.pid) == identity.start
-                && (identity.pane.is_empty()
-                    || (!identity.pane_start.is_empty()
-                        && codex::process_start(identity.pane_pid) == identity.pane_start))
-                && muxscope_protocol::process::executable(identity.pid).unwrap_or_default()
-                    == identity.executable,
-            "Agent closed or restarted; refresh list_agents"
-        );
+        let same = !identity.start.is_empty()
+            && codex::process_start(identity.pid) == identity.start
+            && (identity.pane.is_empty()
+                || (!identity.pane_start.is_empty()
+                    && codex::process_start(identity.pane_pid) == identity.pane_start))
+            && muxscope_protocol::process::executable(identity.pid).unwrap_or_default()
+                == identity.executable;
+        if !same {
+            return Err(Stale.into());
+        }
         Ok(())
     }
 
@@ -2318,7 +2332,7 @@ impl Control {
         let (_, panes) = self.snapshot()?;
         match Self::find(&expected, &panes, &self.unplaced)? {
             Some((pane, agent)) => Ok((pane, agent, panes)),
-            None => bail!("Agent closed or restarted; refresh list_agents"),
+            None => Err(Stale.into()),
         }
     }
 
@@ -5582,6 +5596,33 @@ mod tests {
             &replaced,
             &process_key(other_boot, "omp", pid, &start)
         ));
+    }
+
+    #[test]
+    fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
+        let (_dir, mut control) = plugin_control(false);
+        let pid = std::process::id();
+        // As listed while a wrapper ran, before it exec'd the provider: the
+        // same pid and start, another executable.
+        let id = control.handle(Identity {
+            boot: muxscope_ui_common::process::boot_id().to_owned(),
+            server: String::new(),
+            pane: String::new(),
+            pane_pid: 0,
+            pane_start: String::new(),
+            pid,
+            start: codex::process_start(pid),
+            provider: Provider::Omp,
+            session_id: String::new(),
+            executable: "/usr/bin/python3".into(),
+        });
+        let error = control
+            .call(
+                "read_agent",
+                json!({"id": id, "lines": 1, "check_input": true}),
+            )
+            .unwrap_err();
+        assert!(error.downcast_ref::<Stale>().is_some(), "{error:#}");
     }
 
     #[test]
