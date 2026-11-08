@@ -2211,8 +2211,8 @@ export class AppStore {
   }
 
   /** Gives a project another of the 12 colors, then rereads the board. */
-  async setProjectColor(project: string, color: number): Promise<boolean> {
-    const outcome = await this.call("agents", "canvas_color", { project, color }, 20);
+  async setProjectColor(project: string, color: number, person?: string): Promise<boolean> {
+    const outcome = await this.call("agents", "canvas_color", { project, color, ...(person ? { person } : {}) }, 20);
     if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The color may have changed.` : outcome.message, true);
     await this.refreshCanvas();
     return outcome.kind === "done";

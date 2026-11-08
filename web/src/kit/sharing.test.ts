@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
 import { fromWireTopic, originLabel, parseRefusal } from "./models";
 import { parseOverview } from "./overview";
+import { colorTarget, parseCanvas } from "./canvas";
 import {
   allows,
   canShare,
@@ -95,7 +96,7 @@ describe("shared chats", () => {
   });
 
   test("sharing's refusals are kept as reasons", () => {
-    for (const reason of ["share_none", "share_role", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "sudo_password", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
+    for (const reason of ["share_none", "sharer_only", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "sudo_password", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
     expect(parseRefusal("nope")).toBeUndefined();
   });
 });
@@ -270,5 +271,25 @@ describe("overview agents", () => {
     expect(overview?.running.map((a) => a.shared?.by)).toEqual(["Ana", undefined]);
     expect("shared" in overview!.running[1]).toBe(false);
     expect(overview?.ended[0].shared).toBeUndefined();
+  });
+});
+
+describe("the board", () => {
+  test("another person's project is its own frame, named with them; its color names the person", () => {
+    const canvas = parseCanvas({
+      windows: [
+        { key: "k1", title: "Pantry", project: "groceries", x: 0, y: 0, w: 80, h: 24, state: "idle", terminal: false },
+        { key: "k2", title: "Meal plan", project: "groceries", x: 0, y: 30, w: 80, h: 24, state: "idle", terminal: false, shared: { by: "Georgi", state: "linked" } },
+      ],
+      frames: [
+        { project: "groceries", state: "ready", color: 1, x: 0, y: 0, w: 84, h: 28 },
+        { project: "groceries", state: "ready", color: 3, x: 0, y: 30, w: 84, h: 28, person: "georgi", shared_by: "Georgi" },
+      ],
+    })!;
+    expect(canvas.windows.map((w) => w.project)).toEqual(["groceries", "groceries · Georgi"]);
+    expect(canvas.windows[1].shared).toEqual({ by: "Georgi", state: "linked" });
+    expect(canvas.frames.map((f) => f.project)).toEqual(["groceries", "groceries · Georgi"]);
+    expect(colorTarget(canvas.frames[0])).toEqual({ project: "groceries" });
+    expect(colorTarget(canvas.frames[1])).toEqual({ project: "groceries", person: "georgi" });
   });
 });
