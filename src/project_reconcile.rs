@@ -5,7 +5,7 @@
 use crate::{
     host::Host,
     mcp_control::Control,
-    project_file::{self, AgentStatus, Checked, Declared, FileStatus},
+    project_file::{self, AgentStatus, Checked, Declared, FileStatus, ScheduleStatus},
 };
 use anyhow::{Context, Result};
 use muxscope_protocol::Provider;
@@ -945,28 +945,23 @@ impl Reconciler {
             };
             let mut agents = Vec::new();
             let mut pending = Vec::new();
-            // The last valid file's agents, else the bindings it left.
-            type Shown = (String, Option<String>, Option<String>);
-            let declared_ids: Vec<Shown> = match seen.checked.as_ref() {
-                Some(checked) => checked
-                    .agents
-                    .iter()
-                    .map(|a| (a.id.clone(), a.name.clone(), a.managed_by.clone()))
-                    .collect(),
+            // The file as hashed, when it checks; else what its bindings
+            // recorded, which runs on while it does not.
+            let fresh = seen
+                .checked
+                .as_ref()
+                .filter(|_| seen.error.is_none() && seen.text.is_some());
+            let declared: Vec<project_file::Agent> = match fresh {
+                Some(checked) => checked.agents.clone(),
                 None => store
                     .agents
                     .iter()
                     .filter(|agent| agent.folder == *folder && !agent.superseded)
-                    .map(|agent| {
-                        (
-                            agent.id.clone(),
-                            agent.spec.name.clone(),
-                            agent.spec.managed_by.clone(),
-                        )
-                    })
+                    .filter_map(|agent| agent.recorded().map(|(agent, _)| agent))
                     .collect(),
             };
-            for (id, name, manager) in &declared_ids {
+            for declared in &declared {
+                let id = &declared.id;
                 let binding = store
                     .agents
                     .iter()
@@ -982,15 +977,9 @@ impl Reconciler {
                     })
                 });
                 let approved = trust.approves(folder, "agent", id);
-                if trusted && !approved && seen.checked.is_some() {
-                    pending.push(project_file::Pending {
-                        kind: "agent",
-                        id: id.clone(),
-                    });
-                }
                 let (state, reason) = match binding {
                     _ if !trusted => ("untrusted", None),
-                    _ if !approved && seen.checked.is_some() => (
+                    _ if !approved && fresh.is_some() => (
                         "awaiting_approval",
                         Some("added to the file since you trusted it: approve it from the chooser or the app".into()),
                     ),
@@ -1003,14 +992,16 @@ impl Reconciler {
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
                     _ => ("waiting", run.and_then(|run| run.note.clone())),
                 };
-                agents.push(AgentStatus {
-                    id: id.clone(),
-                    name: name.clone(),
+                let status = AgentStatus::of(
+                    declared,
                     state,
                     reason,
-                    conversation_key: binding.and_then(|binding| binding.conversation_key.clone()),
-                    manager: manager.clone(),
-                });
+                    binding.and_then(|binding| binding.conversation_key.clone()),
+                );
+                if trusted && !approved && fresh.is_some() {
+                    pending.push(project_file::Pending::agent(status.clone()));
+                }
+                agents.push(status);
             }
             let runs = |agent: &Declared| {
                 live.iter().any(|listed| {
@@ -1026,14 +1017,15 @@ impl Reconciler {
                 .iter()
                 .filter(|agent| agent.folder == *folder && agent.superseded && runs(agent))
             {
-                agents.push(AgentStatus {
-                    id: old.id.clone(),
-                    name: old.spec.name.clone(),
-                    state: "superseded",
-                    reason: Some("no longer managed: its file changed or dropped it".into()),
-                    conversation_key: old.conversation_key.clone(),
-                    manager: old.spec.managed_by.clone(),
-                });
+                let Some((recorded, _)) = old.recorded() else {
+                    continue;
+                };
+                agents.push(AgentStatus::of(
+                    &recorded,
+                    "superseded",
+                    Some("no longer managed: its file changed or dropped it".into()),
+                    old.conversation_key.clone(),
+                ));
             }
             files.push(FileStatus {
                 folder: folder.clone(),
@@ -1041,32 +1033,25 @@ impl Reconciler {
                 state,
                 error: seen.error.clone(),
                 pending: {
-                    if trusted && let Some(checked) = &seen.checked {
+                    if trusted && let Some(checked) = fresh {
                         pending.extend(checked.schedules.iter().filter_map(|schedule| {
-                            let id = &schedule.source.as_ref()?.id;
-                            (!trust.approves(folder, "schedule", id)).then(|| {
-                                project_file::Pending {
-                                    kind: "schedule",
-                                    id: id.clone(),
-                                }
-                            })
+                            let shown = ScheduleStatus::of(schedule)?;
+                            (!trust.approves(folder, "schedule", &shown.id))
+                                .then(|| project_file::Pending::schedule(shown))
                         }));
                     }
                     pending
                 },
                 hash: project_file::content_hash(seen.text.as_deref()),
+                // The file's as hashed, else those in effect.
+                schedules: fresh
+                    .map(|checked| &checked.schedules)
+                    .or(seen.synced.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(ScheduleStatus::of)
+                    .collect(),
                 agents,
-                schedules: seen
-                    .checked
-                    .as_ref()
-                    .map(|checked| {
-                        checked
-                            .schedules
-                            .iter()
-                            .filter_map(|s| s.source.as_ref().map(|source| source.id.clone()))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
             });
         }
         project_file::publish(files);

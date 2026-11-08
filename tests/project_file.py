@@ -258,7 +258,14 @@ def run(temp, env, shop, sessions, socket, config, log):
     print('PASS an untrusted file shows waiting for trust and runs nothing')
     managers = {id: agent.get('manager') for id, agent in agent_states().items()}
     assert managers == {'lead': None, 'helper': 'lead', 'deep': 'helper'}, managers
-    print('PASS project_files names each agent\'s declared manager before any runs')
+    detail = {id: (a['provider'], a['manages']) for id, a in agent_states().items()}
+    assert detail == {'lead': ('omp', True), 'helper': ('omp', False), 'deep': ('omp', False)}, detail
+    shown = {s['id']: s for s in ours()['schedules']}
+    assert shown['ping'] == {'id': 'ping', 'agent': 'lead', 'provider': 'omp', 'reuse': False}, shown
+    assert shown['later']['cron'] == '0 3 * * *' and 'agent' not in shown['later'] \
+        and shown['later']['cwd'] == ours()['folder'] and not shown['later']['reuse'], shown
+    assert 'PING FROM FILE' not in json.dumps(ours()) and 'LEAD BRIEF' not in json.dumps(ours())
+    print('PASS project_files shows what trusting starts, with no prompt or brief')
 
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'waiting for trust' in status.stdout and 'agent lead (Lead)' in status.stdout, status
@@ -375,8 +382,11 @@ prompt = "EXTRA"
 ''')
     wait_for(lambda: agent_states().get('newbie', {}).get('state') == 'awaiting_approval',
              lambda: f'An added agent did not wait for approval: {agent_states()}')
-    pending = {(item['kind'], item['id']) for item in ours()['pending']}
-    assert pending == {('agent', 'newbie'), ('schedule', 'extra')}, ours()
+    pending = {(item['kind'], item['id']): item for item in ours()['pending']}
+    assert set(pending) == {('agent', 'newbie'), ('schedule', 'extra')}, ours()
+    assert pending[('agent', 'newbie')]['agent']['provider'] == 'omp', pending
+    assert pending[('schedule', 'extra')]['schedule'] == {
+        'id': 'extra', 'cron': '0 4 * * *', 'agent': 'newbie', 'provider': 'omp', 'reuse': False}, pending
     overview = owner.call('overview')
     assert any(file['folder'] == folder and file['pending'] for file in overview['project_files']), overview['project_files']
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
@@ -445,6 +455,11 @@ brief = "NEWBIE BRIEF"
              'An invalid file stopped resuming', timeout=60)
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'invalid' in status.stdout and 'bogus' in status.stdout, status.stdout
+    invalid = ours()
+    assert not invalid['pending'] and 'broken' not in {a['id'] for a in invalid['agents']}, invalid
+    error = owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'broken',
+                                                'hash': invalid['hash']}, error=True)
+    assert 'does not check' in error, error
     (shop / 'muxscope.toml').write_text(valid)
     wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
     print('PASS an invalid file keeps agents and schedules as they were')

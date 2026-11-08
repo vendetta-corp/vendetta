@@ -195,7 +195,7 @@ pub(crate) fn parse(listing: &Value, previous: &[File], master: Option<&str>) ->
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(text)
+                .filter_map(|schedule| text(&schedule["id"]))
                 .collect(),
             pending: value["pending"]
                 .as_array()
@@ -577,7 +577,7 @@ mod tests {
                 {"id": "lead", "name": "Lead", "state": "untrusted"},
                 {"id": "backend", "state": "paused", "manager": "lead"},
                 {"id": "web", "state": "failed", "reason": "start_uncertain: never showed"}],
-            "schedules": ["nightly"], "pending": []}]})
+            "schedules": [{"id": "nightly", "provider": "omp", "reuse": false}], "pending": []}]})
     }
 
     const TEXT: &str = r#"

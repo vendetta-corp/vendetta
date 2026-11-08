@@ -690,9 +690,10 @@ pub struct ProjectFile {
     /// Its agents; the overview leaves them out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<DeclaredAgent>,
-    /// Its schedules' ids in the file.
+    /// Its schedules: the file's as `hash` names it when it checks, else
+    /// those in effect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub schedules: Vec<String>,
+    pub schedules: Vec<FileSchedule>,
     /// Agents and schedules added to the trusted file since it was trusted:
     /// none runs until the owner approves it (`approve_project_item`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -706,6 +707,35 @@ pub struct PendingItem {
     /// `agent` or `schedule`.
     pub kind: String,
     pub id: String,
+    /// What approving it starts: the agent, or the schedule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<DeclaredAgent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<FileSchedule>,
+}
+
+/// A schedule a project file declares: when it runs and what it starts,
+/// never its prompt.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSchedule {
+    /// Its id in the file.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    /// The declared agent it prompts; absent when it starts `provider` in
+    /// `cwd`, new each run or, with `reuse`, its first run's conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    pub provider: String,
+    #[serde(default)]
+    pub reuse: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 #[typeshare]
@@ -737,6 +767,14 @@ pub struct DeclaredAgent {
     /// The id of its declared manager in the same file; absent at the top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manager: Option<String>,
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// It leads a team.
+    #[serde(default)]
+    pub manages: bool,
 }
 
 #[typeshare]

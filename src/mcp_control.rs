@@ -4881,13 +4881,22 @@ impl Control {
                     let shown = args.hash.as_deref().context(
                         "approve_project_item takes the hash of the file you were shown",
                     )?;
-                    return crate::project_file::approve(&args.folder, kind, id, shown);
+                    return crate::project_file::approve(
+                        &args.folder,
+                        kind,
+                        id,
+                        shown,
+                        self.master_project(),
+                    );
                 }
                 ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
                 match (name, args.trusted, args.id) {
-                    ("trust_project", Some(trusted), None) => {
-                        crate::project_file::set_trust(&args.folder, trusted, args.hash.as_deref())
-                    }
+                    ("trust_project", Some(trusted), None) => crate::project_file::set_trust(
+                        &args.folder,
+                        trusted,
+                        args.hash.as_deref(),
+                        self.master_project(),
+                    ),
                     ("start_declared", None, Some(id)) => {
                         crate::project_file::start(&args.folder, &id)
                     }

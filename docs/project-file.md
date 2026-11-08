@@ -67,7 +67,8 @@ approve it, and one removed and added back needs approval again: an agent in the
 repository or a `git pull` cannot add work that runs unasked. Only you trust a folder
 or approve what it adds, from the chooser or the app; a shell, agents, the Master,
 schedules, Telegram, and Discord cannot. Trusting and approving take the file's hash as
-you were shown it, and are refused (`changed`) if the file changed since. This keeps
+you were shown it, and are refused (`changed`) if the file changed since, and while it
+does not check: fix it first. This keeps
 agents from doing it by accident, not a boundary: an agent of your user can edit
 Muxscope's state files, as it can anything of yours. A git worktree is its
 own folder and needs its own trust. Moving or recreating a trusted folder ends its
@@ -234,8 +235,8 @@ otherwise); it never launches.
 
 | Method | Who | Notes |
 |---|---|---|
-| `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?, manager?}], schedules: [id], pending: [{kind, id}]}]}` |
-| `trust_project {folder, trusted, hash}` | owner | The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
+| `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: what the file `hash` names runs, never a prompt or brief; while it does not check or is missing, what is in effect, and no `pending` |
+| `trust_project {folder, trusted, hash}` | owner | Refused with `changed` when the file is not the one `hash` names, and when it does not check. The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
 | `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted; the next pass starts or schedules it. |
 
@@ -251,9 +252,12 @@ with items awaiting approval, `{folder, project, state, error?, pending}`.
 
 - `Declared {folder, id, paused, failed: Option<String>}`; `declared: Option<Declared>`
   on `Topic` and `OverviewAgent`.
-- `ProjectFile {folder, project, state, error, agents: Vec<DeclaredAgent>}` and
-  `DeclaredAgent.manager`, its declared manager's id, so clients nest agents not yet running;
-  `Overview.project_files`.
+- `ProjectFile {folder, project, hash, state, error, agents: Vec<DeclaredAgent>,
+  schedules: Vec<FileSchedule>, pending: Vec<PendingItem>}` and `Overview.project_files`.
+- `DeclaredAgent {id, name, state, reason, conversation_key, manager, provider, model,
+  effort, manages}`: `manager` is its declared manager's id, so clients nest agents not
+  yet running. `FileSchedule {id, cron, at, timezone, agent, provider, reuse, cwd}`.
+  `PendingItem {kind, id, agent, schedule}`. The trust and approve dialogs list these.
 - `OverviewSchedule.file: bool`. App `schedule list` passes `source` through.
 - App requests `trust_project` and `start_declared`; typeshare outputs regenerated.
 

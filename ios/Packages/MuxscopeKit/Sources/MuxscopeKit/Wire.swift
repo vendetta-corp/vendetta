@@ -685,14 +685,50 @@ public struct WireDeclaredAgent: Codable, Equatable, Sendable {
 	public let conversation_key: String?
 	/// The id of its declared manager in the same file; absent at the top.
 	public let manager: String?
+	public let provider: String
+	public let model: String?
+	public let effort: String?
+	/// It leads a team.
+	public let manages: Bool?
 
-	public init(id: String, name: String?, state: WireDeclaredState, reason: String?, conversation_key: String?, manager: String?) {
+	public init(id: String, name: String?, state: WireDeclaredState, reason: String?, conversation_key: String?, manager: String?, provider: String, model: String?, effort: String?, manages: Bool?) {
 		self.id = id
 		self.name = name
 		self.state = state
 		self.reason = reason
 		self.conversation_key = conversation_key
 		self.manager = manager
+		self.provider = provider
+		self.model = model
+		self.effort = effort
+		self.manages = manages
+	}
+}
+
+/// A schedule a project file declares: when it runs and what it starts,
+/// never its prompt.
+public struct WireFileSchedule: Codable, Equatable, Sendable {
+	/// Its id in the file.
+	public let id: String
+	public let cron: String?
+	public let at: String?
+	public let timezone: String?
+	/// The declared agent it prompts; absent when it starts `provider` in
+	/// `cwd`, new each run or, with `reuse`, its first run's conversation.
+	public let agent: String?
+	public let provider: String
+	public let reuse: Bool?
+	public let cwd: String?
+
+	public init(id: String, cron: String?, at: String?, timezone: String?, agent: String?, provider: String, reuse: Bool?, cwd: String?) {
+		self.id = id
+		self.cron = cron
+		self.at = at
+		self.timezone = timezone
+		self.agent = agent
+		self.provider = provider
+		self.reuse = reuse
+		self.cwd = cwd
 	}
 }
 
@@ -701,10 +737,15 @@ public struct WirePendingItem: Codable, Equatable, Sendable {
 	/// `agent` or `schedule`.
 	public let kind: String
 	public let id: String
+	/// What approving it starts: the agent, or the schedule.
+	public let agent: WireDeclaredAgent?
+	public let schedule: WireFileSchedule?
 
-	public init(kind: String, id: String) {
+	public init(kind: String, id: String, agent: WireDeclaredAgent?, schedule: WireFileSchedule?) {
 		self.kind = kind
 		self.id = id
+		self.agent = agent
+		self.schedule = schedule
 	}
 }
 
@@ -720,13 +761,14 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	public let error: String?
 	/// Its agents; the overview leaves them out.
 	public let agents: [WireDeclaredAgent]?
-	/// Its schedules' ids in the file.
-	public let schedules: [String]?
+	/// Its schedules: the file's as `hash` names it when it checks, else
+	/// those in effect.
+	public let schedules: [WireFileSchedule]?
 	/// Agents and schedules added to the trusted file since it was trusted:
 	/// none runs until the owner approves it (`approve_project_item`).
 	public let pending: [WirePendingItem]?
 
-	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [String]?, pending: [WirePendingItem]?) {
+	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, pending: [WirePendingItem]?) {
 		self.folder = folder
 		self.project = project
 		self.hash = hash
