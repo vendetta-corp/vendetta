@@ -165,8 +165,8 @@ export function MemberTag({ name, manager, className }: { name: string; manager?
 }
 
 /**
- * A chat's team tags after its name: Manager on a manager; on a member, its
- * manager's name, unless it is drawn `nested` beneath that manager. `link`
+ * A chat's team tags after its name: Manager on a manager; on a member, a
+ * sub-manager too, its manager's name, unless it is drawn `nested` beneath that manager. `link`
  * makes the member tag open the manager's chat, where nothing around it is a link.
  * `part` draws only one of them, for a row that puts the member tag on its own line.
  */
@@ -175,8 +175,17 @@ export function TeamTags({ topic, nested = false, link = false, part, className 
   const size = useApp((s) => (manager && topic ? teamSize(s.state, topic) : 0));
   const lead = useApp((s) => (nested ? undefined : memberTag(s.state, topic)));
   const leadId = useApp((s) => (link && lead && topic ? s.state.topics[topic]?.managedBy : undefined));
-  if (manager) return part === "member" ? null : <ManagerTag className={className} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} />;
-  return lead && part !== "manager" ? <MemberTag name={lead} manager={leadId} className={className} /> : null;
+  const managerTag = manager && part !== "member" ? <ManagerTag className={className} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
+  // A sub-manager wears both: Manager, and its own manager's name where it is not beneath it.
+  const memberChip = lead && part !== "manager" ? <MemberTag name={lead} manager={leadId} className={className} /> : null;
+  return managerTag && memberChip ? (
+    <>
+      {managerTag}
+      {memberChip}
+    </>
+  ) : (
+    managerTag ?? memberChip
+  );
 }
 
 const MACHINE_DOWN: Record<Exclude<MachineState, "running">, string> = {

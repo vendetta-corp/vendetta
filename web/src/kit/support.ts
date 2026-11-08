@@ -1,7 +1,7 @@
 // Pairing links, reconnect timing, and the agents tools' results.
 import { type AgentMachine, type AgentState, arr, obj, parseMachine, str } from "./models";
 import type * as Wire from "./wire";
-import { type ChatState, type Tree, teams, withRows } from "./chatState";
+import { type ChatState, type Tree, type TreeRow, subtrees, withRows } from "./chatState";
 
 export interface PairingLink {
   url: string;
@@ -321,10 +321,12 @@ export function arrange(tree: Tree, pins: Pins): Tree {
   };
   /** Stable: unpinned ones keep their order. */
   const pinnedFirst = <T>(list: T[], at: (item: T) => number) => list.map((item, index) => ({ item, index, at: at(item) })).sort((a, b) => a.at - b.at || a.index - b.index).map((x) => x.item);
-  const sections = tree.sections.map((section) => {
-    const blocks = teams(section.rows).map(([lead, ...members]) => [lead, ...pinnedFirst(members, (row) => rank(row.topic.id, pins.chats))]);
-    return withRows(section, pinnedFirst(blocks, (block) => Math.min(...block.map((row) => rank(row.topic.id, pins.chats)))).flat());
-  });
+  /** Blocks of rows, each a row with its team, pinned first by their earliest pinned chat; each team ordered the same way within. */
+  const order = (rows: TreeRow[]): TreeRow[] => {
+    const blocks = subtrees(rows).map(([lead, ...members]) => [lead, ...order(members)]);
+    return pinnedFirst(blocks, (block) => Math.min(...block.map((row) => rank(row.topic.id, pins.chats)))).flat();
+  };
+  const sections = tree.sections.map((section) => withRows(section, order(section.rows)));
   const top = sections.filter((s) => pins.projects.includes(s.title)).sort((a, b) => rank(a.title, pins.projects) - rank(b.title, pins.projects));
   return { master: tree.master, sections: [...top, ...sections.filter((s) => !pins.projects.includes(s.title))] };
 }

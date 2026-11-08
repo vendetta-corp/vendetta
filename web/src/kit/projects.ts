@@ -1,6 +1,6 @@
 // The projects view: one row per project, its agents counted by state, as the
 // terminal chooser's projects view counts them.
-import { type ChatState, type Tree, type TreeRow, type TreeSection, unread } from "./chatState";
+import { type ChatState, type Tree, type TreeRow, type TreeSection, subtrees, unread } from "./chatState";
 import type { AgentState } from "./models";
 import type { HistoryEntry } from "./support";
 
@@ -77,24 +77,18 @@ export function nameMatches(title: string, query: string): boolean {
 
 /**
  * The rows whose names hold the query, as a project's page searches them: a
- * manager that matches keeps its team, one that does not stays with those of
- * its members that do.
+ * manager that matches keeps its whole team, one that does not stays above
+ * those of its members, at any depth, that match.
  */
 export function matchingRows(rows: readonly TreeRow[], query: string): TreeRow[] {
   if (!query.trim()) return [...rows];
-  const kept: TreeRow[] = [];
-  for (let i = 0; i < rows.length; ) {
-    let end = i + 1;
-    while (end < rows.length && rows[end].depth === 1) end++;
-    const [lead, ...members] = rows.slice(i, end);
-    if (nameMatches(lead.topic.title, query)) kept.push(lead, ...members);
-    else {
-      const found = members.filter((m) => nameMatches(m.topic.title, query));
-      if (found.length) kept.push(lead, ...found);
-    }
-    i = end;
-  }
-  return kept;
+  /** A block's rows that stay: all of them when its lead matches, else the lead over whichever of its members' blocks keep something. */
+  const keep = ([lead, ...members]: TreeRow[]): TreeRow[] => {
+    if (nameMatches(lead.topic.title, query)) return [lead, ...members];
+    const found = members.length ? subtrees(members).flatMap(keep) : [];
+    return found.length ? [lead, ...found] : [];
+  };
+  return subtrees(rows).flatMap(keep);
 }
 
 /** What a project's counts say, for a screen reader: "2 running, 1 question waiting, 3 exited". */

@@ -126,4 +126,14 @@ describe("a project's page search", () => {
     expect(ids(matchingRows(rows(), "c"))).toEqual(["0c"]);
     expect(matchingRows(rows(), "nothing here")).toEqual([]);
   });
+
+  it("keeps the managers above a matching member at any depth, and a matching sub-manager's whole team", () => {
+    // b, in lead's team, manages y.
+    const [state] = chat.apply(world(), { type: "topic", seq: 2, topic: topic("b", "approval", "g1", { managed_by: "lead", manager: true, created_ms: 20 }) });
+    const [sub] = chat.apply(state, { type: "topic", seq: 3, topic: topic("y", "running", "g2", { managed_by: "b", created_ms: 70 }) });
+    const nested = chat.tree(sub).sections.find((s) => s.title === "muxscope")!.rows;
+    expect(ids(nested)).toEqual(["0c", "0lead", "1b", "2y", "1a", "0d"]);
+    expect(ids(matchingRows(nested, "y"))).toEqual(["0lead", "1b", "2y"]);
+    expect(ids(matchingRows(nested, "b"))).toEqual(["0lead", "1b", "2y"]);
+  });
 });

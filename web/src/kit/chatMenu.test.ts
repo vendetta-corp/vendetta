@@ -19,6 +19,8 @@ describe("a chat's menu", () => {
   test("a manager's changes what its agents run on and stops managing; a member's leaves its team", () => {
     expect(chatMenu({ manager: true })).toEqual(["voice", "pin", "mute", "keep", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "teamChoices", "stopManaging", RULE, "stop", "delete"]);
     expect(chatMenu({ member: true })).toContain("removeFromManager");
+    // A sub-manager leaves its manager's team and keeps its own; releasing it never dissolves that.
+    expect(chatMenu({ member: true, manager: true })).toEqual(["voice", "pin", "mute", "keep", RULE, "status", "usage", "terminal", "voiceMode", "rename", "picture", RULE, "removeFromManager", "teamChoices", RULE, "stop", "delete"]);
     expect(chatMenu({ member: true })).not.toContain("teamChoices");
     // The Master is never in a team.
     expect(chatMenu({ master: true, manager: true })).not.toContain("teamChoices");

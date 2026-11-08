@@ -1,5 +1,5 @@
 // Managers and their teams: what the owner can select, and who can take a selection in.
-import { type ChatState, type TreeRow, teams, tree } from "./chatState";
+import { type ChatState, type TreeRow, tree } from "./chatState";
 import { type AgentState, type Topic, needsAttention } from "./models";
 
 /** How many chats a manager's team has, wherever they are listed. */
@@ -14,21 +14,37 @@ export function selectable(topic: Topic | undefined): topic is Topic {
   return !!topic && !topic.master;
 }
 
+/** The deepest chain of managers `above` follows before it gives up, as a loop the worker never makes. */
+const DEEPEST_CHAIN = 64;
+
+/** A chat's managers, nearest first, as far as chats here know them; never past a loop. */
+export function above(state: Pick<ChatState, "topics">, id: string): string[] {
+  const chain: string[] = [];
+  for (let at = state.topics[id]?.managedBy; at && at !== id && !chain.includes(at) && chain.length < DEEPEST_CHAIN; at = state.topics[at]?.managedBy) chain.push(at);
+  return chain;
+}
+
 /**
  * Agents that can take the chosen chats into their team, in list order, managers
- * first: neither the Master, a member of a team, nor one of the chosen.
+ * first: neither the Master, one of the chosen, nor one in a chosen chat's team at
+ * any depth, which would make a loop.
  */
 export function managerChoices(state: ChatState, chosen: Iterable<string>): Topic[] {
   const taken = new Set(chosen);
   const listed = tree(state).sections.flatMap((section) => section.topics);
-  const choices = listed.filter((topic) => selectable(topic) && !topic.managedBy && !taken.has(topic.id));
+  const choices = listed.filter((topic) => selectable(topic) && !taken.has(topic.id) && !above(state, topic.id).some((id) => taken.has(id)));
   return [...choices.filter((t) => t.manager), ...choices.filter((t) => !t.manager)];
 }
 
-/** What the chosen chats are in teams: the members among them, and the managers. */
+/**
+ * What the chosen chats are in teams: the members among them, sub-managers
+ * included, who leave their teams, and the managers in no team, whose teams
+ * releasing dissolves. A sub-manager that leaves keeps its own team.
+ */
 export function inTeams(state: Pick<ChatState, "topics">, chosen: Iterable<string>): { members: Topic[]; managers: Topic[] } {
   const topics = [...chosen].map((id) => state.topics[id]).filter(selectable);
-  return { members: topics.filter((t) => !!t.managedBy), managers: topics.filter((t) => t.manager) };
+  const inTeam = (t: Topic) => !!t.managedBy && !!state.topics[t.managedBy];
+  return { members: topics.filter(inTeam), managers: topics.filter((t) => t.manager && !inTeam(t)) };
 }
 
 /** The chats from `anchor` to `target` in list order, both included; just `target` when either is not listed. */
@@ -44,36 +60,41 @@ export function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
-/** A manager's team as its row shows it: how many members are listed beneath it, and what folding hides. */
+/** A manager's team as its row shows it: how many are listed beneath it, and what folding hides. */
 export interface TeamFold {
-  /** Members listed beneath the manager. */
+  /** Chats listed beneath the manager, at any depth: what folding hides. */
   members: number;
-  /** Its members are hidden beneath it. */
+  /** Its team is hidden beneath it, sub-managers' teams included. */
   folded: boolean;
-  /** Hidden members needing the owner: a question or an approval. */
+  /** Hidden chats needing the owner: a question or an approval. */
   attention: number;
-  /** The most urgent state among the hidden members needing the owner: approval before question. */
+  /** The most urgent state among the hidden chats needing the owner: approval before question. */
   urgent?: AgentState;
 }
 
 /**
- * The rows with the members of folded teams left out, and each listed manager's
- * team. Only a manager with members beneath it has a team to fold.
+ * The rows with everything beneath folded managers left out, and each shown
+ * manager's team. Only a manager with chats beneath it has a team to fold; a
+ * sub-manager's fold hides its own team, its manager's the whole subtree.
  */
 export function foldTeams(rows: TreeRow[], folded: readonly string[]): { rows: TreeRow[]; teams: Map<string, TeamFold> } {
   const shown: TreeRow[] = [];
   const found = new Map<string, TeamFold>();
-  for (const [lead, ...members] of teams(rows)) {
-    if (!members.length) {
-      shown.push(lead);
-      continue;
-    }
+  let hiddenBelow: number | undefined;
+  rows.forEach((lead, index) => {
+    if (hiddenBelow !== undefined && lead.depth > hiddenBelow) return;
+    hiddenBelow = undefined;
+    shown.push(lead);
+    let end = index + 1;
+    while (end < rows.length && rows[end].depth > lead.depth) end++;
+    const members = rows.slice(index + 1, end);
+    if (!members.length) return;
     const fold = folded.includes(lead.topic.id);
     const asking = fold ? members.filter((m) => needsAttention(m.topic.state)) : [];
     const urgent = asking.some((m) => m.topic.state === "approval") ? "approval" : asking.length ? "question" : undefined;
     found.set(lead.topic.id, { members: members.length, folded: fold, attention: asking.length, ...(urgent ? { urgent } : {}) });
-    shown.push(lead, ...(fold ? [] : members));
-  }
+    if (fold) hiddenBelow = lead.depth;
+  });
   return { rows: shown, teams: found };
 }
 
@@ -118,5 +139,5 @@ export function memberTag(state: Pick<ChatState, "topics">, topic: string | unde
 
 /** A list row's member tag: none beneath its manager, which already says whose it is. */
 export function rowMemberTag(state: Pick<ChatState, "topics">, row: TreeRow): string | undefined {
-  return row.depth === 1 ? undefined : memberTag(state, row.topic.id);
+  return row.depth > 0 ? undefined : memberTag(state, row.topic.id);
 }
