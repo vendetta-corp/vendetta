@@ -679,6 +679,10 @@ impl Declared {
 pub struct ProjectFile {
     pub folder: String,
     pub project: String,
+    /// The file's content hash, which `trust_project` and
+    /// `approve_project_item` take back as what the owner was shown.
+    #[serde(default)]
+    pub hash: String,
     pub state: ProjectFileState,
     /// Why it is invalid.
     #[serde(default, skip_serializing_if = "Option::is_none")]

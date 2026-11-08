@@ -440,6 +440,8 @@ struct Mute {
 struct ProjectCall {
     folder: String,
     trusted: Option<bool>,
+    /// The file's hash as `project_files` showed it, for trusting and approving.
+    hash: Option<String>,
     /// `agent` or `schedule`, for `approve_project_item`.
     kind: Option<String>,
     id: Option<String>,
@@ -2517,7 +2519,8 @@ impl Control {
         // A declared agent the owner stops is paused; nobody else stops one.
         let keys = self.identity_keys(id)?;
         if crate::project_file::is_declared(&keys.0, &keys.1) {
-            if !self.is_owner() && self.launcher().is_some() {
+            // A schedule or a shell is no owner either.
+            if !self.is_owner() {
                 return Ok(json!({"id":id,"terminated":false,"rejected":true,
                     "reason":"declared: its project's muxscope.toml keeps it running; only the owner stops it"}));
             }
@@ -4175,9 +4178,9 @@ impl Control {
                 }
                 // An agent quitting a declared agent would only have it resumed,
                 // and five quits read as a crash loop: only the owner stops one.
+                // From every source but the owner's own clients, schedules included.
                 if quit_command(&args.text)
                     && !self.is_owner()
-                    && self.launcher().is_some()
                     && let Ok((conversation, process)) = self.identity_keys(&args.id)
                     && crate::project_file::is_declared(&conversation, &process)
                 {
@@ -4875,12 +4878,15 @@ impl Control {
                     let (Some(kind), Some(id)) = (args.kind.as_deref(), args.id.as_deref()) else {
                         bail!("approve_project_item takes {{folder, kind, id}}");
                     };
-                    return crate::project_file::approve(&args.folder, kind, id);
+                    let shown = args.hash.as_deref().context(
+                        "approve_project_item takes the hash of the file you were shown",
+                    )?;
+                    return crate::project_file::approve(&args.folder, kind, id, shown);
                 }
                 ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
                 match (name, args.trusted, args.id) {
                     ("trust_project", Some(trusted), None) => {
-                        crate::project_file::set_trust(&args.folder, trusted)
+                        crate::project_file::set_trust(&args.folder, trusted, args.hash.as_deref())
                     }
                     ("start_declared", None, Some(id)) => {
                         crate::project_file::start(&args.folder, &id)
@@ -4940,9 +4946,40 @@ impl Control {
                             && agent.session_id == current.session_id),
                     "Conversation is already running"
                 );
+                // A declared conversation is the owner's to start, as start_declared.
+                let conversation = conversation_key(
+                    &current.boot,
+                    &current.provider,
+                    current.pid,
+                    &current.process_start,
+                    &current.session_id,
+                );
+                let process = process_key(
+                    &current.boot,
+                    &current.provider,
+                    current.pid,
+                    &current.process_start,
+                );
+                let declared = if crate::project_file::is_declared(&conversation, &process) {
+                    ensure!(
+                        self.is_owner(),
+                        "declared: its project's muxscope.toml runs it; the owner starts it from the chooser or the app (start_declared)"
+                    );
+                    crate::project_file::claim_owner_resume(&[&conversation, &process])?
+                } else {
+                    None
+                };
                 // Claim before dispatch, including errors whose launch outcome is unknown.
                 self.resumed.insert(args.id);
-                let receipt = self.host.restore(&current)?;
+                let receipt = self.host.restore(&current);
+                if let Some(claim) = &declared {
+                    let failed = receipt
+                        .as_ref()
+                        .err()
+                        .map(|error| format!("the owner's resume may have started it ({error:#})"));
+                    let _ = crate::project_file::settle_owner_resume(claim, failed);
+                }
+                let receipt = receipt?;
                 Ok(
                     json!({"target":receipt.target,"server_key":receipt.server_key,
                     "launch_token":receipt.launch_token,"next":"Call list_agents after startup"}),

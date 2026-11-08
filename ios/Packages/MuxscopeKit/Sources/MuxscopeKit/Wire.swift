@@ -709,6 +709,9 @@ public struct WirePendingItem: Codable, Equatable, Sendable {
 public struct WireProjectFile: Codable, Equatable, Sendable {
 	public let folder: String
 	public let project: String
+	/// The file's content hash, which `trust_project` and
+	/// `approve_project_item` take back as what the owner was shown.
+	public let hash: String?
 	public let state: WireProjectFileState
 	/// Why it is invalid.
 	public let error: String?
@@ -720,9 +723,10 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	/// none runs until the owner approves it (`approve_project_item`).
 	public let pending: [WirePendingItem]?
 
-	public init(folder: String, project: String, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [String]?, pending: [WirePendingItem]?) {
+	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [String]?, pending: [WirePendingItem]?) {
 		self.folder = folder
 		self.project = project
+		self.hash = hash
 		self.state = state
 		self.error = error
 		self.agents = agents

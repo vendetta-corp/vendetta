@@ -57,7 +57,10 @@ added afterwards waits as awaiting approval, started or scheduled only once you
 approve it, and one removed and added back needs approval again: an agent in the
 repository or a `git pull` cannot add work that runs unasked. Only you trust a folder
 or approve what it adds, from the chooser or the app; a shell, agents, the Master,
-schedules, Telegram, and Discord cannot. A git worktree is its
+schedules, Telegram, and Discord cannot. Trusting and approving take the file's hash as
+you were shown it, and are refused (`changed`) if the file changed since. This keeps
+agents from doing it by accident, not a boundary: an agent of your user can edit
+Muxscope's state files, as it can anything of yours. A git worktree is its
 own folder and needs its own trust. Moving or recreating a trusted folder ends its
 trust.
 
@@ -193,9 +196,13 @@ declares something.
 - **Pause**: `close_agent` from the owner and the chooser's confirmed close set
   `paused` before their signal (cleared again if the signal is refused). The owner's
   deletion of the conversation sets `paused` and drops `session_id` and both keys.
-  `close_agent` from an agent, `close_idle_agent`, `delete_member`, `rename_agent`,
-  and an agent's `send_message` of `/exit` or `/quit` (and `/q`, `/bye`) refuse a
-  declared agent.
+  `close_agent` and a `send_message` of `/exit` or `/quit` (and `/q`, `/bye`) from
+  anyone but the owner's chooser and app, schedules included, `close_idle_agent`,
+  `delete_member`, and `rename_agent` refuse a declared agent. `resume_agent` of a
+  declared conversation is the owner's alone: it clears the pause or failure and
+  holds the start fence for that resume. A start writes back what it started only
+  while its fence is its own, and an agent that exits before its provider names its
+  conversation turns `start_uncertain` instead of starting a fresh one beside it.
 - **Teams**: after each start it places members in their declared manager's team
   and mutes them on joining. It releases a pairing the file dropped, and never
   touches team links of undeclared agents.
@@ -218,10 +225,10 @@ otherwise); it never launches.
 
 | Method | Who | Notes |
 |---|---|---|
-| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?}], schedules: [id], pending: [{kind, id}]}]}` |
-| `trust_project {folder, trusted}` | owner | The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
+| `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?}], schedules: [id], pending: [{kind, id}]}]}` |
+| `trust_project {folder, trusted, hash}` | owner | The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
-| `approve_project_item {folder, kind, id}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted; the next pass starts or schedules it. |
+| `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted; the next pass starts or schedules it. |
 
 Event `project_files`: a file appeared, changed, or was trusted, or a declared
 agent's state changed; `agents` and `history` follow.

@@ -579,7 +579,7 @@ fn ephemeral_handle(value: &str) -> bool {
 }
 
 /// The provider and session a conversation key names; a process key names none.
-fn conversation_of(key: &str) -> Option<(&str, &str)> {
+pub(crate) fn conversation_of(key: &str) -> Option<(&str, &str)> {
     let mut rest = key.strip_prefix("muxscope:conversation:v1")?;
     let mut parts = [""; 2];
     for part in &mut parts {

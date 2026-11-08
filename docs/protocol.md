@@ -207,13 +207,15 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, proje
 
 | Method | Notes |
 |---|---|
-| `project_files {}` | `{files: [{folder, project, state, error?, agents: [{id, name?, state, reason?, conversation_key?}], schedules: [id], pending: [{kind, id}]}]}`: `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`; an agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, `awaiting_approval`, or `untrusted`. Any client. |
-| `trust_project {folder, trusted}` | Trusts or stops trusting a folder, by canonical path. The chooser and supervised plugins only (`owner_only` otherwise). `{folder, trusted}`. |
+| `project_files {}` | `{files: [{folder, project, hash, state, error?, agents: [{id, name?, state, reason?, conversation_key?}], schedules: [id], pending: [{kind, id}]}]}`: `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`; an agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, `awaiting_approval`, or `untrusted`. Any client. |
+| `trust_project {folder, trusted, hash?}` | Trusts or stops trusting a folder, by canonical path. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs. The chooser and supervised plugins only (`owner_only` otherwise). `{folder, trusted}`. |
 | `start_declared {folder, id}` | Starts a paused or failed declared agent again, resetting its backoff. Same callers. |
-| `approve_project_item {folder, kind, id}` | Approves an agent or schedule (`kind` `agent` or `schedule`) a trusted file added since it was trusted: until then it is `awaiting_approval` and listed in the file's `pending`. Same callers. |
+| `approve_project_item {folder, kind, id, hash}` | Takes the file's `hash` as shown, as trusting does. Approves an agent or schedule (`kind` `agent` or `schedule`) a trusted file added since it was trusted: until then it is `awaiting_approval` and listed in the file's `pending`. Same callers. |
 
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
-`delete_member`, and `close_agent` from an agent; the owner's `close_agent` pauses it.
+`delete_member`, and `close_agent`, `resume_agent`, and quit commands (`/exit`, `/quit`)
+through `send_message` from anyone but the chooser and supervised plugins; the owner's
+`close_agent` pauses it, and their `resume_agent` starts it as `start_declared` does.
 
 ## Auto-delete
 

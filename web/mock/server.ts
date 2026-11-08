@@ -1540,12 +1540,12 @@ function change(next: J): J {
 /** Project files: one waiting for trust, as `project_files` lists them. */
 const projectFiles: J[] = [
   {
-    folder: "/home/demo/shop", project: "shop", state: "untrusted",
+    folder: "/home/demo/shop", project: "shop", hash: "shop-1", state: "untrusted",
     agents: [{ id: "lead", name: "Lead", state: "untrusted" }, { id: "backend", name: "Backend", state: "untrusted" }],
     schedules: ["nightly-review"],
   },
   {
-    folder: "/home/demo/api", project: "api", state: "trusted",
+    folder: "/home/demo/api", project: "api", hash: "api-1", state: "trusted",
     agents: [{ id: "lead", name: "Lead", state: "running" }, { id: "docs", name: "Docs", state: "awaiting_approval" }],
     schedules: [],
     pending: [{ kind: "agent", id: "docs" }],
@@ -2293,6 +2293,7 @@ function handle(ws: any, frame: J) {
           // As the server: the owner trusts a folder once; its agents start.
           const file = projectFiles.find((f) => f.folder === frame.args?.folder);
           if (!file || typeof frame.args?.trusted !== "boolean") return fail("Unknown project folder");
+          if (frame.args.trusted && frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
           file.state = frame.args.trusted ? "trusted" : "untrusted";
           for (const agent of file.agents) agent.state = frame.args.trusted ? "running" : "untrusted";
           emit({ type: "project_files", files: projectFiles });
@@ -2302,6 +2303,7 @@ function handle(ws: any, frame: J) {
           // As the server: an id a trusted file added runs once approved.
           const file = projectFiles.find((f) => f.folder === frame.args?.folder);
           if (!file || file.state !== "trusted") return fail("That folder is not trusted");
+          if (frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
           file.pending = (file.pending ?? []).filter((p: J) => !(p.kind === frame.args?.kind && p.id === frame.args?.id));
           for (const agent of file.agents) if (frame.args?.kind === "agent" && agent.id === frame.args?.id) agent.state = "running";
           emit({ type: "project_files", files: projectFiles });
