@@ -214,8 +214,12 @@ def run(temp, env, shop, sessions, socket, config, log):
         return files().get(folder)
 
     def agent_states():
-        file = ours()
-        return {agent['id']: agent for agent in (file or {}).get('agents', [])}
+        # An id's managed row over an old superseded one.
+        states = {}
+        for agent in (ours() or {}).get('agents', []):
+            if agent['state'] != 'superseded' or agent['id'] not in states:
+                states[agent['id']] = agent
+        return states
 
     def agents():
         return owner.call('list_agents')['agents']
@@ -328,12 +332,76 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert file_schedules()['ping']['schedule']['enabled'] is False, 'The pause was lost'
     print('PASS file schedules follow the file and keep the owner\'s pause')
 
+    # What the trusted file adds waits for the owner's approval.
+    approved_file = (shop / 'muxscope.toml').read_text()
+    count = len(starts())
+    (shop / 'muxscope.toml').write_text(approved_file + '''
+[agents.newbie]
+name = "Newbie"
+provider = "omp"
+brief = "NEWBIE BRIEF"
+
+[schedules.extra]
+cron = "0 4 * * *"
+agent = "newbie"
+prompt = "EXTRA"
+''')
+    wait_for(lambda: agent_states().get('newbie', {}).get('state') == 'awaiting_approval',
+             lambda: f'An added agent did not wait for approval: {agent_states()}')
+    pending = {(item['kind'], item['id']) for item in ours()['pending']}
+    assert pending == {('agent', 'newbie'), ('schedule', 'extra')}, ours()
+    overview = owner.call('overview')
+    assert any(file['folder'] == folder and file['pending'] for file in overview['project_files']), overview['project_files']
+    status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
+    assert 'agent newbie (Newbie): awaiting approval' in status.stdout and 'schedule extra: awaiting approval' in status.stdout, status.stdout
+    time.sleep(3)
+    assert starts()[count:] == [] and 'extra' not in file_schedules(), 'An unapproved item ran'
+    (temp / 'approve.json').unlink(missing_ok=True)
+    (temp / f'ran-{by}').unlink(missing_ok=True)
+    (temp / f'run-{by}').write_text(json.dumps([
+        'tmux', '-S', str(temp / 'tmux.sock'), 'new-window', '-d', '-t', 'other:', sys.executable,
+        str(temp / 'probe.py'), str(owned_worker.control_socket(env)), str(temp / 'approve.json'),
+        'approve_project_item', json.dumps({'folder': folder, 'kind': 'agent', 'id': 'newbie'})]))
+    probe = json.loads(wait_for(lambda: (temp / 'approve.json').exists() and (temp / 'approve.json').read_text(),
+                                'The detached approval probe did not answer'))
+    assert 'owner_only' in (probe.get('error') or ''), probe
+    for kind, id in (('agent', 'newbie'), ('schedule', 'extra')):
+        owner.call('approve_project_item', {'folder': folder, 'kind': kind, 'id': id})
+    newbie = wait_for(lambda: declared('newbie'), 'An approved agent did not start')
+    wait_for(lambda: 'NEWBIE BRIEF' in typed(newbie['session_id']), 'The approved agent got no brief')
+    wait_for(lambda: 'extra' in file_schedules(), 'An approved schedule was not synced')
+    assert not ours()['pending']
+    print('PASS what a trusted file adds waits for the owner, who alone approves it')
+
+    # An id removed and added back needs approval again.
+    (shop / 'muxscope.toml').write_text(approved_file)
+    wait_for(lambda: 'newbie' not in agent_states() or agent_states()['newbie']['state'] == 'superseded',
+             'Removing the approved agent did not supersede it')
+    wait_for(lambda: 'extra' not in file_schedules(), 'Removing the schedule kept it')
+    (shop / 'muxscope.toml').write_text(approved_file + '''
+[agents.newbie]
+name = "Newbie"
+provider = "omp"
+brief = "NEWBIE BRIEF"
+''')
+    wait_for(lambda: agent_states().get('newbie', {}).get('state') == 'awaiting_approval',
+             lambda: f'A re-added agent did not wait for approval again: {agent_states()}')
+    assert declared('newbie') is None
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'newbie'})
+    again = wait_for(lambda: declared('newbie'), 'The re-approved agent was not bound')
+    assert again['conversation_key'] == newbie['conversation_key'], 'Re-approved, it did not take back its conversation'
+    (shop / 'muxscope.toml').write_text(approved_file)
+    wait_for(lambda: declared('newbie') is None, 'Removing the agent again did not supersede it')
+    print('PASS an id removed and added back needs approval again, then takes back its conversation')
+
     # Killed: resumed in its own conversation.
     os.kill(helper['pid'], signal.SIGKILL)
     resumed = wait_for(lambda: (lambda a: a and a['pid'] != helper['pid'] and a)(declared('helper')),
                        'The killed agent was not resumed', timeout=60)
     assert resumed['conversation_key'] == helper['conversation_key'], (resumed, helper)
-    assert '--resume' in starts()[-1]['args'], starts()[-1]
+    started = wait_for(lambda: next((s for s in starts() if s['pid'] == resumed['pid']), None),
+                       'The resumed agent recorded no start')
+    assert '--resume' in started['args'], started
     time.sleep(1)
     assert typed(helper['session_id']).count('HELPER BRIEF') == 1, 'A resume sent the brief again'
     print('PASS a killed declared agent is resumed in its own conversation')
@@ -364,7 +432,7 @@ def run(temp, env, shop, sessions, socket, config, log):
         else:
             (shop / 'muxscope.toml').write_text('')
         wait_for(lambda: ours() and ours()['state'] == 'missing', lambda: f'A {gone} file is not shown missing: {ours()}')
-        assert {a['id'] for a in ours()['agents']} == {'lead', 'helper', 'deep'}, ours()
+        assert {a['id'] for a in ours()['agents'] if a['state'] != 'superseded'} == {'lead', 'helper', 'deep'}, ours()
         assert set(file_schedules()) == {'ping'}
         assert file_schedules()['ping']['schedule']['enabled'] == paused, 'A missing file lost the pause'
         before = declared('helper')
@@ -387,6 +455,9 @@ def run(temp, env, shop, sessions, socket, config, log):
              lambda: f'Removing an id did not supersede it: {agent_states()}')
     assert declared('deep') is None and any(a['conversation_key'] == keys['deep'] for a in agents())
     (shop / 'muxscope.toml').write_text(valid)
+    wait_for(lambda: agent_states().get('deep', {}).get('state') == 'awaiting_approval',
+             'The id back in the file did not wait for approval')
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep'})
     back = wait_for(lambda: declared('deep'), 'The id back in the file was not bound')
     assert back['conversation_key'] == keys['deep'], (back, keys)
     time.sleep(3)
@@ -430,6 +501,8 @@ def run(temp, env, shop, sessions, socket, config, log):
     count = len(starts())
     current_file = (shop / 'muxscope.toml').read_text()
     (shop / 'muxscope.toml').write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
+    wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'awaiting_approval', 'flaky was not seen')
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'flaky'})
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'failed',
              lambda: f'An uncertain start did not fail: {agent_states()}', timeout=150)
     reason = agent_states()['flaky']['reason']
@@ -455,7 +528,9 @@ def run(temp, env, shop, sessions, socket, config, log):
     owner.call('start_declared', {'folder': folder, 'id': 'helper'})
     fresh = wait_for(lambda: declared('helper'), 'The deleted agent did not start fresh')
     assert fresh['conversation_key'] != live['conversation_key']
-    assert '--resume' not in starts()[-1]['args'], starts()[-1]
+    started = wait_for(lambda: next((s for s in starts() if s['pid'] == fresh['pid']), None),
+                       'The fresh agent recorded no start')
+    assert '--resume' not in started['args'], started
     wait_for(lambda: 'HELPER BRIEF' in typed(fresh['session_id']), 'The fresh start got no brief')
     print('PASS deleting a declared agent\'s conversation pauses it, and its next start is fresh')
 
@@ -491,6 +566,14 @@ def untrust(owner, folder, file_schedules, declared, agents, fresh):
     wait_for(lambda: declared('helper') is None and any(a['pid'] == fresh['pid'] for a in agents()),
              'Untrusting stopped or kept managing the agents')
     print('PASS untrusting leaves agents running unmanaged and removes file schedules')
+
+    # A folder that is gone is untrusted by the path it was trusted at.
+    gone = Path(folder).parent / 'gone'
+    gone.mkdir()
+    owner.call('trust_project', {'folder': str(gone), 'trusted': True})
+    gone.rmdir()
+    assert owner.call('trust_project', {'folder': str(gone), 'trusted': False}) == {'folder': str(gone), 'trusted': False}
+    print('PASS a folder that no longer exists can be untrusted by its path')
 
 
 def bystander_pid(temp):

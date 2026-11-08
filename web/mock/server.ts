@@ -1544,6 +1544,12 @@ const projectFiles: J[] = [
     agents: [{ id: "lead", name: "Lead", state: "untrusted" }, { id: "backend", name: "Backend", state: "untrusted" }],
     schedules: ["nightly-review"],
   },
+  {
+    folder: "/home/demo/api", project: "api", state: "trusted",
+    agents: [{ id: "lead", name: "Lead", state: "running" }, { id: "docs", name: "Docs", state: "awaiting_approval" }],
+    schedules: [],
+    pending: [{ kind: "agent", id: "docs" }],
+  },
 ];
 
 function emit(frame: J) {
@@ -2291,6 +2297,15 @@ function handle(ws: any, frame: J) {
           for (const agent of file.agents) agent.state = frame.args.trusted ? "running" : "untrusted";
           emit({ type: "project_files", files: projectFiles });
           return ok({ folder: file.folder, trusted: frame.args.trusted });
+        }
+        case "approve_project_item": {
+          // As the server: an id a trusted file added runs once approved.
+          const file = projectFiles.find((f) => f.folder === frame.args?.folder);
+          if (!file || file.state !== "trusted") return fail("That folder is not trusted");
+          file.pending = (file.pending ?? []).filter((p: J) => !(p.kind === frame.args?.kind && p.id === frame.args?.id));
+          for (const agent of file.agents) if (frame.args?.kind === "agent" && agent.id === frame.args?.id) agent.state = "running";
+          emit({ type: "project_files", files: projectFiles });
+          return ok({ folder: file.folder, kind: frame.args.kind, id: frame.args.id, approved: true });
         }
         case "start_declared": {
           const file = projectFiles.find((f) => f.folder === frame.args?.folder);

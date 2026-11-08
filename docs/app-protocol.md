@@ -544,8 +544,9 @@ project's `muxscope.toml`: clients show it read-only; `update` and `delete` refu
 `read_only`, while `enable`, `disable`, and `run` work.
 
 `agents` actions `project_files` (every project file with its agents' states, as the core's
-`project_files`), `trust_project {folder, trusted}`, and `start_declared {folder, id}` are
-the owner's; Telegram and Discord offer none of them. While a device is connected, the
+`project_files`), `trust_project {folder, trusted}`, `approve_project_item {folder, kind, id}`
+(an agent or schedule a trusted file added, which waits until approved), and
+`start_declared {folder, id}` are the owner's; Telegram and Discord offer none of them. While a device is connected, the
 server sends a `project_files {files}` event, the same list, whenever the core reports a
 file found, edited, or trusted, or a declared agent's state changing, so trust prompts and
 declared states update without asking; a batch keeps only the last one.
@@ -706,8 +707,9 @@ as `{owner,response,text,ts_ms}` with `text` one plain paragraph
 `projects` `{name,attention,running,ready}`; `schedules`
 `{available,worker_running,paused,next,problems}` of `{id,provider,project,prompt,reminder,next_ms?,problem?,at_ms?}`,
 `problem` `failed`, `uncertain`, or `recovery`, and `file` on a project file's schedule;
-`project_files` `{folder,project,state,error?}`, the files waiting for trust (`state`
-`untrusted`) or `invalid`, when there are any; and `tasks`
+`project_files` `{folder,project,state,error?,pending}`, the files waiting for trust
+(`state` `untrusted`), `invalid`, `missing`, or with `pending` `{kind,id}` items awaiting
+approval, when there are any; and `tasks`
 `{available,timezone,pending,items}` of `{id,title,project?,due_ms?,all_day,deadline,overdue}`,
 the unfinished tasks overdue, due, or starting today. Clients reread it on
 `topic` events and every minute.

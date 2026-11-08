@@ -399,7 +399,7 @@ export interface Declared {
 
 export type ProjectFileState = "untrusted" | "invalid" | "missing" | "trusted";
 
-export type DeclaredState = "running" | "starting" | "waiting" | "paused" | "failed" | "superseded" | "untrusted";
+export type DeclaredState = "running" | "starting" | "waiting" | "paused" | "failed" | "superseded" | "awaiting_approval" | "untrusted";
 
 /** One agent a project file declares. */
 export interface DeclaredAgent {
@@ -408,6 +408,13 @@ export interface DeclaredAgent {
 	state: DeclaredState;
 	reason?: string;
 	conversation_key?: string;
+}
+
+/** An agent or schedule a trusted project file added, waiting for approval. */
+export interface PendingItem {
+	/** `agent` or `schedule`. */
+	kind: string;
+	id: string;
 }
 
 /** A project's `muxscope.toml`, as `project_files` lists it. */
@@ -421,6 +428,11 @@ export interface ProjectFile {
 	agents?: DeclaredAgent[];
 	/** Its schedules' ids in the file. */
 	schedules?: string[];
+	/**
+	 * Agents and schedules added to the trusted file since it was trusted:
+	 * none runs until the owner approves it (`approve_project_item`).
+	 */
+	pending?: PendingItem[];
 }
 
 /** Whether a project machine can be reached (docs/machines.md). */

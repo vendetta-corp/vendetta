@@ -51,15 +51,20 @@ Muxscope finds `muxscope.toml` at the root of every project it knows: the git ro
 of a folder an agent runs or ran in, or a tmux session's folder. An untrusted file
 shows as waiting for trust in the chooser, the apps, and `status`; nothing in it runs.
 
-Trust belongs to the folder: once trusted, edits to its file apply without asking.
-Only you trust a folder, from the chooser or the app; a shell, agents, the Master,
+Trust belongs to the folder. Trusting it approves every agent and schedule its file
+declares then; later edits to those apply without asking. An agent or schedule id
+added afterwards waits as awaiting approval, started or scheduled only once you
+approve it, and one removed and added back needs approval again: an agent in the
+repository or a `git pull` cannot add work that runs unasked. Only you trust a folder
+or approve what it adds, from the chooser or the app; a shell, agents, the Master,
 schedules, Telegram, and Discord cannot. A git worktree is its
 own folder and needs its own trust. Moving or recreating a trusted folder ends its
 trust.
 
 Untrusting stops Muxscope managing the file: its agents keep running as ordinary
 agents and its schedules are removed. Trusting it again picks up the same
-conversations.
+conversations. A folder that no longer exists can still be untrusted by the path it
+was trusted at; gone folders do not count toward the 256 trusted ones.
 
 ## Agents
 
@@ -129,8 +134,10 @@ and a sub-manager's brief names its manager. Agents cannot reach it.
 
 In the state directory, each 0600 with a `.lock`, written atomically, bounded:
 
-- `project-trust.json`: `{folders: {CANONICAL_PATH: {dev, ino, trusted_ms}}}`, at
-  most 256. A folder whose `(dev, ino)` differs is untrusted.
+- `project-trust.json`: `{folders: {CANONICAL_PATH: {dev, ino, trusted_ms, approved}}}`,
+  at most 256 live ones. A folder whose `(dev, ino)` differs is untrusted. `approved`
+  holds `agent:ID` and `schedule:ID`: the file's ids when it was trusted, then each one
+  the owner approved; a valid file that drops an id drops its approval.
 - `project-agents.json`: `{agents: [Declared]}`, at most 1024, one per
   `(folder, id)`:
   `{folder, id, provider, cwd, process_key?, conversation_key?, session_id?,
@@ -202,17 +209,18 @@ otherwise); it never launches.
 
 | Method | Who | Notes |
 |---|---|---|
-| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"untrusted", reason?, conversation_key?}], schedules: [id]}]}` |
+| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?}], schedules: [id], pending: [{kind, id}]}]}` |
 | `trust_project {folder, trusted}` | owner | The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
+| `approve_project_item {folder, kind, id}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted; the next pass starts or schedules it. |
 
 Event `project_files`: a file appeared, changed, or was trusted, or a declared
 agent's state changed; `agents` and `history` follow.
 
 `list_agents` and `list_history` entries of a declared agent carry
 `declared: {folder, id, paused, failed?}`. Scheduler `list`/`status` records carry
-`source`. The overview adds `project_files`: the untrusted and invalid ones,
-`{folder, project, state, error?}`.
+`source`. The overview adds `project_files`: those untrusted, invalid, missing, or
+with items awaiting approval, `{folder, project, state, error?, pending}`.
 
 ### App wire (`app_wire.rs`)
 

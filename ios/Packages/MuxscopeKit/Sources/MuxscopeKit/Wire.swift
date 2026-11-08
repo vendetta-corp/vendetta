@@ -670,6 +670,8 @@ public enum WireDeclaredState: String, Codable, Equatable, Sendable {
 	case failed
 	/// An old conversation left running unmanaged after its file changed.
 	case superseded
+	/// Added to a trusted file since it was trusted: waits for the owner.
+	case awaitingApproval = "awaiting_approval"
 	/// Its folder is not trusted.
 	case untrusted
 }
@@ -691,6 +693,18 @@ public struct WireDeclaredAgent: Codable, Equatable, Sendable {
 	}
 }
 
+/// An agent or schedule a trusted project file added, waiting for approval.
+public struct WirePendingItem: Codable, Equatable, Sendable {
+	/// `agent` or `schedule`.
+	public let kind: String
+	public let id: String
+
+	public init(kind: String, id: String) {
+		self.kind = kind
+		self.id = id
+	}
+}
+
 /// A project's `muxscope.toml`, as `project_files` lists it.
 public struct WireProjectFile: Codable, Equatable, Sendable {
 	public let folder: String
@@ -702,14 +716,18 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	public let agents: [WireDeclaredAgent]?
 	/// Its schedules' ids in the file.
 	public let schedules: [String]?
+	/// Agents and schedules added to the trusted file since it was trusted:
+	/// none runs until the owner approves it (`approve_project_item`).
+	public let pending: [WirePendingItem]?
 
-	public init(folder: String, project: String, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [String]?) {
+	public init(folder: String, project: String, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [String]?, pending: [WirePendingItem]?) {
 		self.folder = folder
 		self.project = project
 		self.state = state
 		self.error = error
 		self.agents = agents
 		self.schedules = schedules
+		self.pending = pending
 	}
 }
 

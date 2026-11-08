@@ -202,14 +202,15 @@ A project's `muxscope.toml` ([Project file](project-file.md)) declares agents th
 keeps running and schedules it keeps in step. `list_agents` and `list_history` entries of
 a declared agent carry `declared: {folder, id, paused, failed}`; scheduler records of a
 file schedule carry `source: {kind: "file", folder, id, agent?}`, and `update_schedule`
-and `delete_schedule` refuse them (`read_only`). The overview adds `project_files`, the
-untrusted and invalid ones.
+and `delete_schedule` refuse them (`read_only`). The overview adds `project_files`, those
+untrusted, invalid, missing, or with items awaiting approval, as `{folder, project, state, error?, pending}`.
 
 | Method | Notes |
 |---|---|
-| `project_files {}` | `{files: [{folder, project, state, error?, agents: [{id, name?, state, reason?, conversation_key?}], schedules: [id]}]}`: `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`; an agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, or `untrusted`. Any client. |
+| `project_files {}` | `{files: [{folder, project, state, error?, agents: [{id, name?, state, reason?, conversation_key?}], schedules: [id], pending: [{kind, id}]}]}`: `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`; an agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, `awaiting_approval`, or `untrusted`. Any client. |
 | `trust_project {folder, trusted}` | Trusts or stops trusting a folder, by canonical path. The chooser and supervised plugins only (`owner_only` otherwise). `{folder, trusted}`. |
 | `start_declared {folder, id}` | Starts a paused or failed declared agent again, resetting its backoff. Same callers. |
+| `approve_project_item {folder, kind, id}` | Approves an agent or schedule (`kind` `agent` or `schedule`) a trusted file added since it was trusted: until then it is `awaiting_approval` and listed in the file's `pending`. Same callers. |
 
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
 `delete_member`, and `close_agent` from an agent; the owner's `close_agent` pauses it.

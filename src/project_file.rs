@@ -505,17 +505,53 @@ pub(crate) struct Trusted {
     pub dev: u64,
     pub ino: u64,
     pub trusted_ms: i64,
+    /// What the owner approved in the folder's file, as `agent:ID` and
+    /// `schedule:ID`: everything in it when they trusted it, then each id
+    /// added since. An id leaving the file leaves this too.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub approved: BTreeSet<String>,
+}
+
+impl Trusted {
+    /// Whether this entry still names the folder at its path.
+    fn live(&self, folder: &str) -> bool {
+        fs::metadata(folder).is_ok_and(|meta| meta.dev() == self.dev && meta.ino() == self.ino)
+    }
+}
+
+/// An approval's key: `agent:ID` or `schedule:ID`.
+pub(crate) fn item(kind: &str, id: &str) -> String {
+    format!("{kind}:{id}")
 }
 
 impl Trust {
     /// Whether `folder` (canonical) is trusted: the same folder, not one
     /// made again at its path.
     pub(crate) fn trusts(&self, folder: &str) -> bool {
-        self.folders.get(folder).is_some_and(|trusted| {
-            fs::metadata(folder)
-                .is_ok_and(|meta| meta.dev() == trusted.dev && meta.ino() == trusted.ino)
-        })
+        self.folders
+            .get(folder)
+            .is_some_and(|trusted| trusted.live(folder))
     }
+
+    /// Whether the owner approved `kind` `id` in a trusted `folder`.
+    pub(crate) fn approves(&self, folder: &str, kind: &str, id: &str) -> bool {
+        self.trusts(folder) && self.folders[folder].approved.contains(&item(kind, id))
+    }
+}
+
+/// The agent and schedule ids a file's text names, valid or not, as
+/// approval keys.
+pub(crate) fn items_in(text: &str) -> BTreeSet<String> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return BTreeSet::new();
+    };
+    let mut items = BTreeSet::new();
+    for (section, kind) in [("agents", "agent"), ("schedules", "schedule")] {
+        if let Some(entries) = table.get(section).and_then(toml::Value::as_table) {
+            items.extend(entries.keys().map(|id| item(kind, id)));
+        }
+    }
+    items
 }
 
 pub(crate) fn trust() -> Result<Trust> {
@@ -540,29 +576,85 @@ pub(crate) fn canonical(path: &str) -> Result<String> {
 }
 
 /// Trusts or stops trusting a folder; the caller checked it is the owner.
+/// Trusting a folder approves everything its file declares now. A folder
+/// that is gone is untrusted by the path it was trusted at.
 pub(crate) fn set_trust(folder: &str, trusted: bool) -> Result<Value> {
+    if !trusted {
+        let stored = Path::new(folder).is_absolute().then(|| folder.to_owned());
+        let folder = match canonical(folder) {
+            Ok(folder) => folder,
+            Err(error) => stored
+                .filter(|path| trust().is_ok_and(|trust| trust.folders.contains_key(path)))
+                .ok_or(error)?,
+        };
+        update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+            store.folders.remove(&folder);
+            Ok(())
+        })?;
+        return Ok(json!({"folder": folder, "trusted": false}));
+    }
     let folder = canonical(folder)?;
     let meta = fs::metadata(&folder)?;
+    let approved = read(Path::new(&folder))
+        .ok()
+        .flatten()
+        .map(|text| items_in(&text))
+        .unwrap_or_default();
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
-        if trusted {
-            ensure!(
-                store.folders.contains_key(&folder) || store.folders.len() < MAX_TRUSTED,
-                "At most {MAX_TRUSTED} trusted folders"
-            );
-            store.folders.insert(
-                folder.clone(),
-                Trusted {
-                    dev: meta.dev(),
-                    ino: meta.ino(),
-                    trusted_ms: chrono::Utc::now().timestamp_millis(),
-                },
-            );
-        } else {
-            store.folders.remove(&folder);
+        if store.trusts(&folder) {
+            return Ok(());
         }
+        // Folders gone or made again count for nothing.
+        store.folders.retain(|path, trusted| trusted.live(path));
+        ensure!(
+            store.folders.len() < MAX_TRUSTED,
+            "At most {MAX_TRUSTED} trusted folders"
+        );
+        store.folders.insert(
+            folder.clone(),
+            Trusted {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                trusted_ms: chrono::Utc::now().timestamp_millis(),
+                approved: approved.clone(),
+            },
+        );
         Ok(())
     })?;
-    Ok(json!({"folder": folder, "trusted": trusted}))
+    Ok(json!({"folder": folder, "trusted": true}))
+}
+
+/// The owner approves an agent or schedule added to a trusted folder's file.
+pub(crate) fn approve(folder: &str, kind: &str, id: &str) -> Result<Value> {
+    ensure!(
+        matches!(kind, "agent" | "schedule"),
+        "Approve an agent or a schedule"
+    );
+    check_id(if kind == "agent" { "Agent" } else { "Schedule" }, id)?;
+    let folder = canonical(folder)?;
+    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+        ensure!(store.trusts(&folder), "{folder} is not trusted");
+        let entry = store.folders.get_mut(&folder).expect("trusted");
+        ensure!(
+            entry.approved.len() < 4 * (MAX_AGENTS + MAX_SCHEDULES),
+            "Too many approvals"
+        );
+        entry.approved.insert(item(kind, id));
+        Ok(())
+    })?;
+    bump();
+    Ok(json!({"folder": folder, "kind": kind, "id": id, "approved": true}))
+}
+
+/// Keeps only the approvals `present` in a trusted folder's valid file: an id
+/// that left it needs approval again to come back.
+pub(crate) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result<()> {
+    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+        if let Some(entry) = store.folders.get_mut(folder) {
+            entry.approved.retain(|item| present.contains(item));
+        }
+        Ok(())
+    })
 }
 
 // ------------------------------------------------------- declared agents
@@ -855,6 +947,16 @@ pub(crate) struct FileStatus {
     pub error: Option<String>,
     pub agents: Vec<AgentStatus>,
     pub schedules: Vec<String>,
+    /// Agents and schedules added to a trusted file that wait for the
+    /// owner's approval.
+    pub pending: Vec<Pending>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Pending {
+    /// `agent` or `schedule`.
+    pub kind: &'static str,
+    pub id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -862,7 +964,8 @@ pub(crate) struct AgentStatus {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, or `untrusted`.
+    /// `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`,
+    /// `awaiting_approval`, or `untrusted`.
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -904,10 +1007,10 @@ pub(crate) fn listing() -> Value {
 pub(crate) fn overview() -> Vec<Value> {
     files()
         .into_iter()
-        .filter(|file| file.state != "trusted")
+        .filter(|file| file.state != "trusted" || !file.pending.is_empty())
         .map(|file| {
             json!({"folder": file.folder, "project": file.project,
-            "state": file.state, "error": file.error})
+            "state": file.state, "error": file.error, "pending": file.pending})
         })
         .collect()
 }
@@ -981,6 +1084,7 @@ fn render(value: &Value) -> String {
         for agent in file["agents"].as_array().into_iter().flatten() {
             let state = match agent["state"].as_str().unwrap_or_default() {
                 "untrusted" => "waiting for trust",
+                "awaiting_approval" => "awaiting approval",
                 other => other,
             };
             out.push_str(&format!(
@@ -996,11 +1100,30 @@ fn render(value: &Value) -> String {
             }
             out.push('\n');
         }
+        let pending: Vec<&str> = file["pending"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["kind"] == "schedule")
+            .filter_map(|item| item["id"].as_str())
+            .collect();
         for schedule in file["schedules"].as_array().into_iter().flatten() {
-            out.push_str(&format!(
-                "  schedule {}\n",
-                schedule.as_str().unwrap_or_default()
-            ));
+            let id = schedule.as_str().unwrap_or_default();
+            let waiting = if pending.contains(&id) {
+                ": awaiting approval"
+            } else {
+                ""
+            };
+            out.push_str(&format!("  schedule {id}{waiting}\n"));
+        }
+        if !pending.is_empty()
+            || file["agents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|a| a["state"] == "awaiting_approval")
+        {
+            out.push_str("  approve what it added from the chooser or the Muxscope app\n");
         }
     }
     out
@@ -1122,6 +1245,7 @@ prompt = "Deps"
                     dev: meta.dev(),
                     ino: meta.ino(),
                     trusted_ms: 1,
+                    approved: items_in("[agents.a]\n[schedules.s]\nprompt = \"x\"\n"),
                 },
             );
             Ok(())
@@ -1129,6 +1253,9 @@ prompt = "Deps"
         .unwrap();
         let trust: Trust = load(&dir, TRUST).unwrap();
         assert!(trust.trusts(&name));
+        assert!(trust.approves(&name, "agent", "a") && trust.approves(&name, "schedule", "s"));
+        assert!(!trust.approves(&name, "agent", "s"), "kinds stay apart");
+        assert!(items_in("not toml [").is_empty());
         fs::remove_dir_all(&folder).unwrap();
         fs::create_dir_all(&folder).unwrap();
         assert!(!trust.trusts(&name), "a folder made again is not trusted");
