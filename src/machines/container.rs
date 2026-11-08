@@ -446,17 +446,7 @@ pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Remov
             .and_then(|directory| directory.display_name(&share.person))
             .unwrap_or(&share.person)
             .to_owned();
-        lines.push(format!(
-            "The share with {who} ({}{}) ends",
-            match share.role {
-                muxscope_protocol::ShareRole::Viewer => "viewer",
-                muxscope_protocol::ShareRole::Collaborator => "collaborator",
-            },
-            match share.kind {
-                muxscope_protocol::ShareKind::Project => ", the project",
-                muxscope_protocol::ShareKind::Chat => ", one chat",
-            }
-        ));
+        lines.push(format!("{who} no longer sees it: its share ends"));
     }
     lines.push(format!("Your checkout {} stays", entry.repo.display()));
     Ok(Removal {
@@ -546,10 +536,7 @@ pub fn listing(machines: &Value) -> Result<Value> {
                 .shares
                 .iter()
                 .filter(|share| share.project == name)
-                .map(|share| {
-                    json!({"id": share.id, "person": share.person, "role": share.role,
-                        "kind": share.kind})
-                })
+                .map(|share| json!({"id": share.id, "person": share.person}))
                 .collect();
             json!({
                 "name": name,
