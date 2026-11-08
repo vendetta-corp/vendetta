@@ -39,8 +39,9 @@ const groups = [
   { id: "g-mux", name: "muxscope" },
   { id: "g-shop", name: "acme-art.shop" },
   { id: "g-coach", name: "peak-coach" },
-  { id: "g-groceries", name: "groceries" },
-  { id: "g-garden", name: "garden" },
+  // Container projects: their groups carry the machine, as the server's do.
+  { id: "g-groceries", name: "groceries", machine: { name: "groceries", state: "running" } },
+  { id: "g-garden", name: "garden", machine: { name: "garden", state: "stopped" } },
   { id: "g-docs", name: "docs-site" },
   { id: "g-billing", name: "billing" },
 ];
