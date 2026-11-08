@@ -5,7 +5,8 @@ An owned worker lists harmless fixture agents. A manager's team, assigned
 through the worker, shows beneath it in the tree, the member from another
 project named with it; the chooser's keys then release a member, give the
 manager a tagged agent, offer a new manager for tagged agents, and dissolve
-the team. A manager started from the chooser takes its team's model and effort,
+the team. A member made a manager nests three levels, a cycle refuses, and
+dissolving the top team keeps the sub-manager's. A manager started from the chooser takes its team's model and effort,
 and E changes them through the worker. Nothing reaches a real provider or a
 user's session.
 """
@@ -328,23 +329,62 @@ def main():
                      'the new member did not show beneath its manager')
             print('PASS m gives the selected manager the tagged agents; n offers a new manager for them')
 
-            # A member never manages, and the manager's own release dissolves its team.
+            # A member manages: three levels, each beneath its manager.
             select_row('Worker two')
             key('t')
             select_row('Worker one')
             key('m')
-            wait_for(lambda: 'is a member of a team' in screen(), 'a member was allowed to manage')
+            wait_for(lambda: 'Make Worker one the manager of 1 tagged agent?' in screen()
+                     and "leaves Lead task's team" in screen(), 'm did not confirm a member managing')
+            key('Enter')
+            wait_for(lambda: team() == {key_of['lead']: [key_of['one']], key_of['one']: [key_of['two']]},
+                     'the member did not become a sub-manager')
+
+            def three_levels():
+                rows = tree()
+                at = {text: next((i for i, (_, label) in enumerate(rows) if text in label), None)
+                      for text in ('[Manager] Lead task', '[Manager] Worker one', 'Worker two')}
+                if None in at.values():
+                    return False
+                lead, sub, member = at.values()
+                return (lead < sub < member and rows[sub][0] == rows[lead][0] + 2
+                        and rows[member][0] == rows[sub][0] + 2
+                        and all('↳' not in rows[i][1] for i in (sub, member))
+                        and sum('Worker two' in label for _, label in rows) == 1)
+
+            wait_for(three_levels, 'the chooser did not nest three levels')
+            print('\n'.join(['Three levels:', *[row.split('││')[0].rstrip() for row in screen().splitlines()
+                                                 if 'Lead task' in row or 'Worker' in row]]))
+            # Never a cycle.
             key('C-t')
             select_row('Lead task')
+            key('t')
+            select_row('Worker two')
+            key('m')
+            wait_for(lambda: "Lead task leads Worker two's team, so it cannot join it" in screen(),
+                     'a cycle was offered')
+            key('C-t')
+            assert team() == {key_of['lead']: [key_of['one']], key_of['one']: [key_of['two']]}
+            print('PASS m makes a member a sub-manager, nested three levels; a cycle refuses')
+
+            # M on the top manager dissolves its team; the sub-manager keeps its own.
+            select_row('[Manager] Lead task')
             key('M')
-            wait_for(lambda: 'Dissolve 1 team?' in screen() and 'its 2 members go on without it' in screen(),
+            wait_for(lambda: 'Dissolve 1 team?' in screen() and 'its 1 member go on without it' in screen(),
                      'M on a manager did not confirm dissolving its team')
+            key('Enter')
+            wait_for(lambda: team() == {key_of['one']: [key_of['two']]}, 'the team was not dissolved')
+            # Back in its own tab, its member still beneath it.
+            wait_for(lambda: line('1: [Manager] Worker one'), 'the sub-manager did not return to its tab')
+            select_row('[Manager] Worker one')
+            key('M')
+            wait_for(lambda: 'Dissolve 1 team?' in screen(), 'M did not offer the sub-manager\'s team')
             key('Enter')
             wait_for(lambda: team() == {}, 'the team was not dissolved')
             wait_for(lambda: '[Manager]' not in screen() and all(
                 indent == 2 for indent, label in tree() if 'Worker' in label),
                 'members did not return to their own tabs')
-            print('PASS a member never manages; M on a manager dissolves its team')
+            print('PASS M on a manager dissolves its team, its sub-manager keeping its own')
 
             # d mutes the selected agent through the worker, marked in the tree; again, unmutes it.
             muted = lambda name: listed()[pids[name]]['muted']
@@ -441,8 +481,12 @@ def main():
                 'omp': {'model': 'other-model', 'effort': 'medium'}}
             print("PASS E on a manager shows its team's choice per provider and saves it; the "
                   "worker's refusals show, and Esc changes nothing")
-            for name in ('one', 'two', 'remote'):
+            for name in ('two', 'remote'):
                 assert (temp / f'{name}.log').read_bytes() == b'', f'{name} was sent input'
+            # Made a sub-manager, Worker one got its brief and nothing else.
+            brief = (temp / 'one.log').read_text(errors='replace')
+            assert brief.count('You are a Muxscope manager') == 1, brief
+            assert "member of Lead task's team" in brief and 'not muted' in brief, brief
         finally:
             stack.close()
             if client and client.poll() is None and client_name:
