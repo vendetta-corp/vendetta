@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseDeclared, startable } from "./models";
-import { agentLine, canTrust, changedRefusal, declaredTree, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine } from "./projectFiles";
+import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, cronInWords, declaredTree, fileFolded, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen } from "./projectFiles";
 import { parseSchedule } from "./schedules";
 
 describe("project files", () => {
@@ -94,5 +94,66 @@ describe("project files", () => {
     expect(parseSchedule(record({ kind: "file", folder: "/a", id: "nightly", agent: "lead" }))?.file).toEqual({ folder: "/a", id: "nightly", agent: "lead" });
     expect(parseSchedule(record())?.file).toBeUndefined();
     expect(parseSchedule(record({ kind: "hub", folder: "/a", id: "x" }))?.file).toBeUndefined();
+  });
+});
+
+describe("a file schedule in words", () => {
+  it("says common crons in words, with the zone and the raw cron", () => {
+    expect(scheduleWhen({ id: "a", cron: "30 10 * * *", timezone: "Europe/Athens", provider: "claude" })).toBe("Daily at 10:30, Europe/Athens (30 10 * * *)");
+    expect(cronInWords("0 9 * * 1")).toBe("Mondays at 09:00");
+    expect(cronInWords("0 9 * * 1-5")).toBe("Weekdays at 09:00");
+    expect(cronInWords("0 9 * * 0,6")).toBe("Weekends at 09:00");
+    expect(cronInWords("0 9 * * 1,4")).toBe("Mondays and Thursdays at 09:00");
+    expect(cronInWords("15 8 * * 7")).toBe("Sundays at 08:15");
+    expect(cronInWords("*/15 * * * *")).toBe("Every 15 minutes");
+    expect(cronInWords("5 * * * *")).toBe("Hourly at :05");
+    expect(cronInWords("0 */6 * * *")).toBe("Every 6 hours at :00");
+    expect(cronInWords("0 3 1 * *")).toBe("Monthly on the 1st at 03:00");
+    expect(cronInWords("0 3 22 * *")).toBe("Monthly on the 22nd at 03:00");
+    expect(cronInWords("0 3 11 * *")).toBe("Monthly on the 11th at 03:00");
+    expect(cronInWords("0 12 25 12 *")).toBe("Yearly on December 25 at 12:00");
+  });
+
+  it("leaves what it cannot say as the raw cron, and says a cron without a zone is UTC", () => {
+    expect(cronInWords("0 9-17 * * *")).toBe("On cron");
+    expect(cronInWords("0 9 * *")).toBe("On cron");
+    expect(scheduleWhen({ id: "a", cron: "0 9 * * 1", provider: "codex" })).toBe("Mondays at 09:00, UTC (no timezone given) (0 9 * * 1)");
+  });
+
+  it("says a one-time and an on-demand schedule", () => {
+    expect(scheduleWhen({ id: "a", at: "2026-12-01T09:00:00+02:00", provider: "codex" })).toBe("Once at 2026-12-01T09:00:00+02:00");
+    expect(scheduleWhen({ id: "a", provider: "codex" })).toBe("On demand: run now and webhooks only");
+  });
+
+  it("says what each run starts", () => {
+    expect(scheduleTarget({ id: "a", agent: "lead", provider: "claude" })).toBe("Prompts declared agent lead, while it runs");
+    expect(scheduleTarget({ id: "a", provider: "codex", reuse: true })).toBe("Codex, the same conversation each run");
+    expect(scheduleTarget({ id: "a", provider: "omp" })).toBe("A new omp agent each run");
+  });
+});
+
+describe("a file's section", () => {
+  const file = (over: Partial<ProjectFile>): ProjectFile => ({ folder: "/p", project: "p", hash: "h", state: "trusted", trusted: true, agents: [], schedules: [], pending: [], ...over });
+
+  it("is open while the file waits on the owner, folded otherwise, and the owner's choice wins", () => {
+    expect(fileFolded(file({}), {})).toBe(true);
+    expect(fileFolded(file({ state: "missing" }), {})).toBe(true);
+    expect(fileFolded(file({ state: "untrusted", trusted: false }), {})).toBe(false);
+    expect(fileFolded(file({ state: "invalid", error: "bad" }), {})).toBe(false);
+    expect(fileFolded(file({ pending: [{ kind: "agent", id: "a" }] }), {})).toBe(false);
+    expect(fileFolded(file({ state: "untrusted", trusted: false }), { "/p": true })).toBe(true);
+    expect(fileFolded(file({}), { "/p": false })).toBe(false);
+    expect(fileFolded(file({}), { "/other": false })).toBe(true);
+  });
+
+  it("states the file with what awaits approval", () => {
+    expect(fileStateLine(file({ pending: [{ kind: "agent", id: "a" }, { kind: "schedule", id: "b" }] }))).toBe("Trusted · 2 awaiting approval");
+    expect(fileStateLine(file({ state: "untrusted", trusted: false, error: "bad" }))).toBe("Untrusted, invalid");
+    expect(fileStateLine(file({ state: "missing" }))).toBe("Missing");
+  });
+
+  it("sums up a declared agent's setup", () => {
+    expect(agentSetup({ id: "a", state: "running", provider: "claude", model: "opus", effort: "medium" })).toBe("Claude Code · opus · medium effort");
+    expect(agentSetup({ id: "a", state: "running", provider: "codex" })).toBe("Codex");
   });
 });

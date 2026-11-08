@@ -1,15 +1,33 @@
 // A project's muxscope.toml on its page: whether its folder is trusted, why it
 // is invalid, what a trusted file added waiting for approval, and every agent it
 // declares, nested in its declared team, with Start where it is paused or failed.
-import { CalendarClock, Check, FileCode2, Play, ShieldCheck } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, FileCode2, Play, ShieldCheck } from "lucide-react";
+import { useRef, useState } from "react";
 import { shortPath } from "../kit/launch";
 import { type AgentState, type Topic } from "../kit/models";
-import { type DeclaredAgent, type ProjectFile, DECLARED_LABEL, agentLine, awaitsApproval, canStart, canTrust, declaredTree, pendingLine, reasonText, scheduleLine } from "../kit/projectFiles";
+import {
+  type DeclaredAgent,
+  type ProjectFile,
+  DECLARED_LABEL,
+  agentLine,
+  agentSetup,
+  awaitsApproval,
+  canStart,
+  canTrust,
+  declaredTree,
+  fileNeedsOwner,
+  fileState,
+  fileStateLine,
+  pendingCount,
+  pendingLine,
+  reasonText,
+  scheduleLine,
+  scheduleTarget,
+  scheduleWhen,
+} from "../kit/projectFiles";
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, type Confirmation, cx } from "./common";
-
-const FILE_LABEL: Record<ProjectFile["state"], string> = { untrusted: "Waiting for trust", invalid: "Invalid", missing: "Missing", trusted: "Trusted" };
+import { Avatar, Button, type Confirmation, Dialog, cx } from "./common";
 
 /** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {
@@ -58,50 +76,208 @@ function fileNote(file: ProjectFile): string | undefined {
   }
 }
 
-export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConfirm: (c: Confirmation) => void }) {
+/** Trust, Untrust, or neither, as the file's trust allows. */
+function TrustActions({ file, onConfirm }: { file: ProjectFile; onConfirm: (c: Confirmation) => void }) {
   const busy = useApp((s) => s.fileBusy.has(file.folder));
-  const note = fileNote(file);
-  const pendingSchedules = file.pending.filter((p) => p.kind === "schedule");
   return (
-    <section className={cx("project-group", "project-file", `is-${file.state}`)} aria-label={`muxscope.toml in ${shortPath(file.folder)}`}>
-      <header className="project-file__head">
-        <h2>
-          <FileCode2 size={14} aria-hidden /> muxscope.toml
-        </h2>
-        <span className="project-file__folder mono" title={file.folder}>
-          {shortPath(file.folder)}
-        </span>
-        <span className={cx("project-file__state", file.error && "is-alarm")}>{file.state === "untrusted" && file.error ? "Untrusted, invalid" : FILE_LABEL[file.state]}</span>
-        <span className="screen__spacer" />
-        {canTrust(file) && (
-          <Button size="sm" variant="primary" icon={<ShieldCheck size={14} />} busy={busy} onClick={() => onConfirm(trustConfirmation(file))}>
-            Trust
-          </Button>
-        )}
-        {file.trusted && (
-          <Button size="sm" variant="ghost" busy={busy} onClick={() => onConfirm(untrustConfirmation(file))}>
-            Untrust
-          </Button>
-        )}
-      </header>
-      {note && <p className="muted small">{note}</p>}
-      {file.error && <p className="project-file__error mono small">{file.error}</p>}
-      {file.agents.length > 0 && (
-        <div className="list" aria-label="Declared agents">
-          {declaredTree(file.agents).map(({ agent, depth }) => (
-            <DeclaredRow key={agent.id} file={file} agent={agent} depth={depth} onConfirm={onConfirm} />
-          ))}
-        </div>
+    <>
+      {canTrust(file) && (
+        <Button size="sm" variant="primary" icon={<ShieldCheck size={14} />} busy={busy} onClick={() => onConfirm(trustConfirmation(file))}>
+          Trust
+        </Button>
       )}
-      {pendingSchedules.map((p) => (
-        <PendingSchedule key={p.id} file={file} item={p} onConfirm={onConfirm} />
-      ))}
-      {file.schedules.length > 0 && (
-        <a className="project-file__schedules small" href={`#/schedules/${encodeURIComponent(file.project)}`}>
-          <CalendarClock size={13} aria-hidden /> Schedules from the file: <span className="mono">{file.schedules.map((x) => x.id).join(", ")}</span>
-        </a>
+      {file.trusted && (
+        <Button size="sm" variant="ghost" busy={busy} onClick={() => onConfirm(untrustConfirmation(file))}>
+          Untrust
+        </Button>
+      )}
+    </>
+  );
+}
+
+export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConfirm: (c: Confirmation) => void }) {
+  const chosen = useApp((s) => s.foldedFiles[file.folder]);
+  const [info, setInfo] = useState(false);
+  // Open while it waits on the owner, and kept open for this visit once shown so: acting on it never folds it away.
+  const needed = useRef(false);
+  if (fileNeedsOwner(file)) needed.current = true;
+  const folded = chosen ?? !needed.current;
+  const note = fileNote(file);
+  const pending = pendingCount(file);
+  const pendingSchedules = file.pending.filter((p) => p.kind === "schedule");
+  const where = shortPath(file.folder);
+  return (
+    <section className={cx("project-group", "project-file", `is-${file.state}`, folded && "is-folded")} aria-label={`muxscope.toml in ${where}`}>
+      <header className="project-file__head">
+        <button
+          type="button"
+          className="icon-button project-file__fold"
+          aria-expanded={!folded}
+          aria-label={folded ? `Show muxscope.toml in ${where}` : `Fold muxscope.toml in ${where}`}
+          onClick={() => store.setFileFolded(file.folder, !folded)}
+        >
+          <ChevronDown size={14} className={cx("project__chevron", folded && "is-folded")} aria-hidden />
+        </button>
+        <h2>
+          <button type="button" className="project-file__about" aria-haspopup="dialog" title="About this file" onClick={() => setInfo(true)}>
+            <FileCode2 size={14} aria-hidden />
+            <span className="project-file__name">muxscope.toml</span>
+            {!folded && (
+              <span className="project-file__folder mono" title={file.folder}>
+                {where}
+              </span>
+            )}
+            <span className={cx("project-file__state", file.error && "is-alarm")}>{fileState(file)}</span>
+            {pending && <span className="project-file__count">· {pending}</span>}
+          </button>
+        </h2>
+        <span className="screen__spacer" />
+        {!folded && <TrustActions file={file} onConfirm={onConfirm} />}
+      </header>
+      {!folded && (
+        <>
+          {note && <p className="muted small">{note}</p>}
+          {file.error && <p className="project-file__error mono small">{file.error}</p>}
+          {file.agents.length > 0 && (
+            <div className="list" aria-label="Declared agents">
+              {declaredTree(file.agents).map(({ agent, depth }) => (
+                <DeclaredRow key={agent.id} file={file} agent={agent} depth={depth} onConfirm={onConfirm} />
+              ))}
+            </div>
+          )}
+          {pendingSchedules.map((p) => (
+            <PendingSchedule key={p.id} file={file} item={p} onConfirm={onConfirm} />
+          ))}
+          {file.schedules.length > 0 && (
+            <a className="project-file__schedules small" href={`#/schedules/${encodeURIComponent(file.project)}`}>
+              <CalendarClock size={13} aria-hidden /> Schedules from the file: <span className="mono">{file.schedules.map((x) => x.id).join(", ")}</span>
+            </a>
+          )}
+        </>
+      )}
+      {info && (
+        <ProjectFileInfo
+          file={file}
+          onClose={() => setInfo(false)}
+          onConfirm={(c) => {
+            setInfo(false);
+            onConfirm(c);
+          }}
+        />
       )}
     </section>
+  );
+}
+
+/** Everything the app knows of one project file: where it is, what its state means, and what it declares. */
+export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFile; onClose: () => void; onConfirm: (c: Confirmation) => void }) {
+  const note = fileNote(file);
+  const byId = new Map(file.agents.map((a) => [a.id, a]));
+  return (
+    <Dialog title={`muxscope.toml in ${shortPath(file.folder)}`} onClose={onClose} wide className="file-info" footer={<TrustActions file={file} onConfirm={onConfirm} />}>
+      <dl className="file-info__facts">
+        <dt>Project</dt>
+        <dd>{file.project}</dd>
+        <dt>Folder</dt>
+        <dd className="mono">{file.folder}</dd>
+        <dt>State</dt>
+        <dd>
+          <span className={cx(file.error && "is-alarm")}>{fileStateLine(file)}</span>
+          {(note ?? STATE_MEANING[file.state]) && <span className="file-info__note muted">{note ?? STATE_MEANING[file.state]}</span>}
+        </dd>
+      </dl>
+      {file.error && (
+        <section className="file-info__section" aria-label="Error">
+          <h3>Error</h3>
+          <pre className="project-file__error mono small">{file.error}</pre>
+        </section>
+      )}
+      <section className="file-info__section" aria-label="Agents">
+        <h3>
+          Agents <span className="num muted">{file.agents.length}</span>
+        </h3>
+        {file.agents.length ? (
+          <ul className="file-info__list">
+            {declaredTree(file.agents).map(({ agent }) => {
+              const why = reasonText(agent.reason);
+              const manager = agent.manager ? byId.get(agent.manager) : undefined;
+              return (
+                <li key={agent.id} data-declared={agent.id}>
+                  <span className="file-info__line">
+                    <strong>{agent.name ?? agent.id}</strong> <span className="mono muted">{agent.id}</span>
+                    <span className="screen__spacer" />
+                    <span className={cx("file-info__state", agent.state === "failed" && "is-alarm")}>
+                      {DECLARED_LABEL[agent.state]}
+                      {why ? `: ${why}` : ""}
+                    </span>
+                  </span>
+                  <span className="file-info__detail muted">
+                    {agentSetup(agent)}
+                    {agent.manages && " · manages a team"}
+                    {agent.manager && ` · in ${manager?.name ?? agent.manager}’s team`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="muted small">It declares no agents.</p>
+        )}
+      </section>
+      <section className="file-info__section" aria-label="Schedules">
+        <h3>
+          Schedules <span className="num muted">{file.schedules.length}</span>
+        </h3>
+        {file.schedules.length ? (
+          <ul className="file-info__list">
+            {file.schedules.map((schedule) => (
+              <li key={schedule.id} data-schedule={schedule.id}>
+                <span className="file-info__line">
+                  <strong className="mono">{schedule.id}</strong>
+                </span>
+                <span className="file-info__detail">{scheduleWhen(schedule)}</span>
+                <span className="file-info__detail muted">{scheduleTarget(schedule)}</span>
+                {schedule.cwd && <span className="file-info__detail mono muted">{schedule.cwd}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted small">It declares no schedules.</p>
+        )}
+      </section>
+      {file.pending.length > 0 && (
+        <section className="file-info__section" aria-label="Awaiting approval">
+          <h3>
+            Awaiting approval <span className="num muted">{file.pending.length}</span>
+          </h3>
+          <ul className="file-info__list">
+            {file.pending.map((item) => (
+              <li key={`${item.kind}:${item.id}`} className="file-info__pending">
+                <span className="file-info__detail">{pendingLine(item, file.agents)}</span>
+                {file.state === "trusted" && <ApproveButton file={file} item={item} onConfirm={onConfirm} />}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <p className="file-info__about muted small">
+        Trusting the folder runs what its file declares and keeps it in step with later edits; anything added afterwards waits for your approval. The file is edited in the repository, not here.
+      </p>
+    </Dialog>
+  );
+}
+
+/** What a state means where the file's own note says nothing. */
+const STATE_MEANING: Partial<Record<ProjectFile["state"], string>> = {
+  trusted: "Its agents run and its schedules are in the scheduler, kept in step with the file.",
+};
+
+function ApproveButton({ file, item, onConfirm }: { file: ProjectFile; item: PendingItem; onConfirm: (c: Confirmation) => void }) {
+  const busy = useApp((s) => s.fileBusy.has(`${file.folder} ${item.kind}:${item.id}`));
+  return (
+    <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => onConfirm(approveConfirmation(file, item))}>
+      Approve
+    </Button>
   );
 }
 
