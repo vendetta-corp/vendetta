@@ -4214,8 +4214,10 @@ impl App {
             None => return None,
         };
         Some(match file.state {
+            // One that does not check is never trusted; its trusted folder
+            // can be untrusted.
+            _ if file.error.is_some() && !file.trusted => return None,
             "untrusted" => "trust project file",
-            "invalid" => return None,
             _ if !file.pending.is_empty() => "approve",
             _ => "untrust project file",
         })

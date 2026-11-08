@@ -1031,6 +1031,7 @@ impl Reconciler {
                 folder: folder.clone(),
                 project: seen.project.clone(),
                 state,
+                trusted,
                 error: seen.error.clone(),
                 pending: {
                     if trusted && let Some(checked) = fresh {

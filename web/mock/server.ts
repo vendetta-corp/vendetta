@@ -1556,7 +1556,7 @@ const BILLING_DOCS = { id: "docs", name: "API docs", state: "awaiting_approval",
 const BILLING_DEPS = { id: "weekly-deps", cron: "0 9 * * 1", timezone: "Europe/Athens", provider: "codex", reuse: true, cwd: "/home/demo/billing/backend" };
 const INITIAL_PROJECT_FILES: J[] = [
   {
-    folder: "/home/demo/shop", project: "shop", hash: "shop-1", state: "untrusted",
+    folder: "/home/demo/shop", project: "shop", hash: "shop-1", state: "untrusted", trusted: false,
     agents: [
       { id: "lead", name: "Lead", state: "untrusted", provider: "claude", model: "opus", effort: "medium", manages: true },
       { id: "backend", name: "Backend", state: "untrusted", manager: "lead", provider: "codex", manages: false },
@@ -1564,7 +1564,7 @@ const INITIAL_PROJECT_FILES: J[] = [
     schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }],
   },
   {
-    folder: "/home/demo/api", project: "api", hash: "api-1", state: "trusted",
+    folder: "/home/demo/api", project: "api", hash: "api-1", state: "trusted", trusted: true,
     agents: [
       { id: "lead", name: "Lead", state: "running", provider: "claude", manages: true },
       { id: "docs", name: "Docs", state: "awaiting_approval", manager: "lead", provider: "omp", manages: false },
@@ -1576,7 +1576,7 @@ const INITIAL_PROJECT_FILES: J[] = [
     ],
   },
   {
-    folder: "/home/demo/peak-coach", project: "peak-coach", hash: "coach-1", state: "untrusted",
+    folder: "/home/demo/peak-coach", project: "peak-coach", hash: "coach-1", state: "untrusted", trusted: false,
     agents: [
       { id: "coach", name: "Coach", state: "untrusted", provider: "claude", model: "opus", effort: "medium", manages: true },
       { id: "meals", name: "Meal planner", state: "untrusted", manager: "coach", provider: "codex", manages: false },
@@ -1584,7 +1584,7 @@ const INITIAL_PROJECT_FILES: J[] = [
     schedules: [{ id: "morning-plan", cron: "30 7 * * *", timezone: "Europe/Athens", agent: "coach", provider: "claude", reuse: false }],
   },
   {
-    folder: "/home/demo/billing", project: "billing", hash: "billing-1", state: "trusted",
+    folder: "/home/demo/billing", project: "billing", hash: "billing-1", state: "trusted", trusted: true,
     agents: [
       { id: "lead", name: "Billing lead", state: "running", conversation_key: "claude:billing-lead", provider: "claude", model: "opus", effort: "high", manages: true },
       { id: "backend", name: "Invoice API", state: "paused", manager: "lead", provider: "codex", manages: false },
@@ -1594,7 +1594,7 @@ const INITIAL_PROJECT_FILES: J[] = [
     schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }, BILLING_DEPS],
     pending: [{ kind: "agent", id: "docs", agent: BILLING_DOCS }, { kind: "schedule", id: "weekly-deps", schedule: BILLING_DEPS }],
   },
-  { folder: "/home/demo/recipes", project: "recipes", hash: "recipes-1", state: "invalid", error: "agents.cook: unknown key `nmae`", agents: [], schedules: [] },
+  { folder: "/home/demo/recipes", project: "recipes", hash: "recipes-1", state: "invalid", trusted: true, error: "agents.cook: unknown key `nmae`", agents: [], schedules: [] },
 ];
 const projectFiles: J[] = structuredClone(INITIAL_PROJECT_FILES);
 
@@ -2361,6 +2361,7 @@ function handle(ws: any, frame: J) {
           if (frame.args.trusted && file.state === "invalid") return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
           if (frame.args.trusted && frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
           file.state = frame.args.trusted ? "trusted" : "untrusted";
+          file.trusted = Boolean(frame.args.trusted);
           file.pending = [];
           for (const agent of file.agents) agent.state = frame.args.trusted ? "running" : "untrusted";
           // Untrusted, its agents run on as ordinary agents and its schedules are removed.

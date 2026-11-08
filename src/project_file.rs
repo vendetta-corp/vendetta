@@ -1058,6 +1058,11 @@ pub(crate) struct FileStatus {
     /// `untrusted`, `invalid`, `missing`, or `trusted`.
     #[serde(deserialize_with = "file_state")]
     pub state: Known,
+    /// Whether its folder is trusted. A file that does not check is
+    /// `untrusted` with an `error` in an untrusted folder, which nobody can
+    /// trust until it checks, and `invalid` in a trusted one, which the owner
+    /// can untrust; `missing` is always trusted.
+    pub trusted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// The file's content hash, which trusting and approving take back.
@@ -1121,6 +1126,8 @@ pub(crate) struct ScheduleStatus {
     pub agent: Option<String>,
     pub provider: String,
     pub reuse: bool,
+    /// The folder it starts in, absolute: the file's `cwd` resolved inside
+    /// the project folder. Absent when it prompts a declared agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 }
@@ -1285,7 +1292,8 @@ pub(crate) fn overview() -> Vec<Value> {
         .filter(|file| file.state != "trusted" || !file.pending.is_empty())
         .map(|file| {
             json!({"folder": file.folder, "project": file.project,
-            "state": file.state, "error": file.error, "pending": file.pending})
+            "state": file.state, "trusted": file.trusted, "error": file.error,
+            "pending": file.pending})
         })
         .collect()
 }

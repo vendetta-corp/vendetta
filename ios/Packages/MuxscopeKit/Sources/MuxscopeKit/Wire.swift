@@ -718,6 +718,8 @@ public struct WireFileSchedule: Codable, Equatable, Sendable {
 	public let agent: String?
 	public let provider: String
 	public let reuse: Bool?
+	/// The folder it starts in, absolute: the file's `cwd` resolved inside
+	/// the project folder. Absent when it prompts a declared agent.
 	public let cwd: String?
 
 	public init(id: String, cron: String?, at: String?, timezone: String?, agent: String?, provider: String, reuse: Bool?, cwd: String?) {
@@ -757,6 +759,12 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	/// `approve_project_item` take back as what the owner was shown.
 	public let hash: String?
 	public let state: WireProjectFileState
+	/// Whether its folder is trusted. A file that does not check is
+	/// `untrusted` with an `error` in an untrusted folder, which nobody can
+	/// trust until it checks, and `invalid` in a trusted one, which the owner
+	/// can untrust; `missing` is always trusted. Offer Trust only when it is
+	/// false and there is no `error`, and Untrust only when it is true.
+	public let trusted: Bool?
 	/// Why it is invalid.
 	public let error: String?
 	/// Its agents; the overview leaves them out.
@@ -768,11 +776,12 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	/// none runs until the owner approves it (`approve_project_item`).
 	public let pending: [WirePendingItem]?
 
-	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, pending: [WirePendingItem]?) {
+	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, trusted: Bool?, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, pending: [WirePendingItem]?) {
 		self.folder = folder
 		self.project = project
 		self.hash = hash
 		self.state = state
+		self.trusted = trusted
 		self.error = error
 		self.agents = agents
 		self.schedules = schedules

@@ -684,6 +684,13 @@ pub struct ProjectFile {
     #[serde(default)]
     pub hash: String,
     pub state: ProjectFileState,
+    /// Whether its folder is trusted. A file that does not check is
+    /// `untrusted` with an `error` in an untrusted folder, which nobody can
+    /// trust until it checks, and `invalid` in a trusted one, which the owner
+    /// can untrust; `missing` is always trusted. Offer Trust only when it is
+    /// false and there is no `error`, and Untrust only when it is true.
+    #[serde(default)]
+    pub trusted: bool,
     /// Why it is invalid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -734,6 +741,8 @@ pub struct FileSchedule {
     pub provider: String,
     #[serde(default)]
     pub reuse: bool,
+    /// The folder it starts in, absolute: the file's `cwd` resolved inside
+    /// the project folder. Absent when it prompts a declared agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 }

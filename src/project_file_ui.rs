@@ -224,7 +224,9 @@ pub(crate) fn decide(
         .iter()
         .filter(|item| only.is_none_or(|(kind, id)| item.kind == kind && item.id == id))
         .collect();
-    if file.state == "invalid" {
+    // An invalid file is never trusted or approved; its folder, when
+    // trusted, can still be untrusted.
+    if file.error.is_some() && (!file.trusted || only.is_some()) {
         return Err(format!(
             "{file_name} does not check, so nothing in it can be trusted or approved: {}",
             file.error.as_deref().unwrap_or("fix it first")
@@ -245,7 +247,7 @@ pub(crate) fn decide(
                     .collect(),
                 file.schedules.iter().collect(),
             ),
-            _ if !pending.is_empty() => {
+            "trusted" if !pending.is_empty() => {
                 let mut agents = Vec::new();
                 let mut schedules = Vec::new();
                 for item in &pending {
@@ -387,14 +389,24 @@ pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<
         Style::default().fg(FG).bold(),
     )];
     let state = match file.state {
+        "untrusted" if file.error.is_some() => format!(
+            "{} Waiting for your trust, but it does not check: {}. Fix it to trust it.",
+            icons.get(Icon::Untrusted),
+            file.error.as_deref().unwrap_or_default()
+        ),
         "untrusted" => format!(
             "{} Waiting for your trust: nothing in it runs. {trust_key} lists what it starts and trusts it.",
             icons.get(Icon::Untrusted)
         ),
         "invalid" => format!(
-            "{} Invalid: {}. Nothing changes until it checks; below is what runs now.",
+            "{} Invalid: {}. Nothing changes until it checks; below is what runs now.{}",
             icons.get(Icon::Invalid),
-            file.error.as_deref().unwrap_or("it does not check")
+            file.error.as_deref().unwrap_or("it does not check"),
+            if file.trusted {
+                format!(" {trust_key} stops trusting it.")
+            } else {
+                String::new()
+            }
         ),
         "missing" => format!(
             "{} Gone or empty: what it declared runs on. {trust_key} stops trusting it.",
@@ -472,6 +484,7 @@ pub(crate) mod tests {
     /// team that backend is in; web failed uncertainly; one schedule.
     pub(crate) fn listing(folder: &str, state: &str, agents: [&str; 3]) -> Value {
         json!({"files": [{"folder": folder, "project": "shop", "hash": "h1", "state": state,
+            "trusted": state != "untrusted",
             "agents": [
                 {"id": "lead", "name": "Lead", "state": agents[0], "provider": "claude",
                  "model": "opus", "manages": true},
@@ -531,6 +544,7 @@ pub(crate) mod tests {
         // Pending items list their own detail, alone when one is chosen.
         let mut trusted = file.clone();
         trusted.state = "trusted";
+        trusted.trusted = true;
         trusted.pending = vec![
             Pending::agent(file.agents[2].clone()),
             Pending::schedule(ScheduleStatus {
@@ -576,14 +590,21 @@ pub(crate) mod tests {
             decide(&trusted, None, &icons).unwrap().decision,
             Decision::Untrust
         );
+        // One that does not check: never trusted; its trusted folder untrusted.
         let mut invalid = file.clone();
-        invalid.state = "invalid";
         invalid.error = Some("unknown key".into());
         assert!(
             decide(&invalid, None, &icons)
                 .unwrap_err()
                 .contains("unknown key")
         );
+        invalid.state = "invalid";
+        invalid.trusted = true;
+        assert_eq!(
+            decide(&invalid, None, &icons).unwrap().decision,
+            Decision::Untrust
+        );
+        assert!(decide(&invalid, Some(("agent", "web")), &icons).is_err());
     }
 
     #[test]
