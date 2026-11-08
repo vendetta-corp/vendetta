@@ -638,7 +638,7 @@ fn run(
     if let Some(server) = &control {
         crate::project_reconcile::start(
             config.tmux_socket(),
-            server.watch_agents(),
+            server.agent_watcher(),
             server.owner_alert(),
         )?;
     }

@@ -21,6 +21,9 @@ use std::{
 /// Tells the owner something: a title and a line.
 pub(crate) type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
+/// Starts watching the worker's agent listings; dropping the receiver ends it.
+pub(crate) type Watcher = Arc<dyn Fn() -> Receiver<crate::control_server::Listing> + Send + Sync>;
+
 /// How often candidate roots are found again and untrusted files read.
 const COLD: Duration = Duration::from_secs(60);
 /// Files are read again at least this often; inotify wakes a trusted
@@ -60,25 +63,29 @@ fn backoff(quick: u32) -> Duration {
 }
 
 /// Starts the reconciler on its own watched thread.
-pub(crate) fn start(
-    tmux_socket: PathBuf,
-    listings: Receiver<crate::control_server::Listing>,
-    alert: Alerter,
-) -> std::io::Result<()> {
+pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io::Result<()> {
     thread::Builder::new()
         .name("project-files".into())
         .spawn(move || {
             let heartbeat =
                 muxscope_protocol::Heartbeat::new("Project files", Duration::from_secs(120));
             let mut reconciler = Reconciler::new(tmux_socket, alert);
+            // Agent listings keep the worker scanning: only while a trusted
+            // file declares an agent.
+            let mut listings: Option<Receiver<crate::control_server::Listing>> = None;
             loop {
                 heartbeat.beat();
-                let mut latest = None;
-                while let Ok(listing) = listings.try_recv() {
-                    latest = Some(listing);
-                }
-                if let Some(listing) = latest {
-                    reconciler.live = Some(listing);
+                if reconciler.declares() {
+                    let listings = listings.get_or_insert_with(|| watcher());
+                    let mut latest = None;
+                    while let Ok(listing) = listings.try_recv() {
+                        latest = Some(listing);
+                    }
+                    if let Some(listing) = latest {
+                        reconciler.live = Some(listing);
+                    }
+                } else if listings.take().is_some() {
+                    reconciler.live = None;
                 }
                 if let Err(error) = reconciler.pass(&heartbeat) {
                     eprintln!("Project files: {error:#}");
@@ -155,7 +162,7 @@ impl Reconciler {
             files: BTreeMap::new(),
             runs: HashMap::new(),
             starts: VecDeque::new(),
-            wake: crate::file_wake::Wake::new(),
+            wake: crate::file_wake::Wake::named(project_file::FILE_NAME),
             first: true,
             woken: false,
             born: Instant::now(),
@@ -168,6 +175,25 @@ impl Reconciler {
             self.control = Some((Control::new(host.clone()).local_only(), host));
         }
         Ok(self.control.as_mut().expect("just opened"))
+    }
+
+    /// Whether a trusted folder has an agent to keep running.
+    fn declares(&self) -> bool {
+        let Some(trust) = &self.last_trust else {
+            return false;
+        };
+        project_file::current().is_ok_and(|store| {
+            store
+                .agents
+                .iter()
+                .any(|agent| agent.active() && trust.trusts(&agent.folder))
+        }) || self.files.iter().any(|(folder, seen)| {
+            trust.trusts(folder)
+                && seen
+                    .checked
+                    .as_ref()
+                    .is_some_and(|checked| !checked.agents.is_empty())
+        })
     }
 
     fn master(&self) -> Option<String> {

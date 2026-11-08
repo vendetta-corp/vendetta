@@ -288,6 +288,17 @@ impl Server {
         })
     }
 
+    /// Starts `watch_agents` on demand: the reconciler watches only while
+    /// a trusted project file declares an agent, and drops it otherwise.
+    pub(crate) fn agent_watcher(&self) -> crate::project_reconcile::Watcher {
+        let hub = self.hub.clone();
+        Arc::new(move || {
+            let (sender, receiver) = mpsc::sync_channel(8);
+            hub.lock().unwrap().watchers.push(sender);
+            receiver
+        })
+    }
+
     /// Agent listings as they change, keeping the scan running without plugins.
     pub(crate) fn watch_agents(&self) -> Receiver<Listing> {
         let (sender, receiver) = mpsc::sync_channel(8);
