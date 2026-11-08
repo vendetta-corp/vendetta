@@ -100,6 +100,9 @@ impl Drop for Slot<'_> {
 
 static SLOTS: std::sync::LazyLock<Slots> = std::sync::LazyLock::new(Slots::default);
 
+/// The longest frame a peer may send: a prompt with its images fits.
+const MAX_FRAME: usize = 24 * 1024 * 1024;
+
 /// The most peer connections served at once.
 const MAX_CONNECTIONS: usize = 64;
 
@@ -227,18 +230,19 @@ pub fn connect(_name: &str) -> Result<UnixStream> {
 
 pub fn listen(peers: Arc<Peers>) -> Result<()> {
     let listener = bind(&peers.directory().me.socket)?;
-    let live = Arc::new(Mutex::new(0usize));
+    let live = Arc::new(Mutex::new(Admitted::default()));
     thread::Builder::new()
         .name("peer-accept".into())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                {
-                    let mut live = live.lock().unwrap();
-                    if *live >= MAX_CONNECTIONS {
-                        continue;
-                    }
-                    *live += 1;
+                // Whose it is, before anything is read: nobody this worker
+                // knows holds no slot, and nobody holds another's.
+                let Ok((_, uid)) = muxscope_protocol::process::peer(&stream) else {
+                    continue;
+                };
+                if !live.lock().unwrap().admit(&peers.directory(), uid) {
+                    continue;
                 }
                 let (serving, counted) = (peers.clone(), live.clone());
                 let spawned =
@@ -248,14 +252,58 @@ pub fn listen(peers: Arc<Peers>) -> Result<()> {
                             if let Err(error) = connection(&serving, stream) {
                                 eprintln!("Instance link ended: {error:#}");
                             }
-                            *counted.lock().unwrap() -= 1;
+                            counted.lock().unwrap().leave(uid);
                         });
                 if spawned.is_err() {
-                    *live.lock().unwrap() -= 1;
+                    live.lock().unwrap().leave(uid);
                 }
             }
         })?;
     Ok(())
+}
+
+/// The most connections one uid holds: a link's events and its pool of calls.
+const PER_UID: usize = 16;
+
+/// Connections served, by uid.
+#[derive(Default)]
+struct Admitted(HashMap<u32, usize>);
+
+impl Admitted {
+    /// Takes a slot for a connection from `uid`: a person in the directory
+    /// (under the test seam, this user, whose people all run as it), within
+    /// its own and the total limits.
+    fn admit(&mut self, directory: &Directory, uid: u32) -> bool {
+        let known = if directory.claimed {
+            uid == super::identity::current_uid()
+        } else {
+            directory.by_uid(uid).is_some()
+        };
+        let limit = if directory.claimed {
+            MAX_CONNECTIONS
+        } else {
+            PER_UID
+        };
+        let total: usize = self.0.values().sum();
+        let theirs = self.0.entry(uid).or_default();
+        if !known || *theirs >= limit || total >= MAX_CONNECTIONS {
+            if *theirs == 0 {
+                self.0.remove(&uid);
+            }
+            return false;
+        }
+        *theirs += 1;
+        true
+    }
+
+    fn leave(&mut self, uid: u32) {
+        if let Some(count) = self.0.get_mut(&uid) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.0.remove(&uid);
+            }
+        }
+    }
 }
 
 type Writer = Arc<Mutex<UnixStream>>;
@@ -303,7 +351,8 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
     // Whoever connects says hello at once, or holds no connection.
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     let mut reader = BufReader::new(stream);
-    let Some(Frame::Request { id, method, params }) = muxscope_protocol::read_frame(&mut reader)?
+    let Some(Frame::Request { id, method, params }) =
+        muxscope_protocol::read_frame_within(&mut reader, MAX_FRAME)?
     else {
         bail!("A link must start with a request");
     };
@@ -342,7 +391,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
         subscription: None,
     };
     let result = (|| -> Result<()> {
-        while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
+        while let Some(frame) = muxscope_protocol::read_frame_within(&mut reader, MAX_FRAME)? {
             let Frame::Request { id, method, params } = frame else {
                 bail!("Links may only send requests");
             };
@@ -884,6 +933,38 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
         assert!(!held.is_empty(), "{refused:#}");
         assert!(connect_within("muxscope-test-peer-nobody", IO_TIMEOUT).is_err());
+    }
+
+    fn person(name: &str, uid: u32) -> Person {
+        Person {
+            name: name.into(),
+            display_name: name.into(),
+            uid,
+            admin: false,
+            socket: format!("s-{uid}"),
+        }
+    }
+
+    #[test]
+    fn only_known_uids_hold_slots_and_each_a_few() {
+        let directory = Directory {
+            me: person("georgi", 1000),
+            people: vec![person("ana", 1001), person("bob", 1002)],
+            claimed: false,
+        };
+        let mut admitted = Admitted::default();
+        assert!(!admitted.admit(&directory, 4242), "a stranger");
+        assert!(admitted.0.is_empty());
+        for _ in 0..PER_UID {
+            assert!(admitted.admit(&directory, 1001));
+        }
+        assert!(!admitted.admit(&directory, 1001), "ana past her slots");
+        assert!(
+            admitted.admit(&directory, 1002),
+            "bob is not held up by ana"
+        );
+        admitted.leave(1001);
+        assert!(admitted.admit(&directory, 1001));
     }
 
     #[test]
