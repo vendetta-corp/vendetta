@@ -272,19 +272,24 @@ pub fn targets(
             dir: instance_host_dir(instance),
             uid: *uid,
         });
-        if let Some((reported_uid, machines)) = reported.get(instance)
-            && reported_uid == uid
-        {
-            for machine in machines {
-                targets.push(Target {
-                    id: format!("instance:{instance}/machine:{machine}"),
-                    kind: "machine",
-                    instance: Some(instance.clone()),
-                    machine: Some(machine.clone()),
-                    dir: instance_machine_dir(instance, machine),
-                    uid: *uid,
-                });
-            }
+        // Its machines, as its link reported them, only under the uid this
+        // registry has for it. The listener's directory check already refuses
+        // a link from a uid nobody registered; the proxy does not rely on it.
+        let Some((reported_uid, machines)) = reported.get(instance) else {
+            continue;
+        };
+        if reported_uid != uid {
+            continue;
+        }
+        for machine in machines {
+            targets.push(Target {
+                id: format!("instance:{instance}/machine:{machine}"),
+                kind: "machine",
+                instance: Some(instance.clone()),
+                machine: Some(machine.clone()),
+                dir: instance_machine_dir(instance, machine),
+                uid: *uid,
+            });
         }
     }
     targets
@@ -310,7 +315,28 @@ pub fn current_targets() -> Result<Vec<Target>> {
                 .map(|machine| (name.clone(), machine.directory))
         })
         .collect::<Vec<_>>();
-    let instances = crate::instances::registry::Store::peek(&state)?
+    let instances = served_instances(&state)?;
+    // SAFETY: getuid has no failure mode.
+    let my_uid = unsafe { libc::getuid() };
+    let reported = merged(&instance_machines().lock().unwrap());
+    Ok(targets(&machines, &instances, &reported, my_uid))
+}
+
+/// The instances the proxy serves: this registry's ready ones that use the
+/// admin's login, by name and uid. Under the core's test seam, where every
+/// worker runs as one user and no registry is made, the seam's directory
+/// stands in for the registry: its people besides the admin, at their uid.
+fn served_instances(state: &Path) -> Result<Vec<(String, u32)>> {
+    if std::env::var_os(crate::peers::identity::TEST_ENV).is_some() {
+        let directory = crate::peers::identity::directory(state, None)?;
+        return Ok(directory
+            .people
+            .into_iter()
+            .filter(|person| !person.admin)
+            .map(|person| (person.name, person.uid))
+            .collect());
+    }
+    Ok(crate::instances::registry::Store::peek(state)?
         .instances
         .into_iter()
         .filter(|instance| {
@@ -318,11 +344,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
                 && instance.claude == crate::instances::registry::Claude::Proxy
         })
         .filter_map(|instance| Some((instance.name, instance.uid?)))
-        .collect::<Vec<_>>();
-    // SAFETY: getuid has no failure mode.
-    let my_uid = unsafe { libc::getuid() };
-    let reported = merged(&instance_machines().lock().unwrap());
-    Ok(targets(&machines, &instances, &reported, my_uid))
+        .collect())
 }
 
 pub fn targets_value() -> Result<Value> {
@@ -504,36 +526,36 @@ mod tests {
         reported.insert("ana".to_owned(), (1001, vec!["shop".to_owned()]));
         // A report naming another uid is not this instance's.
         reported.insert("eve".to_owned(), (1999, vec!["x".to_owned()]));
+        // Not in this registry (unregistered, or with its own account): none.
+        reported.insert("bo".to_owned(), (1003, vec!["lab".to_owned()]));
         let targets = targets(&machines, &instances, &reported, 1000);
         let ids: Vec<_> = targets
             .iter()
             .map(|t| (t.id.as_str(), t.dir.display().to_string(), t.uid))
             .collect();
-        assert_eq!(
-            ids,
-            [
-                (
-                    "machine:groceries",
-                    "/s/machines/groceries/claude".into(),
-                    1000
-                ),
-                (
-                    "instance:ana",
-                    "/var/lib/muxscope-claude/ana/host".into(),
-                    1001
-                ),
-                (
-                    "instance:ana/machine:shop",
-                    "/var/lib/muxscope-claude/ana/machines/shop".into(),
-                    1001
-                ),
-                (
-                    "instance:eve",
-                    "/var/lib/muxscope-claude/eve/host".into(),
-                    1002
-                ),
-            ]
-        );
+        let expected: Vec<(&str, String, u32)> = vec![
+            (
+                "machine:groceries",
+                "/s/machines/groceries/claude".into(),
+                1000,
+            ),
+            (
+                "instance:ana",
+                "/var/lib/muxscope-claude/ana/host".into(),
+                1001,
+            ),
+            (
+                "instance:ana/machine:shop",
+                "/var/lib/muxscope-claude/ana/machines/shop".into(),
+                1001,
+            ),
+            (
+                "instance:eve",
+                "/var/lib/muxscope-claude/eve/host".into(),
+                1002,
+            ),
+        ];
+        assert_eq!(ids, expected);
     }
 
     #[test]

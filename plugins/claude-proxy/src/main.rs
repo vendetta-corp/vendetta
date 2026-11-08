@@ -34,7 +34,7 @@ const IN_ALL: usize = 256;
 const SOCKET: &str = "claude.sock";
 /// Targets are read again on the worker's events (`claude_proxy`, a machine's
 /// or a person's change), and this often besides.
-const RESYNC: Duration = Duration::from_secs(30);
+const RESYNC: Duration = Duration::from_secs(10);
 /// The refresh-ahead check.
 const CHECK: Duration = Duration::from_secs(30);
 /// A target used within this long keeps the login refreshed ahead.
