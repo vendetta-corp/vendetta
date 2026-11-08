@@ -254,6 +254,9 @@ struct CanvasTidy {
 struct CanvasColor {
     project: String,
     color: u32,
+    /// Whose shared project, for a frame another person's project draws.
+    #[serde(default)]
+    person: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -3036,7 +3039,14 @@ impl Control {
     }
 
     fn canvas_windows_in(&mut self, ended: bool) -> Result<CanvasParts> {
-        let listing = self.call("list_agents", json!({}))?;
+        // Agents other people share with the owner are on the board too.
+        let mut listing = self.call("list_agents", json!({}))?;
+        if !self.local_only && !self.without_peers {
+            let shared = crate::peers::route::shared_entries(self, false);
+            if let Some(entries) = listing["agents"].as_array_mut() {
+                entries.extend(shared);
+            }
+        }
         let master = crate::personal_hub::load_config()
             .map(|config| config.master.project)
             .unwrap_or_default();
@@ -3057,6 +3067,14 @@ impl Control {
         let mut windows: Vec<(Value, crate::launch::Origin)> = Vec::new();
         for entry in entries {
             let mut window = crate::overview::agent(entry);
+            // A person's shared project is a frame of its own.
+            if let Some(person) = entry["shared"]["person"].as_str() {
+                window["shared"] = entry["shared"].clone();
+                window["project"] = json!(crate::canvas::shared_project(
+                    person,
+                    &text(&entry["project"])
+                ));
+            }
             let process_key = text(&entry["process_key"]);
             let key = if text(&entry["session_id"]).is_empty() {
                 process_key.clone()
@@ -3700,8 +3718,18 @@ impl Control {
                 self.require_owner(name)?;
                 let args: CanvasColor = serde_json::from_value(arguments)?;
                 let parts = self.canvas_windows(false)?;
+                let project = match &args.person {
+                    Some(person) => {
+                        ensure!(
+                            muxscope_protocol::valid_person_name(person),
+                            "Invalid person name"
+                        );
+                        crate::canvas::shared_project(person, &args.project)
+                    }
+                    None => args.project.clone(),
+                };
                 crate::canvas::recolor(
-                    &args.project,
+                    &project,
                     args.color,
                     &parts.members,
                     chrono::Utc::now().timestamp_millis(),

@@ -444,8 +444,18 @@ fn listing(
     if let Some(entries) = listing[list].as_array_mut() {
         annotate_given(entries);
     }
+    let added = shared_entries(control, history);
+    if let Some(entries) = listing[list].as_array_mut() {
+        entries.extend(added);
+    }
+    Ok(listing)
+}
+
+/// What other people share with this person, as listings show it: live
+/// agents, or with `history` their conversations.
+pub(crate) fn shared_entries(control: &mut Control, history: bool) -> Vec<Value> {
     let Some(peers) = super::peers() else {
-        return Ok(listing);
+        return Vec::new();
     };
     let mut added = Vec::new();
     for link in peers.links.all() {
@@ -469,10 +479,7 @@ fn listing(
             }
         }
     }
-    if let Some(entries) = listing[list].as_array_mut() {
-        entries.extend(added);
-    }
-    Ok(listing)
+    added
 }
 
 fn overview(control: &mut Control, args: &Value) -> Result<Value> {

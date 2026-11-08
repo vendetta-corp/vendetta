@@ -1574,6 +1574,9 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         let project = args["project"].as_str().context("Missing canvas project")?;
         let color = args["color"].as_u64().context("Missing canvas color")?;
         arguments = json!({ "project": project, "color": color });
+        if let Some(person) = args["person"].as_str() {
+            arguments["person"] = json!(person);
+        }
     }
     // The plan travels as the opaque text `delete_plan` gave, so clients
     // never reinterpret it.
@@ -2583,6 +2586,7 @@ fn canvas(value: &Value) -> wire::Canvas {
                     deletes_ms: window["deletes_ms"].as_i64(),
                     machine: wire::AgentMachine::from_entry(window),
                     peek: peek(&window["peek"]),
+                    shared: serde_json::from_value(window["shared"].clone()).ok(),
                 }
             })
             .collect(),
@@ -2618,6 +2622,8 @@ fn canvas(value: &Value) -> wire::Canvas {
                 y: int(&frame["y"]),
                 w: size(&frame["w"]),
                 h: size(&frame["h"]),
+                person: frame["person"].as_str().map(str::to_owned),
+                shared_by: frame["shared_by"].as_str().map(str::to_owned),
             })
             .collect(),
     }

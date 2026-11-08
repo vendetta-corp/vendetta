@@ -57,21 +57,24 @@ public struct Board: Equatable, Sendable {
     /// and under its parent in the board's tree.
     public static func frame(
         around project: String, _ windows: [WireCanvasWindow], notes: [WireCanvasNote] = [], color: UInt32 = 0,
-        parent: String? = nil
+        parent: String? = nil, person: String? = nil, sharedBy: String? = nil
     ) -> WireCanvasFrame? {
         guard let box = CanvasRect.bounds(windows.map(\.cells) + notes.map(\.cells)) else { return nil }
         let pad = framePad
         return WireCanvasFrame(
             project: project, state: frameState(windows.map { AgentState($0.state) }), color: color, parent: parent,
             x: Int32(box.x) - Int32(pad.left), y: Int32(box.y) - Int32(pad.top),
-            w: UInt32(box.w) + UInt32(pad.left + pad.right), h: UInt32(box.h) + UInt32(pad.top + pad.bottom))
+            w: UInt32(box.w) + UInt32(pad.left + pad.right), h: UInt32(box.h) + UInt32(pad.top + pad.bottom),
+            person: person, shared_by: sharedBy)
     }
 
     /// The same frame drawn again around these windows and notes, keeping its color and place in the tree.
     public static func frame(
         _ frame: WireCanvasFrame, around windows: [WireCanvasWindow], notes: [WireCanvasNote] = []
     ) -> WireCanvasFrame? {
-        Self.frame(around: frame.project, windows, notes: notes, color: frame.color, parent: frame.parent)
+        Self.frame(
+            around: frame.project, windows, notes: notes, color: frame.color, parent: frame.parent,
+            person: frame.person, sharedBy: frame.shared_by)
     }
 
     /// The canvas with these windows and notes moved, in cells: their frames
