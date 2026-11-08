@@ -55,7 +55,8 @@ pub(crate) struct Options {
     pub control: PathBuf,
     pub personal_hub: bool,
     pub narration: Option<crate::narration::Settings>,
-    /// Keep each chat's place in a team current from the worker's `teams`.
+    /// Keep each chat's place in a team current from the worker's `teams`,
+    /// and devices' project files from its `project_files`.
     pub teams: bool,
     /// `[plugins.messaging.voice] max_seconds`.
     pub voice_max_seconds: u32,
@@ -183,8 +184,8 @@ pub(crate) fn start(
     }
     if options.teams {
         watch_teams(shared.clone())?;
+        watch_project_files(shared.clone())?;
     }
-    watch_project_files(shared.clone())?;
     serve(listener, shared)?;
     Ok(address)
 }
