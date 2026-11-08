@@ -311,7 +311,14 @@ impl Deletion {
                 ]
             })
             .collect();
-        crate::project_file::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())?;
+        // Unreadable declared agents never block the owner's deletion: then
+        // nothing restarts one either.
+        let paused =
+            crate::project_file::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
+                .unwrap_or_else(|error| {
+                    eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
+                    Vec::new()
+                });
         let result = (|| {
             let original = if self.targets.is_empty() {
                 Vec::new()
@@ -382,6 +389,19 @@ impl Deletion {
             Ok(())
         })();
         if result.is_err() {
+            // A declared agent still running was not closed: not paused either.
+            let alive: Vec<String> = self
+                .entries
+                .iter()
+                .filter(|(entry, _)| !entry.process_exited())
+                .flat_map(|(entry, _)| {
+                    [
+                        crate::lifecycle::conversation(entry),
+                        crate::lifecycle::process(entry),
+                    ]
+                })
+                .collect();
+            let _ = crate::project_file::unpause(&paused, &alive);
             for request in &requests {
                 if !crate::lifecycle::recover_prepared(&directory, request).unwrap_or(false) {
                     let _ = crate::lifecycle::transition(

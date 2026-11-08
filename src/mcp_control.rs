@@ -2509,9 +2509,15 @@ impl Control {
                 return Ok(json!({"id":id,"terminated":false,"rejected":true,
                     "reason":"declared: its project's muxscope.toml keeps it running; only the owner stops it"}));
             }
-            crate::project_file::pause(&[&keys.0, &keys.1])?;
+            let paused = crate::project_file::pause(&[&keys.0, &keys.1])?;
+            // Not stopped after all: not paused either.
+            if let Err(error) = process.terminate() {
+                let _ = crate::project_file::unpause(&paused, &[keys.0.clone(), keys.1.clone()]);
+                return Err(error);
+            }
+        } else {
+            process.terminate()?;
         }
-        process.terminate()?;
         process.wait_for_exit(Duration::from_secs(5))?;
         Ok(json!({"id":id,"terminated":true}))
     }
