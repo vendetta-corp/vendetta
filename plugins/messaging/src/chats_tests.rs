@@ -209,7 +209,7 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
     let topic = app_topic(&hub);
     assert_eq!(topic["muted"], true);
     assert!(
-        hub.lock().events.iter().any(|(_, event)| {
+        hub.lock().recorded().iter().any(|(_, event)| {
             let event: Value = serde_json::from_str(event).unwrap();
             event["type"] == "topic" && event["topic"]["muted"] == true
         }),
@@ -619,7 +619,7 @@ fn auto_delete_removes_the_app_chat_as_a_manual_delete_does() {
     assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
     let state = hub.lock();
     assert!(state.topic(&topic).is_none());
-    assert!(state.events.iter().any(|(seq, event)| {
+    assert!(state.recorded().iter().any(|(seq, event)| {
         let event: Value = serde_json::from_str(event).unwrap();
         *seq > cursor && event["type"] == "topic_deleted" && event["topic"] == topic
     }));
@@ -636,7 +636,7 @@ fn app_chats_show_kept_and_when_auto_delete_removes_them() {
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["kept"], true);
     assert!(
-        hub.lock().events.iter().any(|(seq, event)| {
+        hub.lock().recorded().iter().any(|(seq, event)| {
             let event: Value = serde_json::from_str(event).unwrap();
             *seq > cursor && event["type"] == "topic" && event["topic"]["kept"] == true
         }),
