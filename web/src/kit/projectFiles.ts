@@ -115,3 +115,97 @@ export function pendingLine(item: Wire.PendingItem, agents: readonly DeclaredAge
 
 /** Whether a refusal says the file changed since the owner was shown it. */
 export const changedRefusal = (message: string): boolean => /(^|\b)changed:/.test(message);
+
+/** A file's state in a word or two, as its section's header shows it. */
+export const FILE_LABEL: Record<ProjectFile["state"], string> = { untrusted: "Waiting for trust", invalid: "Invalid", missing: "Missing", trusted: "Trusted" };
+
+/** A file's state as its section shows it, folded or not: "Trusted · 2 awaiting approval". */
+export function fileStateLine(file: ProjectFile): string {
+  const pending = pendingCount(file);
+  return pending ? `${fileState(file)} · ${pending}` : fileState(file);
+}
+
+/** A file's state alone: an untrusted one that does not check reads as both. */
+export const fileState = (file: ProjectFile): string => (file.state === "untrusted" && file.error ? "Untrusted, invalid" : FILE_LABEL[file.state]);
+
+/** "2 awaiting approval", or nothing when the file added nothing since it was trusted. */
+export const pendingCount = (file: ProjectFile): string | undefined => (file.pending.length ? `${file.pending.length} awaiting approval` : undefined);
+
+/** Whether a file waits on the owner: trust, a fix, or approving what it added. A missing one does not. */
+export const fileNeedsOwner = (file: ProjectFile): boolean => file.state === "untrusted" || !!file.error || file.pending.length > 0;
+
+/** Whether its section shows folded: the owner's choice for the folder, else folded unless it waits on the owner. */
+export const fileFolded = (file: ProjectFile, chosen: Readonly<Record<string, boolean>>): boolean => chosen[file.folder] ?? !fileNeedsOwner(file);
+
+const WEEKDAY_NAMES = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+const isNumber = (field: string) => /^\d+$/.test(field);
+
+/** A cron's day-of-week field in words, for single days, lists, and ranges: "Mondays", "Weekdays", "Mondays and Thursdays". */
+function weekdays(field: string): string | undefined {
+  const days = new Set<number>();
+  for (const part of field.split(",")) {
+    const range = /^(\d)(?:-(\d))?$/.exec(part);
+    if (!range) return undefined;
+    const from = Number(range[1]);
+    const to = range[2] === undefined ? from : Number(range[2]);
+    if (from > 7 || to > 7 || to < from) return undefined;
+    for (let d = from; d <= to; d++) days.add(d % 7);
+  }
+  const sorted = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  if (sorted.length === 7) return "Daily";
+  if (sorted.length === 5 && [1, 2, 3, 4, 5].every((d) => days.has(d))) return "Weekdays";
+  if (sorted.length === 2 && days.has(0) && days.has(6)) return "Weekends";
+  const names = sorted.map((d) => WEEKDAY_NAMES[d]);
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** A five-field cron in words for the common patterns ("Daily at 10:30", "Every 15 minutes"); others as "On cron". */
+export function cronInWords(cron: string): string {
+  const fields = cron.trim().split(/\s+/);
+  if (fields.length !== 5) return "On cron";
+  const [minute, hour, day, month, weekday] = fields;
+  const step = /^\*\/(\d+)$/;
+  if (hour === "*" && day === "*" && month === "*" && weekday === "*") {
+    if (minute === "*") return "Every minute";
+    const every = step.exec(minute);
+    if (every) return every[1] === "1" ? "Every minute" : `Every ${every[1]} minutes`;
+    if (isNumber(minute)) return Number(minute) === 0 ? "Hourly" : `Hourly at :${minute.padStart(2, "0")}`;
+    return "On cron";
+  }
+  if (!isNumber(minute)) return "On cron";
+  const everyHours = step.exec(hour);
+  if (everyHours && day === "*" && month === "*" && weekday === "*") return `Every ${everyHours[1]} hours at :${minute.padStart(2, "0")}`;
+  if (!isNumber(hour)) return "On cron";
+  const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
+  if (day === "*" && month === "*") {
+    const days = weekday === "*" ? "Daily" : weekdays(weekday);
+    return days ? `${days} at ${time}` : "On cron";
+  }
+  if (isNumber(day) && weekday === "*") {
+    if (month === "*") return `Monthly on the ${ordinal(Number(day))} at ${time}`;
+    if (isNumber(month) && Number(month) >= 1 && Number(month) <= 12) return `Yearly on ${MONTH_NAMES[Number(month) - 1]} ${Number(day)} at ${time}`;
+  }
+  return "On cron";
+}
+
+/**
+ * When a file schedule runs, in words with its raw timing: "Daily at 10:30,
+ * Europe/Athens (30 10 * * *)". A cron without a timezone runs in UTC, and says so.
+ */
+export function scheduleWhen(schedule: FileSchedule): string {
+  if (schedule.cron) return `${cronInWords(schedule.cron)}, ${schedule.timezone ?? "UTC (no timezone given)"} (${schedule.cron})`;
+  if (schedule.at) return `Once at ${schedule.at}${schedule.timezone ? `, ${schedule.timezone}` : ""}`;
+  return "On demand: run now and webhooks only";
+}
+
+/** What a file schedule starts each run: "Prompts declared agent lead", or "A new Codex agent each run". */
+export function scheduleTarget(schedule: FileSchedule): string {
+  if (schedule.agent) return `Prompts declared agent ${schedule.agent}, while it runs`;
+  return schedule.reuse ? `${providerName(schedule.provider)}, the same conversation each run` : `A new ${providerName(schedule.provider)} agent each run`;
+}
+
+/** A declared agent's provider, model, and effort in one line: "Claude Code · opus · medium effort". */
+export const agentSetup = (agent: DeclaredAgent): string => [providerName(agent.provider), agent.model, agent.effort && `${agent.effort} effort`].filter(Boolean).join(" · ");

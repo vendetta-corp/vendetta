@@ -325,6 +325,8 @@ export class AppStore {
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
   /** Managers whose teams are folded beneath them on this device, by chat. */
   foldedTeams: string[] = readLocal("foldedTeams", []);
+  /** Project files' sections the owner folded (true) or unfolded (false), by folder, on this device. */
+  foldedFiles: Record<string, boolean> = readLocal("foldedFiles", {});
   /** Chats of exited agents show in the list too; searching always finds them. */
   showExited: boolean = readLocal("showExited", false);
   /** What agents write between a prompt and the final reply folds into one row, in every chat. */
@@ -728,6 +730,8 @@ export class AppStore {
     this.drafts = {};
     this.collapsed = [];
     this.foldedTeams = [];
+    this.foldedFiles = {};
+    writeLocal("foldedFiles", null);
     writeLocal("drafts", null);
     writeLocal("collapsed", null);
     writeLocal("foldedTeams", null);
@@ -1314,6 +1318,13 @@ export class AppStore {
     const known = Object.keys(this.state.topics).length > 0;
     this.foldedTeams = toggleFold(this.foldedTeams, manager, (id) => !known || !!this.state.topics[id]);
     writeLocal("foldedTeams", this.foldedTeams);
+    this.changed();
+  }
+
+  /** Folds or unfolds a project file's section, remembered for its folder on this device. */
+  setFileFolded(folder: string, folded: boolean) {
+    this.foldedFiles = { ...this.foldedFiles, [folder]: folded };
+    writeLocal("foldedFiles", this.foldedFiles);
     this.changed();
   }
 

@@ -5506,8 +5506,8 @@ test("offers Trust only for an untrusted folder whose file checks, and Untrust o
   await expect(garden.locator(".project-file__state")).toHaveClass(/is-alarm/);
   await expect(garden.locator(".project-file__error")).toHaveText("schedules.water: cron needs five fields");
   await expect(garden).toContainText("Fix the file first: only then can you trust this folder.");
-  await expect(garden.getByRole("button", { name: "Trust" })).toHaveCount(0);
-  await expect(garden.getByRole("button", { name: "Untrust" })).toHaveCount(0);
+  await expect(garden.getByRole("button", { name: "Trust", exact: true })).toHaveCount(0);
+  await expect(garden.getByRole("button", { name: "Untrust", exact: true })).toHaveCount(0);
   // Trusted and not checking: Untrust only.
   await open(page, "#/project/recipes");
   const recipes = fileCard(page, "~/recipes");
@@ -5523,4 +5523,109 @@ test("offers Trust only for an untrusted folder whose file checks, and Untrust o
   await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
   await expect(projectRow(page, "garden").locator(".file-need")).toHaveText("toml invalid");
   await expect(projectRow(page, "peak-coach").locator(".file-need")).toHaveText("trust?");
+});
+
+test("marks a project whose muxscope.toml needs the owner beside its name in the tree, the projects view, and on a phone", async ({ page }) => {
+  await open(page);
+  // The tree's project headers, without opening the project.
+  const header = (name: string) => page.locator(".sidebar .project").filter({ has: page.locator(".project__name", { hasText: new RegExp(`^${name}$`) }) });
+  await expect(header("peak-coach").locator(".file-need")).toHaveText("trust?");
+  await expect(header("billing").locator(".file-need")).toHaveText("approve?");
+  await expect(header("muxscope").locator(".file-need")).toHaveCount(0);
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
+  await expect(projectRow(page, "shop").locator(".file-need")).toHaveText("trust?");
+  await expect(projectRow(page, "recipes").locator(".file-need")).toHaveClass(/is-alarm/);
+  await expect(projectRow(page, "shop").locator(".row__link")).toHaveAttribute("aria-label", /waits for you to trust the folder/);
+  // A phone's list shows it too, and keeps the projects' order.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(projectRow(page, "shop").locator(".file-need")).toBeVisible();
+  await expect(projectRow(page, "api").locator(".file-need")).toHaveText("approve?");
+  await expect(page.locator(".sidebar .project-row .row__title")).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
+});
+
+test("folds a project's muxscope.toml to one line, remembered for its folder, open by default only while it needs the owner", async ({ page }) => {
+  await open(page, "#/project/shop");
+  const card = fileCard(page, "~/shop");
+  const fold = card.locator(".project-file__fold");
+  // Waiting for trust: open.
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(declaredRow(card, "lead")).toBeVisible();
+  await fold.click();
+  // One line: the file, its state, and nothing else.
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(card.locator(".declared-row")).toHaveCount(0);
+  await expect(card.locator(".project-file__folder")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Trust", exact: true })).toHaveCount(0);
+  await expect(card.locator(".project-file__about")).toHaveText("muxscope.tomlWaiting for trust");
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(card.locator(".declared-row")).toHaveCount(0);
+  // Another folder keeps its own.
+  await open(page, "#/project/billing", { foldedFiles: JSON.stringify({ "/home/demo/shop": true }) });
+  await expect(fileCard(page, "~/billing").locator(".project-file__fold")).toHaveAttribute("aria-expanded", "true");
+  await expect(fileCard(page, "~/billing").locator(".project-file__about")).toContainText("Trusted· 2 awaiting approval");
+  await open(page, "#/project/shop", { foldedFiles: JSON.stringify({ "/home/demo/shop": true }) });
+  await fold.click();
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(declaredRow(card, "lead")).toBeVisible();
+  // A trusted file with nothing to approve folds by default, but not while the owner approves on the page.
+  await open(page, "#/project/api");
+  const api = fileCard(page, "~/api");
+  await declaredRow(api, "docs").getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("dialog", { name: "Approve docs?" }).getByRole("button", { name: "Approve" }).click();
+  await api.locator(".project-file__pending", { hasText: "weekly-deps" }).getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("dialog", { name: "Approve weekly-deps?" }).getByRole("button", { name: "Approve" }).click();
+  await expect(api.locator(".project-file__pending")).toHaveCount(0);
+  await expect(api.locator(".project-file__fold")).toHaveAttribute("aria-expanded", "true");
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(api.locator(".project-file__fold")).toHaveAttribute("aria-expanded", "false");
+  await expect(api.locator(".project-file__about")).toHaveText("muxscope.tomlTrusted");
+});
+
+test("opens a project file's details from its header: state, agents, schedules in words, what awaits approval, and its actions", async ({ page }) => {
+  await open(page, "#/project/billing");
+  const card = fileCard(page, "~/billing");
+  // The chevron folds; it opens nothing.
+  await card.locator(".project-file__fold").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await card.locator(".project-file__about").click();
+  const info = page.getByRole("dialog", { name: "muxscope.toml in ~/billing" });
+  await expect(info.locator(".file-info__facts")).toContainText("/home/demo/billing");
+  await expect(info.locator(".file-info__facts")).toContainText("Trusted · 2 awaiting approval");
+  const agents = info.getByRole("region", { name: "Agents" });
+  await expect(agents.locator("li")).toHaveCount(4);
+  await expect(agents.locator('li[data-declared="lead"]')).toContainText("Claude Code · opus · high effort · manages a team");
+  await expect(agents.locator('li[data-declared="tests"]')).toContainText("Failed: kept exiting soon after starting");
+  await expect(agents.locator('li[data-declared="tests"]')).toContainText("in Billing lead’s team");
+  const schedules = info.getByRole("region", { name: "Schedules" });
+  await expect(schedules.locator('li[data-schedule="nightly-review"]')).toContainText("Daily at 03:00, Europe/Athens (0 3 * * *)");
+  await expect(schedules.locator('li[data-schedule="nightly-review"]')).toContainText("Prompts declared agent lead, while it runs");
+  await expect(schedules.locator('li[data-schedule="weekly-deps"]')).toContainText("Mondays at 09:00, Europe/Athens (0 9 * * 1)");
+  await expect(schedules.locator('li[data-schedule="weekly-deps"]')).toContainText("Codex, the same conversation each run");
+  await expect(schedules.locator('li[data-schedule="weekly-deps"]')).toContainText("/home/demo/billing/backend");
+  await expect(info).toContainText("The file is edited in the repository, not here.");
+  await expect(info.getByRole("button", { name: "Untrust" })).toBeVisible();
+  // Approving from it asks as the section does.
+  await info.getByRole("region", { name: "Awaiting approval" }).locator("li", { hasText: "API docs" }).getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByRole("dialog", { name: "Approve docs?" }).locator("li")).toHaveText(["Agent API docs (docs): omp, low effort, in Billing lead’s team"]);
+  await page.keyboard.press("Escape");
+  // A cron without a timezone runs in UTC, and says so; a file that does not check shows its error in full.
+  await open(page, "#/project/api");
+  await fileCard(page, "~/api").locator(".project-file__about").click();
+  await expect(page.getByRole("dialog", { name: "muxscope.toml in ~/api" }).locator('li[data-schedule="weekly-deps"]')).toContainText("Mondays at 09:00, UTC (no timezone given) (0 9 * * 1)");
+  await open(page, "#/project/garden");
+  await fileCard(page, "~/garden").locator(".project-file__about").click();
+  const garden = page.getByRole("dialog", { name: "muxscope.toml in ~/garden" });
+  await expect(garden.getByRole("region", { name: "Error" })).toContainText("schedules.water: cron needs five fields");
+  await expect(garden).toContainText("Fix the file first");
+  await expect(garden.getByRole("button", { name: "Trust", exact: true })).toHaveCount(0);
+  // Trust from it confirms with what trusting starts.
+  await open(page, "#/project/peak-coach");
+  await fileCard(page, "~/peak-coach").locator(".project-file__about").click();
+  await page.getByRole("dialog", { name: "muxscope.toml in ~/peak-coach" }).getByRole("button", { name: "Trust", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Trust ~/peak-coach?" })).toBeVisible();
 });

@@ -578,6 +578,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
       <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
+        {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
         <StateCounts summary={summary} className="project__counts" fit />
       </a>
       <ProjectLinks project={section.title} />
@@ -598,12 +599,21 @@ const FILE_NEED_TITLE: Record<FileNeed, string> = {
   approval: "Its muxscope.toml added agents or schedules that wait for your approval",
 };
 
+/** What a project's muxscope.toml needs, beside its name wherever the project is listed. */
+function FileNeedTag({ need }: { need: FileNeed }) {
+  return (
+    <span className={cx("team-tag", "file-need", need === "invalid" && "is-alarm")} title={FILE_NEED_TITLE[need]}>
+      {FILE_NEED[need]}
+    </span>
+  );
+}
+
 function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: ProjectSummary; pinned: boolean; onEnter: (project: string) => void; onNewAgent: (project: string) => void }) {
   const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent);
   const machine = summary.section?.topics.find((t) => t.machine)?.machine;
   return (
     <div className={cx("row", "project-row", summary.attention > 0 && "needs-you", summary.unread > 0 && "is-unread")} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
-      <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}`}>
+      <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}${summary.fileNeed ? `. ${FILE_NEED_TITLE[summary.fileNeed]}` : ""}`}>
         <span className="project-row__icon" aria-hidden>
           <Folder size={18} />
         </span>
@@ -611,7 +621,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
           <span className="row__top">
             <span className="row__title">{summary.name}</span>
             {machine && <MachineMark machine={machine} named={false} className="row__machine" />}
-            {summary.fileNeed && <span className={cx("team-tag", "file-need", summary.fileNeed === "invalid" && "is-alarm")} title={FILE_NEED_TITLE[summary.fileNeed]}>{FILE_NEED[summary.fileNeed]}</span>}
+            {summary.fileNeed && <FileNeedTag need={summary.fileNeed} />}
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           </span>
           <span className="row__bottom">
