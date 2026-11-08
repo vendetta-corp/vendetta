@@ -1,0 +1,548 @@
+//! The worker's half of the Claude proxy: which targets it serves (each
+//! machine, each instance's host Claude, and each instance's machines once
+//! the instance link reports them), and the status the plugin reports, read
+//! by the apps and `muxscope claude-proxy status`. Never a token: the plugin
+//! alone reads the admin's login.
+
+use anyhow::{Context, Result};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
+
+/// The plugin's name in `[plugins.*]`.
+pub const PLUGIN: &str = "claude-proxy";
+/// Where an instance's sockets live: made by `instance add` as root.
+pub const INSTANCES_ROOT: &str = "/var/lib/muxscope-claude";
+/// Where a machine sees its target's folder.
+pub const MOUNT: &str = "/run/muxscope-claude";
+pub const SOCKET: &str = "claude.sock";
+/// What Claude runs with in a target: its native socket mode.
+pub const PLACEHOLDER: &str = "ssh-placeholder";
+/// Token mode: the forwarder's loopback address inside a machine, and the
+/// constant token Claude sends it (the socket names the target).
+pub const FORWARD: &str = "127.0.0.1:47111";
+pub const TOKEN_MODE_TOKEN: &str = "muxscope-proxy";
+
+/// `muxscope claude-forward`: token mode's forwarder inside a machine, from
+/// a loopback port to the proxy's socket, byte for byte.
+pub fn forward(listen: &str, socket: &Path) -> Result<()> {
+    use std::net::TcpListener;
+    let address: std::net::SocketAddr = listen.parse().context("--listen is an address")?;
+    anyhow::ensure!(
+        address.ip().is_loopback(),
+        "--listen must be a loopback address"
+    );
+    let listener = TcpListener::bind(address).with_context(|| format!("Listen on {listen}"))?;
+    for client in listener.incoming() {
+        let Ok(client) = client else { continue };
+        let socket = socket.to_path_buf();
+        std::thread::spawn(move || {
+            let Ok(upstream) = std::os::unix::net::UnixStream::connect(&socket) else {
+                return;
+            };
+            let (Ok(mut client_read), Ok(mut upstream_write)) =
+                (client.try_clone(), upstream.try_clone())
+            else {
+                return;
+            };
+            let (mut client_write, mut upstream_read) = (client, upstream);
+            let up = std::thread::spawn(move || {
+                let _ = std::io::copy(&mut client_read, &mut upstream_write);
+                let _ = upstream_write.shutdown(std::net::Shutdown::Write);
+            });
+            let _ = std::io::copy(&mut upstream_read, &mut client_write);
+            let _ = client_write.shutdown(std::net::Shutdown::Both);
+            let _ = up.join();
+        });
+    }
+    Ok(())
+}
+
+/// The four variables a target's Claude runs with, its socket at `socket`.
+pub fn environment(socket: &Path) -> [(&'static str, String); 4] {
+    [
+        ("ANTHROPIC_UNIX_SOCKET", socket.display().to_string()),
+        ("ANTHROPIC_BASE_URL", "http://localhost".into()),
+        ("CLAUDE_CODE_OAUTH_TOKEN", PLACEHOLDER.into()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+    ]
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Target {
+    pub id: String,
+    pub kind: &'static str,
+    pub instance: Option<String>,
+    pub machine: Option<String>,
+    pub dir: PathBuf,
+    pub uid: u32,
+}
+
+/// An admin machine's target folder: `<state>/machines/NAME/claude`.
+pub fn machine_dir(machine_directory: &Path) -> PathBuf {
+    machine_directory.join("claude")
+}
+
+pub fn instance_host_dir(instance: &str) -> PathBuf {
+    Path::new(INSTANCES_ROOT).join(instance).join("host")
+}
+
+pub fn instance_machine_dir(instance: &str, machine: &str) -> PathBuf {
+    Path::new(INSTANCES_ROOT)
+        .join(instance)
+        .join("machines")
+        .join(machine)
+}
+
+/// A machine's target folder on this side: the admin's under its machine
+/// folder; an instance's under its `/var/lib` folder, when that exists (an
+/// instance with its own Claude account has none).
+pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    if !is_instance(&home) {
+        return Some(machine_dir(machine_directory));
+    }
+    let user = user_name()?;
+    Path::new(INSTANCES_ROOT)
+        .join(&user)
+        .is_dir()
+        .then(|| instance_machine_dir(&user, machine))
+}
+
+/// This user's login name, which is an instance's name.
+fn user_name() -> Option<String> {
+    // SAFETY: getpwuid returns a pointer into static storage or null; the
+    // name is copied before any other passwd call.
+    unsafe {
+        let entry = libc::getpwuid(libc::getuid());
+        if entry.is_null() || (*entry).pw_name.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr((*entry).pw_name)
+            .to_str()
+            .ok()
+            .map(str::to_owned)
+    }
+}
+
+/// Before a machine runs or starts: its target folder exists (Docker would
+/// make a missing bind source as root), and the proxy's socket, within
+/// `wait`. A socket that has not come yet is no failure: Claude retries.
+pub fn prepare_machine(dir: &Path, admin: bool, wait: std::time::Duration) -> Result<bool> {
+    if admin {
+        std::fs::create_dir_all(dir)?;
+        std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    } else {
+        anyhow::ensure!(
+            dir.is_dir(),
+            "claude_unavailable: the admin's Claude proxy has not made {} yet",
+            dir.display()
+        );
+    }
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        if dir.join(SOCKET).exists() {
+            return Ok(true);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Each instance's machines, as its link last reported them, with the
+/// instance's uid. Set by the instance link; empty until it exists.
+type Reported = BTreeMap<String, (u32, Vec<String>)>;
+
+fn instance_machines() -> &'static Mutex<Reported> {
+    static MACHINES: OnceLock<Mutex<Reported>> = OnceLock::new();
+    MACHINES.get_or_init(Mutex::default)
+}
+
+/// The instance link's report of one instance's machines. Returns whether
+/// the targets changed, so the caller publishes `claude_proxy_targets`. The
+/// instance link (the sharing core) calls it.
+#[allow(dead_code)]
+pub fn set_instance_machines(instance: &str, uid: u32, mut machines: Vec<String>) -> bool {
+    machines.sort();
+    machines.dedup();
+    let mut known = instance_machines().lock().unwrap();
+    let entry = (uid, machines);
+    if known.get(instance) == Some(&entry) {
+        return false;
+    }
+    known.insert(instance.to_owned(), entry);
+    true
+}
+
+/// Whether this user's Muxscope is an instance, which uses the admin's
+/// proxy and serves none.
+pub fn is_instance(home: &Path) -> bool {
+    home.join(crate::instances::setup::STAMP).exists()
+}
+
+/// Every target, from the machines, the instance registry, and the
+/// instances' reported machines. An instance with its own Claude account
+/// (`claude = "own"`) has none.
+pub fn targets(
+    machines: &[(String, PathBuf)],
+    instances: &[(String, u32)],
+    reported: &Reported,
+    my_uid: u32,
+) -> Vec<Target> {
+    let mut targets = Vec::new();
+    for (name, directory) in machines {
+        targets.push(Target {
+            id: format!("machine:{name}"),
+            kind: "machine",
+            instance: None,
+            machine: Some(name.clone()),
+            dir: machine_dir(directory),
+            uid: my_uid,
+        });
+    }
+    for (instance, uid) in instances {
+        targets.push(Target {
+            id: format!("instance:{instance}"),
+            kind: "instance",
+            instance: Some(instance.clone()),
+            machine: None,
+            dir: instance_host_dir(instance),
+            uid: *uid,
+        });
+        if let Some((reported_uid, machines)) = reported.get(instance)
+            && reported_uid == uid
+        {
+            for machine in machines {
+                targets.push(Target {
+                    id: format!("instance:{instance}/machine:{machine}"),
+                    kind: "machine",
+                    instance: Some(instance.clone()),
+                    machine: Some(machine.clone()),
+                    dir: instance_machine_dir(instance, machine),
+                    uid: *uid,
+                });
+            }
+        }
+    }
+    targets
+}
+
+/// The worker's current targets: none on an instance.
+pub fn current_targets() -> Result<Vec<Target>> {
+    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+    if is_instance(&home) {
+        return Ok(Vec::new());
+    }
+    let state = muxscope_protocol::state_directory();
+    let settings = match crate::machines::link::links() {
+        Some(links) => links.settings()?,
+        None => crate::machines::settings(None)?,
+    };
+    let machines = settings
+        .projects
+        .keys()
+        .filter_map(|name| {
+            crate::machines::Machine::new(&settings, name, &state)
+                .ok()
+                .map(|machine| (name.clone(), machine.directory))
+        })
+        .collect::<Vec<_>>();
+    let instances = crate::instances::registry::Store::peek(&state)?
+        .instances
+        .into_iter()
+        .filter(|instance| {
+            instance.state == crate::instances::registry::State::Ready
+                && instance.claude == crate::instances::registry::Claude::Proxy
+        })
+        .filter_map(|instance| Some((instance.name, instance.uid?)))
+        .collect::<Vec<_>>();
+    // SAFETY: getuid has no failure mode.
+    let my_uid = unsafe { libc::getuid() };
+    let reported = instance_machines().lock().unwrap().clone();
+    Ok(targets(&machines, &instances, &reported, my_uid))
+}
+
+pub fn targets_value() -> Result<Value> {
+    Ok(json!({ "targets": current_targets()? }))
+}
+
+fn reports() -> &'static Mutex<Option<Value>> {
+    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    REPORT.get_or_init(Mutex::default)
+}
+
+/// A report's shape, checked before it is kept: the source and the targets,
+/// with nothing beside the fields the status shows.
+fn valid(report: &Value) -> bool {
+    let Some(object) = report.as_object() else {
+        return false;
+    };
+    let source_ok = report["source"].as_object().is_some_and(|source| {
+        source.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "present" | "expires_ms" | "refreshed_ms" | "refresh"
+            )
+        })
+    });
+    let targets_ok = report["targets"].as_array().is_some_and(|targets| {
+        targets.len() <= 4096
+            && targets.iter().all(|target| {
+                target.as_object().is_some_and(|fields| {
+                    fields.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "id" | "kind"
+                                | "instance"
+                                | "machine"
+                                | "state"
+                                | "last_used_ms"
+                                | "requests"
+                                | "input_tokens"
+                                | "output_tokens"
+                                | "error"
+                        )
+                    })
+                })
+            })
+    });
+    object.len() == 2 && source_ok && targets_ok
+}
+
+/// The plugin's report, kept until the next. Returns whether it changed.
+pub fn report(report: Value) -> Result<bool> {
+    anyhow::ensure!(
+        valid(&report),
+        "claude_proxy_report takes {{source, targets}}"
+    );
+    let mut kept = reports().lock().unwrap();
+    let changed = kept.as_ref() != Some(&report);
+    *kept = Some(report);
+    Ok(changed)
+}
+
+/// The plugin ended: its report goes with it.
+pub fn forget() -> bool {
+    reports().lock().unwrap().take().is_some()
+}
+
+/// `claude_login`: the latest report, or that the plugin is not running.
+pub fn status() -> Value {
+    match reports().lock().unwrap().clone() {
+        Some(mut report) => {
+            report["plugin"] = json!("running");
+            report
+        }
+        None => json!({"source": null, "targets": [], "plugin": "unavailable"}),
+    }
+}
+
+/// `muxscope claude-proxy status [--json]`.
+pub fn status_command(json_output: bool) -> Result<()> {
+    let client = muxscope_protocol::Client::connect(
+        &muxscope_protocol::socket_path()?,
+        "claude-proxy-status",
+    )
+    .context("The worker is not running: muxscope notify start")?;
+    let status = client.call("claude_login", json!({}))?;
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&status)?);
+        return Ok(());
+    }
+    print!("{}", describe(&status, now_ms()));
+    Ok(())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn ago(now: u64, then: u64) -> String {
+    let seconds = now.saturating_sub(then) / 1000;
+    match seconds {
+        0..60 => format!("{seconds}s ago"),
+        60..3600 => format!("{}m ago", seconds / 60),
+        3600..86400 => format!("{}h ago", seconds / 3600),
+        _ => format!("{}d ago", seconds / 86400),
+    }
+}
+
+/// The status as text: the login, then one line per target.
+pub fn describe(status: &Value, now: u64) -> String {
+    let mut out = String::new();
+    if status["plugin"] == "unavailable" {
+        out.push_str(
+            "The Claude proxy is not running: add [plugins.claude-proxy] and restart the worker.\n",
+        );
+        return out;
+    }
+    let source = &status["source"];
+    if source["present"] == true {
+        match source["expires_ms"].as_u64() {
+            Some(expires) if expires > now => out.push_str(&format!(
+                "Claude login: present, expires in {}m",
+                (expires - now) / 60_000
+            )),
+            Some(_) => out.push_str("Claude login: present, expired"),
+            None => out.push_str("Claude login: present"),
+        }
+    } else {
+        out.push_str("Claude login: none (run /login in Claude)");
+    }
+    if let Some(refresh) = source["refresh"].as_str() {
+        out.push_str(&format!("; last refresh {refresh}"));
+        if let Some(at) = source["refreshed_ms"].as_u64() {
+            out.push_str(&format!(" {}", ago(now, at)));
+        }
+    }
+    out.push('\n');
+    let targets = status["targets"].as_array().cloned().unwrap_or_default();
+    if targets.is_empty() {
+        out.push_str("No targets: no machines or instances use it yet.\n");
+    }
+    for target in targets {
+        let used = target["last_used_ms"]
+            .as_u64()
+            .map_or("never used".to_owned(), |at| {
+                format!("used {}", ago(now, at))
+            });
+        out.push_str(&format!(
+            "  {:<40} {:<8} {}, {} requests, {} in / {} out tokens{}\n",
+            target["id"].as_str().unwrap_or("?"),
+            target["state"].as_str().unwrap_or("?"),
+            used,
+            target["requests"].as_u64().unwrap_or(0),
+            target["input_tokens"].as_u64().unwrap_or(0),
+            target["output_tokens"].as_u64().unwrap_or(0),
+            target["error"]
+                .as_str()
+                .map(|e| format!(" ({e})"))
+                .unwrap_or_default(),
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_cover_machines_instances_and_their_reported_machines() {
+        let machines = vec![(
+            "groceries".to_owned(),
+            PathBuf::from("/s/machines/groceries"),
+        )];
+        let instances = vec![("ana".to_owned(), 1001), ("eve".to_owned(), 1002)];
+        let mut reported = BTreeMap::new();
+        reported.insert("ana".to_owned(), (1001, vec!["shop".to_owned()]));
+        // A report naming another uid is not this instance's.
+        reported.insert("eve".to_owned(), (1999, vec!["x".to_owned()]));
+        let targets = targets(&machines, &instances, &reported, 1000);
+        let ids: Vec<_> = targets
+            .iter()
+            .map(|t| (t.id.as_str(), t.dir.display().to_string(), t.uid))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (
+                    "machine:groceries",
+                    "/s/machines/groceries/claude".into(),
+                    1000
+                ),
+                (
+                    "instance:ana",
+                    "/var/lib/muxscope-claude/ana/host".into(),
+                    1001
+                ),
+                (
+                    "instance:ana/machine:shop",
+                    "/var/lib/muxscope-claude/ana/machines/shop".into(),
+                    1001
+                ),
+                (
+                    "instance:eve",
+                    "/var/lib/muxscope-claude/eve/host".into(),
+                    1002
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn instance_machine_reports_say_when_they_change() {
+        assert!(set_instance_machines(
+            "test-ana",
+            5,
+            vec!["b".into(), "a".into()]
+        ));
+        assert!(!set_instance_machines(
+            "test-ana",
+            5,
+            vec!["a".into(), "b".into()]
+        ));
+        assert!(set_instance_machines("test-ana", 5, vec!["a".into()]));
+    }
+
+    #[test]
+    fn reports_are_kept_only_in_their_shape_and_never_carry_more() {
+        let good = json!({"source": {"present": true, "expires_ms": 5, "refreshed_ms": null, "refresh": null},
+                          "targets": [{"id": "machine:m", "kind": "machine", "instance": null, "machine": "m",
+                                       "state": "ready", "last_used_ms": null, "requests": 0,
+                                       "input_tokens": 0, "output_tokens": 0, "error": null}]});
+        assert!(valid(&good));
+        let mut extra = good.clone();
+        extra["source"]["token"] = json!("x");
+        assert!(!valid(&extra));
+        let mut extra = good.clone();
+        extra["targets"][0]["authorization"] = json!("x");
+        assert!(!valid(&extra));
+        assert!(!valid(&json!({"source": {}, "targets": [], "more": 1})));
+    }
+
+    #[test]
+    fn the_status_reads_as_text() {
+        let now = 10_000_000;
+        let status = json!({"plugin": "running",
+            "source": {"present": true, "expires_ms": now + 3_600_000, "refreshed_ms": now - 120_000, "refresh": "ok"},
+            "targets": [{"id": "machine:groceries", "state": "active", "last_used_ms": now - 5000,
+                         "requests": 3, "input_tokens": 10, "output_tokens": 2, "error": null}]});
+        let text = describe(&status, now);
+        assert!(
+            text.starts_with("Claude login: present, expires in 60m; last refresh ok 2m ago\n"),
+            "{text}"
+        );
+        assert!(text.contains("machine:groceries"), "{text}");
+        assert!(
+            text.contains("active   used 5s ago, 3 requests, 10 in / 2 out tokens"),
+            "{text}"
+        );
+        assert!(describe(&json!({"plugin": "unavailable"}), now).contains("not running"));
+    }
+
+    #[test]
+    fn the_environment_is_claudes_socket_mode() {
+        let env = environment(Path::new("/run/muxscope-claude/claude.sock"));
+        assert_eq!(
+            env[0],
+            (
+                "ANTHROPIC_UNIX_SOCKET",
+                "/run/muxscope-claude/claude.sock".into()
+            )
+        );
+        assert_eq!(
+            env[2],
+            ("CLAUDE_CODE_OAUTH_TOKEN", "ssh-placeholder".into())
+        );
+    }
+}

@@ -1945,6 +1945,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-claude-proxy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "httparse",
+ "libc",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "webpki-roots",
+]
+
+[[package]]
 name = "muxscope-credentials"
 version = "0.1.0"
 dependencies = [

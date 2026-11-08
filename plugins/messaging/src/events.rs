@@ -148,6 +148,7 @@ impl Router {
                 | Event::People
                 | Event::Shares
                 | Event::Jobs
+                | Event::ClaudeProxyTargets
                 | Event::ClaudeLogin => {}
             }
         }

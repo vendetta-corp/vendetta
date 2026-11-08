@@ -6,6 +6,7 @@ mod canvas_ui;
 mod chooser_layout;
 mod claude_bridge;
 mod claude_install;
+mod claude_proxy;
 mod codex;
 mod config;
 mod control_server;
@@ -107,6 +108,15 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum ClaudeProxyCommand {
+    /// The login's expiry and refresh, and each target's state and use; never a token.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Action {
     /// Open a popup on the explicit originating tmux client.
@@ -203,6 +213,19 @@ enum Action {
     Share {
         #[command(subcommand)]
         command: peers::cli::Command,
+    },
+    /// The Claude proxy: the admin's Claude login for machines and instances.
+    ClaudeProxy {
+        #[command(subcommand)]
+        command: ClaudeProxyCommand,
+    },
+    /// Inside a machine in token mode: relay a loopback port to the Claude proxy's socket.
+    #[command(hide = true)]
+    ClaudeForward {
+        #[arg(long, default_value = claude_proxy::FORWARD)]
+        listen: String,
+        #[arg(long, default_value = "/run/muxscope-claude/claude.sock")]
+        socket: PathBuf,
     },
     /// Run optional desktop/ntfy alerts and configured agent messaging.
     Notify {
@@ -311,6 +334,15 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Share { command }) = cli.command {
         return peers::cli::command(command);
+    }
+    if let Some(Action::ClaudeProxy {
+        command: ClaudeProxyCommand::Status { json },
+    }) = cli.command
+    {
+        return claude_proxy::status_command(json);
+    }
+    if let Some(Action::ClaudeForward { listen, socket }) = &cli.command {
+        return claude_proxy::forward(listen, socket);
     }
     if let Some(Action::Project { command }) = cli.command {
         return project_file::command(command);

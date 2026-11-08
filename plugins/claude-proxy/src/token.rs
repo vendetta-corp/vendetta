@@ -1,0 +1,402 @@
+//! The admin's Claude login as Claude keeps it: the access token and its
+//! expiry from the credentials file, re-read when the file changes, and
+//! refreshed only by the admin's own Claude (`claude auth status`), never
+//! here. The token stays in this process's memory; nothing here logs it.
+
+use serde::Deserialize;
+use std::{
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, Condvar, Mutex},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// Claude refreshes only within this much of the expiry.
+pub const WINDOW_MS: u64 = 5 * 60 * 1000;
+/// How long a request waits for a refresh another request started.
+pub const WAIT: Duration = Duration::from_secs(30);
+/// A refresh that takes longer is killed.
+pub const DEADLINE: Duration = Duration::from_secs(60);
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Token {
+    pub access: String,
+    pub expires_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Token")
+            .field("expires_ms", &self.expires_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refresh {
+    Running,
+    Ok,
+    Failed,
+}
+
+impl Refresh {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Ok => "ok",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// What the file held when last read, keyed by what `stat` says of it.
+#[derive(Default)]
+struct Read {
+    key: Option<(u64, i64, i64, u64)>,
+    token: Option<Token>,
+}
+
+#[derive(Default)]
+struct State {
+    read: Read,
+    refresh: Option<Refresh>,
+    refreshed_ms: Option<u64>,
+    /// The expiry a refresh last ran for: at most one per value.
+    tried_for: Option<Option<u64>>,
+}
+
+pub struct Login {
+    path: PathBuf,
+    claude: PathBuf,
+    /// `CLAUDE_CONFIG_DIR` for the refresh, when the file is not in `~/.claude`.
+    config_dir: Option<PathBuf>,
+    state: Mutex<State>,
+    done: Condvar,
+}
+
+#[derive(Deserialize)]
+struct File {
+    #[serde(rename = "claudeAiOauth")]
+    oauth: Option<Oauth>,
+}
+
+#[derive(Deserialize)]
+struct Oauth {
+    #[serde(rename = "accessToken")]
+    access: Option<String>,
+    #[serde(rename = "expiresAt")]
+    expires: Option<u64>,
+}
+
+/// The token in a credentials file's bytes: `claudeAiOauth.accessToken` and
+/// `expiresAt` only. Nothing else of the file is read into a value.
+pub fn parse(bytes: &[u8]) -> Option<Token> {
+    let file: File = serde_json::from_slice(bytes).ok()?;
+    let oauth = file.oauth?;
+    let access = oauth.access.filter(|access| {
+        !access.is_empty()
+            && access.len() <= 4096
+            && access.bytes().all(|byte| byte.is_ascii_graphic())
+    })?;
+    Some(Token {
+        access,
+        expires_ms: oauth.expires,
+    })
+}
+
+impl Login {
+    pub fn new(path: PathBuf, claude: PathBuf, home: Option<&Path>) -> Self {
+        let default = home.map(|home| home.join(".claude"));
+        let config_dir = path
+            .parent()
+            .filter(|parent| Some(*parent) != default.as_deref())
+            .map(Path::to_path_buf);
+        Self {
+            path,
+            claude,
+            config_dir,
+            state: Mutex::new(State::default()),
+            done: Condvar::new(),
+        }
+    }
+
+    /// The token, re-read when the file changed since the last read.
+    pub fn current(&self) -> Option<Token> {
+        let mut state = self.state.lock().unwrap();
+        Self::reread(&self.path, &mut state.read);
+        state.read.token.clone()
+    }
+
+    fn reread(path: &Path, read: &mut Read) {
+        let key = std::fs::metadata(path)
+            .ok()
+            .map(|meta| (meta.ino(), meta.mtime(), meta.mtime_nsec(), meta.size()));
+        if key.is_some() && key == read.key {
+            return;
+        }
+        read.key = key;
+        read.token = key
+            .and_then(|_| std::fs::read(path).ok())
+            .and_then(|bytes| parse(&bytes));
+    }
+
+    pub fn status(&self) -> (Option<Token>, Option<Refresh>, Option<u64>) {
+        let mut state = self.state.lock().unwrap();
+        Self::reread(&self.path, &mut state.read);
+        (state.read.token.clone(), state.refresh, state.refreshed_ms)
+    }
+
+    fn due(token: &Token, now: u64) -> bool {
+        token
+            .expires_ms
+            .is_some_and(|expires| expires <= now + WINDOW_MS)
+    }
+
+    /// A token for one request: refreshing first when it is within Claude's
+    /// window, waiting up to [`WAIT`] for that refresh. `None` when there is no
+    /// login or it expired and could not be refreshed.
+    pub fn for_request(self: &Arc<Self>) -> Option<Token> {
+        let token = self.current()?;
+        let now = now_ms();
+        if !Self::due(&token, now) {
+            return Some(token);
+        }
+        self.start_refresh();
+        let deadline = Instant::now() + WAIT;
+        let mut state = self.state.lock().unwrap();
+        while state.refresh == Some(Refresh::Running) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self.done.wait_timeout(state, left).unwrap().0;
+        }
+        Self::reread(&self.path, &mut state.read);
+        let token = state.read.token.clone()?;
+        let expired = token.expires_ms.is_some_and(|expires| expires <= now_ms());
+        (!expired).then_some(token)
+    }
+
+    /// The periodic check: refresh ahead while targets are in use.
+    pub fn refresh_ahead(self: &Arc<Self>) {
+        if self
+            .current()
+            .is_some_and(|token| Self::due(&token, now_ms()))
+        {
+            self.start_refresh();
+        }
+    }
+
+    /// Runs the admin's `claude auth status` once for the current expiry, on
+    /// its own thread. A second call for the same expiry does nothing.
+    pub fn start_refresh(self: &Arc<Self>) {
+        let claude = self.claude.clone();
+        let config_dir = self.config_dir.clone();
+        {
+            let mut state = self.state.lock().unwrap();
+            Self::reread(&self.path, &mut state.read);
+            let Some(token) = state.read.token.clone() else {
+                return;
+            };
+            if state.refresh == Some(Refresh::Running) || state.tried_for == Some(token.expires_ms)
+            {
+                return;
+            }
+            state.tried_for = Some(token.expires_ms);
+            state.refresh = Some(Refresh::Running);
+        }
+        let login = self.clone();
+        let spawned = thread::Builder::new()
+            .name("claude-refresh".into())
+            .spawn(move || {
+                let ok = run_refresh(&claude, config_dir.as_deref());
+                let mut state = login.state.lock().unwrap();
+                Self::reread(&login.path, &mut state.read);
+                let fresh = state
+                    .read
+                    .token
+                    .as_ref()
+                    .is_some_and(|token| !Self::due(token, now_ms()));
+                state.refresh = Some(if ok && fresh {
+                    Refresh::Ok
+                } else {
+                    Refresh::Failed
+                });
+                state.refreshed_ms = Some(now_ms());
+                drop(state);
+                login.done.notify_all();
+            });
+        if spawned.is_err() {
+            self.state.lock().unwrap().refresh = Some(Refresh::Failed);
+            self.done.notify_all();
+        }
+    }
+}
+
+/// `claude auth status --json` in an empty private folder, with nothing of
+/// a target's environment, its output discarded, killed at [`DEADLINE`].
+fn run_refresh(claude: &Path, config_dir: Option<&Path>) -> bool {
+    let folder = muxscope_protocol::state_directory().join("claude-proxy-refresh");
+    if std::fs::create_dir_all(&folder).is_err() {
+        return false;
+    }
+    let _ = std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let mut command = Command::new(claude);
+    command
+        .args(["auth", "status", "--json"])
+        .current_dir(&folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with("ANTHROPIC_")
+            || name == "CLAUDE_CODE_OAUTH_TOKEN"
+            || name == "CLAUDE_CONFIG_DIR"
+            || name == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+        {
+            command.env_remove(name.as_ref());
+        }
+    }
+    if let Some(config_dir) = config_dir {
+        command.env("CLAUDE_CONFIG_DIR", config_dir);
+    }
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn write(path: &Path, access: &str, expires: u64) {
+        let text = serde_json::json!({"claudeAiOauth": {"accessToken": access,
+            "refreshToken": "never-read", "expiresAt": expires}});
+        let temporary = path.with_extension("tmp");
+        std::fs::write(&temporary, text.to_string()).unwrap();
+        std::fs::rename(&temporary, path).unwrap();
+    }
+
+    #[test]
+    fn parse_reads_the_access_token_and_expiry_only() {
+        let token =
+            parse(br#"{"claudeAiOauth":{"accessToken":"a-b","expiresAt":5,"refreshToken":"r"}}"#)
+                .unwrap();
+        assert_eq!((token.access.as_str(), token.expires_ms), ("a-b", Some(5)));
+        assert!(parse(b"{}").is_none());
+        assert!(parse(br#"{"claudeAiOauth":{"accessToken":""}}"#).is_none());
+        assert!(parse(br#"{"claudeAiOauth":{"accessToken":"a\nb"}}"#).is_none());
+        assert!(
+            !format!("{token:?}").contains("a-b"),
+            "Debug hides the token"
+        );
+    }
+
+    #[test]
+    fn a_replaced_file_is_read_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        let login = Login::new(path.clone(), "/bin/false".into(), None);
+        assert!(login.current().is_none());
+        write(&path, "first", now_ms() + 3_600_000);
+        assert_eq!(login.current().unwrap().access, "first");
+        write(&path, "second", now_ms() + 3_600_000);
+        assert_eq!(login.current().unwrap().access, "second");
+        std::fs::remove_file(&path).unwrap();
+        assert!(login.current().is_none());
+    }
+
+    /// A stand-in `claude` that rewrites the file as a refresh would.
+    fn stand_in(directory: &Path, body: &str) -> PathBuf {
+        let path = directory.join("claude");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn an_expiring_token_is_refreshed_once_and_waited_for() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        write(&path, "old", now_ms() + 60_000);
+        let fresh = now_ms() + 8 * 3_600_000;
+        let count = directory.path().join("count");
+        let claude = stand_in(
+            directory.path(),
+            &format!(
+                "echo x >> '{}'; [ \"$1 $2\" = 'auth status' ] || exit 3; sleep 0.3; \
+                 printf '{{\"claudeAiOauth\":{{\"accessToken\":\"new\",\"expiresAt\":{fresh}}}}}' > \"$CLAUDE_CONFIG_DIR/.credentials.json\"",
+                count.display()
+            ),
+        );
+        let login = Arc::new(Login::new(path.clone(), claude, None));
+        let threads: Vec<_> = (0..3)
+            .map(|_| {
+                let login = login.clone();
+                thread::spawn(move || login.for_request().map(|token| token.access))
+            })
+            .collect();
+        for thread in threads {
+            assert_eq!(thread.join().unwrap().as_deref(), Some("new"));
+        }
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
+        assert_eq!(login.status().1, Some(Refresh::Ok));
+    }
+
+    #[test]
+    fn a_failed_refresh_runs_once_per_expiry_and_an_expired_token_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        write(&path, "old", now_ms().saturating_sub(1000));
+        let count = directory.path().join("count");
+        let claude = stand_in(
+            directory.path(),
+            &format!("echo x >> '{}'; exit 1", count.display()),
+        );
+        let login = Arc::new(Login::new(path.clone(), claude, None));
+        assert!(login.for_request().is_none());
+        assert!(login.for_request().is_none());
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
+        assert_eq!(login.status().1, Some(Refresh::Failed));
+        // A new login (another expiry) is tried again.
+        write(&path, "newer", now_ms() + 3_600_000);
+        assert_eq!(login.for_request().unwrap().access, "newer");
+    }
+
+    #[test]
+    fn the_config_dir_is_passed_only_away_from_home() {
+        let home = Path::new("/home/owner");
+        let login = Login::new(
+            home.join(".claude/.credentials.json"),
+            "/c".into(),
+            Some(home),
+        );
+        assert_eq!(login.config_dir, None);
+        let login = Login::new("/tmp/x/.credentials.json".into(), "/c".into(), Some(home));
+        assert_eq!(login.config_dir.as_deref(), Some(Path::new("/tmp/x")));
+    }
+}

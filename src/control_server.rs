@@ -573,6 +573,7 @@ fn serve(
         .sharing_scans(scans);
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
+    let mut proxy_reported = false;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
             let Frame::Request { id, method, params } = frame else {
@@ -610,6 +611,21 @@ fn serve(
                 "hold_alerts" => hold_alerts(hub, supervision.plugin(peer_pid), connection),
                 "report_shown" => report_shown(hub, supervision.plugin(peer_pid), params),
                 "actions" => Ok(actions(hub)),
+                "claude_proxy_targets" => {
+                    proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_targets")?;
+                    crate::claude_proxy::targets_value()
+                }
+                "claude_proxy_report" => {
+                    proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_report")?;
+                    let changed = crate::claude_proxy::report(params)?;
+                    proxy_reported = true;
+                    if changed {
+                        hub.lock().unwrap().publish(&Event::ClaudeLogin);
+                    }
+                    Ok(json!({}))
+                }
+                // Names, states, and counts only; never a token.
+                "claude_login" => Ok(crate::claude_proxy::status()),
                 "test_notification" => {
                     notify(
                         hub,
@@ -660,8 +676,11 @@ fn serve(
         let _ = thread.join();
     }
     // A dictation outlives no plugin that reported it, nor do its keys, nor
-    // does its hold on alerts.
+    // does its hold on alerts, nor the proxy's status.
     let mut hub = hub.lock().unwrap();
+    if proxy_reported && crate::claude_proxy::forget() {
+        hub.publish(&Event::ClaudeLogin);
+    }
     hub.shown.holders.remove(&connection);
     if hub.actions.remove(&connection).is_some() {
         hub.publish(&Event::Actions);
@@ -675,6 +694,15 @@ fn serve(
         hub.publish(&Event::Dictation);
     }
     result
+}
+
+/// Only the supervised Claude proxy reads its targets and reports.
+fn proxy_plugin(plugin: Option<String>, method: &str) -> Result<()> {
+    ensure!(
+        plugin.as_deref() == Some(crate::claude_proxy::PLUGIN),
+        "{method} is only available to the supervised claude-proxy plugin"
+    );
+    Ok(())
 }
 
 /// A chooser the owner runs: registered for this worker's tmux server by pid

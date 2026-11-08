@@ -80,7 +80,9 @@ pub enum Event {
     Shares,
     /// A slow job (an instance, a container project) moved a step; reread `jobs`.
     Jobs,
-    /// The Claude login copy's status changed; reread `claude_login`.
+    /// The Claude proxy's targets changed; it rereads `claude_proxy_targets`.
+    ClaudeProxyTargets,
+    /// The Claude proxy reported; reread `claude_login`.
     ClaudeLogin,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
@@ -106,6 +108,7 @@ impl Event {
             Self::People => Topic::People,
             Self::Shares => Topic::Shares,
             Self::Jobs => Topic::Jobs,
+            Self::ClaudeProxyTargets => Topic::ClaudeProxy,
             Self::ClaudeLogin => Topic::ClaudeLogin,
             Self::Resync => Topic::Resync,
         }
@@ -132,6 +135,7 @@ pub enum Topic {
     People,
     Shares,
     Jobs,
+    ClaudeProxy,
     ClaudeLogin,
     Resync,
 }

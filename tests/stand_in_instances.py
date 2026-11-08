@@ -153,6 +153,13 @@ def sudo(args):
         name = rest[-1]
         for flag, value in zip(rest[:-1:2], rest[1:-1:2]):
             subids(name, flag, value)
+    elif command == 'install':
+        # install -d -o OWNER -g GROUP -m MODE PATH; it cannot chown.
+        assert rest[0] == '-d', args
+        mode = int(rest[rest.index('-m') + 1], 8)
+        path = Path(mapped(rest[-1]))
+        path.mkdir(parents=True, exist_ok=True)
+        inside(path).chmod(mode)
     elif command == 'chmod':
         inside(mapped(rest[1])).chmod(int(rest[0], 8))
     elif command == 'chown':
