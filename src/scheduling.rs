@@ -1459,10 +1459,12 @@ fn sync_file_in(
         .records
         .retain(|record| !ours(record) || wanted.contains(record.schedule.id.as_str()));
     let mut changed = state.records.len() != before;
-    // A schedule the file no longer has may come back as new.
-    state.retired.retain(|id| {
-        !id.starts_with(crate::project_file::SCHEDULE_PREFIX) || wanted.contains(id.as_str())
-    });
+    // A schedule the file no longer has may come back as new; other
+    // folders' retired schedules stay retired.
+    let ours_prefix = crate::project_file::schedule_id(folder, "");
+    state
+        .retired
+        .retain(|id| !id.starts_with(&ours_prefix) || wanted.contains(id.as_str()));
     for mut schedule in desired {
         if let Some(record) = state
             .records
@@ -2878,6 +2880,25 @@ mod tests {
         assert_eq!(state.records[0].schedule.prompt, "Review twice");
         assert!(!state.records[0].schedule.enabled);
         // Another folder's are left alone; none removes them all.
+        // Another folder's retired schedule stays retired.
+        let other = crate::project_file::schedule_id("/srv/other", "old");
+        state.retired.push(other.clone());
+        sync_file_in(
+            &mut state,
+            "/srv/shop",
+            Some(vec![file_schedule(
+                "nightly",
+                Some("0 3 * * *"),
+                None,
+                "Review twice",
+            )]),
+            2_000_000_000,
+        )
+        .unwrap();
+        assert!(
+            state.retired.contains(&other),
+            "another folder's retired id was dropped"
+        );
         assert!(!sync_file_in(&mut state, "/srv/other", None, 2_000_000_000).unwrap());
         assert!(sync_file_in(&mut state, "/srv/shop", None, 2_000_000_000).unwrap());
         assert!(state.records.is_empty());

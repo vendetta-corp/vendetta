@@ -164,6 +164,20 @@ fn inside(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> {
         .context("cwd must be UTF-8")
 }
 
+/// That `cwd` is still a folder inside `folder`, as it was checked: a link
+/// made since must not move a launch out of the project.
+pub(crate) fn still_inside(folder: &str, cwd: &str) -> Result<()> {
+    let resolved = fs::canonicalize(cwd)
+        .ok()
+        .filter(|path| path.is_dir())
+        .with_context(|| format!("{cwd} is no longer a folder"))?;
+    ensure!(
+        resolved == Path::new(cwd) && resolved.starts_with(folder),
+        "{cwd} now leads outside the project folder {folder}"
+    );
+    Ok(())
+}
+
 /// The provider a declared agent or schedule names, one Muxscope resumes.
 fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
     let provider = match name {
