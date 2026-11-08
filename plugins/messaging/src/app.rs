@@ -32,6 +32,9 @@ const TOPICS_FILE: &str = "app-topics.json";
 /// Replayable events kept for reconnecting devices.
 const MAX_EVENTS: usize = 4000;
 const MAX_EVENT_BYTES: usize = 24 * 1024 * 1024;
+/// The newest events, which open connections read as they come, stay as
+/// text; older ones, read only when a device catches up, are kept deflated.
+const PLAIN_EVENTS: usize = 128;
 /// Recent messages per topic included in a full snapshot.
 const SNAPSHOT_MESSAGES: usize = 200;
 const MAX_TOPIC_MESSAGES: usize = 400;
@@ -147,6 +150,53 @@ const QUEUE_FLIGHT_LIMIT: Duration = Duration::from_secs(20);
 #[cfg(test)]
 const QUEUE_FLIGHT_LIMIT: Duration = Duration::from_millis(50);
 
+/// A replayable event's text, deflated once it is no longer among the newest.
+enum Event {
+    Plain(Arc<String>),
+    Packed { bytes: Box<[u8]>, len: usize },
+}
+
+impl Event {
+    fn len(&self) -> usize {
+        match self {
+            Self::Plain(text) => text.len(),
+            Self::Packed { len, .. } => *len,
+        }
+    }
+
+    fn pack(&mut self) {
+        let Self::Plain(text) = self else {
+            return;
+        };
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        if encoder.write_all(text.as_bytes()).is_err() {
+            return;
+        }
+        let Ok(bytes) = encoder.finish() else {
+            return;
+        };
+        *self = Self::Packed {
+            bytes: bytes.into_boxed_slice(),
+            len: text.len(),
+        };
+    }
+
+    fn text(&self) -> Arc<String> {
+        match self {
+            Self::Plain(text) => text.clone(),
+            Self::Packed { bytes, len } => {
+                let mut text = String::with_capacity(*len);
+                // Deflated here from valid text, so it inflates to that text.
+                flate2::read::DeflateDecoder::new(&bytes[..])
+                    .read_to_string(&mut text)
+                    .expect("a packed event inflates");
+                Arc::new(text)
+            }
+        }
+    }
+}
+
 /// Live, connection-addressed output that is never replayed.
 #[derive(Clone, Debug)]
 pub(crate) struct Direct {
@@ -157,7 +207,8 @@ pub(crate) struct Direct {
 pub(crate) struct State {
     pub epoch: String,
     pub seq: u64,
-    pub events: VecDeque<(u64, Arc<String>)>,
+    /// Every replayable event by seq, contiguous; the bounds count their text.
+    events: VecDeque<(u64, Event)>,
     event_bytes: usize,
     persisted: Persisted,
     pub messages: HashMap<Option<String>, VecDeque<wire::Message>>,
@@ -648,7 +699,10 @@ impl State {
         event["seq"] = json!(self.seq);
         let text = Arc::new(event.to_string());
         self.event_bytes += text.len();
-        self.events.push_back((self.seq, text));
+        self.events.push_back((self.seq, Event::Plain(text)));
+        if let Some(index) = self.events.len().checked_sub(PLAIN_EVENTS + 1) {
+            self.events[index].1.pack();
+        }
         while self.events.len() > MAX_EVENTS || self.event_bytes > MAX_EVENT_BYTES {
             let Some((_, old)) = self.events.pop_front() else {
                 break;
@@ -666,13 +720,33 @@ impl State {
         if cursor + 1 < oldest {
             return None;
         }
+        // Seqs are contiguous: the first event after `cursor` is at a known place.
+        let first = usize::try_from(cursor + 1 - oldest).unwrap_or(usize::MAX);
         Some(
             self.events
-                .iter()
-                .filter(|(seq, _)| *seq > cursor)
-                .map(|(_, text)| text.clone())
+                .range(first.min(self.events.len())..)
+                .map(|(_, event)| event.text())
                 .collect(),
         )
+    }
+
+    /// The text bytes of the events up to and including `seq`.
+    #[cfg(test)]
+    pub(crate) fn events_bytes_before(&self, seq: u64) -> usize {
+        self.events
+            .iter()
+            .filter(|(at, _)| *at <= seq)
+            .map(|(_, event)| event.len())
+            .sum()
+    }
+
+    /// Every replayable event by seq, as sent.
+    #[cfg(test)]
+    pub(crate) fn recorded(&self) -> Vec<(u64, Arc<String>)> {
+        self.events
+            .iter()
+            .map(|(seq, event)| (*seq, event.text()))
+            .collect()
     }
 
     pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {

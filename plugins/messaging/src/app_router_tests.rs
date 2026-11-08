@@ -969,7 +969,7 @@ fn app_chats_show_the_tool_calls_in_flight_or_the_newest_done() {
     assert_eq!(app_topic(&hub)["tools"], both);
     let shown = |tools: &Value| {
         let hub = hub.lock();
-        hub.events
+        hub.recorded()
             .iter()
             .filter_map(|(_, text)| serde_json::from_str::<Value>(text).ok())
             .filter(|event| event["type"] == "topic" && event["topic"]["tools"] == *tools)
@@ -1092,7 +1092,7 @@ fn a_confirmed_local_deletion_removes_the_exited_conversations_app_chat() {
     );
     let state = hub.lock();
     assert!(state.topic(&topic).is_none());
-    assert!(state.events.iter().any(|(seq, event)| {
+    assert!(state.recorded().iter().any(|(seq, event)| {
         let event: Value = serde_json::from_str(event).unwrap();
         *seq > cursor && event["type"] == "topic_deleted" && event["topic"] == topic
     }));

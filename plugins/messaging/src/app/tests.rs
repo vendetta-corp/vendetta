@@ -318,6 +318,67 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
 }
 
 #[test]
+fn older_events_are_kept_deflated_and_replay_exactly() {
+    let (_directory, hub, _app) = hub();
+    let mut state = hub.lock();
+    let (epoch, start) = (state.epoch.clone(), state.seq);
+    let total = PLAIN_EVENTS * 3;
+    let sent: Vec<String> = (0..total)
+        .map(|n| {
+            state.emit(json!({"type":"edit","text": format!("update {n} ").repeat(40)}));
+            state.recorded().pop().unwrap().1.to_string()
+        })
+        .collect();
+    assert!(
+        matches!(state.events.front(), Some((_, Event::Packed { .. }))),
+        "the oldest events are deflated"
+    );
+    assert!(matches!(state.events.back(), Some((_, Event::Plain(_)))));
+    let (packed, text) = state
+        .events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            Event::Packed { bytes, len } => Some((bytes.len(), *len)),
+            Event::Plain(_) => None,
+        })
+        .fold((0, 0), |(packed, text), (bytes, len)| {
+            (packed + bytes, text + len)
+        });
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|(_, event)| matches!(event, Event::Plain(_)))
+            .count(),
+        PLAIN_EVENTS
+    );
+    assert!(packed * 4 < text, "{packed} of {text}");
+    // The bounds count text as before, so a device reaches as far back.
+    assert_eq!(
+        state.event_bytes,
+        sent.iter().map(String::len).sum::<usize>() + state.events_bytes_before(start)
+    );
+    for cursor in [
+        start,
+        start + 1,
+        start + total as u64 - PLAIN_EVENTS as u64 - 1,
+        state.seq - 1,
+        state.seq,
+    ] {
+        let replayed = state.events_after(&epoch, cursor).unwrap();
+        let from = usize::try_from(cursor - start).unwrap();
+        assert_eq!(
+            replayed
+                .iter()
+                .map(|text| text.as_str())
+                .collect::<Vec<_>>(),
+            sent[from..].iter().map(String::as_str).collect::<Vec<_>>(),
+            "after {cursor}"
+        );
+    }
+}
+
+#[test]
 fn resume_replays_missed_events_and_resyncs_otherwise() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
@@ -876,8 +937,8 @@ fn chat_pictures_reach_devices_persist_and_their_files_follow_the_chats() {
     let folder = directory.path().join(AVATARS);
     let last_topic = |hub: &Hub| -> Value {
         let state = hub.lock();
-        let (_, event) = state.events.back().unwrap();
-        let event: Value = serde_json::from_str(event).unwrap();
+        let (_, event) = state.recorded().pop().unwrap();
+        let event: Value = serde_json::from_str(&event).unwrap();
         assert_eq!(event["type"], "topic", "{event}");
         event["topic"].clone()
     };
@@ -991,8 +1052,8 @@ fn write_page(pages: &Path, name: &str, html: &str) -> String {
 
 fn last_topic(hub: &Hub) -> Value {
     let state = hub.lock();
-    let (_, event) = state.events.back().unwrap();
-    let event: Value = serde_json::from_str(event).unwrap();
+    let (_, event) = state.recorded().pop().unwrap();
+    let event: Value = serde_json::from_str(&event).unwrap();
     assert_eq!(event["type"], "topic", "{event}");
     event["topic"].clone()
 }
