@@ -32,7 +32,8 @@ final class ProjectFileInfoTests: XCTestCase {
 
     func testStateLine() {
         XCTAssertEqual(file("untrusted", trusted: false).stateLine, "Waiting for trust")
-        XCTAssertEqual(file("untrusted", trusted: false, error: "x").stateLine, "Invalid")
+        XCTAssertEqual(file("untrusted", trusted: false, error: "x").stateLine, "Untrusted, invalid")
+        XCTAssertEqual(file("invalid", trusted: true, error: "x").stateLine, "Invalid")
         XCTAssertEqual(file("missing", trusted: true).stateLine, "Missing")
         XCTAssertEqual(file("trusted", trusted: true, pending: 2).stateLine, "Trusted · 2 awaiting approval")
     }
@@ -56,37 +57,33 @@ final class ProjectFileInfoTests: XCTestCase {
         XCTAssertEqual(FileFolds("junk\n-/x").choices, ["/x": true])
     }
 
+    /// The web client's words (web/src/kit/projectFiles.test.ts).
     func testCronInWords() {
-        XCTAssertEqual(CronWords.describe("30 10 * * *"), "Daily at 10:30")
-        XCTAssertEqual(CronWords.describe("0 9 * * 1-5"), "Weekdays at 09:00")
-        XCTAssertEqual(CronWords.describe("0 9 * * 1"), "Every Monday at 09:00")
-        XCTAssertEqual(CronWords.describe("0 9 * * 1,3,7"), "Every Monday, Wednesday, Sunday at 09:00")
-        XCTAssertEqual(CronWords.describe("0 8 1 * *"), "Monthly on day 1 at 08:00")
-        XCTAssertEqual(CronWords.describe("*/15 * * * *"), "Every 15 minutes")
-        XCTAssertEqual(CronWords.describe("0 * * * *"), "Hourly")
-        XCTAssertEqual(CronWords.describe("5 * * * *"), "Hourly at :05")
-        XCTAssertNil(CronWords.describe("0 9 1 1 *"))
-        XCTAssertNil(CronWords.describe("0 9-17 * * *"))
-        XCTAssertNil(CronWords.describe("0 9 * *"))
+        let cases = [
+            ("30 10 * * *", "Daily at 10:30"), ("0 9 * * 1", "Mondays at 09:00"), ("0 9 * * 1-5", "Weekdays at 09:00"),
+            ("0 9 * * 0,6", "Weekends at 09:00"), ("0 9 * * 1,4", "Mondays and Thursdays at 09:00"),
+            ("0 9 * * 1,3,5", "Mondays, Wednesdays and Fridays at 09:00"), ("0 9 * * 0-6", "Daily at 09:00"),
+            ("15 8 * * 7", "Sundays at 08:15"), ("*/15 * * * *", "Every 15 minutes"), ("*/1 * * * *", "Every minute"),
+            ("* * * * *", "Every minute"), ("0 * * * *", "Hourly"), ("5 * * * *", "Hourly at :05"),
+            ("0 */6 * * *", "Every 6 hours at :00"), ("0 3 1 * *", "Monthly on the 1st at 03:00"),
+            ("0 3 22 * *", "Monthly on the 22nd at 03:00"), ("0 3 11 * *", "Monthly on the 11th at 03:00"),
+            ("0 12 25 12 *", "Yearly on December 25 at 12:00"), ("0 9-17 * * *", "On cron"), ("0 9 * *", "On cron"),
+            ("0 9 * * 5-1", "On cron"), ("0 9 1 * 1", "On cron"),
+        ]
+        for (cron, words) in cases { XCTAssertEqual(CronWords.describe(cron), words, cron) }
     }
 
     func testScheduleWhenAndTarget() {
-        let athens = WireFileSchedule(id: "a", cron: "30 10 * * *", at: nil, timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: nil, cwd: nil)
-        XCTAssertEqual(athens.when, "Daily at 10:30, Europe/Athens (30 10 * * *)")
-        let utc = WireFileSchedule(id: "b", cron: "0 3 * * *", at: nil, timezone: nil, agent: nil, provider: "codex", reuse: true, cwd: "/src")
-        XCTAssertEqual(utc.when, "Daily at 03:00, UTC (0 3 * * *)")
-        XCTAssertEqual(utc.target, "codex, the same agent each run")
-        let odd = WireFileSchedule(id: "c", cron: "0 9-17 * * *", at: nil, timezone: nil, agent: nil, provider: "omp", reuse: nil, cwd: nil)
-        XCTAssertEqual(odd.when, "Cron 0 9-17 * * *, UTC")
-        XCTAssertEqual(odd.target, "omp, a new agent each run")
-        let once = WireFileSchedule(id: "d", cron: nil, at: "2026-12-01T09:00:00+02:00", timezone: nil, agent: nil, provider: "omp", reuse: nil, cwd: nil)
-        XCTAssertEqual(once.when, "Once at 2026-12-01T09:00:00+02:00")
-        let hand = WireFileSchedule(id: "e", cron: nil, at: nil, timezone: nil, agent: nil, provider: "omp", reuse: nil, cwd: nil)
-        XCTAssertEqual(hand.when, "Run by hand or webhook only")
-        let lead = ProjectFile(wire: WireProjectFile(
-            folder: "/s", project: "s", hash: nil, state: .trusted, trusted: true, error: nil,
-            agents: [WireDeclaredAgent(id: "lead", name: "Lead", state: .running, reason: nil, conversation_key: nil, manager: nil, provider: "claude", model: nil, effort: nil, manages: nil)],
-            schedules: [athens], pending: nil))
-        XCTAssertEqual(lead.target(athens), "Prompts agent Lead")
+        func schedule(cron: String? = nil, at: String? = nil, timezone: String? = nil, agent: String? = nil, provider: String = "codex", reuse: Bool? = nil) -> WireFileSchedule {
+            WireFileSchedule(id: "a", cron: cron, at: at, timezone: timezone, agent: agent, provider: provider, reuse: reuse, cwd: nil)
+        }
+        XCTAssertEqual(schedule(cron: "30 10 * * *", timezone: "Europe/Athens").when, "Daily at 10:30, Europe/Athens (30 10 * * *)")
+        XCTAssertEqual(schedule(cron: "0 9 * * 1").when, "Mondays at 09:00, UTC (no timezone given) (0 9 * * 1)")
+        XCTAssertEqual(schedule(at: "2026-12-01T09:00:00+02:00").when, "Once at 2026-12-01T09:00:00+02:00")
+        XCTAssertEqual(schedule().when, "On demand: run now and webhooks only")
+        XCTAssertEqual(schedule(agent: "lead", provider: "claude").target, "Prompts declared agent lead, while it runs")
+        XCTAssertEqual(schedule(reuse: true).target, "Codex, the same conversation each run")
+        XCTAssertEqual(schedule(provider: "omp").target, "A new omp agent each run")
+        XCTAssertEqual(schedule(provider: "claude").target, "A new Claude Code agent each run")
     }
 }
