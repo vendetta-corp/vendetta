@@ -737,12 +737,26 @@ fn await_startup(
                 }
                 exact_match(&current, &schedule.provider, id)?
                     .context("Launched conversation disappeared")?;
-                let status = control.call(
+                let status = match control.call(
                     "read_agent",
                     json!({
                         "id": field(agent, "id")?, "lines": 1, "check_input": true,
                     }),
-                )?;
+                ) {
+                    Ok(status) => status,
+                    // Listed as a wrapper that has since exec'd the provider,
+                    // or gone: nothing was sent, so list again.
+                    Err(error) if error.downcast_ref::<crate::mcp_control::Stale>().is_some() => {
+                        last_reason = "the launched process changed before it took input".into();
+                        ensure!(
+                            Instant::now() < deadline,
+                            "Timed out waiting for safe input on launched pane {pane}: {last_reason}; no prompt sent"
+                        );
+                        thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 if status["input_ready"] == true {
                     return submit(
                         control,
