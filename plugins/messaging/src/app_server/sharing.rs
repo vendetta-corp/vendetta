@@ -37,11 +37,12 @@ pub(super) fn request(
         _ => bail!("Arguments must be an object"),
     };
     let admin = shared.admin.load(Ordering::Acquire);
-    let (method, arguments) = call(kind, &action, &args, admin, &chats(shared))?;
-    let kind = kind.to_owned();
-    let shape = (kind.clone(), action.clone());
-    spawn_request(shared, connection, &kind, request, action, move |worker| {
-        let timeout = if method == "people" || method == "shares" || method == "claude_login" {
+    // A refusal here is the request's answer, as the worker's would be.
+    let planned = call(kind, &action, &args, admin, &chats(shared));
+    let shape = (kind.to_owned(), action.clone());
+    spawn_request(shared, connection, kind, request, action, move |worker| {
+        let (method, arguments) = planned?;
+        let timeout = if matches!(method, "people" | "shares" | "claude_login") {
             CALL_TIMEOUT
         } else {
             PEER_TIMEOUT

@@ -1938,6 +1938,11 @@ impl Router {
                 }
                 agent.project = crate::shared_project(&shared.person, &agent.project);
             }
+            // A provider that titles a shared conversation by its first prompt
+            // names it by the worker's sender line: no title at all.
+            if muxscope_protocol::sharing::Sender::parse(agent.title.trim()).is_some() {
+                agent.title.clear();
+            }
             ensure!(
                 bounded(&agent.id, 512)
                     && bounded(&agent.conversation_key, 8192)
