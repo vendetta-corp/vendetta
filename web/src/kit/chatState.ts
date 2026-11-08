@@ -129,8 +129,6 @@ export type Effect =
   | { type: "resynced" }
   /** A `progress` event did not apply to the held copy: ask for the message (`get_message`). */
   | { type: "getMessage"; topic?: string; id: string }
-  /** A shared chat went because its share ended: `title` its project's name for a project share, else the chat's. */
-  | { type: "shareEnded"; title: string; by: string }
   /** The Claude login's report changed: ask again. */
   | { type: "claudeLogin" };
 
@@ -399,16 +397,11 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
     case "topic_deleted": {
       const topicId = str(f.topic);
       if (!topicId) return [state, []];
-      // A shared chat goes when its share ends: say so, as nothing else would.
-      const gone = state.topics[topicId];
-      // A project share is named by its project, a chat share by its chat.
-      const project = gone?.shared?.kind === "project" && gone.group ? state.groups[gone.group]?.name : undefined;
-      const ended: Effect[] = gone?.shared ? [{ type: "shareEnded", title: project ?? gone.title, by: gone.shared.by }] : [];
       const topics = { ...state.topics };
       const messages = { ...state.messages };
       delete topics[topicId];
       delete messages[topicId];
-      return [{ ...state, topics, messages }, ended];
+      return [{ ...state, topics, messages }, []];
     }
     case "message": {
       const message = fromWire(f.message as unknown as Wire.Message);

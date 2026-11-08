@@ -98,7 +98,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
-  const received = useReceived(topic, info?.group);
+  const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);
   const stoppedEntry = useApp((s) => (topic && shared && info?.machine?.state === "stopped" ? s.history?.find((e) => e.topic === topic && e.exited) : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
@@ -324,7 +324,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const menuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
     ...(topic && can("interrupt") ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
-    ...(topic && shareableChat(info) ? [{ label: "Share…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
+    ...(topic && shareableChat(info) ? [{ label: "Share project…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
     ...(voiceOn && can("send") ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
     { label: "Photos and Videos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
@@ -360,7 +360,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           // Stopping and deleting stay with the sharer; the person may only leave.
           ...(shared
             ? received
-              ? [separator, { label: `Leave ${received.by}’s ${received.kind === "project" ? "project" : "chat"}`, icon: <ArrowLeftRight size={15} />, danger: true, onSelect: () => void store.changeShare("leave", { id: received.id }, `Left ${received.by}’s ${received.kind === "project" ? received.project : name}`) }]
+              ? [separator, { label: `Leave ${received.by}’s project`, icon: <ArrowLeftRight size={15} />, danger: true, onSelect: () => void store.changeShare("leave", { id: received.id }, `Left ${received.by}’s ${received.project}`) }]
               : []
             : [
           separator,
@@ -485,8 +485,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               Start
             </Button>
           )}
-          {received && <LeaveButton id={received.id} what={received.kind === "project" ? "project" : "chat"} by={received.by} compact />}
-          {topic && shareableChat(info) && <Button variant="ghost" label="Share" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
+          {received && <LeaveButton id={received.id} by={received.by} compact />}
+          {topic && shareableChat(info) && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
           {voiceOn && can("send") && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />
           {topic && !inspector && <Button variant="ghost" label="Check status" icon={<Info size={18} />} onClick={() => store.inspect("status", topic)} />}
@@ -641,7 +641,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-      {sharing && topic && project && <ShareSheet project={project} topic={topic} title={name} shareable={shareableChat(info)} onClose={() => setSharing(false)} />}
+      {sharing && topic && project && <ShareSheet project={project} shareable={shareableChat(info)} onClose={() => setSharing(false)} />}
     </main>
   );
 }

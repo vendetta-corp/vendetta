@@ -35,62 +35,55 @@ import type * as Wire from "./wire";
 
 const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "shopper", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
 
-const collaborator = { by: "Georgi", role: "collaborator", kind: "project", state: "linked" } as const;
-const viewer = { by: "Georgi", role: "viewer", kind: "chat", state: "linked" } as const;
+/** A received chat's `shared` as the wire carries it; any role or kind it still has is ignored. */
+const shared = { by: "Georgi", state: "linked" } as const;
+const wireShared = (fields: object = {}) => ({ ...shared, ...fields }) as unknown as Wire.SharedFrom;
 
 describe("shared chats", () => {
-  test("a received chat carries its sharer and role; a given one, who sees it", () => {
-    const received = fromWireTopic(topic({ shared: collaborator, machine: { name: "groceries", state: "running" } }));
-    expect(received.shared).toEqual(collaborator);
+  test("a received chat carries its sharer and link; a given one, who has its project", () => {
+    const received = fromWireTopic(topic({ shared: wireShared({ role: "collaborator", kind: "project" }), machine: { name: "groceries", state: "running" } }));
+    expect(received.shared).toEqual(shared);
     expect("shares" in received).toBe(false);
-    const given = fromWireTopic(topic({ shares: [{ id: "s1", name: "Ana", role: "viewer", kind: "chat" }] }));
-    expect(given.shares).toEqual([{ id: "s1", name: "Ana", role: "viewer", kind: "chat" }]);
+    const given = fromWireTopic(topic({ shares: [{ id: "s1", name: "Ana" }] as unknown as Wire.ShareTo[] }));
+    expect(given.shares).toEqual([{ id: "s1", name: "Ana" }]);
     expect("shared" in fromWireTopic(topic())).toBe(false);
   });
 
-  test("a share this client cannot read is none; an unknown link state reads unreachable", () => {
-    expect(parseShared({ by: "Georgi", role: "owner", kind: "chat", state: "linked" })).toBeUndefined();
-    expect(parseShared({ role: "viewer", kind: "chat" })).toBeUndefined();
-    expect(parseShared({ by: "Georgi", role: "viewer", kind: "chat", state: "asleep" })?.state).toBe("unreachable");
+  test("a share without its sharer is none; an unknown link state reads unreachable", () => {
+    expect(parseShared({ state: "linked" })).toBeUndefined();
+    expect(parseShared({ by: "Georgi", state: "asleep" })?.state).toBe("unreachable");
+    expect(parseShared({ by: "Georgi" })).toEqual({ by: "Georgi", state: "unreachable" });
   });
 
-  test("a Viewer reads; a Collaborator sends, answers, interrupts, and resumes; nobody stops, deletes, or approves", () => {
-    for (const action of ["send", "answer", "interrupt", "commands", "photo", "resume"] as const) {
-      expect(allows(viewer, action)).toBe(false);
-      expect(allows(collaborator, action)).toBe(true);
-    }
-    for (const action of ["stop", "delete", "rename", "keep", "team", "approve", "share"] as const) expect(allows(collaborator, action)).toBe(false);
-    // Their own mute is theirs.
-    expect(allows(viewer, "mute")).toBe(true);
-    // Only a project share starts agents.
-    expect(allows(collaborator, "create")).toBe(true);
-    expect(allows({ ...collaborator, kind: "chat" }, "create")).toBe(false);
-    // Out of reach, nothing writes.
-    expect(allows({ ...collaborator, state: "unreachable" }, "send")).toBe(false);
+  test("a shared project lets the person prompt, answer, interrupt, resume, and start agents; never stop, delete, or approve", () => {
+    for (const action of ["send", "answer", "interrupt", "commands", "photo", "resume", "create", "mute"] as const) expect(allows(shared, action)).toBe(true);
+    for (const action of ["stop", "delete", "rename", "keep", "team", "approve", "share"] as const) expect(allows(shared, action)).toBe(false);
+    // Out of reach, nothing writes; their own mute is still theirs.
+    expect(allows({ ...shared, state: "unreachable" }, "send")).toBe(false);
+    expect(allows({ ...shared, state: "unreachable" }, "mute")).toBe(true);
     // In one's own chats everything.
     expect(allows(undefined, "delete")).toBe(true);
   });
 
-  test("the composer's place says why a shared chat takes no input", () => {
-    expect(inputBlocked(viewer)).toMatch(/Only collaborators can send/);
-    expect(inputBlocked({ ...collaborator, state: "unreachable" })).toBe("Georgi’s Muxscope is not reachable.");
-    expect(inputBlocked(collaborator)).toBeUndefined();
+  test("the composer's place says why a shared chat takes no input: only an unreachable sharer", () => {
+    expect(inputBlocked({ ...shared, state: "unreachable" })).toBe("Georgi’s Muxscope is not reachable.");
+    expect(inputBlocked(shared)).toBeUndefined();
     expect(inputBlocked(undefined)).toBeUndefined();
   });
 
-  test("only one's own container projects and their chats can be shared", () => {
+  test("only one's own container projects can be shared", () => {
     const machine = { name: "groceries", state: "running" } as const;
     expect(canShare({ machine })).toBe(true);
     expect(canShare({})).toBe(false);
-    expect(canShare({ machine, shared: collaborator })).toBe(false);
+    expect(canShare({ machine, shared })).toBe(false);
     expect(canShare({ machine, sharedBy: "Georgi" })).toBe(false);
   });
 
-  test("a given chat's header names who sees it", () => {
+  test("a given chat's header names who has its project", () => {
     expect(sharedWith(undefined)).toBeUndefined();
-    expect(sharedWith([{ id: "a", name: "Ana", role: "viewer", kind: "chat" }])).toBe("Shared with Ana");
-    expect(sharedWith([{ id: "a", name: "Ana", role: "viewer", kind: "chat" }, { id: "b", name: "Ana", role: "collaborator", kind: "project" }, { id: "c", name: "Ben", role: "viewer", kind: "chat" }])).toBe("Shared with Ana and Ben");
-    expect(sharedWith(["Ana", "Ben", "Cy"].map((name, i) => ({ id: String(i), name, role: "viewer" as const, kind: "chat" as const })))).toBe("Shared with Ana and 2 others");
+    expect(sharedWith([{ id: "a", name: "Ana" }])).toBe("Shared with Ana");
+    expect(sharedWith([{ id: "a", name: "Ana" }, { id: "b", name: "Ana" }, { id: "c", name: "Ben" }])).toBe("Shared with Ana and Ben");
+    expect(sharedWith(["Ana", "Ben", "Cy"].map((name, i) => ({ id: String(i), name })))).toBe("Shared with Ana and 2 others");
   });
 
   test("a person's prompt is a card labelled with their name", () => {
@@ -122,7 +115,7 @@ describe("groups", () => {
       { type: "group", seq: 1, group: { id: "g1", name: "groceries", machine: { name: "groceries", state: "running" } } },
       { type: "group", seq: 2, group: { id: "g2", name: "groceries", shared_by: "Georgi" } },
       { type: "topic", seq: 3, topic: topic({ id: "a", group: "g1" }) },
-      { type: "topic", seq: 4, topic: topic({ id: "b", group: "g2", shared: collaborator }) },
+      { type: "topic", seq: 4, topic: topic({ id: "b", group: "g2", shared: wireShared() }) },
     ];
     for (const e of events) [state] = chat.apply(state, e);
     const sections = chat.tree(state).sections;
@@ -138,25 +131,18 @@ describe("events", () => {
     expect(state.admin).toBe(true);
     [state] = chat.apply(state, { type: "people", seq: 1, people: [{ name: "ana", display_name: "Ana", admin: false, me: false, state: "linked" }, { name: "georgi", display_name: "Georgi", admin: true, me: true, state: "linked" }] });
     expect(shareable(state.people!).map((p) => p.name)).toEqual(["ana"]);
-    [state] = chat.apply(state, { type: "shares", seq: 2, given: [{ id: "s1", kind: "project", project: "groceries", person: "ana", name: "Ana", role: "viewer", created_ms: 5 }], received: [] });
+    [state] = chat.apply(state, { type: "shares", seq: 2, given: [{ id: "s1", project: "groceries", person: "ana", name: "Ana", created_ms: 5 }], received: [] });
     expect(state.shares?.given[0].name).toBe("Ana");
     [state] = chat.apply(state, { type: "jobs", seq: 3, jobs: [{ id: "j1", kind: "project_create", instance: "georgi", target: "groceries", step: "image", steps: ["config", "image", "create"], state: "running", started_ms: 1 }] });
     expect(state.jobs?.[0].step).toBe("image");
   });
 
-  test("a shared chat that goes says its share ended; one's own goes quietly", () => {
+  test("a shared chat that goes is only a chat going: a share's end is the shares list's to say", () => {
     let state = chat.emptyState();
-    [state] = chat.apply(state, { type: "topic", seq: 1, topic: topic({ id: "s", title: "shopper", shared: viewer }) });
-    [state] = chat.apply(state, { type: "topic", seq: 2, topic: topic({ id: "o" }) });
-    const [after, effects] = chat.apply(state, { type: "topic_deleted", seq: 3, topic: "s" });
-    expect(effects).toEqual([{ type: "shareEnded", title: "shopper", by: "Georgi" }]);
+    [state] = chat.apply(state, { type: "topic", seq: 1, topic: topic({ id: "s", title: "shopper", shared: wireShared() }) });
+    const [after, effects] = chat.apply(state, { type: "topic_deleted", seq: 2, topic: "s" });
+    expect(effects).toEqual([]);
     expect(after.topics.s).toBeUndefined();
-    expect(chat.apply(after, { type: "topic_deleted", seq: 4, topic: "o" })[1]).toEqual([]);
-    // A project share's chat names the project.
-    let project = chat.emptyState();
-    [project] = chat.apply(project, { type: "group", seq: 1, group: { id: "g", name: "recipes", shared_by: "Ana" } });
-    [project] = chat.apply(project, { type: "topic", seq: 2, topic: topic({ id: "m", title: "Meal plan", group: "g", shared: collaborator }) });
-    expect(chat.apply(project, { type: "topic_deleted", seq: 3, topic: "m" })[1]).toEqual([{ type: "shareEnded", title: "recipes", by: "Georgi" }]);
   });
 
   test("a refused share request carries its reason and is certain", () => {
@@ -169,13 +155,13 @@ describe("events", () => {
 });
 
 describe("parsers", () => {
-  test("shares lists", () => {
+  test("shares lists: one project to one person, with no role or kind", () => {
     const shares = parseShares({
-      given: [{ id: "s1", kind: "chat", project: "groceries", topic: "t1", conversation_key: "k", person: "ana", name: "Ana", role: "collaborator", created_ms: 9 }, { id: "bad", kind: "chat" }],
-      received: [{ id: "s2", kind: "project", project: "garden", group: "g2", by: "Georgi", role: "viewer", state: "unreachable" }],
+      given: [{ id: "s1", kind: "project", project: "groceries", person: "ana", name: "Ana", role: "collaborator", created_ms: 9 }, { id: "bad" }],
+      received: [{ id: "s2", project: "garden", group: "g2", by: "Georgi", state: "unreachable" }],
     });
-    expect(shares.given).toEqual([{ id: "s1", kind: "chat", project: "groceries", topic: "t1", conversation_key: "k", person: "ana", name: "Ana", role: "collaborator", created_ms: 9 }]);
-    expect(shares.received[0]).toEqual({ id: "s2", kind: "project", project: "garden", group: "g2", by: "Georgi", role: "viewer", state: "unreachable" });
+    expect(shares.given).toEqual([{ id: "s1", project: "groceries", person: "ana", name: "Ana", created_ms: 9 }]);
+    expect(shares.received[0]).toEqual({ id: "s2", project: "garden", group: "g2", by: "Georgi", state: "unreachable" });
   });
 
   test("people default their display name to their name", () => {
@@ -191,7 +177,7 @@ describe("parsers", () => {
   });
 
   test("container projects", () => {
-    const [p] = parseContainerProjects({ projects: [{ name: "groceries", state: "rebooting", repo: "/home/g/projects/groceries", origin: "clone", image_current: false, memory: "4g", agents: 2, unfetched: ["wip"], shares: [{ id: "s1", name: "Ana", role: "viewer", kind: "project" }] }] });
+    const [p] = parseContainerProjects({ projects: [{ name: "groceries", state: "rebooting", repo: "/home/g/projects/groceries", origin: "clone", image_current: false, memory: "4g", agents: 2, unfetched: ["wip"], shares: [{ id: "s1", name: "Ana" }] }] });
     expect(p).toMatchObject({ name: "groceries", state: "unreachable", origin: "clone", image_current: false, agents: 2, unfetched: ["wip"] });
     expect(p.shares).toHaveLength(1);
   });
@@ -253,18 +239,17 @@ describe("parsers", () => {
 });
 
 describe("a share that ends", () => {
-  const recipes = { id: "r1", kind: "project", project: "recipes", by: "Ana", role: "collaborator", state: "linked" } as const;
-  const trip = { id: "r2", kind: "chat", project: "trip", topic: "ts3", by: "Boris", role: "viewer", state: "unreachable" } as const;
-  test("says whose share went and what it covered, never one this person left", () => {
+  const recipes = { id: "r1", project: "recipes", by: "Ana", state: "linked" } as const;
+  const trip = { id: "r2", project: "trip", by: "Boris", state: "unreachable" } as const;
+  test("says whose project went, never one this person left", () => {
     expect(endedShares([recipes, trip], [trip], new Set())).toEqual([{ id: "r1", by: "Ana", what: "recipes" }]);
-    expect(endedShares([recipes, trip], [], new Set(["r1"]), { r2: "Trip notes" })).toEqual([{ id: "r2", by: "Boris", what: "Trip notes" }]);
+    expect(endedShares([recipes, trip], [], new Set(["r1"]))).toEqual([{ id: "r2", by: "Boris", what: "trip" }]);
     expect(endedShares(undefined, [], new Set())).toEqual([]);
     expect(endedText({ by: "Ana", what: "recipes" })).toBe("Ana stopped sharing recipes with you.");
   });
 
   test("Muxscope's own toast for the same share is a repeat", () => {
     expect(repeatsEnded("Ana stopped sharing recipes with you.", [{ by: "Ana" }])).toBe(true);
-    expect(repeatsEnded("Ana stopped sharing a chat with you.", [{ by: "Ana" }])).toBe(true);
     expect(repeatsEnded("Boris stopped sharing trip with you.", [{ by: "Ana" }])).toBe(false);
     expect(repeatsEnded("Up to date", [{ by: "Ana" }])).toBe(false);
   });
@@ -275,9 +260,9 @@ describe("overview agents", () => {
     const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "Meal plan", provider: "claude", project: "recipes", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ...fields });
     const overview = parseOverview({
       attention: [],
-      running: [agent({ shared: { by: "Ana", role: "collaborator", kind: "project", state: "linked" } }), agent({ conversation_key: "k2" })],
+      running: [agent({ shared: { by: "Ana", state: "linked" } as unknown as Wire.SharedFrom }), agent({ conversation_key: "k2" })],
       ready: [],
-      ended: [agent({ state: "exited", shared: { by: "Ana", role: "owner", kind: "chat", state: "linked" } as unknown as Wire.SharedFrom })],
+      ended: [agent({ state: "exited", shared: { state: "linked" } as unknown as Wire.SharedFrom })],
       projects: [],
       schedules: [],
       tasks: { available: false, items: [] },

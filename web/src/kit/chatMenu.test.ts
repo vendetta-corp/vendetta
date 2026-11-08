@@ -38,12 +38,11 @@ describe("a chat's menu", () => {
     expect(chatMenu({ startable: true })).not.toContain("start");
   });
 
-  test("a shared chat's lists only what its role allows, never the sharer's own actions", () => {
-    const viewer = { by: "Georgi", role: "viewer", kind: "chat", state: "linked" } as const;
-    expect(chatMenu({ window: true, interrupt: true, unread: true, manager: true, member: true, shared: viewer })).toEqual(["open", RULE, "pin", "mute", "read", RULE, "status", "usage", "terminal"]);
-    const collaborator = { ...viewer, role: "collaborator" } as const;
-    expect(chatMenu({ interrupt: true, shared: collaborator })).toEqual(["interrupt", RULE, "voice", "pin", "mute", RULE, "status", "usage", "terminal", "voiceMode"]);
+  test("a shared chat's lists what a shared project gives, never the sharer's own actions", () => {
+    const shared = { by: "Georgi", state: "linked" } as const;
+    expect(chatMenu({ interrupt: true, manager: true, member: true, shared })).toEqual(["interrupt", RULE, "voice", "pin", "mute", RULE, "status", "usage", "terminal", "voiceMode"]);
     // Out of reach, nothing that writes.
-    expect(chatMenu({ interrupt: true, shared: { ...collaborator, state: "unreachable" } })).toEqual(["pin", "mute", RULE, "status", "usage", "terminal"]);
+    expect(chatMenu({ interrupt: true, shared: { ...shared, state: "unreachable" } })).toEqual(["pin", "mute", RULE, "status", "usage", "terminal"]);
   });
+
 });

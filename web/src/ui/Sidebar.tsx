@@ -356,7 +356,7 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__top">
           <span className="row__title">{highlight(title, query)}</span>
           <MachineMark machine={topic.machine} className="row__machine" />
-          <SharedMark shared={topic.shared} role={false} className="row__shared" />
+          <SharedMark shared={topic.shared} className="row__shared" />
           <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && <KeptMark className="row__kept" />}
@@ -704,7 +704,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
-            <SharedMark shared={entry.shared} role={false} className="row__shared" />
+            <SharedMark shared={entry.shared} className="row__shared" />
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}

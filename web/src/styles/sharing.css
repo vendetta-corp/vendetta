@@ -18,11 +18,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.shared-mark__role {
-  padding: 1px 4px;
-  border: var(--rule-hair) solid var(--color-rule-2);
-  border-radius: var(--radius-tag);
-}
 .shared-mark.is-down {
   opacity: 0.6;
 }

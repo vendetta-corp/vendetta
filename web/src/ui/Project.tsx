@@ -48,7 +48,7 @@ export function Project({ project }: { project: string }) {
   const group = section?.group ?? Object.values(state.groups).find((g) => g.name === project && !g.sharedBy);
   const name = group?.name ?? project;
   const sharedBy = group?.sharedBy;
-  const received = useReceived(undefined, group?.id);
+  const received = useReceived(group?.id);
   const folder = useApp((s) => s.projects?.find((p) => p.name === name)?.cwd);
   // A container project: its group says so, or a chat in its machine, or the person's list of them.
   const listed = useApp((s) => (sharedBy ? undefined : s.container(name)));
@@ -124,7 +124,7 @@ export function Project({ project }: { project: string }) {
                 </span>
               </a>
             )}
-            {(!sharedBy || (received && allows({ by: received.by, role: received.role, kind: received.kind, state: received.state }, "create"))) && (
+            {(!sharedBy || (received && allows({ by: received.by, state: received.state }, "create"))) && (
               <button
                 type="button"
                 className="shortcut"
