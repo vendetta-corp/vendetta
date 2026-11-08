@@ -123,6 +123,10 @@ struct Teams {
     deletes: HashMap<String, i64>,
     /// Project machines' agents and conversations, by their handles.
     machines: crate::machines_ui::Machines,
+    /// Conversations a project file declares, by conversation.
+    declared: HashMap<String, crate::project_file_ui::Mark>,
+    /// Every project file and its declared agents, as `project_files` lists them.
+    files: Vec<crate::project_file_ui::File>,
 }
 
 impl Teams {
@@ -150,6 +154,9 @@ impl Teams {
             }
             if let Some(manager) = value["managed_by"].as_str() {
                 teams.managed_by.insert(key.to_owned(), manager.to_owned());
+            }
+            if let Some(mark) = crate::project_file_ui::mark(value) {
+                teams.declared.insert(key.to_owned(), mark);
             }
             // As the chooser names it: its title, else its tab, else its provider.
             let title = value["title"].as_str().unwrap_or_default();
@@ -452,6 +459,8 @@ enum Mode {
     },
     /// Confirming that these agents leave their teams, and managers' teams dissolve.
     Release(Vec<TeamAgent>),
+    /// Confirming a decision about a project's `muxscope.toml`.
+    ProjectFile(crate::project_file_ui::Confirm),
 }
 
 /// A live agent to stop, pinned by PID and process start.
@@ -1491,6 +1500,10 @@ impl App {
             self.open_schedules(hosts.socket());
             return None;
         }
+        // A declared agent not running yet starts through its file.
+        if self.focus == Focus::Tree && self.start_declared(hosts.socket()) {
+            return None;
+        }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
             restore(hosts.socket(), &self.server, entry)
         } else if self.focus == Focus::Tree
@@ -2255,7 +2268,7 @@ impl App {
     /// Whether the selection has a terminal worth previewing. The projects
     /// view previews only a live agent; the tree, any pane.
     fn previews_selection(&self) -> bool {
-        if !self.projects_view() {
+        if !self.projects_view() || self.selection_detail().is_some() {
             return true;
         }
         match self.focus {
@@ -2766,6 +2779,21 @@ impl App {
             sessions.entry(session.clone()).or_default();
             crons.entry(session).or_default().push(index);
         }
+        // A project file that needs the owner, or declares agents not running
+        // yet, shows its project.
+        let mut file_projects: HashMap<String, String> = HashMap::new();
+        for file in &self.teams.files {
+            let searchable = format!("{} {}", file.project, file.folder).to_lowercase();
+            if (file.icon().is_none() && self.placeholders(file).next().is_none())
+                || (self.attention_only && file.icon().is_none())
+                || !passes(&file.project, &searchable)
+            {
+                continue;
+            }
+            let session = group_key(&file.project);
+            sessions.entry(session.clone()).or_default();
+            file_projects.insert(session, file.project.clone());
+        }
         // Agents outside tmux join their git project, next to its tmux session.
         let hostless_projects: Vec<_> = self
             .unplaced
@@ -2820,6 +2848,7 @@ impl App {
                         .map(Pane::project)
                         .find(|project| project_keys[project] == session)
                 })
+                .or_else(|| file_projects.get(session).map(String::as_str))
                 .unwrap_or_default()
         };
         let mut sessions: Vec<_> = sessions.into_iter().collect();
@@ -3129,6 +3158,84 @@ impl App {
                             0,
                         ));
                     }
+                }
+            }
+            let label = rows[first - 1].label.clone();
+            for file in self.teams.files.iter().filter(|file| file.project == label) {
+                for agent in self.placeholders(file) {
+                    let searchable = format!(
+                        "{} {} {} {}",
+                        agent.shown_name(),
+                        agent.id,
+                        agent.state,
+                        agent.reason.as_deref().unwrap_or_default()
+                    )
+                    .to_lowercase();
+                    let provider = file.read_agent(&agent.id).map(|read| read.provider);
+                    if !provider.map_or(self.agent_filter == View::All, |provider| {
+                        self.agent_filter.matches_provider(provider)
+                    }) || (self.attention_only
+                        && !matches!(agent.state.as_str(), "failed" | "awaiting_approval"))
+                        || !passes(&file.project, &searchable)
+                    {
+                        continue;
+                    }
+                    // Shown already: its conversation's own row.
+                    if let Some(key) = &agent.conversation_key
+                        && rows[first..]
+                            .iter()
+                            .any(|row| self.row_conversation(row).as_ref() == Some(key))
+                    {
+                        continue;
+                    }
+                    // Beneath its declared manager's row: one not running
+                    // yet, else the manager's own conversation.
+                    let manager = file.manager_of(agent).and_then(|manager| {
+                        let key = crate::project_file_ui::row_key(&file.folder, &manager);
+                        let conversation = file
+                            .agents
+                            .iter()
+                            .find(|other| other.id == manager)
+                            .and_then(|other| other.conversation_key.clone());
+                        rows[first..]
+                            .iter()
+                            .position(|row| row.key == key)
+                            .or_else(|| {
+                                let conversation = conversation?;
+                                rows[first..].iter().position(|row| {
+                                    self.row_conversation(row).as_ref() == Some(&conversation)
+                                })
+                            })
+                            .map(|index| first + index)
+                    });
+                    let (parent, at, kind) = match manager {
+                        Some(index) => {
+                            // After the rows already beneath it.
+                            let mut inside = HashSet::from([rows[index].key.clone()]);
+                            let mut end = index + 1;
+                            while let Some(row) = rows.get(end)
+                                && row.parent.as_ref().is_some_and(|p| inside.contains(p))
+                            {
+                                inside.insert(row.key.clone());
+                                end += 1;
+                            }
+                            (rows[index].key.clone(), end, Kind::Pane)
+                        }
+                        None => (session.clone(), rows.len(), Kind::Window),
+                    };
+                    rows.insert(
+                        at,
+                        Row {
+                            key: crate::project_file_ui::row_key(&file.folder, &agent.id),
+                            parent: Some(parent),
+                            kind,
+                            pane: None,
+                            archive: None,
+                            members: vec![],
+                            agents: vec![],
+                            label: agent.shown_name().to_owned(),
+                        },
+                    );
                 }
             }
             if self.projects_view() {
@@ -3930,6 +4037,256 @@ impl App {
         }
     }
 
+    /// A file's declared agents that get a row of their own: those not
+    /// running, nor superseded (which run as ordinary agents).
+    fn placeholders<'a>(
+        &self,
+        file: &'a crate::project_file_ui::File,
+    ) -> impl Iterator<Item = &'a crate::project_file_ui::Agent> {
+        file.agents
+            .iter()
+            .filter(|agent| !matches!(agent.state.as_str(), "running" | "superseded"))
+    }
+
+    /// A project row's mark for its file, while it needs the owner.
+    fn file_span(&self, row: &Row) -> Option<Span<'static>> {
+        let icon = self.row_file(row)?.icon()?;
+        Some(Span::styled(
+            format!(" {}", self.icons.get(icon)),
+            Style::default().fg(match icon {
+                Icon::Invalid => RED,
+                _ => YELLOW,
+            }),
+        ))
+    }
+
+    /// The project file of the project row `row`.
+    fn row_file(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
+        if row.kind != Kind::Session {
+            return None;
+        }
+        self.teams
+            .files
+            .iter()
+            .find(|file| file.project == row.label)
+    }
+
+    /// The declared agent a row stands for while it is not running.
+    fn placeholder(
+        &self,
+        row: &Row,
+    ) -> Option<(
+        &crate::project_file_ui::File,
+        &crate::project_file_ui::Agent,
+    )> {
+        let rest = row.key.strip_prefix(crate::project_file_ui::ROW_PREFIX)?;
+        let (folder, id) = rest.rsplit_once('\x1f')?;
+        let file = self.teams.files.iter().find(|file| file.folder == folder)?;
+        Some((file, file.agents.iter().find(|agent| agent.id == id)?))
+    }
+
+    /// A listed row's project-file mark: its conversation's `declared`, or
+    /// superseded when its file no longer manages it.
+    fn row_declared(&self, row: &Row) -> Option<crate::project_file_ui::Mark> {
+        let key = self.row_conversation(row)?;
+        if let Some(mark) = self.teams.declared.get(&key) {
+            return Some(mark.clone());
+        }
+        self.teams.files.iter().find_map(|file| {
+            let agent = file.agents.iter().find(|agent| {
+                agent.state == "superseded" && agent.conversation_key.as_deref() == Some(&key)
+            })?;
+            Some(crate::project_file_ui::Mark {
+                folder: file.folder.clone(),
+                id: agent.id.clone(),
+                state: agent.state.clone(),
+                reason: agent.reason.clone(),
+            })
+        })
+    }
+
+    /// A declared row's badges: the file's mark and its state's icon, or a
+    /// superseded one's mark alone.
+    fn declared_badges(&self, state: &str, reason: Option<&str>) -> String {
+        let mut badges = String::new();
+        if state != "superseded" {
+            badges.push_str(self.icons.get(Icon::Declared));
+            badges.push(' ');
+        }
+        if let Some(icon) = crate::project_file_ui::agent_icon(state, reason) {
+            badges.push_str(self.icons.get(icon));
+            badges.push(' ');
+        }
+        badges
+    }
+
+    /// What the preview shows in place of a terminal: the selected project's
+    /// file while it needs the owner, or a declared agent not running yet.
+    fn selection_detail(&self) -> Option<Vec<Line<'static>>> {
+        if self.focus != Focus::Tree {
+            return None;
+        }
+        let row = self.rows.get(self.selected)?;
+        let trust = self.config.keys.label(Action::Trust);
+        if let Some(file) = self.row_file(row).filter(|file| file.icon().is_some()) {
+            return Some(crate::project_file_ui::detail(file, &self.icons, &trust));
+        }
+        let (file, agent) = self.placeholder(row)?;
+        let mut lines = vec![
+            crate::project_file_ui::agent_line(file, agent, &self.icons),
+            Line::raw(""),
+            Line::styled(
+                format!(
+                    "{} {} in {}/muxscope.toml",
+                    self.icons.get(Icon::Declared),
+                    agent.id,
+                    file.folder.trim_end_matches('/')
+                ),
+                Style::default().fg(MUTED),
+            ),
+        ];
+        if let Some(manager) = file.manager_of(agent) {
+            lines.push(Line::styled(
+                format!("In {}'s team", file.name_of(&manager)),
+                Style::default().fg(MUTED),
+            ));
+        }
+        let next = match agent.state.as_str() {
+            "paused" | "failed" => format!(
+                "{} starts it again.",
+                self.config.keys.label(Action::Confirm)
+            ),
+            "awaiting_approval" => format!("{trust} approves it."),
+            "untrusted" => format!("{trust} lists what the file starts and trusts it."),
+            _ => "The worker starts it shortly.".into(),
+        };
+        lines.push(Line::raw(""));
+        lines.push(Line::raw(next));
+        Some(lines)
+    }
+
+    /// Why the selection cannot be renamed here: its project file names it.
+    fn named_in_file(&self) -> Option<String> {
+        let (folder, id) = match self
+            .rows
+            .get(self.selected)
+            .and_then(|row| self.placeholder(row))
+        {
+            Some((file, agent)) if self.focus == Focus::Tree => {
+                (file.folder.clone(), agent.id.clone())
+            }
+            _ => {
+                let key = match self.selected_entry() {
+                    Some(entry) => self.conversation(entry),
+                    None => self.row_conversation(self.rows.get(self.selected)?)?,
+                };
+                let mark = self.teams.declared.get(&key)?;
+                (mark.folder.clone(), mark.id.clone())
+            }
+        };
+        Some(format!(
+            "Its project's muxscope.toml names it; rename it there: name in [agents.{id}] of {}/muxscope.toml.",
+            folder.trim_end_matches('/')
+        ))
+    }
+
+    /// What the trust key does for the selection, when it applies: in the
+    /// tree, on a project with a file, or a declared agent awaiting approval
+    /// or whose file is untrusted.
+    fn trust_hint(&self) -> Option<&'static str> {
+        if self.focus != Focus::Tree {
+            return None;
+        }
+        let row = self.rows.get(self.selected)?;
+        let file = match self.placeholder(row) {
+            Some((_, agent)) if agent.state == "awaiting_approval" => return Some("approve"),
+            Some((file, _)) if file.state == "untrusted" => file,
+            Some(_) => return None,
+            None if row.kind == Kind::Session => self.row_file(row)?,
+            None => return None,
+        };
+        Some(match file.state.as_str() {
+            "untrusted" => "trust project file",
+            "invalid" => return None,
+            _ if !file.pending.is_empty() => "approve",
+            _ => "untrust project file",
+        })
+    }
+
+    /// The trust key: trusting the selected project's file, approving what it
+    /// added (or the selected declared agent alone), or stopping trusting it,
+    /// once confirmed.
+    fn project_file_mode(&mut self) {
+        let Some(row) = self.rows.get(self.selected) else {
+            return;
+        };
+        let decided = if let Some((file, agent)) = self.placeholder(row) {
+            let only = (agent.state == "awaiting_approval").then_some(("agent", agent.id.as_str()));
+            if only.is_none() && file.state == "trusted" {
+                Err(format!(
+                    "{} is not waiting for approval; {} on its project decides about the file.",
+                    agent.shown_name(),
+                    self.config.keys.label(Action::Trust)
+                ))
+            } else {
+                crate::project_file_ui::decide(file, only, &self.icons)
+            }
+        } else {
+            let file = self
+                .current_project()
+                .and_then(|project| self.row_file(&self.rows[project]));
+            match file {
+                Some(file) => crate::project_file_ui::decide(file, None, &self.icons),
+                None => Err("This project has no muxscope.toml.".into()),
+            }
+        };
+        match decided {
+            Ok(confirm) => {
+                self.help_scroll = 0;
+                self.mode = Mode::ProjectFile(confirm);
+            }
+            Err(error) => self.error = error,
+        }
+    }
+
+    /// Starts the selected declared agent when it is paused or failed.
+    fn start_declared(&mut self, socket: &std::path::Path) -> bool {
+        let Some((file, agent)) = self
+            .rows
+            .get(self.selected)
+            .and_then(|row| self.placeholder(row))
+        else {
+            return false;
+        };
+        if !crate::project_file_ui::startable(&agent.state) {
+            self.error = match agent.state.as_str() {
+                "awaiting_approval" => format!(
+                    "{} waits for your approval: {} approves it.",
+                    agent.shown_name(),
+                    self.config.keys.label(Action::Trust)
+                ),
+                "untrusted" => format!(
+                    "Its project's muxscope.toml waits for your trust: {} trusts it.",
+                    self.config.keys.label(Action::Trust)
+                ),
+                _ => format!(
+                    "{} is starting; the worker keeps it running.",
+                    agent.shown_name()
+                ),
+            };
+            return true;
+        }
+        let (folder, id) = (file.folder.clone(), agent.id.clone());
+        match crate::server::shared(socket)
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|server| crate::project_file_ui::start(&server, &folder, &id))
+        {
+            Ok(notice) => self.notice = notice,
+            Err(error) => self.error = error,
+        }
+        true
+    }
+
     /// A tree row's label as its place (`2: `, or another project's
     /// `project / `), its name, and its tail (the active tab's mark).
     fn label_parts<'a>(&self, row: &Row, label: &'a str) -> (&'a str, &'a str, &'a str) {
@@ -4385,6 +4742,65 @@ impl App {
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
     }
 
+    /// The confirmation of a decision about a project file: what it starts
+    /// and schedules, or what stopping trusting it does.
+    fn draw_project_file(&mut self, frame: &mut Frame) {
+        let Mode::ProjectFile(confirm) = &self.mode else {
+            return;
+        };
+        let (title, confirm_label, color) = match confirm.decision {
+            crate::project_file_ui::Decision::Trust => (confirm.title.clone(), "trust", BLUE),
+            crate::project_file_ui::Decision::Approve(_) => {
+                (confirm.title.clone(), "approve", BLUE)
+            }
+            crate::project_file_ui::Decision::Untrust => {
+                (confirm.title.clone(), "stop trusting", crate::dialog::PEACH)
+            }
+        };
+        let mut lines = confirm.lines.clone();
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            confirm.note.clone(),
+            Style::default().fg(MUTED),
+        ));
+        let area = frame.area();
+        let width = self.overlay_width(area, 96);
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
+        let inner = crate::dialog::modal_colored(
+            frame,
+            &title,
+            width,
+            count.saturating_add(5).min(area.height),
+            color,
+        );
+        let areas = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+        self.help_max_scroll = count.saturating_sub(areas[1].height);
+        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
+        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
+        let keys = &self.config.keys;
+        let mut hints = vec![
+            (keys.label(Action::Confirm), confirm_label),
+            (keys.label(Action::Cancel), "cancel"),
+        ];
+        if self.help_max_scroll > 0 {
+            hints.push((
+                format!(
+                    "{}/{}",
+                    keys.label(Action::PageUp),
+                    keys.label(Action::PageDown)
+                ),
+                "scroll",
+            ));
+        }
+        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+    }
+
     fn draw_stop(&mut self, frame: &mut Frame, targets: &[StopTarget]) {
         let muted = Style::default().fg(MUTED);
         let mut lines = Vec::new();
@@ -4470,6 +4886,19 @@ impl App {
     }
 
     fn kill_mode(&mut self, tagged: bool) {
+        if !tagged
+            && let Some((file, agent)) = self
+                .rows
+                .get(self.selected)
+                .and_then(|row| self.placeholder(row))
+        {
+            self.error = format!(
+                "{} is not running; take it out of {}/muxscope.toml, or stop trusting the file, to stop it running.",
+                agent.shown_name(),
+                file.folder.trim_end_matches('/')
+            );
+            return;
+        }
         let chosen: Vec<_> = self
             .rows
             .iter()
@@ -4966,10 +5395,18 @@ impl App {
                     Action::Confirm,
                     if self.opens_agents() {
                         "agents"
+                    } else if self
+                        .rows
+                        .get(self.selected)
+                        .and_then(|row| self.placeholder(row))
+                        .is_some_and(|(_, agent)| crate::project_file_ui::startable(&agent.state))
+                    {
+                        "start"
                     } else {
                         "open"
                     },
                 ),
+                (Action::Trust, self.trust_hint().unwrap_or_default()),
                 (Action::Collapse, "projects"),
                 (Action::NextProject, "project"),
                 (Action::PreviewEnter, "type"),
@@ -4999,6 +5436,7 @@ impl App {
                             .selected_team_agents()
                             .iter()
                             .any(|agent| agent.manager || agent.managed_by.is_some()))
+                    && (*action != Action::Trust || self.trust_hint().is_some())
                     // The team's model and effort only on a manager.
                     && (*action != Action::TeamChoice
                         || self.selected_team_agents().iter().any(|agent| agent.manager))
@@ -5047,6 +5485,7 @@ impl App {
                 self.draw_stop(frame, &targets);
             }
             Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
+            Mode::ProjectFile(_) => self.draw_project_file(frame),
             _ => {}
         }
         // Small dialogs float over the chooser they were opened from.
@@ -5202,6 +5641,7 @@ impl App {
                 || row.archive.is_some()
                 || row.hostless().is_some()
                 || row.key.starts_with("cron:")
+                || row.key.starts_with(crate::project_file_ui::ROW_PREFIX)
             {
                 self.icons.get(Icon::Pane)
             } else if self.is_expanded(&row.key) {
@@ -5330,6 +5770,7 @@ impl App {
                         MACHINE,
                     ));
                 }
+                spans.extend(self.file_span(row));
                 spans.append(&mut cells);
                 if let Some(tasks) = tasks {
                     spans.push(Span::raw("  "));
@@ -5354,6 +5795,25 @@ impl App {
                 );
                 continue;
             }
+            if let Some((file, agent)) = self.placeholder(row) {
+                let provider = file.read_agent(&agent.id).map(|read| read.provider);
+                let (glyph, provider_color) = self.icons.provider(provider);
+                let mut badges = self.declared_badges(&agent.state, agent.reason.as_deref());
+                if file.read_agent(&agent.id).is_some_and(|read| read.manager) {
+                    badges.push_str(self.icons.get(Icon::Manager));
+                    badges.push(' ');
+                }
+                let spans = vec![
+                    Span::styled(format!("{glyph} "), Style::default().fg(provider_color)),
+                    Span::styled(badges, Style::default().fg(MUTED)),
+                    Span::styled(clean(label), Style::default().fg(MUTED)),
+                ];
+                frame.render_widget(
+                    Paragraph::new(Line::from(spans)).style(style),
+                    Rect::new(rect.x + (rect.width - available), rect.y, available, 1),
+                );
+                continue;
+            }
             if let Some(archive) = row.archive {
                 let (provider, _) = self
                     .icons
@@ -5374,7 +5834,17 @@ impl App {
                     .unwrap_or_default();
                 let label = clean(label);
                 let (place, name, _) = self.label_parts(row, &label);
-                let badges = format!("{provider}{muted}{kept} ");
+                let declared = self
+                    .row_declared(row)
+                    .map(|mark| {
+                        format!(
+                            " {}",
+                            self.declared_badges(&mark.state, mark.reason.as_deref())
+                                .trim_end()
+                        )
+                    })
+                    .unwrap_or_default();
+                let badges = format!("{provider}{muted}{kept}{declared} ");
                 let mut spans = vec![Span::raw(fit(&badges, available))];
                 spans.extend(self.tagged(
                     (place, name, &format!(" (exited){deletes}")),
@@ -5425,6 +5895,15 @@ impl App {
                         KEPT,
                     ));
                 }
+                if let Some(mark) = self.row_declared(row) {
+                    badges.spans.push(Span::styled(
+                        self.declared_badges(&mark.state, mark.reason.as_deref()),
+                        MUTED,
+                    ));
+                }
+                if let Some(span) = self.file_span(row) {
+                    badges.spans.push(span);
+                }
                 if compact && row.kind == Kind::Session {
                     let badge_width = (badges.width() as u16).min(available / 2);
                     let name_width = available.saturating_sub(badge_width + 1);
@@ -5467,8 +5946,19 @@ impl App {
                 continue;
             }
             let label_rect = Rect::new(rect.x + (rect.width - available), rect.y, label_width, 1);
+            let file = self.file_span(row);
+            let file_width = file.as_ref().map_or(0, |span| span.width() as u16);
             frame.render_widget(
-                Paragraph::new(fit(&clean(label), label_width)).style(style.fg(if p.is_none() {
+                Paragraph::new(Line::from(
+                    [Span::raw(fit(
+                        &clean(label),
+                        label_width.saturating_sub(file_width),
+                    ))]
+                    .into_iter()
+                    .chain(file)
+                    .collect::<Vec<_>>(),
+                ))
+                .style(style.fg(if p.is_none() {
                     MUTED
                 } else if row.kind == Kind::Session {
                     BLUE
@@ -5546,6 +6036,26 @@ impl App {
 
     /// The selected pane's terminal, live, in `rect`.
     fn draw_preview(&mut self, frame: &mut Frame, rect: Rect, compact: bool) {
+        // A project file that needs the owner, or a declared agent not running
+        // yet, shows why in place of a terminal.
+        if self.interaction.is_none()
+            && let Some(lines) = self.selection_detail()
+        {
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Rgb(69, 71, 90)))
+                .title(" Project file ");
+            let inner = block.inner(rect);
+            frame.render_widget(block, rect);
+            self.preview_area = inner;
+            frame.render_widget(
+                Paragraph::new(lines)
+                    .wrap(Wrap { trim: false })
+                    .style(Style::default().fg(FG)),
+                inner,
+            );
+            return;
+        }
         let selected = self.selected_pane().cloned();
         let title = selected
             .as_ref()
@@ -5700,14 +6210,32 @@ impl App {
     fn draw_deletion(&mut self, frame: &mut Frame, deletion: &Deletion) {
         let area = frame.area();
         let width = self.overlay_width(area, 84);
-        let paragraph = Paragraph::new(deletion_lines(
+        let mut lines = deletion_lines(
             deletion,
             &self.icons,
             &self.panes,
             &self.teams,
             usize::from(width.saturating_sub(4)),
-        ))
-        .wrap(Wrap { trim: false });
+        );
+        // The worker pauses a declared agent the owner closes or deletes.
+        let declared = deletion
+            .entries
+            .iter()
+            .filter(|(entry, _)| self.teams.declared.contains_key(&self.conversation(entry)))
+            .count();
+        if declared > 0 {
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(
+                format!(
+                    "{} {declared} declared in a project's muxscope.toml: {} until you start {} again; a deleted conversation starts fresh.",
+                    self.icons.get(Icon::Paused),
+                    if declared == 1 { "it pauses" } else { "they pause" },
+                    if declared == 1 { "it" } else { "them" },
+                ),
+                Style::default().fg(YELLOW),
+            ));
+        }
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
         let lines = paragraph.line_count(width.saturating_sub(4)) as u16;
         let height = lines.saturating_add(5).min(area.height);
         let inner =
@@ -6370,6 +6898,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let waker = std::task::Waker::from(std::sync::Arc::new(UiWake(wake_sender.clone())));
     let worker_hosts = hosts.clone();
     let history_config = config.history.clone();
+    let master_project = config.master.project.clone();
     std::thread::spawn(move || {
         // tmux gives the pane tree for navigation; the worker gives the agents
         // in it and their history, reread when it reports a change.
@@ -6377,6 +6906,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         let mut listed: Vec<serde_json::Value> = Vec::new();
         let mut history = Vec::new();
         let mut teams = Teams::default();
+        let mut files: Vec<crate::project_file_ui::File> = Vec::new();
         let mut read_at: Option<Instant> = None;
         loop {
             let worker = (|| -> Result<()> {
@@ -6386,6 +6916,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         &[
                             muxscope_protocol::Topic::Agents,
                             muxscope_protocol::Topic::History,
+                            muxscope_protocol::Topic::ProjectFiles,
                             muxscope_protocol::Topic::Resync,
                         ],
                     )?);
@@ -6408,6 +6939,15 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     machines.extend(crate::machines_ui::assign(&mut recorded));
                     teams = Teams::listed(&listed, &recorded);
                     teams.machines = machines;
+                    // A worker without project files lists none.
+                    if let Ok(listing) = connection.call("project_files", serde_json::json!({})) {
+                        files = crate::project_file_ui::parse(
+                            &listing,
+                            &files,
+                            Some(master_project.as_str()).filter(|master| !master.is_empty()),
+                        );
+                    }
+                    teams.files = files.clone();
                     history = machine_entries_exited(&recorded, &listed)
                         .filter_map(|(value, exited)| {
                             let mut entry: crate::history::Entry =
@@ -6698,6 +7238,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     | Mode::Name { .. }
                     | Mode::Absorb { .. }
                     | Mode::Release(_)
+                    | Mode::ProjectFile(_)
             ) {
                 while let Ok((result, schedules)) = receiver.try_recv() {
                     match schedules {
@@ -7419,6 +7960,33 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     }
                     continue;
                 }
+                Mode::ProjectFile(_) => {
+                    match action {
+                        Some(Action::Cancel) => app.mode = Mode::Normal,
+                        Some(Action::PageDown) => {
+                            app.help_scroll =
+                                app.help_scroll.saturating_add(10).min(app.help_max_scroll);
+                        }
+                        Some(Action::PageUp) => {
+                            app.help_scroll = app.help_scroll.saturating_sub(10)
+                        }
+                        Some(Action::Confirm) => {
+                            if let Mode::ProjectFile(confirm) = std::mem::take(&mut app.mode) {
+                                // Sent once with the hash shown; never retried.
+                                match crate::server::shared(hosts.socket())
+                                    .map_err(|error| format!("{error:#}"))
+                                    .and_then(|server| {
+                                        crate::project_file_ui::send(&server, &confirm)
+                                    }) {
+                                    Ok(notice) => app.notice = notice,
+                                    Err(error) => app.error = error,
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 Mode::Absorb { .. } | Mode::Release(_) => {
                     match action {
                         Some(Action::Cancel) => app.mode = Mode::Normal,
@@ -7689,8 +8257,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 Some(Action::Keep) => app.toggle_keep(hosts.socket(), true),
                 Some(Action::Release) => app.release_mode(),
                 Some(Action::TeamChoice) => app.team_choice_dialog(&hosts),
+                Some(Action::Trust) if app.focus == Focus::Tree => app.project_file_mode(),
                 Some(Action::Rename) => {
-                    if let Some((key, input)) = app.name_subject() {
+                    if let Some(refusal) = app.named_in_file() {
+                        app.error = refusal;
+                    } else if let Some((key, input)) = app.name_subject() {
                         app.mode = Mode::Name { key, input };
                     } else if let Some((_, current)) = app.rename_subject() {
                         app.mode = Mode::Rename(current);
@@ -8980,6 +9551,128 @@ mod tests {
         rows.into_iter()
             .map(|index| app.rows[index].label.clone())
             .collect()
+    }
+
+    #[test]
+    fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(dir.path()).unwrap();
+        let folder = folder.to_str().unwrap().to_owned();
+        let text = "[agents.lead]\nname = \"Lead\"\nprovider = \"claude\"\nmanager = true\n\n\
+            [agents.backend]\nname = \"Backend\"\nprovider = \"codex\"\nmanager = \"lead\"\n\n\
+            [agents.web]\nprovider = \"omp\"\n\n\
+            [schedules.nightly]\ncron = \"0 3 * * *\"\nagent = \"lead\"\nprompt = \"Review.\"\n";
+        std::fs::write(format!("{folder}/muxscope.toml"), text).unwrap();
+        let hash = crate::project_file::content_hash(Some(text));
+        let listing = |state: &str, agents: serde_json::Value| {
+            serde_json::json!({"files": [{"folder": folder, "project": "shop", "hash": hash,
+                "state": state, "agents": agents, "schedules": ["nightly"], "pending": []}]})
+        };
+        let mut app = App::new(Config {
+            view: View::All,
+            sort: Sort::Name,
+            icons: crate::icons::Icons::Text,
+            ..tree()
+        });
+        app.panes = tracked_panes();
+        app.teams.files = crate::project_file_ui::parse(
+            &listing(
+                "untrusted",
+                serde_json::json!([
+                    {"id": "lead", "name": "Lead", "state": "untrusted"},
+                    {"id": "backend", "name": "Backend", "state": "untrusted", "manager": "lead"},
+                    {"id": "web", "state": "untrusted"}]),
+            ),
+            &[],
+            None,
+        );
+        app.rebuild();
+        // The project shows though nothing of it runs, its agents beneath it
+        // and the member beneath its manager.
+        let shop = row_of(&app, "shop");
+        let lead = crate::project_file_ui::row_key(&folder, "lead");
+        let rows: Vec<_> = app.rows[shop + 1..]
+            .iter()
+            .take_while(|row| row.kind != Kind::Session)
+            .map(|row| (row.label.clone(), row.parent.clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Lead".to_owned(), Some(app.rows[shop].key.clone())),
+                ("Backend".to_owned(), Some(lead.clone())),
+                ("web".to_owned(), Some(app.rows[shop].key.clone())),
+            ]
+        );
+        app.selected = shop;
+        let screen = rendered(&mut app, 200, 50);
+        assert!(screen.contains("shop ⚿"), "{screen}");
+        assert!(screen.contains("Waiting for your trust"), "{screen}");
+        assert!(
+            screen
+                .replace('\u{a0}', " ")
+                .contains("A trust project file"),
+            "{screen}"
+        );
+        app.selected = row_of(&app, "Backend");
+        let screen = rendered(&mut app, 200, 50);
+        assert!(screen.contains("Codex ≡ ⚿ Backend"), "{screen}");
+        assert!(screen.contains("In Lead's team"), "{screen}");
+        // Renaming and closing it are refused with the file's reason.
+        assert!(app.named_in_file().unwrap().contains("[agents.backend]"));
+        app.kill_mode(false);
+        assert!(matches!(app.mode, Mode::Normal) && app.error.contains("not running"));
+        // The trust key confirms with what it starts and the hash shown.
+        app.selected = shop;
+        app.project_file_mode();
+        let Mode::ProjectFile(confirm) = &app.mode else {
+            panic!("no confirmation: {}", app.error);
+        };
+        assert_eq!(confirm.decision, crate::project_file_ui::Decision::Trust);
+        assert_eq!(confirm.hash, hash);
+        let screen = rendered(&mut app, 200, 50);
+        assert!(screen.contains("Trust shop's muxscope.toml?"), "{screen}");
+        assert!(
+            screen.contains("Backend (backend) · Codex · in Lead's team, muted"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("nightly · cron 0 3 * * * UTC · prompts lead"),
+            "{screen}"
+        );
+        app.mode = Mode::Normal;
+        // Trusted: a paused or failed agent shows its state, one awaiting
+        // approval is approved alone, and running ones leave no row.
+        app.teams.files = crate::project_file_ui::parse(
+            &listing(
+                "trusted",
+                serde_json::json!([
+                    {"id": "lead", "name": "Lead", "state": "running"},
+                    {"id": "backend", "name": "Backend", "state": "paused", "manager": "lead"},
+                    {"id": "web", "state": "awaiting_approval"}]),
+            ),
+            &app.teams.files,
+            None,
+        );
+        app.teams.files[0].pending = vec![("agent".into(), "web".into())];
+        app.rebuild();
+        assert!(app.rows.iter().all(|row| row.label != "Lead"));
+        app.selected = row_of(&app, "Backend");
+        let screen = rendered(&mut app, 200, 50);
+        assert!(screen.contains("Codex ≡ ‖ Backend"), "{screen}");
+        assert!(
+            screen.replace('\u{a0}', " ").contains("Enter start"),
+            "{screen}"
+        );
+        app.selected = row_of(&app, "web");
+        app.project_file_mode();
+        let Mode::ProjectFile(confirm) = &app.mode else {
+            panic!("no confirmation: {}", app.error);
+        };
+        assert_eq!(
+            confirm.decision,
+            crate::project_file_ui::Decision::Approve(vec![("agent".into(), "web".into())])
+        );
     }
 
     #[test]

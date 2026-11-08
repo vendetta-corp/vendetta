@@ -82,6 +82,7 @@ actions! {
     Mute: "Mute or unmute the selected or tagged agents; muted, only their own alerts and timers reach you" => ["d"],
     Keep: "Keep the selected or tagged conversations, or stop keeping them; auto-delete never deletes a kept one" => ["P"],
     TeamChoice: "Team model & effort: what the selected manager's new agents run on, by provider" => ["E"],
+    Trust: "Trust the selected project's muxscope.toml, approve what it added, or stop trusting it, after a confirmation listing what it runs" => ["A"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
@@ -382,6 +383,7 @@ impl<'de> Deserialize<'de> for Keys {
             (Action::Absorb, "m"),
             (Action::Release, "M"),
             (Action::TeamChoice, "E"),
+            (Action::Trust, "A"),
         ] {
             if !overrides.bindings.contains_key(&action)
                 && overrides
@@ -621,6 +623,7 @@ impl Keys {
                     Mute,
                     Keep,
                     TeamChoice,
+                    Trust,
                     Native,
                 ],
             ),

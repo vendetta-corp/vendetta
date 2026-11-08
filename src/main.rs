@@ -45,6 +45,7 @@ mod personal_hub;
 mod plugins;
 mod preview;
 mod project_file;
+mod project_file_ui;
 mod project_reconcile;
 mod prompts;
 mod providers;
