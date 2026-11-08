@@ -456,14 +456,14 @@ struct BoardSurface: View {
             Text("Lays every window out again in its project's frame, for every app. Undo puts them back.")
         }
         .confirmationDialog(
-            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
+            "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
-                Button("Stop Agent", role: .destructive) { Task { await model.stop(topic: topic.id) } }
+                Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
             }
         } message: {
-            Text("The agent process exits; its conversation is kept and can be resumed from History.")
+            Text(StopWording(stopping).message)
         }
         .confirmationDialog(
             "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),

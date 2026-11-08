@@ -121,14 +121,14 @@ struct TopicListView: View {
         }
         .sheet(isPresented: $editingPins) { PinsSheet() }
         .confirmationDialog(
-            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
+            "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
-                Button("Stop Agent", role: .destructive) { Task { await model.stop(topic: topic.id) } }
+                Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
             }
         } message: {
-            Text("The agent process exits; its conversation is kept and can be resumed from History.")
+            Text(StopWording(stopping).message)
         }
         .confirmationDialog(
             "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
@@ -792,6 +792,8 @@ extension ChatAction {
         case .removeFromManager: "Remove from Manager"
         case .teamChoices: "Team Model & Effort…"
         case .stopManaging: "Stop Managing…"
+        case .start: "Start"
+        case .pause: "Pause Agent"
         case .stop: "Stop Agent"
         case .delete: "Delete Agent…"
         }
@@ -815,6 +817,8 @@ extension ChatAction {
         case .removeFromManager: "person.badge.minus"
         case .teamChoices: "slider.horizontal.3"
         case .stopManaging: "person.2.slash"
+        case .start: "play.circle"
+        case .pause: "pause.circle"
         case .stop: "stop.circle"
         case .delete: "trash"
         }
@@ -932,8 +936,10 @@ struct ChatActions: ViewModifier {
                         .tint(.red)
                 }
                 if topic.state != .exited {
-                    Button { stop(topic) } label: { Label("Stop", systemImage: "stop.circle") }
-                        .tint(.gray)
+                    Button { stop(topic) } label: {
+                        topic.declared != nil ? Label("Pause", systemImage: "pause.circle") : Label("Stop", systemImage: "stop.circle")
+                    }
+                    .tint(.gray)
                 }
                 Button {
                     Haptics.select()
@@ -990,7 +996,9 @@ struct ChatActions: ViewModifier {
         case .removeFromManager: Task { await model.release([topic.id]) }
         case .teamChoices: choosingTeam = true
         case .stopManaging: dissolving = true
-        case .stop: stop(topic)
+        case .start:
+            if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
+        case .stop, .pause: stop(topic)
         case .delete: deleting = true
         }
     }
@@ -1306,6 +1314,7 @@ struct TopicRow: View {
                     Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
+                    DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
                 }
                 HStack(spacing: 6) { TeamTagMark(topic: topic, nested: nested) }
@@ -1342,6 +1351,7 @@ struct TopicRow: View {
                         .lineLimit(1)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
+                    DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
                     if let busy = model.renaming.contains(topic.id) ? "Renaming"
                         : model.muting.contains(topic.id) ? "Muting"
@@ -1365,6 +1375,12 @@ struct TopicRow: View {
                         StateChip(state: topic.state)
                     } else if topic.state == .starting {
                         StartingLabel()
+                    } else if let declared = topic.declared, let label = declared.stateLabel {
+                        // Paused or failed: its file waits for the owner to start it.
+                        Text(label)
+                            .font(.subheadline)
+                            .foregroundStyle(declared.failed != nil ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                            .lineLimit(1)
                     } else if let draft = model.drafts[topic.id] {
                         DraftPreview(text: draft)
                     } else {

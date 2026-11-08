@@ -218,6 +218,10 @@ final class AppModel {
     private(set) var historyError: String?
     private(set) var overview: Overview?
     private(set) var overviewError: String?
+    /// Every project's muxscope.toml, as the server last listed or pushed them.
+    private(set) var projectFiles = ProjectFiles()
+    /// Project files and declared agents with a trust, approval, or start on its way.
+    private(set) var projectBusy: Set<String> = []
     private(set) var canvas: Board?
     private(set) var canvasError: String?
     /// Canvas reads finished, whatever came of them, so a board just opened knows when one has come since.
@@ -394,6 +398,7 @@ final class AppModel {
             if next != listing { listing = next }
         }
         if synced != !state.epoch.isEmpty { synced = !state.epoch.isEmpty }
+        if projectFiles != state.projectFiles { projectFiles = state.projectFiles }
     }
 
     /// Renders the newest messages of the chats most likely opened next in the
@@ -664,6 +669,8 @@ final class AppModel {
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
                 prerenderRecent()
+                // Pushed only as they change: a new connection asks.
+                Task { await refreshProjectFiles() }
             case .pushRegistered:
                 break
             case .getMessage(let topic, let id):
@@ -1353,6 +1360,55 @@ final class AppModel {
             }
         case .failed(let message), .uncertain(let message):
             overviewError = message
+        }
+    }
+
+    // MARK: Project files
+
+    /// Every project's muxscope.toml and its agents' states.
+    func refreshProjectFiles() async {
+        if case .done(let value) = await request("agents", "project_files") {
+            state.projectFiles = ProjectFiles(json: value)
+        }
+    }
+
+    /// Trusts or untrusts a project file's folder as the owner was shown it.
+    func trust(_ file: ProjectFile, _ trusted: Bool = true) async {
+        await decide(file.folder, "trust_project", file.trust(trusted), done: trusted ? "Trusted \(file.project)" : "No longer trusting \(file.project)")
+    }
+
+    /// Approves an agent or schedule the trusted file added, as the owner was shown it.
+    func approve(_ item: ProjectFile.Pending, in file: ProjectFile) async {
+        await decide(file.folder + "#" + item.kind + ":" + item.id, "approve_project_item", file.approve(item), done: "Approved \(item.id)")
+    }
+
+    /// Starts a paused or failed declared agent.
+    func startDeclared(folder: String, id: String) async {
+        await decide(folder + "#" + id, "start_declared", ProjectFile.start(folder: folder, id: id), done: "Starting \(id)")
+    }
+
+    /// One owner decision about a project file at a time each; one refused
+    /// because the file changed reads the files again and says so.
+    private func decide(_ key: String, _ action: String, _ args: JSON, done: String) async {
+        guard projectBusy.insert(key).inserted else { return }
+        defer { projectBusy.remove(key) }
+        switch await request("agents", action, args, timeout: 30) {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: done)
+            await refreshProjectFiles()
+        case .failed(let message):
+            Haptics.error()
+            if ProjectFile.changed(message) {
+                toast = Toast(text: ProjectFile.changedMessage, isError: true)
+                await refreshProjectFiles()
+            } else {
+                toast = Toast(text: message, isError: true)
+            }
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            await refreshProjectFiles()
         }
     }
 

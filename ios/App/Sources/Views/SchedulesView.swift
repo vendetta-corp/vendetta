@@ -118,6 +118,7 @@ struct ScheduleRow: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
                 Text(schedule.id).font(.body.weight(.medium)).lineLimit(1)
+                FileMark(file: schedule.file)
             }
             Text(ScheduleText.timing(schedule)).font(.subheadline).foregroundStyle(.secondary)
             ViewThatFits(in: .horizontal) {
@@ -142,6 +143,26 @@ struct ScheduleRow: View {
             Label("Same agent", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).lineLimit(1)
         }
         Label(schedule.tmuxSession, systemImage: "folder").foregroundStyle(.secondary).lineLimit(1)
+    }
+}
+
+/// Marks a schedule a project's muxscope.toml keeps: read-only here.
+struct FileMark: View {
+    var file: ScheduleSource?
+
+    var body: some View {
+        if file != nil {
+            Text("muxscope.toml")
+                .font(.caption2.weight(.medium).monospaced())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 0.5))
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel("From muxscope.toml, read-only")
+                .accessibilityIdentifier("file-mark")
+        }
     }
 }
 
@@ -225,7 +246,8 @@ struct ScheduleDetailView: View {
         .navigationTitle(id)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if schedule != nil {
+            // A file's schedule changes only in its file.
+            if let schedule, !schedule.readOnly {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Edit") { editing = true }.disabled(busy != nil)
                 }
@@ -301,6 +323,17 @@ struct ScheduleDetailView: View {
                     .padding(.vertical, 4)
                 }
             }
+            if let file = schedule.file {
+                Section {
+                    InfoRow("From", "muxscope.toml · \(file.id)")
+                    InfoRow("Folder", file.folder, monospaced: true)
+                    if let agent = file.agent { InfoRow("Prompts", "Declared agent \(agent)") }
+                } header: {
+                    Text("Project File")
+                } footer: {
+                    Text("Kept in step with the file: edit the file to change or remove it. You can pause it and run it now here.")
+                }
+            }
             Section("When") {
                 InfoRow("Timing", ScheduleText.timing(schedule))
                 if let cron = schedule.cron { InfoRow("Cron", cron, monospaced: true) }
@@ -338,8 +371,10 @@ struct ScheduleDetailView: View {
                     }
                 }
                 .disabled(busy != nil || schedule.recoveryNeeded)
-                Button(role: .destructive) { confirm = .delete } label: { Label("Delete", systemImage: "trash") }
-                    .disabled(busy != nil)
+                if !schedule.readOnly {
+                    Button(role: .destructive) { confirm = .delete } label: { Label("Delete", systemImage: "trash") }
+                        .disabled(busy != nil)
+                }
             } footer: {
                 if schedule.recoveryNeeded { Text("Runs are blocked until the last one is acknowledged.") }
             }
