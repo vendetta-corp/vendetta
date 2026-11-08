@@ -666,12 +666,16 @@ final class AppModel {
                     result.ok ? .done(result.value) : result.uncertain ? .uncertain(message) : .failed(message))
             case .narrationPart(let request, _, let data, let length):
                 narrations[request]?(data, length)
+            case .connected:
+                // Changes made while away are not replayed: a new connection,
+                // with a snapshot or only the missed events, asks again.
+                Task { await refreshProjectFiles() }
+                // The server's config may have changed: options read before are read again.
+                if launchOptions != nil { Task { await refreshLaunchOptions() } }
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
                 prerenderRecent()
-                // Pushed only as they change: a new connection asks.
-                Task { await refreshProjectFiles() }
             case .pushRegistered:
                 break
             case .getMessage(let topic, let id):

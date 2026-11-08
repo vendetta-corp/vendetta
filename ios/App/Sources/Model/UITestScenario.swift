@@ -54,6 +54,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var copyRequests: [String] = []
     /// The newest connection, for tests that have the mock's agents act.
     nonisolated(unsafe) static weak var live: MockSocket?
+    /// As the worker does, a hello resuming this server's epoch gets a
+    /// `welcome` instead of a snapshot (`MUX_RESUME=1` for isim).
+    nonisolated(unsafe) static var resumes = ProcessInfo.processInfo.environment["MUX_RESUME"] == "1"
+    nonisolated(unsafe) static var welcomes = 0
     private let lock = NSLock()
     private var outbox: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
@@ -206,6 +210,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private func handle(_ frame: JSON) {
         switch frame["type"].string {
         case "hello":
+            if Self.resumes, frame["token"].string == MockServer.token, frame["epoch"] == "mock",
+                let cursor = frame["cursor"].string.flatMap(UInt64.init)
+            {
+                seq = max(seq, cursor)
+                Self.welcomes += 1
+                push([
+                    "type": "welcome", "epoch": "mock", "seq": .number(Double(seq)), "device": "mock-device",
+                    "features": snapshot()["features"],
+                ])
+                return
+            }
             if frame["token"].string == MockServer.token {
                 push(snapshot())
                 ringLater()
