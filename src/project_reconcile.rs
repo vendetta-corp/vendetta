@@ -422,16 +422,14 @@ impl Reconciler {
             if declared.untrusted || !trust.trusts(&declared.folder) {
                 continue;
             }
-            let Some(spec) = self
-                .files
-                .get(&declared.folder)
-                .and_then(|seen| seen.checked.as_ref())
-                .and_then(|checked| checked.agents.iter().find(|agent| agent.id == declared.id))
-                .cloned()
-            else {
+            // The file's agent, else (the file gone or invalid, as after a
+            // restart) the binding's record, which only resumes.
+            let Some((spec, project, from_file)) = self.spec_of(declared) else {
                 continue;
             };
-            let project = self.files[&declared.folder].project.clone();
+            if !from_file && declared.session_id.is_none() {
+                continue;
+            }
             let run = self.runs.entry(key.clone()).or_default();
             if let Some(agent) = found {
                 run.exited = None;
@@ -750,19 +748,7 @@ impl Reconciler {
             let Some(key) = declared.key().map(str::to_owned) else {
                 continue;
             };
-            let Some(checked) = self
-                .files
-                .get(&declared.folder)
-                .and_then(|seen| seen.checked.as_ref())
-            else {
-                continue;
-            };
-            let Some(spec) = checked
-                .agents
-                .iter()
-                .find(|agent| agent.id == declared.id)
-                .cloned()
-            else {
+            let Some((spec, _, _)) = self.spec_of(declared) else {
                 continue;
             };
             let run_key = (declared.folder.clone(), declared.id.clone());
@@ -821,6 +807,26 @@ impl Reconciler {
             }
         }
         Ok(())
+    }
+
+    /// A binding's agent and project: from its file while that is valid,
+    /// else as the binding recorded it; and whether it came from the file.
+    fn spec_of(&self, declared: &Declared) -> Option<(project_file::Agent, String, bool)> {
+        let checked = self
+            .files
+            .get(&declared.folder)
+            .filter(|seen| seen.error.is_none() && !seen.missing)
+            .and_then(|seen| seen.checked.as_ref());
+        match checked {
+            Some(checked) => checked
+                .agents
+                .iter()
+                .find(|agent| agent.id == declared.id)
+                .map(|agent| (agent.clone(), checked.project.clone(), true)),
+            None => declared
+                .recorded()
+                .map(|(agent, project)| (agent, project, false)),
+        }
     }
 
     fn publish(&self, trust: &project_file::Trust) {
@@ -1235,7 +1241,7 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                 .find(|bound| bound.folder == folder && bound.id == agent.id && !bound.superseded);
             if let Some(bound) = existing {
                 if bound.provider == agent.provider.as_str() && bound.cwd == agent.cwd {
-                    let spec = agent.spec();
+                    let spec = agent.spec(&checked.project);
                     if bound.spec != spec {
                         bound.spec = spec;
                     }
@@ -1254,7 +1260,7 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                     && bound.cwd == agent.cwd
             }) {
                 bound.superseded = false;
-                bound.spec = agent.spec();
+                bound.spec = agent.spec(&checked.project);
                 continue;
             }
             // The store is bounded: the oldest superseded binding goes first.
@@ -1276,7 +1282,7 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                 superseded: false,
                 untrusted: false,
                 starting: None,
-                spec: agent.spec(),
+                spec: agent.spec(&checked.project),
             });
         }
         let ids: HashSet<&str> = checked

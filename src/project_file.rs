@@ -106,8 +106,10 @@ pub(crate) struct Agent {
 }
 
 impl Agent {
-    pub(crate) fn spec(&self) -> Spec {
+    /// What a binding keeps of it, to resume it while its file is gone or invalid.
+    pub(crate) fn spec(&self, project: &str) -> Spec {
         Spec {
+            project: Some(project.to_owned()),
             name: self.name.clone(),
             model: self.model.clone(),
             effort: self.effort.clone(),
@@ -634,6 +636,9 @@ impl Failure {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Spec {
+    /// The project its Agents window is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -647,6 +652,31 @@ pub(crate) struct Spec {
 }
 
 impl Declared {
+    /// The agent as its binding last recorded it, without its brief, and its
+    /// project: what resumes it while its file is gone or invalid.
+    pub(crate) fn recorded(&self) -> Option<(Agent, String)> {
+        let provider = Provider::parse(&self.provider)?;
+        let project = self
+            .spec
+            .project
+            .clone()
+            .unwrap_or_else(|| crate::codex::project(&self.folder));
+        Some((
+            Agent {
+                id: self.id.clone(),
+                name: self.spec.name.clone(),
+                provider,
+                model: self.spec.model.clone(),
+                effort: self.spec.effort.clone(),
+                cwd: self.cwd.clone(),
+                brief: None,
+                manager: self.spec.manager,
+                managed_by: self.spec.managed_by.clone(),
+            },
+            project,
+        ))
+    }
+
     /// Its key in teams, mutes, and names: the conversation's, else the process's.
     pub(crate) fn key(&self) -> Option<&str> {
         self.conversation_key

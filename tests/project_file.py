@@ -29,8 +29,8 @@ BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 # soon after a resume.
 FAKE = '''#!{python}
 import ctypes, json, os, pathlib, subprocess, sys, threading, time, tty, uuid
-ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
 temp = pathlib.Path({temp!r})
+ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
 sessions = pathlib.Path({sessions!r})
 pane = os.environ["TMUX_PANE"]
 pid = os.getpid()
@@ -53,9 +53,7 @@ path.with_suffix(".tmp").replace(path)
 with open(temp / "starts.jsonl", "a") as starts:
     starts.write(json.dumps(dict(pid=pid, pane=pane, session=session, args=args)) + "\\n")
 if "--resume" in args and (temp / "crash").exists():
-    time.sleep(2.5)
-    sys.exit(1)
-if "--resume" not in args and (temp / "vanish").exists():
+    time.sleep(15)
     sys.exit(1)
 def commands():
     trigger = temp / ("run-" + str(pid))
@@ -148,9 +146,18 @@ def main():
         sessions = temp / 'omp' / 'sessions'
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
+        (temp / 'real').mkdir()
+        fixture = temp / 'real' / 'omp'
+        fixture.write_text(FAKE.format(python=sys.executable, temp=str(temp), hooks=str(hooks),
+                                       sessions=str(sessions)))
+        fixture.chmod(0o755)
+        # With `vanish`, a fresh start is gone within a millisecond, before
+        # discovery can see it: a launch whose outcome stays unknown.
         fake = bin_dir / 'omp'
-        fake.write_text(FAKE.format(python=sys.executable, temp=str(temp), hooks=str(hooks),
-                                    sessions=str(sessions)))
+        fake.write_text(f'''#!/bin/sh
+case " $* " in *" --resume "*) ;; *) [ -e '{temp}/vanish' ] && {{ printf x >> '{temp}/vanished'; exit 1; }} ;; esac
+exec '{fixture}' "$@"
+''')
         fake.chmod(0o755)
         shop = temp / 'shop'
         (shop / '.git').mkdir(parents=True)
@@ -183,7 +190,7 @@ listen = "{relay_socket}"
         log = temp / 'worker.log'
         try:
             with owned_worker.worker(BINARY, socket, config, env, log):
-                run(temp, env, shop, sessions)
+                run(temp, env, shop, sessions, socket, config, log)
         except BaseException:
             print(log.read_text(errors='replace')[-6000:], file=sys.stderr)
             raise
@@ -191,7 +198,7 @@ listen = "{relay_socket}"
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
 
 
-def run(temp, env, shop, sessions):
+def run(temp, env, shop, sessions, socket, config, log):
     owner = Owner(temp / 'relay.sock')
     folder = str(shop)
 
@@ -387,7 +394,7 @@ def run(temp, env, shop, sessions):
     count = len(starts())
     os.kill(again['pid'], signal.SIGKILL)
     wait_for(lambda: agent_states()['helper']['state'] == 'failed',
-             lambda: f'A crash loop did not fail it: {agent_states()}', timeout=120)
+             lambda: f'A crash loop did not fail it: {agent_states()}', timeout=300)
     assert agent_states()['helper']['reason'].startswith('crash_loop'), agent_states()['helper']
     # The kill was the first quick exit; four quick resumes make five.
     assert len(starts()) - count == 4, starts()[count:]
@@ -408,9 +415,10 @@ def run(temp, env, shop, sessions):
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'failed',
              lambda: f'An uncertain start did not fail: {agent_states()}', timeout=150)
     reason = agent_states()['flaky']['reason']
-    assert reason.startswith('start_uncertain') and 'may have started' in reason, reason
+    assert reason.startswith('start_uncertain') and 'may have started' in reason, (
+        reason, starts()[count:], (temp / 'vanished').exists() and (temp / 'vanished').read_text())
     time.sleep(5)
-    assert len([s for s in starts()[count:] if '--resume' not in s['args']]) == 1, starts()[count:]
+    assert (temp / 'vanished').read_text() == 'x', 'The uncertain start was repeated'
     (temp / 'vanish').unlink()
     (shop / 'muxscope.toml').write_text(current_file)
     print('PASS a start that may have launched fails as uncertain and is never repeated')
@@ -433,6 +441,32 @@ def run(temp, env, shop, sessions):
     wait_for(lambda: 'HELPER BRIEF' in typed(fresh['session_id']), 'The fresh start got no brief')
     print('PASS deleting a declared agent\'s conversation pauses it, and its next start is fresh')
 
+    # A worker started while the file is invalid resumes from what it recorded.
+    valid = (shop / 'muxscope.toml').read_text()
+    (shop / 'muxscope.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
+    wait_for(lambda: ours()['state'] == 'invalid', 'The invalid file was not seen')
+    owner.close()
+    subprocess.run([str(BINARY), '--socket', str(socket), '--config', str(config), 'notify', 'stop'],
+                   env=env, capture_output=True, timeout=60)
+    wait_for(lambda: 'Notification worker running' not in subprocess.run(
+        [str(BINARY), '--socket', str(socket), '--config', str(config), 'notify', 'status'],
+        env=env, capture_output=True, text=True).stdout, 'The worker did not stop')
+    (temp / 'relay.sock').unlink(missing_ok=True)
+    with owned_worker.worker(BINARY, socket, config, env, log):
+        owner = Owner(temp / 'relay.sock')
+        wait_for(lambda: ours() and ours()['state'] == 'invalid', 'The restarted worker did not see the file')
+        before = wait_for(lambda: declared('lead'), 'The restarted worker lost the declared agent')
+        os.kill(before['pid'], signal.SIGKILL)
+        after = wait_for(lambda: (lambda a: a and a['pid'] != before['pid'] and a)(declared('lead')),
+                         'A worker started with an invalid file did not resume', timeout=90)
+        assert after['conversation_key'] == before['conversation_key']
+        (shop / 'muxscope.toml').write_text(valid)
+        wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
+        print('PASS a worker started while the file is invalid resumes from what it recorded')
+        untrust(owner, folder, file_schedules, declared, agents, fresh)
+
+
+def untrust(owner, folder, file_schedules, declared, agents, fresh):
     # Untrusting leaves agents running, unmanaged, and removes the schedules.
     owner.call('trust_project', {'folder': folder, 'trusted': False})
     wait_for(lambda: not file_schedules(), 'Untrusting kept the file schedules')
