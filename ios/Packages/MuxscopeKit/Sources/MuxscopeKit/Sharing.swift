@@ -3,11 +3,12 @@ import Foundation
 // People, container projects, and shares between the people on one computer
 // (docs/app-protocol.md, "People", "Container projects", "Shares").
 
-// MARK: Roles
+// MARK: Access
 
-/// What this person may do in a chat: their own, or one another person shares.
+/// What this person may do in a chat: their own, or one of a project another
+/// person shares, in full but for what stays the sharer's.
 public struct ChatAccess: Equatable, Sendable {
-    /// Who shares it and how; nil for this person's own chat.
+    /// Who shares it; nil for this person's own chat.
     public var shared: WireSharedFrom?
 
     public init(_ shared: WireSharedFrom?) {
@@ -15,51 +16,19 @@ public struct ChatAccess: Equatable, Sendable {
     }
 
     public var own: Bool { shared == nil }
-    public var viewer: Bool { shared?.role == .viewer }
     /// The sharer's Muxscope answers; a shared chat it does not takes no input.
     public var reachable: Bool { shared.map { $0.state == .linked } ?? true }
 
     /// Prompts, images, page sends, answers, interrupts, slash commands, `/photo`,
-    /// and resuming the conversation: the owner's, and a reachable Collaborator's.
-    public var drives: Bool { own || (shared?.role == .collaborator && reachable) }
-    /// Stop, delete, rename, keep, a picture, teams, approvals, and sharing it on:
-    /// the owner's alone.
+    /// and resuming the conversation: anyone's while the sharer answers.
+    public var drives: Bool { reachable }
+    /// Stop, delete, rename, keep, a picture, teams, and approvals: the sharer's.
     public var manages: Bool { own }
-    /// Muting a shared chat silences only this person's alerts, so anyone may.
-    public var mutes: Bool { true }
 
     /// Why there is no composer, in place of it; nil when there is one.
     public var composerNote: String? {
-        guard let shared else { return nil }
-        if shared.state != .linked { return "\(shared.by)'s Muxscope is not reachable. What shows is the last it sent." }
-        if shared.role == .viewer { return "\(shared.by) shares this chat with you to view. Only they and Collaborators can prompt it." }
-        return nil
-    }
-}
-
-extension WireShareRole {
-    public var label: String {
-        switch self {
-        case .viewer: "Viewer"
-        case .collaborator: "Collaborator"
-        }
-    }
-
-    /// What the role lets the person do, for the share sheet.
-    public var summary: String {
-        switch self {
-        case .viewer: "Reads chats, replies, progress, images, and pages."
-        case .collaborator: "Also prompts, answers, interrupts, and starts agents."
-        }
-    }
-}
-
-extension WireShareKind {
-    public var label: String {
-        switch self {
-        case .chat: "Chat"
-        case .project: "Project"
-        }
+        guard let shared, shared.state != .linked else { return nil }
+        return "\(shared.by)'s Muxscope is not reachable. What shows is the last it sent."
     }
 }
 
@@ -74,7 +43,7 @@ extension WireSharedFrom {
         }
     }
     public var accessibilityLabel: String {
-        "Shared by \(by), \(role.label)" + (stateNote.map { ", \($0)" } ?? "")
+        "Shared by \(by)" + (stateNote.map { ", \($0)" } ?? "")
     }
 }
 
@@ -93,14 +62,18 @@ public func sharedWith(_ shares: [WireShareTo]) -> String? {
 
 extension Topic {
     public var access: ChatAccess { ChatAccess(shared) }
-
-    /// The owner may share it: a chat of a container project that is their own,
-    /// never the Master.
-    public var shareable: Bool { shared == nil && machine != nil && !master }
 }
 
-/// Said in place of Share for a host project or chat.
+extension ProjectGroup {
+    /// The owner may share it: a container project of their own.
+    public var shareable: Bool { machine != nil && sharedBy == nil }
+}
+
+/// Said in place of Share for a host project.
 public let onlyContainersShare = "Only container projects can be shared."
+
+/// What a share gives, for the share sheet.
+public let shareSummary = "They see every chat of this project, now and later, and can prompt, answer, interrupt, resume, and start agents in it. Stopping, deleting, and the machine stay yours."
 
 // MARK: Jobs
 
@@ -400,9 +373,7 @@ public enum SharingRequest: Equatable, Sendable {
     case removeProjectPlan(instance: String?, name: String, purge: Bool)
     case removeProject(instance: String?, plan: String, force: Bool)
     case shares
-    case shareProject(project: String, person: String, role: WireShareRole)
-    case shareChat(topic: String, person: String, role: WireShareRole)
-    case setRole(id: String, role: WireShareRole)
+    case share(project: String, person: String)
     case unshare(id: String)
     case leave(id: String)
     case claudeLogin
@@ -444,14 +415,8 @@ public enum SharingRequest: Equatable, Sendable {
             if force { args["force"] = true }
             return frame("projects", "remove", args)
         case .shares: return frame("shares", "list")
-        case .shareProject(let project, let person, let role):
-            return frame(
-                "shares", "share",
-                ["kind": "project", "project": .string(project), "person": .string(person), "role": .string(role.rawValue)])
-        case .shareChat(let topic, let person, let role):
-            return frame(
-                "shares", "share", ["kind": "chat", "topic": .string(topic), "person": .string(person), "role": .string(role.rawValue)])
-        case .setRole(let id, let role): return frame("shares", "set_role", ["id": .string(id), "role": .string(role.rawValue)])
+        case .share(let project, let person):
+            return frame("shares", "share", ["project": .string(project), "person": .string(person)])
         case .unshare(let id): return frame("shares", "unshare", ["id": .string(id)])
         case .leave(let id): return frame("shares", "leave", ["id": .string(id)])
         case .claudeLogin: return ["type": "claude_login"]
@@ -476,17 +441,13 @@ extension WireShares {
             given: ChatState.each(json["given"], WireShare.self), received: ChatState.each(json["received"], WireReceivedShare.self))
     }
 
-    /// The shares this person gave of a project, project shares and its chats' alike.
+    /// Whom this person shares a project with.
     public func given(project: String) -> [WireShare] { given.filter { $0.project == project } }
-    /// The shares of one chat: its own, and its project's.
-    public func given(topic: String, project: String?) -> [WireShare] {
-        given.filter { $0.topic == topic || ($0.kind == .project && project != nil && $0.project == project) }
-    }
 
-    /// The received share that shows a chat or group here.
-    public func received(topic: String?, group: String?) -> WireReceivedShare? {
-        received.first { ($0.kind == .chat && topic != nil && $0.topic == topic) }
-            ?? received.first { $0.kind == .project && group != nil && $0.group == group }
+    /// The share that shows a group here.
+    public func received(group: String?) -> WireReceivedShare? {
+        guard let group else { return nil }
+        return received.first { $0.group == group }
     }
 }
 

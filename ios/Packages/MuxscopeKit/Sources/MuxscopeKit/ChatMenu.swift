@@ -18,10 +18,6 @@ public enum ChatAction: String, CaseIterable, Sendable {
     case start
     /// A declared agent's stop: it pauses, not restarted until started.
     case pause
-    /// Shares a container project's chat with another person, or changes who sees it.
-    case share
-    /// Leaves a chat another person shares: it goes from this person's devices.
-    case leave
     case stop, delete
 
     /// A chat's menu in sections: Interrupt where the agent's terminal shows,
@@ -34,10 +30,9 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// teamed by its file, so it is never renamed or moved between teams here;
     /// its stop is Pause, and Start shows while it is paused or failed.
     /// Without `voice`, where Muxscope transcribes nothing, there is no voice note.
-    /// A chat another person shares offers only what its role allows (pin, mute,
-    /// status, and terminal for anyone; voice note and Interrupt for a
-    /// Collaborator whose sharer is reachable), then Leave; the owner's own
-    /// container chats offer Share.
+    /// A chat of a project another person shares works as one's own but for
+    /// what stays the sharer's (rename, keep, picture, teams, stop, delete);
+    /// while the sharer cannot be reached, nothing that sends.
     public static func menu(
         for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true
     ) -> [[ChatAction]] {
@@ -46,10 +41,8 @@ public enum ChatAction: String, CaseIterable, Sendable {
             let drives = access.drives
             var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute, .status, .terminal]
             if !open && voice && drives { rest.insert(.voiceNote, at: 0) }
-            return [
-                open ? (voice && drives ? [.open, .voiceNote] : [.open]) : [], interrupt && drives ? [.interrupt] : [], rest,
-                [.leave],
-            ].filter { !$0.isEmpty }
+            return [open ? (voice && drives ? [.open, .voiceNote] : [.open]) : [], interrupt && drives ? [.interrupt] : [], rest]
+                .filter { !$0.isEmpty }
         }
         var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute]
         if !topic.master { rest.append(topic.kept ? .unkeep : .keep) }
@@ -57,7 +50,6 @@ public enum ChatAction: String, CaseIterable, Sendable {
         let declared = topic.declared != nil
         if !topic.master && !declared { rest.append(.rename) }
         rest.append(.picture)
-        if topic.shareable { rest.append(.share) }
         if !topic.master && !declared && topic.managedBy != nil { rest.append(.removeFromManager) }
         if !topic.master && topic.manager {
             rest += topic.managedBy == nil && !declared ? [.teamChoices, .stopManaging] : [.teamChoices]
@@ -76,5 +68,5 @@ public enum ChatAction: String, CaseIterable, Sendable {
     }
 
     /// Stopping and deleting end the agent; both still ask first.
-    public var destructive: Bool { self == .stop || self == .pause || self == .delete || self == .leave }
+    public var destructive: Bool { self == .stop || self == .pause || self == .delete }
 }
