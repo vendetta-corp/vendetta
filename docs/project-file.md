@@ -41,7 +41,8 @@ prompt = "Check for outdated dependencies."
 ## Trust
 
 ```sh
-muxscope project status            # project files Muxscope found, trusted or not
+muxscope project status            # project files Muxscope found, and each agent's state
+muxscope project start ~/src/shop lead   # start a paused or failed agent
 muxscope project trust ~/src/shop
 muxscope project untrust ~/src/shop
 ```
@@ -72,12 +73,14 @@ and you are told; it waits for you to start it again.
   stop one.
 - **Deleting** its conversation pauses it too; its next start is a fresh
   conversation with its brief. Auto-delete never deletes one.
-- **`name`** is its name everywhere; rename it in the file.
+- **`name`** is its name everywhere; rename it in the file, as clients refuse to.
 - **`model`** and **`effort`** apply from its next start or resume. A member without
-  them takes `[harnesses.PROVIDER] team`'s.
+  them takes its manager's team choices, else `[harnesses.PROVIDER] team`'s.
 - **`provider`** or **`cwd`** changed, or the agent removed from the file: the
-  running conversation is left as an ordinary agent, and a changed agent starts
-  fresh.
+  running conversation is left running as an ordinary agent, marked superseded, and
+  a changed agent starts fresh.
+- **`/exit`** or Ctrl+D in the agent's terminal reads as an exit: Muxscope resumes
+  it. To stop one, stop it from Muxscope, which pauses it.
 - **`manager = true`** starts it as a manager, with `brief` as its request.
   **`manager = "ID"`** puts it in that declared agent's team, muted, as agents a
   manager starts are. Teams nest: a manager can be in another manager's team.
@@ -101,8 +104,8 @@ A file that does not parse or check changes nothing: running agents and schedule
 stay as they were, and the chooser, apps, and `status` show why. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
-agent, with no cycles. A file in the Master's project, or in a project machine's
-clone, is refused.
+agent, with no cycles. A file in the Master's project is refused (the Master runs
+alone there), as is one in a project machine's clone.
 
 ## Wire and state
 
@@ -126,8 +129,10 @@ In the state directory, each 0600 with a `.lock`, written atomically, bounded:
 - `project-agents.json`: `{agents: [Declared]}`, at most 1024, one per
   `(folder, id)`:
   `{folder, id, provider, cwd, process_key?, conversation_key?, session_id?,
-  session_file?, paused, failed?: {reason, at_ms}, starting?: {at_ms, target,
-  server_key}, spec: {name?, model?, effort?, manager}}`. `spec` is the last checked
+  paused, failed?: {reason, at_ms}, superseded, untrusted, starting?: at_ms, spec:
+  {name?, model?, effort?, manager, managed_by?}}`. A superseded entry
+  is an old binding left running unmanaged after a provider or cwd change; it is
+  dropped once its conversation exits or is deleted. `spec` is the last checked
   file's, without the brief, so an invalid file or a worker restart keeps resuming
   as before. No prompt or brief text is stored.
 
@@ -160,7 +165,8 @@ declares something.
 - **Pacing**: restarts wait 5 s, 30 s, 2 min, then 10 min after each quick exit
   (a run under 5 minutes, a launch error, or no conversation within 2 minutes); a
   run of 5 minutes resets it. The fifth quick exit in a row marks it `failed`
-  (`crash_loop`) and tells the owner (HUD notice and desktop/ntfy delivery). At most
+  (`crash_loop`) and tells the owner: an alert, as `muxscope alert` sounds (the app
+  and web), and a HUD notification. At most
   one start in flight and four a minute across all files, so a login starts
   declared agents a few at a time. Counters live in memory.
 - **Pause**: `close_agent` from the owner and the chooser's confirmed close set
@@ -190,7 +196,7 @@ otherwise); it never launches.
 
 | Method | Who | Notes |
 |---|---|---|
-| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed", reason?, conversation_key?}], schedules: [id]}]}` |
+| `project_files {}` | any client | `{files: [{folder, project, state: "untrusted"\|"invalid"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"untrusted", reason?, conversation_key?}], schedules: [id]}]}` |
 | `trust_project {folder, trusted}` | owner | The chooser, supervised plugins, a caller no agent runs, as `keep_agents`. Messaging offers it only to app devices. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
 
@@ -221,8 +227,6 @@ agent's state changed; `agents` and `history` follow.
   to one machine.
 - **`/stop`** interrupts a turn in messaging today and leaves the process running,
   so it does not pause. The app's and chooser's stop/close do.
-- **Typing `/exit` in the agent's terminal** looks like a crash and resumes it;
-  pause it from Muxscope instead.
 - **`project`** is new: the tmux session the Agents window opens in.
 - **Agents not running yet** (never started, paused before a conversation,
   failed) are in no listing, so `project_files` carries each declared agent's
