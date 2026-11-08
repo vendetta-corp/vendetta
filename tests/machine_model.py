@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Synthetic Anthropic Messages endpoint: every turn answers SYNTHETIC REPLY <n>,
 with an image reference when the prompt says "send image", and a link to the
-machine's page `plan` when it says "send page".
+machine's page `plan` when it says "send page". "ask question" asks one with
+AskUserQuestion, and "slow" makes the turn take three seconds.
 
 Usage: model.py [HOST] [PORT]   (default 127.0.0.1 8765). Logs one line per request.
 """
 import http.server
 import json
 import sys
+import time
 
 count = 0
 
@@ -42,12 +44,23 @@ class Model(http.server.BaseHTTPRequestHandler):
             return self.reply('application/json', b'{"input_tokens":1}')
         count += 1
         text = f'SYNTHETIC REPLY {count}'
+        # What the user said since the model last answered, reminders and all.
         try:
-            last = json.loads(body)['messages'][-1]['content']
-            said = last if isinstance(last, str) else ' '.join(
-                part.get('text', '') for part in last if isinstance(part, dict))
-        except (ValueError, KeyError, IndexError, TypeError):
+            messages = json.loads(body)['messages']
+            parts = []
+            for message in reversed(messages):
+                if message.get('role') == 'assistant':
+                    break
+                content = message['content']
+                parts.insert(0, content if isinstance(content, str) else ' '.join(
+                    part.get('text', '') for part in content if isinstance(part, dict)))
+            said = ' '.join(parts)
+        except (ValueError, KeyError, TypeError):
             said = ''
+        if 'slow' in said:
+            time.sleep(3)
+        if 'ask question' in said and b'AskUserQuestion' in body:
+            return self.ask()
         if 'send image' in said:
             text += '\n\n![plot](plot.png)'
         if 'send page' in said:
@@ -68,6 +81,27 @@ class Model(http.server.BaseHTTPRequestHandler):
             event('message_stop', {'type': 'message_stop'}),
         ])
         self.reply('text/event-stream', out)
+
+    def ask(self):
+        questions = {'questions': [{'question': 'Milk or oat milk?', 'header': 'Milk',
+                                    'multiSelect': False,
+                                    'options': [{'label': 'Milk', 'description': 'Cow'},
+                                                {'label': 'Oat', 'description': 'Oat'}]}]}
+        self.reply('text/event-stream', b''.join([
+            event('message_start', {'type': 'message_start', 'message': {
+                'id': f'msg_{count}', 'type': 'message', 'role': 'assistant', 'model': 'claude-sonnet-4-5',
+                'content': [], 'stop_reason': None, 'stop_sequence': None,
+                'usage': {'input_tokens': 1, 'output_tokens': 1}}}),
+            event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': {
+                'type': 'tool_use', 'id': f'toolu_{count}', 'name': 'AskUserQuestion', 'input': {}}}),
+            event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': {
+                'type': 'input_json_delta', 'partial_json': json.dumps(questions)}}),
+            event('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
+            event('message_delta', {'type': 'message_delta',
+                                    'delta': {'stop_reason': 'tool_use', 'stop_sequence': None},
+                                    'usage': {'output_tokens': 1}}),
+            event('message_stop', {'type': 'message_stop'}),
+        ]))
 
 
 host = sys.argv[1] if len(sys.argv) > 1 else '127.0.0.1'
