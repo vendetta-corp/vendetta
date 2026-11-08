@@ -47,6 +47,7 @@ final class MockSharing: @unchecked Sendable {
     /// Received chats' titles, states, and groups, in order.
     var receivedTopics: [(id: String, title: String, state: String, group: String)] = []
     var receivedGroups: [JSON] = []
+    var scheduled = false
     /// The garden project of Georgi's: its group and chat exist only in this world.
     static let gardenGroup: JSON = ["id": "g-garden", "name": "garden", "machine": ["name": "garden", "state": "stopped"]]
 
@@ -366,18 +367,20 @@ final class MockSharing: @unchecked Sendable {
 
     /// After launch: Ana ends a share, or prompts a chat shared with her, as the arguments say.
     func scheduleLaunchEvents(_ socket: MockSocket) {
-        guard Self.on else { return }
+        // Once per launch, on whichever connection is live when they fire.
+        guard Self.on, !scheduled else { return }
+        scheduled = true
         if let after = MockSharing.option("-UITestRevokeAfter", "MUX_REVOKE_AFTER").flatMap(Double.init) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
                 // Only topic_deleted: the app says itself that the share ended.
-                self.endReceived(socket, "r-ana-recipes")
+                self.endReceived(MockSocket.live ?? socket, "r-ana-recipes")
             }
         }
         if let after = MockSharing.option("-UITestPromptAfter", "MUX_PROMPT_AFTER").flatMap(Double.init) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
-                socket.emitMessage(topic: "t-grocery", from: "owner", text: "Add eggs too.", extra: ["origin": ["kind": "person", "name": "Ana", "via": ["kind": "app"]]])
+                (MockSocket.live ?? socket).emitMessage(topic: "t-grocery", from: "owner", text: "Add eggs too.", extra: ["origin": ["kind": "person", "name": "Ana", "via": ["kind": "app"]]])
             }
         }
     }

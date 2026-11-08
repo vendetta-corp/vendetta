@@ -29,7 +29,7 @@ public enum Effect: Equatable, Sendable {
     case getMessage(topic: String?, id: String)
     /// A chat another person shared is gone here: the share ended, its role
     /// no longer covers it, or its sharer deleted it.
-    case unshared(title: String, by: String)
+    case unshared(topic: String, project: String, by: String)
     /// The Claude login's status changed; ask for it again.
     case claudeLoginChanged
 }
@@ -442,7 +442,10 @@ public struct ChatState: Codable, Equatable, Sendable {
             if let id = frame["topic"].string {
                 let gone = topics.removeValue(forKey: id)
                 messages[id] = nil
-                if let gone, let shared = gone.shared { return [.unshared(title: gone.title, by: shared.by)] }
+                if let gone, let shared = gone.shared {
+                    let project = gone.group.flatMap { groups[$0]?.name } ?? gone.title
+                    return [.unshared(topic: id, project: project, by: shared.by)]
+                }
             }
         case "message":
             guard let message = Message(json: frame["message"]) else { return [] }

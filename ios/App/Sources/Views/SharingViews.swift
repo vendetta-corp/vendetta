@@ -407,8 +407,6 @@ struct JobProgressView: View {
             }
         }
         .padding(.vertical, 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("job-\(job.id)")
     }
 }
 
@@ -721,8 +719,9 @@ struct NewContainerProjectSheet: View {
                 }
             }
             .task { if model.state.admin { await model.refreshPeople() } }
-            .confirmationDialog("Make it a git repository?", isPresented: $askGit, titleVisibility: .visible) {
+            .alert("Make it a git repository?", isPresented: $askGit) {
                 Button("Make it a git repository") { if let sent { create(sent, makeGit: true) } }
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text("\(path) is not a git repository. Muxscope runs git init and commits what is there, once, so the machine can clone it.")
             }
@@ -795,6 +794,8 @@ struct NewContainerProjectSheet: View {
     }
 
     private func create(_ from: ProjectSource, makeGit: Bool) {
+        // The keyboard goes, so the progress, or the git question, shows whole.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         sent = from
         starting = true
         Task {

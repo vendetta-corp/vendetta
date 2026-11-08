@@ -283,6 +283,7 @@ struct AddPersonSheet: View {
     }
 
     private func start() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         starting = true
         Task {
             defer { starting = false }
