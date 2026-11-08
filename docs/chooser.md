@@ -108,6 +108,7 @@ not be told; the footer says why.
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | E | The selected manager's team model and effort, by provider |
+| A | On a project with a [`muxscope.toml`](project-file.md): trust it, approve what it added, or stop trusting it, after a confirmation listing the agents (provider, model, team) and schedules it runs; on a declared agent awaiting approval, approve it alone |
 | d | Mute the selected or tagged agents, or unmute them when all are muted: only their own alerts and timers reach you |
 | P | Keep the selected or tagged conversations, live or exited, from auto-delete, or stop keeping them when all are kept |
 | R | Rename the selected agent (an exited row, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |

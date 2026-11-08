@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""A project's muxscope.toml in the chooser, on an owned tmux server through an
+owned worker: the project shows its file waiting for trust and why; the trust
+key confirms with the agents (provider and team) and schedules it starts, and
+trusting starts the declared team, which nests beneath its manager with the
+declared badge; renaming one is refused; file schedules are marked and offer
+pause and run now, never edit or delete; a stopped declared agent shows paused
+and Enter starts it again. Every agent is the harmless fixture `omp` of
+tests/project_file.py. `--screens` prints the rendered views."""
+import contextlib
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+from project_file import FAKE  # noqa: E402
+
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+SHOW = '--screens' in sys.argv
+
+FILE = '''
+[agents.lead]
+name = "Lead"
+provider = "omp"
+manager = true
+brief = "LEAD BRIEF"
+
+[agents.helper]
+name = "Helper"
+provider = "omp"
+manager = "lead"
+brief = "HELPER BRIEF"
+
+[schedules.nightly]
+cron = "0 3 * * *"
+timezone = "Europe/Athens"
+agent = "lead"
+prompt = "NIGHTLY"
+'''
+
+
+def main():
+    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 44, 170, 0, 0))
+    stack = contextlib.ExitStack()
+    client = None
+    with tempfile.TemporaryDirectory(prefix='muxscope-tmux-project-') as temporary:
+        temp = Path(temporary).resolve()
+        socket = str(temp / 'tmux.sock')
+        state = temp / 'state'
+        hooks = state / 'muxscope'
+        (hooks / 'history').mkdir(parents=True)
+        hooks.chmod(0o700)
+        config_home = temp / 'config'
+        (config_home / 'muxscope').mkdir(parents=True)
+        sessions = temp / 'omp' / 'sessions'
+        bin_dir = temp / 'bin'
+        bin_dir.mkdir()
+        fake = bin_dir / 'omp'
+        fake.write_text(FAKE.format(python=sys.executable, temp=str(temp), hooks=str(hooks),
+                                    sessions=str(sessions)))
+        fake.chmod(0o755)
+        shop = temp / 'shop'
+        (shop / '.git').mkdir(parents=True)
+        (shop / 'muxscope.toml').write_text(FILE)
+        env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
+               'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
+               'PI_CODING_AGENT_DIR': str(temp / 'omp'),
+               'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
+        for name in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE', 'NO_COLOR'):
+            env.pop(name, None)
+        worker_config = config_home / 'muxscope/config.toml'
+        worker_config.write_text(owned_worker.tmux_table(socket) + '[harnesses]\ndefault = "omp"\n')
+
+        def tmux(*args):
+            return subprocess.check_output(['tmux', '-S', socket, *args], env=env, text=True,
+                                           timeout=5).rstrip('\n')
+
+        def drain():
+            while select.select([master], [], [], 0)[0]:
+                try:
+                    os.read(master, 65536)
+                except OSError:
+                    break
+
+        chooser = None
+
+        def screen():
+            if chooser is None:
+                return ''
+            return tmux('capture-pane', '-p', '-t', chooser).replace(' ', ' ')
+
+        def wait_for(predicate, message, timeout=20):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                drain()
+                result = predicate()
+                if result:
+                    return result
+                time.sleep(.1)
+            raise AssertionError(f'{message}\n{screen()}')
+
+        def key(*keys):
+            tmux('send-keys', '-t', chooser, *keys)
+            time.sleep(.2)
+            drain()
+
+        def selected():
+            return next((row.split('││')[0] for row in screen().splitlines() if row.startswith('│›')), '')
+
+        def select_project(name):
+            """Select the project row `name` with Tab, waiting for each move."""
+            for _ in range(10):
+                current = selected()
+                if f' {name} ' in current and '└' not in current and '▾' not in current:
+                    return
+                key('Tab')
+                wait_for(lambda: selected() != current, 'Tab did not move', timeout=3)
+            raise AssertionError(f'no project {name}\n{screen()}')
+
+        def show(title):
+            if SHOW:
+                print(f'----- {title} -----\n{screen()}\n')
+
+        log = temp / 'worker.log'
+        try:
+            tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'shop', '-x', '170', '-y', '44',
+                 '-c', str(shop), 'sleep', '100000')
+            tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'home', 'sleep 600')
+
+            def controlling_terminal():
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+            client = subprocess.Popen(['tmux', '-S', socket, 'attach-session', '-t', 'chooser-home'],
+                                      stdin=slave, stdout=slave, stderr=slave, env=env,
+                                      preexec_fn=controlling_terminal)
+            client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no owned client')
+            stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, env, log))
+            control = owned_worker.Control(env, 'project-test', drain)
+            folder = str(shop)
+
+            def ours():
+                return next((file for file in control.call('project_files')['files']
+                             if file['folder'] == folder), None)
+
+            wait_for(lambda: (file := ours()) and file['state'] == 'untrusted' and file['agents'],
+                     'the worker did not find the project file', timeout=90)
+
+            config = temp / 'chooser.toml'
+            config.write_text('icons = "text"\nrefresh_ms = 250\n')
+            chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'chooser',
+                           'env', f'XDG_STATE_HOME={state}', f'XDG_CONFIG_HOME={config_home}',
+                           str(BINARY), '--socket', socket, '--client', client_name,
+                           '--config', str(config))
+            tmux('switch-client', '-c', client_name, '-t', chooser)
+
+            # The project shows its file waiting for trust, and why.
+            wait_for(lambda: 'shop ⚿' in screen(), 'the project did not mark its untrusted file')
+            select_project('shop')
+            wait_for(lambda: 'Waiting for your trust' in screen(), 'the preview did not say why')
+            wait_for(lambda: 'A trust project file' in screen(), 'the footer did not offer the trust key')
+            show('projects view, untrusted file')
+            print('PASS an untrusted file marks its project and the preview says why')
+
+            # Its agents, not running, are listed beneath their declared manager.
+            key('Enter')
+            wait_for(lambda: '≡ ⚿ ⚑ Lead' in screen() and '≡ ⚿ Helper' in screen(),
+                     'the declared agents were not listed')
+            rows = screen().splitlines()
+            lead = next(row for row in rows if 'Lead' in row and '≡' in row)
+            helper = next(row for row in rows if 'Helper' in row and '≡' in row)
+            assert helper.index('└') > lead.index('└'), (lead, helper)
+            key('Escape')
+            wait_for(lambda: 'shop' in selected(), 'Esc did not return to the projects')
+            print('PASS declared agents not running nest beneath their declared manager')
+
+            # Trusting confirms with what it starts and schedules.
+            key('A')
+            wait_for(lambda: "Trust shop's muxscope.toml?" in screen(), 'no trust confirmation')
+            text = screen()
+            assert 'Lead (lead) · omp · ⚑ manages a team' in text, text
+            assert "Helper (helper) · omp · in Lead's team, muted" in text, text
+            assert 'nightly · cron 0 3 * * * Europe/Athens · prompts lead' in text, text
+            show('trust confirmation')
+            key('Enter')
+            wait_for(lambda: (file := ours()) and file['state'] == 'trusted'
+                     and all(agent['state'] == 'running' for agent in file['agents']),
+                     'trusting did not start the declared team', timeout=90)
+            wait_for(lambda: 'shop ⚿' not in screen(), 'the project still marks the file untrusted')
+            print('PASS the trust key confirms what it starts and trusting starts the team')
+
+            # The team runs, its member beneath its manager, each with the badge.
+            key('Enter')
+            wait_for(lambda: any('[Manager] Lead' in row.split('││')[0] and '└' in row
+                                 for row in screen().splitlines()),
+                     'the running team was not listed', timeout=30)
+            rows = [row.split('││')[0] for row in screen().splitlines()]
+            lead = next(row for row in rows if '[Manager] Lead' in row and '└' in row)
+            helper = next(row for row in rows if 'Helper' in row and '└' in row)
+            assert '≡' in lead and '≡' in helper, (lead, helper)
+            assert helper.index('└') > lead.index('└'), (lead, helper)
+            show('projects view, the declared team running')
+            # Renaming a declared agent is refused with the file's reason.
+            for _ in range(6):
+                if 'Lead' in selected():
+                    break
+                key('Down')
+            wait_for(lambda: 'Lead' in selected(), 'the manager could not be selected')
+            key('R')
+            wait_for(lambda: 'rename it there' in screen(), 'renaming a declared agent was not refused')
+            print('PASS the declared team shows nested with its badge, and renaming is refused')
+
+            # File schedules: marked, pause and run now, no edit or delete.
+            # Listed first in the project; s opens the selected one.
+            for _ in range(6):
+                if 'cron file-' in selected():
+                    break
+                key('Up')
+            wait_for(lambda: 'cron file-' in selected() and '≡' in selected(),
+                     'the file schedule row was not marked')
+            key('s')
+            wait_for(lambda: 'nightly ≡' in screen(), 'the file schedule was not marked')
+            wait_for(lambda: 'edit the file to change or remove' in screen(), 'no file note')
+            show('schedules screen')
+            key('Enter')
+            wait_for(lambda: 'Run now' in screen(), 'no actions menu')
+            text = screen()
+            assert 'Pause' in text and 'Edit' not in text and 'Delete' not in text, text
+            key('Escape')
+            key('Escape')
+            wait_for(lambda: 'nightly ≡' not in screen(), 'the schedules screen did not close')
+            print('PASS file schedules are marked and read-only, with pause and run now')
+
+            # Stopping a declared agent pauses it; Enter starts it again.
+            for _ in range(6):
+                if 'Helper' in selected():
+                    break
+                key('Down')
+            wait_for(lambda: 'Helper' in selected(), 'the member could not be selected')
+            key('S')
+            wait_for(lambda: 'Stop' in screen() and 'Helper' in screen(), 'no stop confirmation')
+            key('Enter')
+            wait_for(lambda: (file := ours()) and any(agent['id'] == 'helper' and agent['state'] == 'paused'
+                                                     for agent in file['agents']),
+                     'stopping did not pause the declared agent', timeout=30)
+            # In the history, and in its project's agents.
+            wait_for(lambda: any('Helper' in row and '≡ ‖' in row for row in screen().splitlines()),
+                     'the history did not show it paused')
+            select_project('shop')
+            key('Enter')
+            wait_for(lambda: 'shop · tabs / panes' in screen(), 'Enter did not open the project')
+            wait_for(lambda: any('Helper' in row.split('││')[0] and '≡ ‖' in row.split('││')[0]
+                                 for row in screen().splitlines()),
+                     'the paused agent did not show paused in its project')
+            for _ in range(6):
+                if 'Helper' in selected():
+                    break
+                key('Down')
+            wait_for(lambda: 'Helper' in selected(), 'the paused agent could not be selected')
+            show('a paused declared agent')
+            key('Enter')
+            wait_for(lambda: (file := ours()) and any(agent['id'] == 'helper' and agent['state'] == 'running'
+                                                     for agent in file['agents']),
+                     'Enter did not start the paused agent', timeout=60)
+            print('PASS a stopped declared agent shows paused and Enter starts it')
+        except BaseException:
+            print(log.read_text(errors='replace')[-4000:] if log.exists() else '', file=sys.stderr)
+            raise
+        finally:
+            stack.close()
+            if client is not None:
+                client.terminate()
+            subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env, capture_output=True)
+            os.close(master)
+            os.close(slave)
+    print('tmux project file passed')
+
+
+if __name__ == '__main__':
+    main()
