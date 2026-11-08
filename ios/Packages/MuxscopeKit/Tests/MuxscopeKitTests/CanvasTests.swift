@@ -334,7 +334,7 @@ final class ChatMenuTests: XCTestCase {
         // An exited agent is not stopped.
         let exited = Topic(id: "x", title: "Done", state: .exited)
         XCTAssertFalse(ChatAction.menu(for: exited, interrupt: true, pinned: false).joined().contains(.stop))
-        XCTAssertEqual(ChatAction.allCases.filter(\.destructive), [.stop, .delete])
+        XCTAssertEqual(ChatAction.allCases.filter(\.destructive), [.pause, .stop, .delete])
     }
 
     func testAPressFindsTheWindowUnderItButNotAHeaderOrTheBoard() {

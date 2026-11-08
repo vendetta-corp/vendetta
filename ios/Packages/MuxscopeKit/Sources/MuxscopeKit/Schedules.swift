@@ -92,6 +92,27 @@ public struct ScheduleConversation: Equatable, Sendable {
 
 /// A native Muxscope schedule. Everything but `enabled` and the recovery
 /// state is configuration, which an update replaces as a whole.
+/// The project file a schedule comes from: kept in step with it, so the
+/// app shows it read-only, but for pause and run now.
+public struct ScheduleSource: Equatable, Sendable {
+    public var folder: String
+    /// Its id in the file.
+    public var id: String
+    /// The declared agent it prompts, if any.
+    public var agent: String?
+
+    public init(folder: String, id: String, agent: String? = nil) {
+        self.folder = folder
+        self.id = id
+        self.agent = agent
+    }
+
+    init?(json: JSON) {
+        guard json["kind"].string == "file", let folder = json["folder"].string, let id = json["id"].string else { return nil }
+        self.init(folder: folder, id: id, agent: json["agent"].string)
+    }
+}
+
 public struct Schedule: Equatable, Sendable, Identifiable {
     public var id: String
     public var cron: String?
@@ -121,6 +142,11 @@ public struct Schedule: Equatable, Sendable, Identifiable {
     public var description: String?
     /// The agent a reusing schedule's runs prompt, once a run started one.
     public var conversation: ScheduleConversation?
+    /// From a project's muxscope.toml: never edited or deleted here.
+    public var file: ScheduleSource?
+
+    /// Edited and deleted only in its file.
+    public var readOnly: Bool { file != nil }
 
     public init(
         id: String, cron: String? = nil, at: String? = nil, onDemand: Bool = false, timezone: String? = nil,
@@ -170,6 +196,7 @@ public struct Schedule: Equatable, Sendable, Identifiable {
         nextRun = record["next_run"].string.flatMap(HubTime.parse)
         description = record["description"].string
         conversation = ScheduleConversation(json: record["conversation"])
+        file = ScheduleSource(json: schedule["source"]) ?? ScheduleSource(json: record["source"])
     }
 
     public var once: Date? { at.flatMap(HubTime.parse) }

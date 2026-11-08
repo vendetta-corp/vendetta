@@ -14,6 +14,10 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// Ends a manager's team; its members stay, free. A manager in another's
     /// team leaves it first (Remove from Manager), keeping its own.
     case stopManaging
+    /// Starts a declared agent that is paused or failed (`start_declared`).
+    case start
+    /// A declared agent's stop: it pauses, not restarted until started.
+    case pause
     case stop, delete
 
     /// A chat's menu in sections: Interrupt where the agent's terminal shows,
@@ -22,6 +26,9 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// the board, Open Chat and the voice note come first, before Interrupt.
     /// The Master is never renamed, kept, or deleted (auto-delete never removes
     /// it), and an exited agent is not stopped.
+    /// A declared agent (its project's muxscope.toml runs it) is named and
+    /// teamed by its file, so it is never renamed or moved between teams here;
+    /// its stop is Pause, and Start shows while it is paused or failed.
     /// Without `voice`, where Muxscope transcribes nothing, there is no voice note.
     public static func menu(
         for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true
@@ -29,11 +36,15 @@ public enum ChatAction: String, CaseIterable, Sendable {
         var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute]
         if !topic.master { rest.append(topic.kept ? .unkeep : .keep) }
         rest += [.status, .terminal]
-        if !topic.master { rest.append(.rename) }
+        let declared = topic.declared != nil
+        if !topic.master && !declared { rest.append(.rename) }
         rest.append(.picture)
-        if !topic.master && topic.managedBy != nil { rest.append(.removeFromManager) }
-        if !topic.master && topic.manager { rest += topic.managedBy == nil ? [.teamChoices, .stopManaging] : [.teamChoices] }
-        if topic.state != .exited { rest.append(.stop) }
+        if !topic.master && !declared && topic.managedBy != nil { rest.append(.removeFromManager) }
+        if !topic.master && topic.manager {
+            rest += topic.managedBy == nil && !declared ? [.teamChoices, .stopManaging] : [.teamChoices]
+        }
+        if topic.declared?.startable == true { rest.append(.start) }
+        if topic.state != .exited { rest.append(declared ? .pause : .stop) }
         if !topic.master { rest.append(.delete) }
         if !open && voice { rest.insert(.voiceNote, at: 0) }
         return [open ? (voice ? [.open, .voiceNote] : [.open]) : [], interrupt ? [.interrupt] : [], rest].filter { !$0.isEmpty }
@@ -46,5 +57,5 @@ public enum ChatAction: String, CaseIterable, Sendable {
     }
 
     /// Stopping and deleting end the agent; both still ask first.
-    public var destructive: Bool { self == .stop || self == .delete }
+    public var destructive: Bool { self == .stop || self == .pause || self == .delete }
 }
