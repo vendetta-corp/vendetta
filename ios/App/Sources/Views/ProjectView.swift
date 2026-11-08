@@ -16,14 +16,17 @@ struct ProjectView: View {
     @AppStorage(FoldedTeams.storageKey) private var foldedRaw = ""
 
     var body: some View {
-        let section = model.pins.arrange(model.listing.tree(starting: model.resumingTopics, project: project)).sections
+        let listed = model.pins.arrange(model.listing.tree(starting: model.resumingTopics, project: project)).sections
             .first { $0.title == project }
+        // Declared agents with no chat yet show from the project's file, in their teams.
+        let section = model.projectFiles.placing(listed, project: project, history: model.history)
             .map { $0.matching(query) }
+        let files = model.projectFiles.files(in: project)
         let pending = model.startingAgents(in: project)
         let topics = section?.topics ?? []
-        // A team with anyone still running is live.
+        // A team with anyone still running is live, as is one its file keeps running.
         let rows = section?.rows ?? []
-        let live = rows.filter { ([$0.topic] + $0.members).contains { $0.state != .exited } }
+        let live = rows.filter { ([$0.topic] + $0.members).contains { $0.state != .exited || $0.declared != nil } }
         let exited = rows.filter { row in !live.contains { $0.id == row.id } }
         let chats = Set(topics.map(\.id))
         // Exited conversations without a chat here, ready to resume.
@@ -37,6 +40,7 @@ struct ProjectView: View {
                 shortcuts
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            ForEach(files) { ProjectFileSection(file: $0) }
             if !live.isEmpty || !pending.isEmpty {
                 Section("Agents · \(live.flatMap { [$0.topic] + $0.members }.count + pending.count)") {
                     ForEach(live) { team($0) }
@@ -89,14 +93,14 @@ struct ProjectView: View {
         }
         .sheet(isPresented: $newAgent) { NewAgentSheet(project: project, here: true) }
         .confirmationDialog(
-            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
+            "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
-                Button("Stop Agent", role: .destructive) { Task { await model.stop(topic: topic.id) } }
+                Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
             }
         } message: {
-            Text("The agent process exits; its conversation is kept and can be resumed.")
+            Text(StopWording(stopping).message)
         }
         .confirmationDialog(
             "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
@@ -125,7 +129,11 @@ struct ProjectView: View {
                 folds.toggle(line.id)
                 withAnimation(.snappy) { foldedRaw = folds.raw }
             }
-            ChatListRow(topic: line.topic, title: line.topic.title, depth: line.depth, team: fold) { stopping = $0 }
+            if line.topic.isPlaceholder {
+                DeclaredAgentRow(topic: line.topic, depth: line.depth, team: fold)
+            } else {
+                ChatListRow(topic: line.topic, title: line.topic.title, depth: line.depth, team: fold) { stopping = $0 }
+            }
         }
     }
 
@@ -160,5 +168,166 @@ struct ProjectView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Marks an agent its project's muxscope.toml declares, with its pause or
+/// failure when `state`. Monochrome but for a failure.
+struct DeclaredMark: View {
+    var declared: WireDeclared?
+    var state = true
+
+    var body: some View {
+        if let declared {
+            let label = state ? declared.stateLabel : nil
+            Text(label.map { "declared · \($0)" } ?? "declared")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(declared.failed != nil && state ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 0.5))
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel("Declared in muxscope.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))
+                .accessibilityIdentifier("declared-mark")
+        }
+    }
+}
+
+/// A declared agent with no chat yet: its name and state from its file, and
+/// Start while paused or failed, or Approve while it waits for approval.
+struct DeclaredAgentRow: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    var depth = 0
+    var team: TeamFold? = nil
+
+    var body: some View {
+        let file = model.projectFiles.files.first { $0.folder == topic.declared?.folder }
+        let agent = model.projectFiles.agent(topic.declared)
+        let pending = file?.pending.first { $0.kind == "agent" && $0.id == agent?.id }
+        HStack(spacing: 12) {
+            AgentAvatar(name: topic.title, state: topic.state, size: depth > 0 ? 42 : 52)
+                .opacity(topic.state == .exited ? 0.55 : 1)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(topic.title).font(.body.weight(.medium)).lineLimit(1)
+                    DeclaredMark(declared: topic.declared, state: false)
+                }
+                Text(agent?.detail ?? topic.state.label)
+                    .font(.subheadline)
+                    .foregroundStyle(agent?.state == .failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            if let file, let agent, agent.startable {
+                let busy = model.projectBusy.contains(file.folder + "#" + agent.id)
+                Button("Start") { Task { await model.startDeclared(folder: file.folder, id: agent.id) } }
+                    .buttonStyle(.bordered).controlSize(.small).disabled(busy)
+                    .accessibilityIdentifier("declared-start-\(agent.id)")
+            } else if let file, let pending {
+                ApproveButton(file: file, item: pending)
+            }
+            if let team { TeamFoldButton(team: team) }
+        }
+        .accessibilityElement(children: .contain)
+        .listRowInsets(TopicRow.insets(depth: depth))
+        .accessibilityIdentifier("declared-\(agent?.id ?? topic.id)")
+    }
+}
+
+/// Approves an agent or schedule a trusted file added, as it was shown.
+struct ApproveButton: View {
+    @Environment(AppModel.self) private var model
+    var file: ProjectFile
+    var item: ProjectFile.Pending
+
+    var body: some View {
+        Button("Approve") { Task { await model.approve(item, in: file) } }
+            .buttonStyle(.bordered).controlSize(.small)
+            .disabled(model.projectBusy.contains(file.folder + "#" + item.kind + ":" + item.id))
+            .accessibilityIdentifier("approve-\(item.kind)-\(item.id)")
+    }
+}
+
+/// A project's muxscope.toml: its state, Trust while untrusted, what waits
+/// for approval, and agents it no longer manages.
+struct ProjectFileSection: View {
+    @Environment(AppModel.self) private var model
+    var file: ProjectFile
+    @State private var trusting = false
+    @State private var untrusting = false
+
+    var body: some View {
+        let superseded = file.agents.filter { $0.state == .superseded }
+        Section {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: file.state == .trusted ? "checkmark.shield" : "doc.text")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text("muxscope.toml").font(.body.weight(.medium).monospaced())
+                        Text(file.state.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(file.state == .invalid ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                    }
+                    Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.head)
+                    Text(file.note)
+                        .font(file.state == .invalid ? .caption.monospaced() : .caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if file.state == .untrusted || file.state == .trusted {
+                        Text(counts).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 4)
+                if file.state == .untrusted {
+                    Button("Trust") { trusting = true }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .disabled(model.projectBusy.contains(file.folder))
+                        .accessibilityIdentifier("trust-project")
+                }
+            }
+            .padding(.vertical, 2)
+            .contextMenu {
+                if file.state != .untrusted {
+                    Button("Stop Trusting…", systemImage: "xmark.shield", role: .destructive) { untrusting = true }
+                }
+            }
+            ForEach(file.pending, id: \.self) { item in
+                HStack {
+                    Text(item.label).font(.subheadline)
+                    Spacer()
+                    ApproveButton(file: file, item: item)
+                }
+            }
+            ForEach(superseded) { agent in
+                HStack {
+                    Text(agent.title).font(.subheadline)
+                    Spacer()
+                    Text(agent.detail).font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            Text("Project File")
+        }
+        .confirmationDialog("Trust \(file.project)'s muxscope.toml?", isPresented: $trusting, titleVisibility: .visible) {
+            Button("Trust") { Task { await model.trust(file) } }
+        } message: {
+            Text("Its \(counts) start and run as it says. Anything added to it later waits for your approval.")
+        }
+        .confirmationDialog("Stop trusting \(file.project)'s muxscope.toml?", isPresented: $untrusting, titleVisibility: .visible) {
+            Button("Stop Trusting", role: .destructive) { Task { await model.trust(file, false) } }
+        } message: {
+            Text("Its agents keep running as ordinary agents, and its schedules are removed.")
+        }
+    }
+
+    private var counts: String {
+        let agents = file.agents.count
+        let schedules = file.schedules.count
+        return "\(agents) agent\(agents == 1 ? "" : "s") and \(schedules) schedule\(schedules == 1 ? "" : "s")"
     }
 }

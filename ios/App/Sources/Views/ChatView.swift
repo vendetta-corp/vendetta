@@ -73,6 +73,7 @@ struct ChatView: View {
                     if typeSize.isAccessibilitySize { ManagerLink(topic: info, part: .member) }
                     MutedMark(topic: info)
                     KeptMark(kept: info.kept)
+                    DeclaredMark(declared: info.declared, state: false)
                     // Its state, if not running, shows beside the chat's below.
                     MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
                 }
@@ -114,7 +115,7 @@ struct ChatView: View {
                     .accessibilityLabel(state.label)
                     .accessibilityHidden(label)
             }
-            if label { Text(state.label) }
+            if label { Text(info.declared?.stateLabel ?? state.label) }
             // A sub-manager names its own manager here too.
             if info.managedBy != nil { ManagerLink(topic: info, separated: true, part: .member) }
             if let machine = info.machine, machine.dimmed {
@@ -442,7 +443,8 @@ struct ChatView: View {
                             .disabled(model.keeping.contains(topic))
                             .accessibilityIdentifier(info.kept ? "chat-unkeep" : "chat-keep")
                         }
-                        if info?.master != true {
+                        // A declared agent is named in its file.
+                        if info?.master != true && info?.declared == nil {
                             Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                         }
                         if let info, info.manager, !info.master {
@@ -452,8 +454,19 @@ struct ChatView: View {
                             .accessibilityIdentifier("chat-team-choices")
                         }
                         Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
-                        Button(role: .destructive) { confirmStop = true } label: {
-                            Label("Stop agent", systemImage: "stop.circle")
+                        if let declared = info?.declared, declared.startable {
+                            Button {
+                                Task { await model.startDeclared(folder: declared.folder, id: declared.id) }
+                            } label: {
+                                Label(ChatAction.start.title, systemImage: ChatAction.start.symbol)
+                            }
+                            .accessibilityIdentifier("chat-start-declared")
+                        }
+                        if info?.state != .exited || info?.declared == nil {
+                            Button(role: .destructive) { confirmStop = true } label: {
+                                info?.declared != nil
+                                    ? Label("Pause agent", systemImage: "pause.circle") : Label("Stop agent", systemImage: "stop.circle")
+                            }
                         }
                         Button(role: .destructive) { confirmDelete = true } label: {
                             Label("Delete agent and chat…", systemImage: "trash")
@@ -475,12 +488,16 @@ struct ChatView: View {
         .sheet(isPresented: $choosingTeam) {
             if let topic { TeamChoicesSheet(topic: topic).environment(model) }
         }
-        .confirmationDialog("Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("Stop agent", role: .destructive) {
+        .confirmationDialog(
+            info?.declared != nil ? "Pause this agent?" : "Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible
+        ) {
+            Button(info?.declared != nil ? "Pause agent" : "Stop agent", role: .destructive) {
                 if let topic { Task { await model.stop(topic: topic) } }
             }
         } message: {
-            Text("The agent process exits; its conversation is kept and resumes with your next prompt.")
+            Text(
+                info?.declared != nil
+                    ? StopWording(info).message : "The agent process exits; its conversation is kept and resumes with your next prompt.")
         }
         .confirmationDialog("Delete this agent?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Ask to delete", role: .destructive) { model.send(text: "/delete", topic: topic) }

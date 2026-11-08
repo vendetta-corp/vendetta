@@ -1064,14 +1064,14 @@ struct OverviewLists: View {
             Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
         }
         .confirmationDialog(
-            "Stop \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
+            "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
         ) {
             if let topic = stopping {
-                Button("Stop Agent", role: .destructive) { Task { await model.stop(topic: topic.id) } }
+                Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
             }
         } message: {
-            Text("The agent process exits; its conversation is kept and can be resumed from History.")
+            Text(StopWording(stopping).message)
         }
     }
 
@@ -1093,7 +1093,29 @@ struct OverviewLists: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
         }
-        agentSection("Needs You", wire.attention, empty: "Nothing needs you.")
+        if let files = wire.project_files, !files.isEmpty {
+            // Project files waiting for trust, invalid, missing, or with items to approve.
+            Section("Project Files") {
+                ForEach(files, id: \.folder) { file in
+                    Button { model.push(.project(file.project)) } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(file.project).font(.body.weight(.medium)).lineLimit(1)
+                                Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.head)
+                            }
+                            Spacer(minLength: 8)
+                            Text(Self.fileState(file))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(file.state == .invalid ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+                agentSection("Needs You", wire.attention, empty: "Nothing needs you.")
         agentSection("Working", wire.running, empty: "No agent is working.")
         agentSection("Ready", wire.ready, empty: "No agent is waiting for a prompt.", latest: true)
         Section("Coming Up") {
@@ -1279,12 +1301,25 @@ struct OverviewLists: View {
         .accessibilityHint(exited ? "Resumes this conversation" : "Opens its chat")
     }
 
+    /// A project file's state in the overview: what it waits for.
+    static func fileState(_ file: WireProjectFile) -> String {
+        let pending = file.pending?.count ?? 0
+        switch file.state {
+        case .untrusted: return "Not trusted"
+        case .invalid: return "Invalid"
+        case .missing: return "Missing"
+        case .trusted: return pending == 1 ? "1 to approve" : "\(pending) to approve"
+        }
+    }
+
     private func scheduleRow(_ schedule: WireOverviewSchedule, zone: TimeZone) -> some View {
         Button { model.push(.schedule(schedule.id)) } label: {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(schedule.prompt.isEmpty ? schedule.id : schedule.prompt).font(.body.weight(.medium)).lineLimit(2)
-                    Text([schedule.project, schedule.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text(
+                        [schedule.project, schedule.provider.capitalized, schedule.file == true ? "muxscope.toml" : ""]
+                            .filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
