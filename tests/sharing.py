@@ -428,6 +428,41 @@ sys.exit(1)
         assert frame['color'] == 7, frame
         assert all(w.get('shared') is None for w in owner.call('canvas', {})['windows']), 'georgi\'s own board'
         print('PASS ana\'s board lays out the shared agents in a frame of georgi\'s project')
+
+        # A handle names what its share covers now: the shared chat's process
+        # moved to another conversation is no longer reachable through it.
+        project_share = next(s for s in owner.call('shares')['given'] if s['kind'] == 'project')
+        share(['remove', project_share['id']], env=envs['georgi'])
+        share(['chat', first, '--with', 'ana', '--role', 'collaborator'], env=envs['georgi'])
+        call, connection = raw(sockets_of['georgi'], 'ana')
+        held = wait(lambda: next((a['id'] for a in call('list_agents')['result']['agents']
+                                  if a['conversation_key'] == first), None), 'the shared chat listed raw')
+        assert 'result' in call('read_agent_messages', {'id': held}), 'the held handle before /clear'
+        process = own[first]['process_key']
+        wait(lambda: idle(process), 'idle before /clear', timeout=120)
+        # Georgi clears it in its terminal, as at its attach pane.
+        pane = next(a for a in owner.call('list_agents')['agents'] if a['process_key'] == process)['machine']['pane']
+        run([*inside, 'tmux', '-L', 'muxscope', 'send-keys', '-t', pane, '-l', '/clear'])
+        time.sleep(.5)
+        run([*inside, 'tmux', '-L', 'muxscope', 'send-keys', '-t', pane, 'Enter'])
+
+        def moved():
+            entry = next((a for a in owner.call('list_agents')['agents'] if a['process_key'] == process), None)
+            return entry and entry['conversation_key'] != first and entry
+        try:
+            wait(moved, 'the process in a new conversation', timeout=60)
+        except AssertionError:
+            wait(lambda: idle(process), 'idle after /clear', timeout=60)
+            entry = next(a for a in owner.call('list_agents')['agents'] if a['process_key'] == process)
+            owner.call('send_message', {'id': entry['id'], 'text': 'a private turn'})
+            wait(moved, 'the process in a new conversation', timeout=120)
+        refused = call('read_agent_messages', {'id': held}).get('error', '')
+        assert refused.split(':')[0] in ('share_none', 'share_revoked'), refused
+        assert not any(a['conversation_key'] == first for a in call('list_agents')['result']['agents'])
+        refused = call('read_agent_messages', {'id': held}).get('error', '')
+        assert refused.startswith('share_none'), refused
+        connection.close()
+        print('PASS a held handle reaches nothing once its process moved to an unshared conversation')
     finally:
         georgi_worker.close()
         workers.close()
