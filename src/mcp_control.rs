@@ -1167,14 +1167,12 @@ impl Control {
         known(keys, &live, &history)
     }
 
-    /// The manager whose team `key` is in, as a brief names it, when `key`
-    /// is muted: its replies reach that manager, not the owner.
-    fn above(&mut self, key: &str) -> Option<crate::teams::Listed> {
+    /// The manager whose team `key` is in, as a brief names it, and whether
+    /// `key` is muted: then its replies reach that manager, not the owner.
+    fn above(&mut self, key: &str) -> Option<(crate::teams::Listed, bool)> {
         let manager = crate::teams::current().manager_of(key)?.to_owned();
-        if !crate::mutes::current().contains(key) {
-            return None;
-        }
-        self.known(&[manager]).pop()
+        let muted = crate::mutes::current().contains(key);
+        Some((self.known(&[manager]).pop()?, muted))
     }
 
     /// Refuses a team call that names too many agents, the same one twice,
@@ -1392,9 +1390,14 @@ impl Control {
                     });
                 if ready {
                     let above = self.above(&key);
-                    let brief = self
-                        .listed(members)
-                        .map(|listed| crate::teams::brief(project, &listed, task, above.as_ref()));
+                    let brief = self.listed(members).map(|listed| {
+                        crate::teams::brief(
+                            project,
+                            &listed,
+                            task,
+                            above.as_ref().map(|(listed, muted)| (listed, *muted)),
+                        )
+                    });
                     let told = brief
                         .map_err(|error| format!("{error:#}"))
                         .and_then(|brief| self.brief(&key, &brief, task).map_or(Ok(()), Err));
@@ -1486,7 +1489,12 @@ impl Control {
             let team = crate::teams::current().members(manager).to_vec();
             let project = self.known(&[manager.to_owned()]).remove(0).project;
             let above = self.above(manager);
-            crate::teams::brief(&project, &self.known(&team), None, above.as_ref())
+            crate::teams::brief(
+                &project,
+                &self.known(&team),
+                None,
+                above.as_ref().map(|(listed, muted)| (listed, *muted)),
+            )
         };
         let told = if change.briefed {
             self.tell_manager(manager, &text)

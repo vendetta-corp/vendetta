@@ -414,31 +414,45 @@ that turn: do so when the owner must know, grouping several members' news into o
 by what needs them, with each agent's and reply's link. Replies to the owner's prompts always \
 reach them.";
 
-/// What a sub-manager's brief says of the manager above it, when muted.
-fn reporting(above: &Listed) -> String {
-    format!(
-        "\n\nYou are a member of {}'s team ({}): that manager leads you, not the owner directly. \
-You are muted: your finished turns, questions, approvals, errors, and exit reach it as its \
-\"Muxscope team update\" prompts, never the owner, and so do your replies to its prompts and \
-the owner's. A turn a team update of yours starts reaches it only when you run `muxscope agent \
-notify` in that turn: do so when your manager must know, grouping your members' news into one \
-reply led by what needs it.",
-        if above.title.is_empty() {
-            "your manager"
-        } else {
-            &above.title
-        },
+/// What a sub-manager's brief says of the manager above it, and of where
+/// its replies go: to that manager when muted, else to the owner too.
+fn reporting(above: &Listed, muted: bool) -> String {
+    let mut text = format!(
+        "\n\nYou are a member of {}'s team ({}): that manager leads you, not the owner directly.",
+        shown_name(above),
         above.key
-    )
+    );
+    text.push_str(if muted {
+        " You are muted: your finished turns, questions, approvals, errors, and exit reach it as \
+its \"Muxscope team update\" prompts, never the owner, and so do your replies to its prompts \
+and the owner's. A turn a team update of yours starts reaches it only when you run `muxscope \
+agent notify` in that turn: do so when your manager must know, grouping your members' news into \
+one reply led by what needs it."
+    } else {
+        " You are not muted, so your own replies and alerts reach the owner as well."
+    });
+    if !muted {
+        text.push_str(OWNER);
+    }
+    text
+}
+
+/// A manager's title as a brief names it.
+fn shown_name(listed: &Listed) -> &str {
+    if listed.title.is_empty() {
+        "your manager"
+    } else {
+        &listed.title
+    }
 }
 
 /// The first prompt a new manager gets, or an agent that becomes one.
-/// `above` is the manager whose team it is in, when it is a muted member.
+/// `above` is the manager whose team it is in, and whether it is muted.
 pub fn brief(
     project: &str,
     members: &[Listed],
     task: Option<&str>,
-    above: Option<&Listed>,
+    above: Option<(&Listed, bool)>,
 ) -> String {
     let mut text = format!(
         "{}\n\nYou are the manager for the {project} project.",
@@ -451,7 +465,7 @@ pub fn brief(
     }
     text.push_str(RELAY);
     match above {
-        Some(above) => text.push_str(&reporting(above)),
+        Some((above, muted)) => text.push_str(&reporting(above, muted)),
         None => text.push_str(OWNER),
     }
     if let Some(task) = task.map(str::trim).filter(|task| !task.is_empty()) {
@@ -461,14 +475,10 @@ pub fn brief(
             "The owner's"
         };
         text.push_str(&format!("\n\n{from} request:\n{task}"));
-    } else if let Some(above) = above {
+    } else if let Some((above, _)) = above {
         text.push_str(&format!(
             "\n\nRead your team's agents, then wait for a request from {}.",
-            if above.title.is_empty() {
-                "your manager"
-            } else {
-                &above.title
-            }
+            shown_name(above)
         ));
     } else {
         text.push_str("\n\nRead your team's agents, then wait for the owner's request.");
@@ -697,7 +707,7 @@ mod tests {
             title: "Release lead".into(),
             ..member.clone()
         };
-        let sub = brief("web", &[], Some("Fix the API"), Some(&lead));
+        let sub = brief("web", &[], Some("Fix the API"), Some((&lead, true)));
         assert!(
             sub.contains("member of Release lead's team (conv-lead)"),
             "{sub}"
@@ -705,8 +715,16 @@ mod tests {
         assert!(sub.contains("reach it as its \"Muxscope team update\" prompts, never the owner"));
         assert!(!sub.contains("Replies to the owner's prompts always reach them"));
         assert!(sub.ends_with("Your manager's request:\nFix the API"));
-        let waiting = brief("web", &[], None, Some(&lead));
+        let waiting = brief("web", &[], None, Some((&lead, true)));
         assert!(waiting.ends_with("wait for a request from Release lead."));
+        // Unmuted, it still names its manager, and its replies reach the owner.
+        let loud = brief("web", &[], None, Some((&lead, false)));
+        assert!(
+            loud.contains("member of Release lead's team (conv-lead)"),
+            "{loud}"
+        );
+        assert!(loud.contains("not muted") && !loud.contains("never the owner"));
+        assert!(loud.contains("Replies to the owner's prompts always reach them"));
         let notice = notice(&[], std::slice::from_ref(&member)).unwrap();
         assert!(notice.contains("left your team") && notice.contains("conv-a"));
         assert!(super::notice(&[], &[]).is_err());
