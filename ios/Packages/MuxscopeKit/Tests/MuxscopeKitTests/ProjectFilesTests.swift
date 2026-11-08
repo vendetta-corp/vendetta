@@ -165,3 +165,43 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertFalse(Schedule(record: ["schedule": ["id": "mine", "prompt": "x"]])!.readOnly)
     }
 }
+
+final class ProjectFileSummaryTests: XCTestCase {
+    /// Trust lists exactly what starts and runs, from whatever detail the worker sends;
+    /// missing detail leaves only the names.
+    func testTrustAndApprovalSayWhatStarts() {
+        let file = ProjectFile(json: [
+            "folder": "/src/shop", "project": "shop", "hash": "h", "state": "untrusted",
+            "agents": [
+                ["id": "lead", "name": "Lead", "state": "untrusted", "provider": "claude", "model": "opus", "effort": "medium",
+                 "manages": true],
+                ["id": "api", "state": "untrusted", "provider": "codex", "manager": "lead", "cwd": "backend"],
+                ["id": "bare", "state": "untrusted"],
+            ],
+            "schedules": [
+                ["id": "nightly", "cron": "0 3 * * *", "timezone": "Europe/Athens", "target": "agent", "agent": "lead"],
+                ["id": "deps", "cron": "0 9 * * 1", "target": "reuse", "provider": "codex", "cwd": "backend"],
+                "plain",
+            ],
+            "pending": [
+                ["kind": "agent", "id": "docs", "name": "Docs", "provider": "omp"],
+                ["kind": "schedule", "id": "once", "at": "2026-12-01T09:00:00+02:00", "target": "new"],
+                ["kind": "agent", "id": "api"],
+            ],
+        ])!
+        XCTAssertEqual(file.schedules, ["nightly", "deps", "plain"])
+        XCTAssertEqual(file.trustSummary, [
+            "Agent Lead: claude · opus · medium · manages a team",
+            "Agent api: codex · in backend · in Lead's team",
+            "Agent bare",
+            "Schedule nightly: cron 0 3 * * * (Europe/Athens) · prompts lead",
+            "Schedule deps: cron 0 9 * * 1 · same agent each run · codex · in backend",
+            "Schedule plain",
+        ])
+        XCTAssertEqual(file.summary(file.pending[0]), "Agent Docs: omp")
+        XCTAssertEqual(file.summary(file.pending[1]), "Schedule once: once at 2026-12-01T09:00:00+02:00 · new agent each run")
+        // No detail on the item: the agent's own.
+        XCTAssertEqual(file.summary(file.pending[2]), "Agent api: codex · in backend · in Lead's team")
+        XCTAssertEqual(file.runLine(file.pending[0]), "omp")
+    }
+}

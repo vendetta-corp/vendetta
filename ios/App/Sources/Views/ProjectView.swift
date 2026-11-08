@@ -242,11 +242,23 @@ struct ApproveButton: View {
     var file: ProjectFile
     var item: ProjectFile.Pending
 
+    @State private var confirming = false
+
     var body: some View {
-        Button("Approve") { Task { await model.approve(item, in: file) } }
+        Button("Approve") { confirming = true }
             .buttonStyle(.bordered).controlSize(.small)
             .disabled(model.projectBusy.contains(file.folder + "#" + item.kind + ":" + item.id))
             .accessibilityIdentifier("approve-\(item.kind)-\(item.id)")
+            .confirmationDialog(
+                "Approve \(file.label(item))?", isPresented: $confirming, titleVisibility: .visible
+            ) {
+                // The file as shown: a change since is refused, and the files read again.
+                Button("Approve") { Task { await model.approve(item, in: file) } }
+            } message: {
+                Text(
+                    (file.runLine(item).isEmpty ? "" : "\(file.runLine(item))\n\n")
+                        + (item.kind == "agent" ? "It starts now and always runs." : "It runs on its schedule from now on."))
+            }
     }
 }
 
@@ -316,7 +328,10 @@ struct ProjectFileSection: View {
         .confirmationDialog("Trust \(file.project)'s muxscope.toml?", isPresented: $trusting, titleVisibility: .visible) {
             Button("Trust") { Task { await model.trust(file) } }
         } message: {
-            Text("Its \(counts) start and run as it says. Anything added to it later waits for your approval.")
+            // Exactly what starts, as shown; a file changed since is refused.
+            Text(
+                (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
+                    + "\n\nThese start now and always run. Anything added to the file later waits for your approval.")
         }
         .confirmationDialog("Stop trusting \(file.project)'s muxscope.toml?", isPresented: $untrusting, titleVisibility: .visible) {
             Button("Stop Trusting", role: .destructive) { Task { await model.trust(file, false) } }
