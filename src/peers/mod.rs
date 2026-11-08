@@ -5,6 +5,7 @@
 //! beside its own (`route`). `shares` is what this person shares; `identity`
 //! is who is who.
 
+pub mod cli;
 pub mod identity;
 pub mod link;
 pub mod route;

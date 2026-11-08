@@ -494,10 +494,14 @@ Every worker links to the admin, the admin to every instance, and two instances 
 other while either shares with the other. A link speaks the frames above but answers
 only these, with the caller's shares applied:
 
-- `hello` `{name, protocol, version}`; `subscribe` to `agents`, `history`, `transcripts`,
-  `prompts`, `shares`, and `people`;
-- the agent methods a role allows (below), on what is shared with the caller only, the
-  listings filtered to it;
+- `hello` as above, then `peer_hello` `{name, display_name, admin, version}`;
+  `subscribe` to `agents`, `history`, `transcripts`, `prompts`, `shares`, and `people`;
+- `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
+  with the caller, each entry with `share` `{id, role, kind}` and nothing of who else
+  sees it; `shares_with_me` `{by, person, shares}`;
+- the agent methods a role allows (below), on handles those listings gave the same
+  connection only; `read_final` on references it was given; `create_agent {project,
+  provider?, name?, model?, effort?}` in a project shared with it as a collaborator;
 - `leave_share {id}`;
 - from the admin only: `directory {people}` (to instances), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this instance's app),
@@ -529,7 +533,8 @@ The inner key is the sharer's own, a machine key. `muxscope-protocol` has `peer_
 comes from a kept copy without replies, and writes are refused). `machine` is the
 sharer's; its `host_pane` is `null`, `pid` is 0, and host tmux fields are empty.
 `muxscope://conversation/HASH` links match either key. The sharer's own entries carry
-`shares: [{id, person, name, role, kind}]`.
+`shares: [{id, person, name, role, kind}]`. A final reference from another person
+carries `peer`, their name; `read_final` reads it through their worker.
 
 ### Roles
 
@@ -543,7 +548,10 @@ before sending.
 | `create_agent` in the shared project | no | project shares |
 | Stopping, deleting, renaming, keeping, teams, approvals, machines, schedules, project files, the sharer's mutes | no | no |
 
-The receiver's own mutes of a shared agent are theirs and silence only their alerts.
+`create_agent {person, project, provider?, name?, model?, effort?}` starts an agent in a
+project `person` shares with the caller as a collaborator (`muxscope agent create
+--person`). The receiver's own mutes of a shared agent are theirs and silence only
+their alerts.
 Their managers take no shared members, and their schedules target no shared agent or
 project. Each person's worker derives alerts for the shared agents it lists, as for its
 own; an agent's `alert` and `timer` reach the sharer only. The sharer's auto-delete and
@@ -568,8 +576,8 @@ The line is the sender's durable record: history reads it back from the first li
 only, in exactly this form, and clients show the text below it. In every prompt to a
 machine agent, shared or not, any line of the text that starts, after spaces, with
 `Muxscope: from` in any case is sent as a quote, `> ` before it, so no text passes for
-the worker's line. Display names are 1 to 40 characters with no quote, newline, or
-control character. `muxscope-protocol::sharing` has the line, its parsing, and the
+the worker's line. A slash command goes as typed, with no line. Display names are 1 to
+40 characters with no quote, newline, or control character. `muxscope-protocol::sharing` has the line, its parsing, and the
 escaping.
 
 ### Methods
@@ -584,7 +592,7 @@ Refusals start with a reason code and `: `, as machines' do: `share_none`, `shar
 |---|---|---|
 | `people {}` | any | `{me: {name, display_name, admin}, people: [{name, display_name, admin, state}]}`, `state` `linked`, `unreachable`, or `squatted`. Names only. |
 | `shares {}` | owner callers, host agents | `{given: [{id, kind, project, conversation_key?, person, name, role, created_ms}], received: [{id, kind, project, conversation_key?, by, person, role, state}]}`. |
-| `share {kind, project? \| conversation_key?, person, role}` | owner callers, host agents | A `project` share names a container project; a `chat` share a conversation of one. Refuses `not_container`, an unknown person, and oneself. `{share}`. Kept in `shares.json`. |
+| `share {kind, project? \| conversation_key?, person, role}` | owner callers, host agents | A `project` share names a container project; a `chat` share a conversation of one, once its provider named it (not a process key). Refuses `not_container`, an unknown person, and oneself; sharing the same again changes its role. `{share}`. Kept in `shares.json`. `muxscope share` calls these. |
 | `set_share_role {id, role}`, `unshare {id}` | owner callers, host agents | The sharer's. |
 | `leave_share {id}` | owner callers, host agents | The receiver's: ends the share at the sharer's. |
 
@@ -635,3 +643,10 @@ its tokens. `claude_login {}` (owner callers) reports status only: `{enabled, pr
 expires_ms?, targets: [{target, state, as_of_ms?, detail?}]}`, `target` an instance or
 `person/machine`, `state` `working`, `pending`, `failing`, `unreachable`, or `own`.
 
+### Testing people
+
+Tests run several owned workers as one user, so `MUXSCOPE_PEER_TEST` stands in for
+distinct uids: JSON `{me, people: [{name, display_name?, admin, socket}]}`. With it set,
+a worker takes the people and socket names from it, a link names its person in its
+`hello`'s `plugin` as `peer:NAME`, and only this user may connect; the worker logs
+that it is set. Never set it outside tests.
