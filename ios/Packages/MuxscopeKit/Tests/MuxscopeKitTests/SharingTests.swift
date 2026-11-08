@@ -18,17 +18,15 @@ final class SharingTests: XCTestCase {
 
     func chat(_ fields: [String: JSON] = [:]) -> Topic { Topic(wire: try! topic(fields).decode(WireTopic.self)) }
 
-    func shared(_ role: String, _ state: String = "linked", kind: String = "project") -> JSON {
-        ["by": "Georgi", "role": .string(role), "kind": .string(kind), "state": .string(state)]
-    }
+    func shared(_ state: String = "linked") -> JSON { ["by": "Georgi", "state": .string(state)] }
 
     // MARK: Chats and groups
 
     func testAReceivedChatCarriesItsSharerAndIsSaved() throws {
         var state = ChatState()
-        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["machine": groceries, "shared": shared("viewer")])])
+        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["machine": groceries, "shared": shared()])])
         let chat = try XCTUnwrap(state.topics["t1"])
-        XCTAssertEqual(chat.shared, WireSharedFrom(by: "Georgi", role: .viewer, kind: .project, state: .linked))
+        XCTAssertEqual(chat.shared, WireSharedFrom(by: "Georgi", state: .linked))
         XCTAssertEqual(chat.shared?.label, "Shared by Georgi")
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
         XCTAssertEqual(saved.topics["t1"]?.shared, chat.shared)
@@ -40,11 +38,9 @@ final class SharingTests: XCTestCase {
     }
 
     func testAGivenChatListsWhoSeesIt() {
-        let one = chat(["machine": groceries, "shares": [["id": "s1", "name": "Ana", "role": "viewer", "kind": "chat"]]])
+        let one = chat(["machine": groceries, "shares": [["id": "s1", "name": "Ana"]]])
         XCTAssertEqual(sharedWith(one.shares), "Shared with Ana")
-        let shares = ["Ana", "Ben", "Ana", "Cleo", "Dan", "Eve"].enumerated().map {
-            WireShareTo(id: "s\($0.offset)", name: $0.element, role: .viewer, kind: .chat)
-        }
+        let shares = ["Ana", "Ben", "Ana", "Cleo", "Dan", "Eve"].enumerated().map { WireShareTo(id: "s\($0.offset)", name: $0.element) }
         XCTAssertNil(sharedWith([]))
         XCTAssertEqual(sharedWith(Array(shares.prefix(2))), "Shared with Ana and Ben")
         XCTAssertEqual(sharedWith(Array(shares.prefix(4))), "Shared with Ana, Ben, and Cleo")
@@ -55,7 +51,7 @@ final class SharingTests: XCTestCase {
         var state = ChatState()
         _ = state.apply([
             "type": "snapshot", "epoch": "e", "seq": 1,
-            "groups": [["id": "g1", "name": "garden · Ana", "shared_by": "Ana", "machine": groceries], ["id": "g2", "name": "home"]],
+            "groups": [["id": "g1", "name": "garden", "shared_by": "Ana", "machine": groceries], ["id": "g2", "name": "home"]],
             "topics": [], "messages": [],
         ])
         XCTAssertEqual(state.groups["g1"]?.sharedBy, "Ana")
@@ -67,60 +63,49 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(saved.groups, state.groups)
     }
 
-    func testEachRoleDrivesOnlyWhatTheTableAllows() {
+    func testOnlyTheOwnersContainerProjectsAreShareable() {
+        XCTAssertTrue(ProjectGroup(id: "g", name: "groceries", machine: WireAgentMachine(name: "groceries", state: .running)).shareable)
+        XCTAssertFalse(ProjectGroup(id: "g", name: "shop").shareable, "a host project")
+        XCTAssertFalse(
+            ProjectGroup(id: "g", name: "garden", sharedBy: "Ana", machine: WireAgentMachine(name: "garden", state: .running)).shareable,
+            "another person's")
+    }
+
+    func testASharedChatDrivesInFullButLeavesTheSharersActions() {
         let own = chat(["machine": groceries]).access
-        XCTAssertTrue(own.own && own.drives && own.manages && own.mutes)
+        XCTAssertTrue(own.own && own.drives && own.manages)
         XCTAssertNil(own.composerNote)
 
-        let viewer = chat(["machine": groceries, "shared": shared("viewer")]).access
-        XCTAssertFalse(viewer.drives)
-        XCTAssertFalse(viewer.manages)
-        XCTAssertTrue(viewer.mutes)
-        XCTAssertEqual(viewer.composerNote, "Georgi shares this chat with you to view. Only they and Collaborators can prompt it.")
+        let shared = chat(["machine": groceries, "shared": shared()]).access
+        XCTAssertTrue(shared.drives)
+        XCTAssertFalse(shared.manages)
+        XCTAssertNil(shared.composerNote)
 
-        let collaborator = chat(["machine": groceries, "shared": shared("collaborator")]).access
-        XCTAssertTrue(collaborator.drives)
-        XCTAssertFalse(collaborator.manages)
-        XCTAssertNil(collaborator.composerNote)
-
-        // An unreachable sharer takes no input, whatever the role.
-        let down = chat(["machine": groceries, "shared": shared("collaborator", "unreachable")]).access
+        // An unreachable sharer takes no input.
+        let down = chat(["machine": groceries, "shared": self.shared("unreachable")]).access
         XCTAssertFalse(down.drives)
         XCTAssertEqual(down.composerNote, "Georgi's Muxscope is not reachable. What shows is the last it sent.")
         XCTAssertEqual(
-            WireSharedFrom(by: "Georgi", role: .viewer, kind: .chat, state: .unreachable).accessibilityLabel,
-            "Shared by Georgi, Viewer, Georgi's Muxscope is not reachable")
+            WireSharedFrom(by: "Georgi", state: .unreachable).accessibilityLabel,
+            "Shared by Georgi, Georgi's Muxscope is not reachable")
     }
 
-    func testOnlyTheOwnersContainerChatsAreShareable() {
-        XCTAssertTrue(chat(["machine": groceries]).shareable)
-        XCTAssertFalse(chat().shareable, "a host chat")
-        XCTAssertFalse(chat(["machine": groceries, "shared": shared("collaborator")]).shareable, "another person's")
-        XCTAssertFalse(chat(["machine": groceries, "master": true]).shareable)
-    }
-
-    func testASharedChatsMenuOffersOnlyWhatItsRoleAllowsThenLeave() {
-        let viewer = chat(["machine": groceries, "state": "running", "shared": shared("viewer")])
+    func testASharedChatsMenuLeavesOutTheSharersActions() {
+        let running = chat(["machine": groceries, "state": "running", "shared": shared()])
         XCTAssertEqual(
-            ChatAction.menu(for: viewer, interrupt: true, pinned: false),
-            [[.pin, .mute, .status, .terminal], [.leave]])
-        XCTAssertEqual(ChatAction.menu(for: viewer, interrupt: false, pinned: true, open: true), [[.open], [.unpin, .mute, .status, .terminal], [.leave]])
-        let collaborator = chat(["machine": groceries, "state": "running", "shared": shared("collaborator")])
+            ChatAction.menu(for: running, interrupt: true, pinned: false),
+            [[.interrupt], [.voiceNote, .pin, .mute, .status, .terminal]])
         XCTAssertEqual(
-            ChatAction.menu(for: collaborator, interrupt: true, pinned: false),
-            [[.interrupt], [.voiceNote, .pin, .mute, .status, .terminal], [.leave]])
-        let down = chat(["machine": groceries, "state": "running", "shared": shared("collaborator", "unreachable")])
-        XCTAssertEqual(ChatAction.menu(for: down, interrupt: true, pinned: false), [[.pin, .mute, .status, .terminal], [.leave]])
-        XCTAssertTrue(ChatAction.leave.destructive)
-        // The owner's container chat can be shared; a host chat cannot.
-        XCTAssertTrue(ChatAction.menu(for: chat(["machine": groceries]), interrupt: false, pinned: false).joined().contains(.share))
-        XCTAssertFalse(ChatAction.menu(for: chat(), interrupt: false, pinned: false).joined().contains(.share))
+            ChatAction.menu(for: running, interrupt: false, pinned: true, open: true),
+            [[.open, .voiceNote], [.unpin, .mute, .status, .terminal]])
+        let down = chat(["machine": groceries, "state": "running", "shared": shared("unreachable")])
+        XCTAssertEqual(ChatAction.menu(for: down, interrupt: true, pinned: false), [[.pin, .mute, .status, .terminal]])
     }
 
     func testARemovedSharedChatSaysSoAndAnOwnOneDoesNot() {
         var state = ChatState()
         _ = state.apply(["type": "group", "seq": 1, "group": ["id": "g", "name": "groceries", "shared_by": "Georgi"]])
-        _ = state.apply(["type": "topic", "seq": 2, "topic": topic(["shared": shared("viewer", kind: "chat")])])
+        _ = state.apply(["type": "topic", "seq": 2, "topic": topic(["shared": shared()])])
         _ = state.apply(["type": "topic", "seq": 3, "topic": topic(["id": "t2", "title": "Mine"])])
         XCTAssertEqual(
             state.apply(["type": "topic_deleted", "seq": 4, "topic": "t1"]), [.unshared(topic: "t1", project: "groceries", by: "Georgi")])
@@ -147,18 +132,13 @@ final class SharingTests: XCTestCase {
         var state = ChatState()
         _ = state.apply([
             "type": "shares", "seq": 5,
-            "given": [[
-                "id": "s1", "kind": "chat", "project": "groceries", "topic": "t1", "conversation_key": "k", "person": "ana",
-                "name": "Ana", "role": "viewer", "created_ms": 1,
-            ]],
-            "received": [[
-                "id": "s2", "kind": "project", "project": "garden", "group": "g9", "by": "Ana", "role": "collaborator",
-                "state": "linked",
-            ]],
+            "given": [["id": "s1", "project": "groceries", "person": "ana", "name": "Ana", "created_ms": 1]],
+            "received": [["id": "s2", "project": "garden", "group": "g9", "by": "Ana", "state": "linked"]],
         ])
         XCTAssertEqual(state.shares?.given.map(\.id), ["s1"])
-        XCTAssertEqual(state.shares?.received(topic: "t5", group: "g9")?.id, "s2")
-        XCTAssertEqual(state.shares?.given(topic: "t1", project: "groceries").map(\.id), ["s1"])
+        XCTAssertEqual(state.shares?.received(group: "g9")?.id, "s2")
+        XCTAssertNil(state.shares?.received(group: nil))
+        XCTAssertEqual(state.shares?.given(project: "groceries").map(\.id), ["s1"])
         // A replayed copy changes nothing.
         _ = state.apply(["type": "shares", "seq": 5, "given": [], "received": []])
         XCTAssertEqual(state.shares?.given.count, 1)
@@ -291,7 +271,7 @@ final class SharingTests: XCTestCase {
                 [
                     "name": "groceries", "state": "running", "repo": "~/projects/groceries", "origin": "existing",
                     "image_current": false, "memory": "4g", "agents": 2, "unfetched": ["fix-cart"],
-                    "shares": [["id": "s1", "name": "Ana", "role": "viewer", "kind": "project"]],
+                    "shares": [["id": "s1", "name": "Ana"]],
                 ],
                 [
                     "name": "garden", "state": "stopped", "repo": "~/projects/garden", "origin": "clone",
@@ -341,17 +321,9 @@ final class SharingTests: XCTestCase {
             SharingRequest.removeProject(instance: nil, plan: "p", force: true).fields,
             ["type": "projects", "action": "remove", "args": ["plan": "p", "force": true]])
         XCTAssertEqual(
-            SharingRequest.shareChat(topic: "t1", person: "ana", role: .viewer).fields,
-            ["type": "shares", "action": "share", "args": ["kind": "chat", "topic": "t1", "person": "ana", "role": "viewer"]])
-        XCTAssertEqual(
-            SharingRequest.shareProject(project: "groceries", person: "ben", role: .collaborator).fields,
-            [
-                "type": "shares", "action": "share",
-                "args": ["kind": "project", "project": "groceries", "person": "ben", "role": "collaborator"],
-            ])
-        XCTAssertEqual(
-            SharingRequest.setRole(id: "s1", role: .collaborator).fields,
-            ["type": "shares", "action": "set_role", "args": ["id": "s1", "role": "collaborator"]])
+            SharingRequest.share(project: "groceries", person: "ben").fields,
+            ["type": "shares", "action": "share", "args": ["project": "groceries", "person": "ben"]])
+        XCTAssertEqual(SharingRequest.unshare(id: "s1").fields, ["type": "shares", "action": "unshare", "args": ["id": "s1"]])
         XCTAssertEqual(SharingRequest.leave(id: "s2").fields, ["type": "shares", "action": "leave", "args": ["id": "s2"]])
         XCTAssertEqual(SharingRequest.claudeLogin.fields, ["type": "claude_login"])
     }
