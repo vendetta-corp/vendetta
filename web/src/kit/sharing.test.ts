@@ -96,7 +96,7 @@ describe("shared chats", () => {
   });
 
   test("sharing's refusals are kept as reasons", () => {
-    for (const reason of ["share_none", "sharer_only", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "sudo_password", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
+    for (const reason of ["machine_busy", "share_none", "sharer_only", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "sudo_password", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
     expect(parseRefusal("nope")).toBeUndefined();
   });
 });

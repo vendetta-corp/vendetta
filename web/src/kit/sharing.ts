@@ -375,6 +375,7 @@ export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
 
 /** A refusal reason's sentence when the worker's own message is missing. */
 export const REFUSAL_TEXT: Partial<Record<Wire.Refusal, string>> = {
+  machine_busy: "Their machine is busy with other requests. Nothing was sent; try again in a moment.",
   share_none: "This isn’t shared with you.",
   sharer_only: "Only the person who shares this project can do that.",
   share_revoked: "This share ended.",

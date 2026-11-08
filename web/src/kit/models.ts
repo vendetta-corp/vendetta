@@ -148,6 +148,7 @@ const REFUSALS: Wire.Refusal[] = [
   "machine_unreachable",
   "machine_unavailable",
   "machine_unsupported",
+  "machine_busy",
   "share_none",
   "sharer_only",
   "share_revoked",
