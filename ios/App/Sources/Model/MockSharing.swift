@@ -6,7 +6,8 @@ import MuxscopeKit
 /// Collaborator and Boris a chat (Trip notes) as Viewer, his Muxscope out of
 /// reach; Georgi shares groceries with Ana and the garden chat with Boris.
 /// Off unless `-UITestSharing` (or MUX_SHARING) is given, so the other fixtures
-/// stay as they are. More launch arguments, for screens:
+/// stay as they are. More launch arguments (or MUX_NOT_ADMIN, MUX_PEER,
+/// MUX_JOB_FAIL, MUX_REVOKE_AFTER, MUX_PROMPT_AFTER), for screens:
 ///   -UITestNotAdmin               the device's person is not the admin
 ///   -UITestPeer ana=unreachable   a person's link at launch
 ///   -UITestJobFail image          the next job fails at that step
@@ -31,13 +32,14 @@ final class MockSharing: @unchecked Sendable {
     let base = (Date().timeIntervalSince1970 * 1000).rounded()
     let minute = 60_000.0
     var admin = !ProcessInfo.processInfo.arguments.contains("-UITestNotAdmin")
+        && ProcessInfo.processInfo.environment["MUX_NOT_ADMIN"] == nil
     var people: [[String: JSON]] = []
     var given: [[String: JSON]] = []
     var received: [[String: JSON]] = []
     var instances: [[String: JSON]] = []
     var projects: [String: [[String: JSON]]] = [:]
     var jobs: [[String: JSON]] = []
-    var failStep = UITestScenario.argument("-UITestJobFail")
+    var failStep = MockSharing.option("-UITestJobFail", "MUX_JOB_FAIL")
     var nextJob = 1
     var nextShare = 1
     /// Received chats: their share and sharer.
@@ -50,13 +52,18 @@ final class MockSharing: @unchecked Sendable {
 
     init() { world() }
 
+    /// A launch argument's value, else the environment's (isim passes only the environment).
+    static func option(_ argument: String, _ variable: String) -> String? {
+        UITestScenario.argument(argument) ?? ProcessInfo.processInfo.environment[variable]
+    }
+
     func world() {
         people = [
             ["name": "georgi", "display_name": "Georgi", "admin": true, "me": true, "state": "linked"],
             ["name": "ana", "display_name": "Ana", "admin": false, "me": false, "state": "linked"],
             ["name": "boris", "display_name": "Boris", "admin": false, "me": false, "state": "unreachable"],
         ]
-        if let peer = UITestScenario.argument("-UITestPeer"), case let parts = peer.split(separator: "="), parts.count == 2 {
+        if let peer = MockSharing.option("-UITestPeer", "MUX_PEER"), case let parts = peer.split(separator: "="), parts.count == 2 {
             setLink(String(parts[0]), String(parts[1]))
         }
         given = [
@@ -299,14 +306,13 @@ final class MockSharing: @unchecked Sendable {
     }
 
     /// A received share ends: its chats go, as topic_deleted.
-    func endReceived(_ socket: MockSocket, _ id: String, toast: String? = nil) {
+    func endReceived(_ socket: MockSocket, _ id: String) {
         received.removeAll { $0["id"]?.string == id }
         for (topic, entry) in sharedTopics where entry.share == id {
             sharedTopics[topic] = nil
             socket.event(["type": "topic_deleted", "topic": .string(topic)])
         }
         announceShares(socket)
-        if let toast { socket.push(["type": "toast", "text": .string(toast)]) }
     }
 
     func syncProjectShares() {
@@ -361,13 +367,14 @@ final class MockSharing: @unchecked Sendable {
     /// After launch: Ana ends a share, or prompts a chat shared with her, as the arguments say.
     func scheduleLaunchEvents(_ socket: MockSocket) {
         guard Self.on else { return }
-        if let after = UITestScenario.argument("-UITestRevokeAfter").flatMap(Double.init) {
+        if let after = MockSharing.option("-UITestRevokeAfter", "MUX_REVOKE_AFTER").flatMap(Double.init) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
-                self.endReceived(socket, "r-ana-recipes", toast: "Ana stopped sharing recipes with you.")
+                // Only topic_deleted: the app says itself that the share ended.
+                self.endReceived(socket, "r-ana-recipes")
             }
         }
-        if let after = UITestScenario.argument("-UITestPromptAfter").flatMap(Double.init) {
+        if let after = MockSharing.option("-UITestPromptAfter", "MUX_PROMPT_AFTER").flatMap(Double.init) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))
                 socket.emitMessage(topic: "t-grocery", from: "owner", text: "Add eggs too.", extra: ["origin": ["kind": "person", "name": "Ana", "via": ["kind": "app"]]])
@@ -552,11 +559,15 @@ final class MockSharing: @unchecked Sendable {
                 return fail("invalid", "Say what to make it from: existing, new, or clone.")
             }
             if project.isEmpty { return fail("invalid", "That is not a project name.") }
-            if list.contains(where: { $0["name"]?.string == project }) { return fail("exists", "\(project) is already a container project.") }
-            projects[owner, default: []].append([
+            // A Retry reruns a create that never finished: each step checks before it acts.
+            let unfinished = list.contains { $0["name"]?.string == project && $0["state"]?.string == "absent" }
+            if !unfinished && list.contains(where: { $0["name"]?.string == project }) {
+                return fail("exists", "\(project) is already a container project.")
+            }
+            if !unfinished { projects[owner, default: []].append([
                 "name": .string(project), "state": "absent", "repo": .string("/home/\(owner)/projects/\(project)"),
                 "origin": .string(origin), "image_current": true, "memory": "4g", "agents": 0,
-            ])
+            ]) }
             let steps = Self.projectSteps.filter { $0 != "clone" || origin == "clone" }
             let job = startJob(socket, kind: "project_create", instance: owner, target: project, steps: steps) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == project {
