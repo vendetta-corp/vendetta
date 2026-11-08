@@ -940,49 +940,93 @@ public struct WireContainerProject: Codable, Equatable, Sendable {
 	}
 }
 
-public enum WireLoginTargetState: String, Codable, Equatable, Sendable {
-	/// Its Claude works with the admin's login.
-	case working
-	/// Set up, but not yet in use or not yet checked.
-	case pending
-	/// Its Claude's requests through the login fail; `detail` says why.
-	case failing
-	case unreachable
-	/// It keeps its own login.
-	case own
+public enum WireProxyPlugin: String, Codable, Equatable, Sendable {
+	case running
+	/// `[plugins.claude-proxy]` is off, or the plugin is restarting.
+	case unavailable
 }
 
-/// An instance or machine whose Claude uses the admin's login.
-public struct WireLoginTarget: Codable, Equatable, Sendable {
-	/// An instance's name, or `person/machine`.
-	public let target: String
-	public let state: WireLoginTargetState
-	/// When its Claude last used or received the login.
-	public let as_of_ms: Int64?
-	/// A sentence for people when it is not `working`.
-	public let detail: String?
+public enum WireRefreshState: String, Codable, Equatable, Sendable {
+	case ok
+	case running
+	/// The admin needs to `/login` in their own Claude.
+	case failed
+}
 
-	public init(target: String, state: WireLoginTargetState, as_of_ms: Int64?, detail: String?) {
-		self.target = target
-		self.state = state
-		self.as_of_ms = as_of_ms
-		self.detail = detail
+public struct WireLoginSource: Codable, Equatable, Sendable {
+	/// The admin's login is there.
+	public let present: Bool
+	/// When its access token expires; Claude refreshes it.
+	public let expires_ms: Int64?
+	/// When the proxy last ran the admin's `claude auth status` to refresh it.
+	public let refreshed_ms: Int64?
+	public let refresh: WireRefreshState?
+
+	public init(present: Bool, expires_ms: Int64?, refreshed_ms: Int64?, refresh: WireRefreshState?) {
+		self.present = present
+		self.expires_ms = expires_ms
+		self.refreshed_ms = refreshed_ms
+		self.refresh = refresh
 	}
 }
 
-/// How the admin's Claude login reaches instances and machines
-/// (`claude_login`), never its tokens. Pending its design (docs/protocol.md).
+public enum WireLoginTargetKind: String, Codable, Equatable, Sendable {
+	case machine
+	case instance
+}
+
+public enum WireLoginTargetState: String, Codable, Equatable, Sendable {
+	/// Its socket is not made yet.
+	case waiting
+	case ready
+	/// Used in the last two minutes.
+	case active
+	/// A connection from another user was refused in the last hour.
+	case refused
+	case error
+}
+
+/// A machine, or an instance's host Claude, served on a socket of its own.
+public struct WireLoginTarget: Codable, Equatable, Sendable {
+	/// `machine:NAME`, `instance:NAME`, or `instance:NAME/machine:NAME`.
+	public let id: String
+	public let kind: WireLoginTargetKind
+	public let instance: String?
+	public let machine: String?
+	public let state: WireLoginTargetState
+	public let last_used_ms: Int64?
+	/// Since the proxy started.
+	public let requests: Int64
+	public let input_tokens: Int64
+	public let output_tokens: Int64
+	/// Why it is `error`.
+	public let error: String?
+
+	public init(id: String, kind: WireLoginTargetKind, instance: String?, machine: String?, state: WireLoginTargetState, last_used_ms: Int64?, requests: Int64, input_tokens: Int64, output_tokens: Int64, error: String?) {
+		self.id = id
+		self.kind = kind
+		self.instance = instance
+		self.machine = machine
+		self.state = state
+		self.last_used_ms = last_used_ms
+		self.requests = requests
+		self.input_tokens = input_tokens
+		self.output_tokens = output_tokens
+		self.error = error
+	}
+}
+
+/// The admin's Claude proxy (`claude_login`, CONTRACT-proxy.md): the login's
+/// expiry and each target's state and use, never a token.
 public struct WireClaudeLogin: Codable, Equatable, Sendable {
-	public let enabled: Bool
-	/// The admin's own login is there.
-	public let present: Bool
-	public let expires_ms: Int64?
+	public let plugin: WireProxyPlugin
+	/// The admin's login as the proxy reads it; `None` while it is not running.
+	public let source: WireLoginSource?
 	public let targets: [WireLoginTarget]
 
-	public init(enabled: Bool, present: Bool, expires_ms: Int64?, targets: [WireLoginTarget]) {
-		self.enabled = enabled
-		self.present = present
-		self.expires_ms = expires_ms
+	public init(plugin: WireProxyPlugin, source: WireLoginSource?, targets: [WireLoginTarget]) {
+		self.plugin = plugin
+		self.source = source
 		self.targets = targets
 	}
 }

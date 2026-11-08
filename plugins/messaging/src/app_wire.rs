@@ -899,53 +899,95 @@ pub enum ContainerOrigin {
     Clone,
 }
 
-/// How the admin's Claude login reaches instances and machines
-/// (`claude_login`), never its tokens. Pending its design (docs/protocol.md).
+/// The admin's Claude proxy (`claude_login`, CONTRACT-proxy.md): the login's
+/// expiry and each target's state and use, never a token.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
+// Shown by the apps' Settings (CONTRACT-proxy.md).
 #[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaudeLogin {
-    pub enabled: bool,
-    /// The admin's own login is there.
-    pub present: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_ms: Option<Millis>,
+    pub plugin: ProxyPlugin,
+    /// The admin's login as the proxy reads it; `None` while it is not running.
+    pub source: Option<LoginSource>,
     pub targets: Vec<LoginTarget>,
 }
 
-/// An instance or machine whose Claude uses the admin's login.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
 #[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LoginTarget {
-    /// An instance's name, or `person/machine`.
-    pub target: String,
-    pub state: LoginTargetState,
-    /// When its Claude last used or received the login.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub as_of_ms: Option<Millis>,
-    /// A sentence for people when it is not `working`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyPlugin {
+    Running,
+    /// `[plugins.claude-proxy]` is off, or the plugin is restarting.
+    Unavailable,
 }
 
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginSource {
+    /// The admin's login is there.
+    pub present: bool,
+    /// When its access token expires; Claude refreshes it.
+    pub expires_ms: Option<Millis>,
+    /// When the proxy last ran the admin's `claude auth status` to refresh it.
+    pub refreshed_ms: Option<Millis>,
+    pub refresh: Option<RefreshState>,
+}
+
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefreshState {
+    Ok,
+    Running,
+    /// The admin needs to `/login` in their own Claude.
+    Failed,
+}
+
+/// A machine, or an instance's host Claude, served on a socket of its own.
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginTarget {
+    /// `machine:NAME`, `instance:NAME`, or `instance:NAME/machine:NAME`.
+    pub id: String,
+    pub kind: LoginTargetKind,
+    pub instance: Option<String>,
+    pub machine: Option<String>,
+    pub state: LoginTargetState,
+    pub last_used_ms: Option<Millis>,
+    /// Since the proxy started.
+    pub requests: Millis,
+    pub input_tokens: Millis,
+    pub output_tokens: Millis,
+    /// Why it is `error`.
+    pub error: Option<String>,
+}
+
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginTargetKind {
+    Machine,
+    Instance,
+}
+
+#[typeshare]
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginTargetState {
-    /// Its Claude works with the admin's login.
-    Working,
-    /// Set up, but not yet in use or not yet checked.
-    Pending,
-    /// Its Claude's requests through the login fail; `detail` says why.
-    Failing,
-    Unreachable,
-    /// It keeps its own login.
-    Own,
+    /// Its socket is not made yet.
+    Waiting,
+    Ready,
+    /// Used in the last two minutes.
+    Active,
+    /// A connection from another user was refused in the last hour.
+    Refused,
+    Error,
 }
 
 /// Whether a project machine can be reached (docs/machines.md).
@@ -2210,10 +2252,18 @@ mod tests {
         .unwrap();
         assert_eq!(job.state, JobState::Running);
         let login: ClaudeLogin = serde_json::from_value(serde_json::json!({
-            "enabled": true, "present": true,
-            "targets": [{"target": "ana/groceries", "state": "failing", "detail": "x"}]}))
+            "plugin": "running",
+            "source": {"present": true, "expires_ms": 5, "refreshed_ms": null, "refresh": "failed"},
+            "targets": [{"id": "instance:ana/machine:shop", "kind": "machine", "instance": "ana",
+                         "machine": "shop", "state": "active", "last_used_ms": 4, "requests": 2,
+                         "input_tokens": 10, "output_tokens": 3, "error": null}]}))
         .unwrap();
-        assert_eq!(login.targets[0].state, LoginTargetState::Failing);
+        assert_eq!(login.targets[0].state, LoginTargetState::Active);
+        assert_eq!(login.source.unwrap().refresh, Some(RefreshState::Failed));
+        let off: ClaudeLogin = serde_json::from_value(serde_json::json!({
+            "plugin": "unavailable", "source": null, "targets": []}))
+        .unwrap();
+        assert_eq!(off.plugin, ProxyPlugin::Unavailable);
         for (code, reason) in [
             ("sharer_only", Refusal::SharerOnly),
             ("not_git", Refusal::NotGit),

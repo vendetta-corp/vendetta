@@ -159,25 +159,82 @@ pub fn prepare_machine(dir: &Path, admin: bool, wait: std::time::Duration) -> Re
 /// instance's uid. Set by the instance link; empty until it exists.
 type Reported = BTreeMap<String, (u32, Vec<String>)>;
 
-fn instance_machines() -> &'static Mutex<Reported> {
-    static MACHINES: OnceLock<Mutex<Reported>> = OnceLock::new();
+/// Each instance's machines: those its link last listed, and those it asked
+/// for (`claude_target`) before its container exists, with its uid.
+#[derive(Default)]
+struct InstanceMachines {
+    listed: BTreeMap<String, (u32, Vec<String>)>,
+    requested: BTreeMap<String, (u32, Vec<String>)>,
+}
+
+/// An instance has at most this many machine targets.
+const MAX_INSTANCE_MACHINES: usize = 64;
+
+fn instance_machines() -> &'static Mutex<InstanceMachines> {
+    static MACHINES: OnceLock<Mutex<InstanceMachines>> = OnceLock::new();
     MACHINES.get_or_init(Mutex::default)
 }
 
-/// The instance link's report of one instance's machines. Returns whether
-/// the targets changed, so the caller publishes `claude_proxy_targets`. The
-/// instance link (the sharing core) calls it.
-#[allow(dead_code)]
+fn merged(known: &InstanceMachines) -> Reported {
+    let mut merged = known.listed.clone();
+    for (instance, (uid, machines)) in &known.requested {
+        let entry = merged.entry(instance.clone()).or_insert((*uid, Vec::new()));
+        if entry.0 == *uid {
+            entry.1.extend(machines.iter().cloned());
+            entry.1.sort();
+            entry.1.dedup();
+        }
+    }
+    merged
+}
+
+/// The admin's link's listing of one instance's machines. A requested
+/// machine that is listed is no longer only requested. Returns whether the
+/// targets changed, so the caller publishes `claude_proxy_targets`.
 pub fn set_instance_machines(instance: &str, uid: u32, mut machines: Vec<String>) -> bool {
+    machines.retain(|machine| muxscope_protocol::valid_machine_name(machine));
     machines.sort();
     machines.dedup();
+    machines.truncate(MAX_INSTANCE_MACHINES);
     let mut known = instance_machines().lock().unwrap();
-    let entry = (uid, machines);
-    if known.get(instance) == Some(&entry) {
-        return false;
+    let before = merged(&known);
+    if let Some((_, requested)) = known.requested.get_mut(instance) {
+        requested.retain(|machine| !machines.contains(machine));
     }
-    known.insert(instance.to_owned(), entry);
-    true
+    known.listed.insert(instance.to_owned(), (uid, machines));
+    merged(&known) != before
+}
+
+/// An instance asks for its machine's target before the container exists
+/// (the peer method `claude_target`). Returns the target's folder, and
+/// whether the targets changed.
+pub fn request_instance_machine(
+    instance: &str,
+    uid: u32,
+    machine: &str,
+) -> Result<(PathBuf, bool)> {
+    anyhow::ensure!(
+        muxscope_protocol::valid_machine_name(machine),
+        "claude_target: {machine:?} is not a machine name"
+    );
+    let mut known = instance_machines().lock().unwrap();
+    let before = merged(&known);
+    let entry = known
+        .requested
+        .entry(instance.to_owned())
+        .or_insert((uid, Vec::new()));
+    if entry.0 != uid {
+        *entry = (uid, Vec::new());
+    }
+    if !entry.1.iter().any(|known| known == machine) {
+        anyhow::ensure!(
+            entry.1.len() < MAX_INSTANCE_MACHINES,
+            "claude_target: too many machines"
+        );
+        entry.1.push(machine.to_owned());
+    }
+    let changed = merged(&known) != before;
+    Ok((instance_machine_dir(instance, machine), changed))
 }
 
 /// Whether this user's Muxscope is an instance, which uses the admin's
@@ -264,7 +321,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
         .collect::<Vec<_>>();
     // SAFETY: getuid has no failure mode.
     let my_uid = unsafe { libc::getuid() };
-    let reported = instance_machines().lock().unwrap().clone();
+    let reported = merged(&instance_machines().lock().unwrap());
     Ok(targets(&machines, &instances, &reported, my_uid))
 }
 

@@ -6,7 +6,8 @@ ana, and carol, each with its own state, runtime folder, and tmux server. They
 run as the same user, so `MUXSCOPE_PEER_TEST` stands in for distinct uids: each
 worker's own name, socket name, and the others'. georgi's worker links an owned
 machine (`muxscope-test-*` container, volumes, and image) whose Claude talks to a
-synthetic loopback model inside it.
+synthetic loopback model through georgi's Claude proxy; ana's machine asks that proxy
+for its socket (`claude_target`).
 
 Checks: the directory and links; a project share, in full; what stays with the
 sharer refused before sending and by the sharer; the sender line first and
@@ -34,7 +35,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from machines import KEY, MODEL, RELAY, Owner, run, wait  # noqa: E402
+from machines import RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -101,8 +102,9 @@ def main():
     repo = scratch / name
     relay_socket = runtime_dirs[0] / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
+    model, proxy_table = proxy_fixture(scratch)
     configs['georgi'] = scratch / 'georgi.toml'
-    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + f'''
+    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -146,23 +148,9 @@ listen = "{ana_relay}"
         run([*cli, 'image', 'build'], env=envs['georgi'], timeout=900)
         tag = json.loads((scratch / 'georgi/state/muxscope/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=envs['georgi'])
-        clone = scratch / 'georgi/state/muxscope/machines' / name / name
-        inbox = clone.parent / 'inbox'
-        shutil.copy(MODEL, inbox / 'model.py')
         inside = [runtime, 'exec', container]
         wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the machine\'s tmux session')
-        run([*inside, 'sh', '-c', f'nohup python3 {inbox}/model.py 127.0.0.1 8765 >/tmp/model.log 2>&1 &'])
-        for variable, value in (('ANTHROPIC_API_KEY', KEY), ('ANTHROPIC_BASE_URL', 'http://127.0.0.1:8765'),
-                                ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1')):
-            run([*inside, 'tmux', '-L', 'muxscope', 'set-environment', '-g', variable, value])
-        run([*inside, 'python3', '-c', f'''
-import json, os
-path = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json")
-data = json.load(open(path))
-data["customApiKeyResponses"] = {{"approved": ["{KEY[-20:]}"], "rejected": []}}
-json.dump(data, open(path, "w"))
-'''])
         print('PASS image build and machine create')
 
         for person in PEOPLE:
@@ -358,7 +346,7 @@ sys.exit(1)
         except AssertionError:
             print('ana saw', seen_states, ana.call('notifications')['notifications'][-3:])
             print('georgi', owner.call('notifications')['notifications'][-3:])
-            print(run([*inside, 'tail', '-12', '/tmp/model.log'], check=False).stdout)
+            print((scratch / 'model.log').read_text()[-1500:])
             raise
         wait(lambda: len(alerts(owner, 'finished')) > before[1], 'the finished turn alerting georgi',
              timeout=60)
@@ -377,7 +365,7 @@ sys.exit(1)
                                for a in shared_agents(ana) if a['shared']['key'] == second])
             print(json.dumps(owner.call('screen', {'id': entry['id']}))[-2500:])
             print(json.dumps(owner.call('read_agent_history', {'id': entry['id']}))[-2500:])
-            print(run([*inside, 'tail', '-40', '/tmp/model.log'], check=False).stdout)
+            print((scratch / 'model.log').read_text()[-5000:])
             raise
         own_asking = wait(lambda: alerts(owner, 'needs input'), 'the question alerting georgi')
         assert asking[-1]['text'] == own_asking[-1]['text'], (asking[-1], own_asking[-1])
@@ -420,7 +408,20 @@ sys.exit(1)
         assert all(w.get('shared') is None for w in owner.call('canvas', {})['windows']), 'georgi\'s own board'
         print('PASS ana\'s board lays out the shared agents in a frame of georgi\'s project')
 
+
+        # An instance's machine asks the admin's Claude proxy for its socket.
+        target = ana.call('claude_target', {'machine': 'shop'})
+        assert target == {'dir': '/var/lib/muxscope-claude/ana/machines/shop'}, target
+        assert ana.call('claude_target', {'machine': '../x'}, error=True).startswith('claude_target'), 'bad name'
+        targets = wait(lambda: {t['id']: t for t in owner.call('claude_login')['targets']}
+                       .get('instance:ana/machine:shop') and owner.call('claude_login')['targets'],
+                       'the instance machine as a target', timeout=60)
+        assert any(t['id'] == f'machine:{name}' for t in targets), targets
+        assert owner.call('claude_target', {'machine': 'shop'}, error=True).startswith('claude_unavailable')
+        print('PASS an instance\'s machine becomes a Claude proxy target at the admin through claude_target')
     finally:
+        model.terminate()
+        model.wait()
         georgi_worker.close()
         workers.close()
         run([runtime, 'rm', '--force', container], check=False)

@@ -550,28 +550,49 @@ export interface ContainerProject {
 	error?: string;
 }
 
-export type LoginTargetState = "working" | "pending" | "failing" | "unreachable" | "own";
+export type ProxyPlugin = "running" | "unavailable";
 
-/** An instance or machine whose Claude uses the admin's login. */
+export type RefreshState = "ok" | "running" | "failed";
+
+export interface LoginSource {
+	/** The admin's login is there. */
+	present: boolean;
+	/** When its access token expires; Claude refreshes it. */
+	expires_ms?: number;
+	/** When the proxy last ran the admin's `claude auth status` to refresh it. */
+	refreshed_ms?: number;
+	refresh?: RefreshState;
+}
+
+export type LoginTargetKind = "machine" | "instance";
+
+export type LoginTargetState = "waiting" | "ready" | "active" | "refused" | "error";
+
+/** A machine, or an instance's host Claude, served on a socket of its own. */
 export interface LoginTarget {
-	/** An instance's name, or `person/machine`. */
-	target: string;
+	/** `machine:NAME`, `instance:NAME`, or `instance:NAME/machine:NAME`. */
+	id: string;
+	kind: LoginTargetKind;
+	instance?: string;
+	machine?: string;
 	state: LoginTargetState;
-	/** When its Claude last used or received the login. */
-	as_of_ms?: number;
-	/** A sentence for people when it is not `working`. */
-	detail?: string;
+	last_used_ms?: number;
+	/** Since the proxy started. */
+	requests: number;
+	input_tokens: number;
+	output_tokens: number;
+	/** Why it is `error`. */
+	error?: string;
 }
 
 /**
- * How the admin's Claude login reaches instances and machines
- * (`claude_login`), never its tokens. Pending its design (docs/protocol.md).
+ * The admin's Claude proxy (`claude_login`, CONTRACT-proxy.md): the login's
+ * expiry and each target's state and use, never a token.
  */
 export interface ClaudeLogin {
-	enabled: boolean;
-	/** The admin's own login is there. */
-	present: boolean;
-	expires_ms?: number;
+	plugin: ProxyPlugin;
+	/** The admin's login as the proxy reads it; `None` while it is not running. */
+	source?: LoginSource;
 	targets: LoginTarget[];
 }
 

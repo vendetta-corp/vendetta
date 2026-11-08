@@ -508,7 +508,10 @@ only these, with the caller's shares applied:
 - `leave_share {id}`;
 - from the admin only: `directory {people}` (to instances), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this instance's app),
-  `display_name {}`, and the [container project](#container-projects) methods. The
+  `display_name {}`, and the [container project](#container-projects) methods; to the
+  admin only, from an instance: `claude_target {machine}`, which makes that machine a
+  [Claude proxy](#claude-proxy) target for the instance's uid before its container
+  exists, `{dir}`. The
   instance runs them as itself; they take names, URLs, and choices, never commands.
 
 Everything a link says is untrusted input, as a machine's is: keys wrapped with the
@@ -673,7 +676,8 @@ names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine"\|"instance", instance, machine, dir, uid}]}`: each target's socket folder and the uid its peer must have. Empty on an instance. |
+| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine"\|"instance", instance, machine, dir, uid}]}`: each target's socket folder and the uid its peer must have: the admin's machines, each instance's host Claude, and each instance's machines, as the admin's link lists them or `claude_target` asked. Empty on an instance. |
+| `claude_target {machine}` | any, on an instance (`muxscope machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
 | `claude_proxy_report {source, targets}` | the supervised `claude-proxy` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
 | `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
@@ -682,3 +686,5 @@ the access token's expiry only. Each target: `{id, kind, instance, machine, stat
 requests, input_tokens, output_tokens, error}`, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another uid in the
 last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.
+The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and
+every 30 seconds.

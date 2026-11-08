@@ -32,8 +32,9 @@ use std::{
 const PER_TARGET: usize = 64;
 const IN_ALL: usize = 256;
 const SOCKET: &str = "claude.sock";
-/// Targets are read again this often, besides on the worker's event.
-const RESYNC: Duration = Duration::from_secs(5);
+/// Targets are read again on the worker's events (`claude_proxy`, a machine's
+/// or a person's change), and this often besides.
+const RESYNC: Duration = Duration::from_secs(30);
 /// The refresh-ahead check.
 const CHECK: Duration = Duration::from_secs(30);
 /// A target used within this long keeps the login refreshed ahead.
@@ -463,7 +464,7 @@ fn run() -> Result<()> {
         open: AtomicUsize::new(0),
         my_uid,
     });
-    client.subscribe(&[Topic::ClaudeProxy])?;
+    client.subscribe(&[Topic::ClaudeProxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
