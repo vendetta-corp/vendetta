@@ -89,6 +89,12 @@ provider = "omp"
 manager = "lead"
 brief = "HELPER BRIEF"
 
+[agents.deep]
+name = "Deep"
+provider = "omp"
+manager = "helper"
+brief = "DEEP BRIEF"
+
 [schedules.ping]
 agent = "lead"
 prompt = "PING FROM FILE"
@@ -205,7 +211,8 @@ def run(temp, env, shop, sessions):
     found = wait_for(lambda: (lambda file: file and file['agents'] and file)(ours()),
                      lambda: f'The project file was not found: {files()}', timeout=90)
     assert found['state'] == 'untrusted' and found['project'] == 'shop', found
-    assert {a['id']: a['state'] for a in found['agents']} == {'lead': 'untrusted', 'helper': 'untrusted'}, found
+    assert {a['id']: a['state'] for a in found['agents']} == {
+        'lead': 'untrusted', 'helper': 'untrusted', 'deep': 'untrusted'}, found
     time.sleep(4)
     assert not [s for s in starts() if s['pid'] != bystander_pid(temp)], 'An untrusted file started agents'
     assert not file_schedules(), 'An untrusted file synced schedules'
@@ -225,7 +232,7 @@ def run(temp, env, shop, sessions):
     print('PASS an agent cannot trust a project folder')
 
     owner.call('trust_project', {'folder': folder, 'trusted': True})
-    wait_for(lambda: all(a['state'] == 'running' for a in agent_states().values()) and len(agent_states()) == 2,
+    wait_for(lambda: all(a['state'] == 'running' for a in agent_states().values()) and len(agent_states()) == 3,
              lambda: f'The declared agents did not start: {agent_states()}', timeout=120)
     lead, helper = declared('lead'), declared('helper')
     assert lead and helper, agents()
@@ -235,7 +242,14 @@ def run(temp, env, shop, sessions):
     helper = wait_for(lambda: (lambda a: a and a['managed_by'] == lead['conversation_key'] and a)(declared('helper')),
                       lambda: f'The member is not in its manager\'s team: {declared("helper")}')
     assert helper['muted'] is True and declared('lead')['manager'] is True, helper
-    print('PASS trusting starts declared agents with names, briefs, and the team, muted')
+    deep = wait_for(lambda: (lambda a: a and a['managed_by'] == helper['conversation_key'] and a)(declared('deep')),
+                    lambda: f'The third level is not in its sub-manager\'s team: {declared("deep")}')
+    assert declared('helper')['manager'] is True and deep['muted'] is True and deep['title'] == 'Deep', deep
+    assert wait_for(lambda: 'DEEP BRIEF' in typed(deep['session_id']), 'The third level got no brief')
+    teams = {team['manager']: team['members'] for team in owner.call('teams')['teams']}
+    assert teams[lead['conversation_key']] == [helper['conversation_key']], teams
+    assert teams[helper['conversation_key']] == [deep['conversation_key']], teams
+    print('PASS trusting starts declared agents with names, briefs, and teams three levels deep, muted')
 
     schedules = wait_for(lambda: (lambda s: len(s) == 2 and s)(file_schedules()), 'File schedules did not sync')
     ping = schedules['ping']['schedule']

@@ -117,8 +117,8 @@ carry the final contract.
 `src/project_file.rs` (parse, check, discovery, trust, the declared store) and
 `src/project_reconcile.rs` (the worker's thread). Team calls go through one function,
 `project_reconcile::place_in_team(manager, member)`, which calls the worker's own
-`assign_agents` and `mute_agents`: today's one-level rule refuses a manager as a
-member, shown as that agent's error; once nested teams land, the same call works.
+`assign_agents` and `mute_agents`, so a declared sub-manager joins its manager's
+team as any manager does; a refused placement shows as that agent's `reason`.
 
 ### State files
 
@@ -231,5 +231,3 @@ agent's state changed; `agents` and `history` follow.
 - **Agents not running yet** (never started, paused before a conversation,
   failed) are in no listing, so `project_files` carries each declared agent's
   state, and clients draw Start from it.
-- **Nested teams** are accepted by the file check now; until they land, a
-  manager under a manager is that agent's error, not the file's.

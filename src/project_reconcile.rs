@@ -989,7 +989,7 @@ fn await_agent(
 }
 
 /// The one seam to teams: puts `member` in `manager`'s team and mutes it, as
-/// an agent a manager starts. Nested teams need no change here.
+/// an agent a manager starts; a sub-manager joins as any member does.
 pub(crate) fn place_in_team(control: &mut Control, manager: &str, member: &str) -> Result<()> {
     let assigned = control.call(
         "assign_agents",
