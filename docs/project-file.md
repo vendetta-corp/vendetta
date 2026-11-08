@@ -159,24 +159,30 @@ schedule's prompt). The record takes the pane root's process key at once and the
 conversation key (`provider:session_id`) when discovery names it, as `teams.json`
 does. Later starts resume exactly that `session_id` through the launch journal's
 `ResumeGuard`, with the file's current model and effort. Nothing is ever adopted
-by name, cwd, or title. A start whose launch outcome is unknown (`starting` left
-over, or an uncertain launch error) is never repeated: the agent turns failed
-(`start_uncertain`) until the owner starts it.
+by name, cwd, or title. What can fail before the host is asked to launch is checked
+first; any error after that, or a launched agent that never shows, leaves the outcome
+unknown, as does a `starting` left over from a worker that stopped: such a start is
+never repeated, and the agent turns failed (`start_uncertain`, with what happened)
+until the owner starts it. The start fence is set under the store's lock only while
+the binding is as the pass saw it, so a pause, deletion, or failure since wins, and a
+resume takes the conversation recorded now. While its file is invalid or missing, a
+binding resumes from what it recorded (project, name, model, effort, team); a fresh
+start needs a valid file for its brief. Its folder is checked again at every launch.
 
 ### Reconciler
 
 A watched thread in the worker, like auto-delete, active while any trusted file
 declares something.
 
-- **Files**: an inotify watch on each trusted folder (via `file_wake`), filtered to
-  `muxscope.toml`; untrusted candidate roots are stat'ed when the set of roots
-  changes and once a minute. A file must be a regular file owned by the user.
-- **Exits**: it takes the worker's agent listings (`Server::watch_agents`), never
-  scanning on its own. A declared agent has exited when no listed agent has its
+- **Files**: an inotify watch on each trusted folder (via `file_wake`), counting only
+  `muxscope.toml`; files are read again every 30 s regardless, and candidate roots
+  found again once a minute. A file must be a regular file owned by the user.
+- **Exits**: it takes the worker's agent listings (`Server::agent_watcher`) only
+  while a trusted folder declares an agent, never scanning on its own. A declared agent has exited when no listed agent has its
   conversation (or process) key and its recorded process is confirmed gone (boot
   or start time differs), so a host restarting never reads as an exit.
 - **Pacing**: restarts wait 5 s, 30 s, 2 min, then 10 min after each quick exit
-  (a run under 5 minutes, a launch error, or no conversation within 2 minutes); a
+  (a run under 5 minutes, or a launch that certainly failed); a
   run of 5 minutes resets it. The fifth quick exit in a row marks it `failed`
   (`crash_loop`) and tells the owner: an alert, as `muxscope alert` sounds (the app
   and web), and a HUD notification. At most
@@ -185,8 +191,9 @@ declares something.
 - **Pause**: `close_agent` from the owner and the chooser's confirmed close set
   `paused` before their signal (cleared again if the signal is refused). The owner's
   deletion of the conversation sets `paused` and drops `session_id` and both keys.
-  `close_agent` from an agent, `close_idle_agent`, `delete_member`, and
-  `rename_agent` refuse a declared agent.
+  `close_agent` from an agent, `close_idle_agent`, `delete_member`, `rename_agent`,
+  and an agent's `send_message` of `/exit` or `/quit` (and `/q`, `/bye`) refuse a
+  declared agent.
 - **Teams**: after each start it places members in their declared manager's team
   and mutes them on joining. It releases a pairing the file dropped, and never
   touches team links of undeclared agents.
