@@ -51,7 +51,7 @@ import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
+import { type Shares, type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
 
 const FETCH_PREFIX = "fetch:";
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
@@ -864,7 +864,7 @@ export class AppStore {
         case "toast":
           // A share's end this app already said is not said twice.
           if (repeatsEnded(effect.text, this.endedRecently())) break;
-          // Muxscope may say it before its shares list arrives: held a moment, so this app's own, which names the chat, goes alone.
+          // Muxscope may say it before its shares list arrives: held a moment, so this app's own goes alone.
           if (/ stopped sharing /.test(effect.text)) {
             const text = effect.text;
             setTimeout(() => !repeatsEnded(text, this.endedRecently()) && this.showToast(text), 1500);
@@ -919,15 +919,6 @@ export class AppStore {
           break;
         case "narrationPart":
           this.requests.get(effect.request)?.part?.(effect);
-          break;
-        case "shareEnded":
-          // A shared chat went: its share ended. The shares list usually says which first;
-          // if it has not within a moment, the chat's own deletion says so.
-          setTimeout(() => {
-            if (this.endedRecently().some((r) => r.by === effect.by)) return;
-            this.announceEnded([{ id: `topic:${effect.title}`, by: effect.by, what: effect.title }]);
-          }, 600);
-          if (this.route.kind === "topic" && this.route.topic && !this.state.topics[this.route.topic]) this.show({ kind: "home" });
           break;
         case "result": {
           const r = effect.result;
@@ -1890,8 +1881,6 @@ export class AppStore {
   private sharesEvents = 0;
   /** Shares this person is leaving, whose going is theirs and needs no toast. */
   private leaving = new Set<string>();
-  /** Received chat shares' chat titles, kept while they are listed, for the toast when one ends. */
-  private receivedTitles: Record<string, string> = {};
   /** Share ends this app said, for 15 s, so Muxscope's own toast for one is dropped. */
   private ended: { by: string; at: number }[] = [];
 
@@ -1909,15 +1898,11 @@ export class AppStore {
   }
 
   /** Says which received shares went since `before`, unless this person left them. */
-  private sharesChanged(before: Wire.Shares | undefined) {
-    const after = this.state.shares?.received ?? [];
+  private sharesChanged(before: Shares | undefined) {
     // Only a list that was read before can tell what went.
-    if (before) this.announceEnded(endedShares(before.received, after, this.leaving, this.receivedTitles));
-    for (const s of after) {
-      const title = s.topic ? this.state.topics[s.topic]?.title : undefined;
-      if (title) this.receivedTitles[s.id] = title;
-    }
+    if (before) this.announceEnded(endedShares(before.received, this.state.shares?.received ?? [], this.leaving));
   }
+
 
   async refreshInstances(): Promise<void> {
     const outcome = await this.call("people", "instances", undefined, 30);

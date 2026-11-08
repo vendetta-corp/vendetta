@@ -4,51 +4,78 @@
 import { type AgentMachine, arr, num, obj, parseMachine, str } from "./models";
 import type * as Wire from "./wire";
 
-export type ShareRole = Wire.ShareRole;
-export type ShareKind = Wire.ShareKind;
 export type PeerState = Wire.PeerState;
-export type SharedFrom = Wire.SharedFrom;
-export type ShareTo = Wire.ShareTo;
-export type Share = Wire.Share;
-export type ReceivedShare = Wire.ReceivedShare;
-export type Shares = Wire.Shares;
+
+/**
+ * A chat or project another person shares with this one. Only whole container
+ * projects are shared, and in full: there is no role or kind to read, and any
+ * the wire still carries is ignored.
+ */
+export interface SharedFrom {
+  /** The sharer's display name. */
+  by: string;
+  state: PeerState;
+}
+
+/** Someone this person shares a chat's project with. */
+export interface ShareTo {
+  id: string;
+  /** Their display name. */
+  name: string;
+}
+
+/** A share this person gave: one container project to one person. */
+export interface Share {
+  id: string;
+  project: string;
+  /** The person's name and display name. */
+  person: string;
+  name: string;
+  created_ms: number;
+}
+
+/** A project another person shares with this one. */
+export interface ReceivedShare {
+  id: string;
+  project: string;
+  /** Its group here. */
+  group?: string;
+  by: string;
+  state: PeerState;
+}
+
+export interface Shares {
+  given: Share[];
+  received: ReceivedShare[];
+}
 export type Person = Wire.Person;
 export type Job = Wire.Job;
 export type Instance = Wire.Instance;
 export type Pairing = Wire.Pairing;
-export type ContainerProject = Wire.ContainerProject;
+/** A container project (`projects` `list`), with who it is shared with. */
+export type ContainerProject = Omit<Wire.ContainerProject, "shares"> & { shares?: ShareTo[] };
 
-const ROLES: ShareRole[] = ["viewer", "collaborator"];
-const KINDS: ShareKind[] = ["chat", "project"];
 const PEER_STATES: PeerState[] = ["linked", "unreachable", "squatted"];
 
-const role = (value: unknown): ShareRole | undefined => (ROLES.includes(value as ShareRole) ? (value as ShareRole) : undefined);
-const kind = (value: unknown): ShareKind | undefined => (KINDS.includes(value as ShareKind) ? (value as ShareKind) : undefined);
 /** A link state this client does not know reads unreachable: never taken for one that takes input. */
 const peerState = (value: unknown): PeerState => (PEER_STATES.includes(value as PeerState) ? (value as PeerState) : "unreachable");
 
-export const ROLE_LABEL: Record<ShareRole, string> = { viewer: "Viewer", collaborator: "Collaborator" };
-
-/** A chat's or entry's `shared`: another person's, with a role this client knows, or none. */
+/** A chat's or entry's `shared`: another person's, or none. */
 export function parseShared(value: unknown): SharedFrom | undefined {
   if (value === undefined || value === null) return undefined;
   const f = obj(value);
   const by = str(f.by);
-  const r = role(f.role);
-  const k = kind(f.kind);
-  if (!by || !r || !k) return undefined;
-  return { by, role: r, kind: k, state: peerState(f.state) };
+  if (!by) return undefined;
+  return { by, state: peerState(f.state) };
 }
 
-/** A chat's `shares`: who this person shares it with. */
+/** A chat's `shares`: who this person shares its project with. */
 export function parseShareTo(value: unknown): ShareTo[] {
   return arr(value).flatMap((item) => {
     const f = obj(item);
     const id = str(f.id);
     const name = str(f.name);
-    const r = role(f.role);
-    const k = kind(f.kind);
-    return id && name && r && k ? [{ id, name, role: r, kind: k }] : [];
+    return id && name ? [{ id, name }] : [];
   });
 }
 
@@ -83,26 +110,19 @@ export function parseShares(value: unknown): Shares {
   const given = arr(f.given).flatMap((item): Share[] => {
     const s = obj(item);
     const id = str(s.id);
-    const k = kind(s.kind);
     const project = str(s.project);
     const person = str(s.person);
-    const r = role(s.role);
-    if (!id || !k || !project || !person || !r) return [];
-    const topic = str(s.topic);
-    const key = str(s.conversation_key);
-    return [{ id, kind: k, project, ...(topic ? { topic } : {}), ...(key ? { conversation_key: key } : {}), person, name: str(s.name) ?? person, role: r, created_ms: num(s.created_ms) ?? 0 }];
+    if (!id || !project || !person) return [];
+    return [{ id, project, person, name: str(s.name) ?? person, created_ms: num(s.created_ms) ?? 0 }];
   });
   const received = arr(f.received).flatMap((item): ReceivedShare[] => {
     const s = obj(item);
     const id = str(s.id);
-    const k = kind(s.kind);
     const project = str(s.project);
     const by = str(s.by);
-    const r = role(s.role);
-    if (!id || !k || !project || !by || !r) return [];
-    const topic = str(s.topic);
+    if (!id || !project || !by) return [];
     const group = str(s.group);
-    return [{ id, kind: k, project, ...(topic ? { topic } : {}), ...(group ? { group } : {}), by, role: r, state: peerState(s.state) }];
+    return [{ id, project, ...(group ? { group } : {}), by, state: peerState(s.state) }];
   });
   return { given, received };
 }
@@ -350,34 +370,31 @@ export function tokens(n: number): string {
 
 // MARK: What a share allows
 
-/** Something done to a chat that a share may or may not allow (docs/protocol.md, roles). */
+/** Something done to a chat that a share may or may not allow (docs/protocol.md). */
 export type ChatAction = "send" | "answer" | "interrupt" | "commands" | "photo" | "resume" | "create" | "stop" | "delete" | "rename" | "keep" | "team" | "approve" | "mute" | "share";
 
-const COLLABORATOR: ReadonlySet<ChatAction> = new Set(["send", "answer", "interrupt", "commands", "photo", "resume", "mute"]);
+/** What a shared project lets the person do: prompt, answer, interrupt, resume, start agents; and mute for themselves. */
+const SHARED: ReadonlySet<ChatAction> = new Set(["send", "answer", "interrupt", "commands", "photo", "resume", "create", "mute"]);
 
 /**
  * Whether this person may do it in a chat: everything in their own; in a shared
- * one what the role allows, and nothing that writes while the sharer is out of reach.
- * Their own mute of a shared chat is theirs, so a Viewer may mute too.
+ * project what a share gives, never the sharer's stop, delete, or machine, and
+ * nothing that writes while the sharer is out of reach. Their mute is theirs.
  */
-export function allows(shared: SharedFrom | undefined, action: ChatAction, kindOfShare?: ShareKind): boolean {
+export function allows(shared: SharedFrom | undefined, action: ChatAction): boolean {
   if (!shared) return true;
   if (action === "mute") return true;
   if (shared.state !== "linked") return false;
-  if (shared.role !== "collaborator") return false;
-  if (action === "create") return (kindOfShare ?? shared.kind) === "project";
-  return COLLABORATOR.has(action);
+  return SHARED.has(action);
 }
 
 /** Why a shared chat takes no input, as the composer's place says it; none when it does. */
 export function inputBlocked(shared: SharedFrom | undefined): string | undefined {
-  if (!shared) return undefined;
-  if (shared.state !== "linked") return `${shared.by}’s Muxscope is not reachable.`;
-  if (shared.role === "viewer") return `${shared.by} shares this with you to view. Only collaborators can send.`;
-  return undefined;
+  if (!shared || shared.state === "linked") return undefined;
+  return `${shared.by}’s Muxscope is not reachable.`;
 }
 
-/** Only a container project, or a chat in one, of this person's own can be shared. */
+/** Only a container project of this person's own can be shared. */
 export function canShare(item: { machine?: AgentMachine; shared?: SharedFrom; sharedBy?: string } | undefined): boolean {
   return !!item?.machine && !item.shared && !item.sharedBy;
 }
@@ -396,7 +413,7 @@ export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
 /** A refusal reason's sentence when the worker's own message is missing. */
 export const REFUSAL_TEXT: Partial<Record<Wire.Refusal, string>> = {
   share_none: "This isn’t shared with you.",
-  share_role: "Your role doesn’t allow that.",
+  share_role: "Only the person who shares this project can do that.",
   share_revoked: "This share ended.",
   peer_unreachable: "Their Muxscope is not reachable.",
   peer_unsupported: "That can’t be done across a share.",
@@ -443,23 +460,17 @@ export function until(ms: number, now = Date.now()): string {
   return `in ${Math.round(hours / 24)} days`;
 }
 
-/** A received share that went: whose, and what it covered, for the toast that says so. */
+/** A received share that went: whose, and which project, for the toast that says so. */
 export interface EndedShare {
   id: string;
   by: string;
-  /** The project's name, or the chat's title when it was known. */
   what: string;
 }
 
-/**
- * The received shares in `before` that `after` no longer lists, but for those
- * this person left. `titles` names a chat share's chat, read while it was there.
- */
-export function endedShares(before: ReceivedShare[] | undefined, after: ReceivedShare[], left: ReadonlySet<string>, titles: Readonly<Record<string, string>> = {}): EndedShare[] {
+/** The received shares in `before` that `after` no longer lists, but for those this person left. */
+export function endedShares(before: ReceivedShare[] | undefined, after: ReceivedShare[], left: ReadonlySet<string>): EndedShare[] {
   const still = new Set(after.map((s) => s.id));
-  return (before ?? [])
-    .filter((s) => !still.has(s.id) && !left.has(s.id))
-    .map((s) => ({ id: s.id, by: s.by, what: s.kind === "project" ? s.project : (titles[s.id] ?? "a chat") }));
+  return (before ?? []).filter((s) => !still.has(s.id) && !left.has(s.id)).map((s) => ({ id: s.id, by: s.by, what: s.project }));
 }
 
 /** What the toast says. */

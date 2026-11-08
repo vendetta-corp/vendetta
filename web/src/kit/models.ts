@@ -6,7 +6,7 @@ import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
 import { speakable } from "./speakable";
 import { type Ref, parseRefs } from "./references";
-import { parseShareTo, parseShared } from "./sharing";
+import { type ShareTo, type SharedFrom, parseShareTo, parseShared } from "./sharing";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -101,9 +101,9 @@ export interface Topic {
   /** The project file that declares the agent: it always runs, a stop pauses it. */
   declared?: Declared;
   /** Another person shares this chat: whose, with what role, and whether their Muxscope answers. */
-  shared?: Wire.SharedFrom;
-  /** Who this person shares the chat with. */
-  shares?: Wire.ShareTo[];
+  shared?: SharedFrom;
+  /** Who this person shares the chat's project with. */
+  shares?: ShareTo[];
 }
 
 export type Declared = Wire.Declared;

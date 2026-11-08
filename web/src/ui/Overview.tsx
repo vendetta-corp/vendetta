@@ -119,7 +119,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
           {muted && <MutedMark />}
           {kept && <KeptMark />}
           <DeclaredMark declared={declared} />
-          <SharedMark shared={shared} role={false} />
+          <SharedMark shared={shared} />
         </strong>
         <span className="muted small">
           <TeamTags topic={agent.topic} className="line-tag" />

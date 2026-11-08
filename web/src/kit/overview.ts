@@ -19,7 +19,8 @@ export function parseOverview(value: unknown): Overview | undefined {
       const { machine: raw, shared: rawShared, ...rest } = agent;
       const machine = parseMachine(raw);
       const shared = parseShared(rawShared);
-      return { ...rest, ...(machine ? { machine } : {}), ...(shared ? { shared } : {}) };
+      // A share is its sharer and link alone; the wire's other fields are not read.
+      return { ...rest, ...(machine ? { machine } : {}), ...(shared ? { shared: shared as Wire.SharedFrom } : {}) };
     });
   return { ...parsed, attention: agents(parsed.attention), running: agents(parsed.running), ready: agents(parsed.ready), ended: agents(parsed.ended) };
 }

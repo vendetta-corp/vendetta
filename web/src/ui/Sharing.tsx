@@ -11,12 +11,9 @@ import {
   type Pairing,
   type Person,
   type RemovalPlan,
-  type ShareKind,
-  type ShareRole,
   type SharedFrom,
   type ShareTo,
   ONLY_CONTAINERS,
-  ROLE_LABEL,
   cloneName,
   inputBlocked,
   jobSteps,
@@ -38,16 +35,15 @@ import { Button, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, S
 
 // MARK: Marks
 
-/** A chat or project another person shares: "⇄ Georgi" with the role, dimmed while their Muxscope is out of reach. */
-export function SharedMark({ shared, className, role = true }: { shared?: SharedFrom; className?: string; role?: boolean }) {
+/** A chat or project another person shares: "⇄ Georgi", dimmed while their Muxscope is out of reach. */
+export function SharedMark({ shared, className }: { shared?: SharedFrom; className?: string }) {
   if (!shared) return null;
   const down = shared.state !== "linked";
-  const title = `Shared by ${shared.by} · ${ROLE_LABEL[shared.role]}${down ? ` · ${shared.by}’s Muxscope is not reachable` : ""}`;
+  const title = `Shared by ${shared.by}${down ? ` · ${shared.by}’s Muxscope is not reachable` : ""}`;
   return (
     <span className={cx("shared-mark", down && "is-down", className)} title={title} aria-label={title} role="img">
       <ArrowLeftRight size={11} aria-hidden />
       <span className="shared-mark__by">{shared.by}</span>
-      {role && <span className="shared-mark__role">{ROLE_LABEL[shared.role]}</span>}
     </span>
   );
 }
@@ -778,42 +774,46 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
 
 // MARK: Share sheet
 
-/** Shares one container project, or one chat in one: person, role, Share; then who sees it, each with a role and Remove. */
-export function ShareSheet({ project, topic, title, shareable: can, onClose }: { project: string; topic?: string; title: string; shareable: boolean; onClose: () => void }) {
+/**
+ * Shares one container project, in full: a person and Share; then who has it,
+ * each with Remove. Stopping, deleting, and its machine stay the sharer's.
+ */
+export function ShareSheet({ project, shareable: can, onClose }: { project: string; shareable: boolean; onClose: () => void }) {
   const everyone = useApp((s) => s.state.people ?? NOBODY);
   const people = useMemo(() => shareable([...everyone]), [everyone]);
   const given = useApp((s) => s.state.shares?.given);
   const busy = useApp((s) => s.sharingBusy);
-  const kind: ShareKind = topic ? "chat" : "project";
   const [person, setPerson] = useState("");
-  const [role, setRole] = useState<ShareRole>("viewer");
   useEffect(() => {
     void store.refreshPeople();
     void store.refreshShares();
   }, []);
+  const current = (given ?? []).filter((s) => s.project === project);
+  // Whom it can go to: those who do not have it yet.
+  const choices = people.filter((p) => !current.some((s) => s.person === p.name));
   useEffect(() => {
-    if (!person && people[0]) setPerson(people[0].name);
-  }, [people.length]);
-  // A chat is seen through its own shares and its project's.
-  const current = (given ?? []).filter((s) => (topic ? s.topic === topic || (s.kind === "project" && s.project === project) : s.kind === "project" && s.project === project));
+    if (!choices.some((p) => p.name === person)) setPerson(choices[0]?.name ?? "");
+  }, [choices.length]);
   const share = async () => {
     const name = people.find((p) => p.name === person)?.display_name ?? person;
-    await store.changeShare("share", { kind, ...(topic ? { topic } : { project }), person, role }, `Shared with ${name}`);
+    await store.changeShare("share", { project, person }, `Shared ${project} with ${name}`);
   };
   return (
-    <Dialog title={<span className="machine-title"><Share2 size={16} aria-hidden /> Share {title}</span>} onClose={onClose} className="share-sheet">
+    <Dialog title={<span className="machine-title"><Share2 size={16} aria-hidden /> Share {project}</span>} onClose={onClose} className="share-sheet">
       {!can ? (
         <p className="muted">{ONLY_CONTAINERS}</p>
       ) : (
         <>
           {people.length === 0 ? (
             <p className="muted small">Nobody else is on this computer yet.</p>
+          ) : choices.length === 0 ? (
+            <p className="muted small">Everyone here has it already.</p>
           ) : (
             <div className="share-sheet__new">
               <label className="field">
                 <span className="field__label">Person</span>
                 <select className="setting__select" value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person">
-                  {people.map((p) => (
+                  {choices.map((p) => (
                     <option key={p.name} value={p.name}>
                       {p.display_name}
                       {p.state !== "linked" ? " (not reachable)" : ""}
@@ -821,16 +821,12 @@ export function ShareSheet({ project, topic, title, shareable: can, onClose }: {
                   ))}
                 </select>
               </label>
-              <div className="field">
-                <span className="field__label">Role</span>
-                <Segmented label="Role" value={role} onChange={setRole} options={[{ value: "viewer", label: "Viewer", title: "Reads the chats" }, { value: "collaborator", label: "Collaborator", title: "Also sends, answers, and starts agents" }]} />
-              </div>
-              <Button variant="primary" icon={<Share2 size={14} />} busy={busy.has(`share:share:${topic ?? project}`)} disabled={!person} onClick={() => void share()}>
+              <Button variant="primary" icon={<Share2 size={14} />} busy={busy.has(`share:share:${project}`)} disabled={!person} onClick={() => void share()}>
                 Share
               </Button>
             </div>
           )}
-          <p className="small muted">{role === "viewer" ? "A Viewer reads the chats and their replies." : `A Collaborator also sends prompts, answers questions, and interrupts${kind === "project" ? ", and starts agents in the project" : ""}.`} Stopping, deleting, and approvals stay yours.</p>
+          <p className="small muted">They see every chat in it, now and later, and can prompt, answer, interrupt, resume, and start agents there. Stopping, deleting, approvals, and its machine stay yours.</p>
           <h3 className="share-sheet__heading">Shared with</h3>
           {current.length === 0 ? (
             <p className="small muted">Nobody yet.</p>
@@ -840,12 +836,7 @@ export function ShareSheet({ project, topic, title, shareable: can, onClose }: {
                 <li key={s.id} className="share-sheet__row">
                   <UserRound size={15} aria-hidden />
                   <span className="share-sheet__name">{s.name}</span>
-                  {topic && s.kind === "project" && <span className="small muted">the whole project</span>}
                   <span className="screen__spacer" />
-                  <select className="setting__select" value={s.role} aria-label={`${s.name}’s role`} onChange={(e) => void store.changeShare("set_role", { id: s.id, role: e.target.value }, `${s.name} is now a ${ROLE_LABEL[e.target.value as ShareRole]}`)}>
-                    <option value="viewer">Viewer</option>
-                    <option value="collaborator">Collaborator</option>
-                  </select>
                   <Button size="sm" variant="ghost" label={`Stop sharing with ${s.name}`} icon={<X size={14} />} busy={busy.has(`share:unshare:${s.id}`)} onClick={() => void store.changeShare("unshare", { id: s.id }, `No longer shared with ${s.name}`)} />
                 </li>
               ))}
@@ -857,27 +848,25 @@ export function ShareSheet({ project, topic, title, shareable: can, onClose }: {
   );
 }
 
-/** Leaves a share someone gave this person: the chat or project goes from their apps. */
-export function useLeave(): (id: string, what: string, by: string) => Promise<void> {
-  return async (id, what, by) => {
-    // Named as the share is: its project, or the chat.
+/** Leaves a project someone shares with this person: its chats go from their apps. */
+export function useLeave(): (id: string, by: string) => Promise<void> {
+  return async (id, by) => {
     const share = store.state.shares?.received.find((r) => r.id === id);
-    const named = share?.kind === "project" ? share.project : what;
-    const outcome = await store.changeShare("leave", { id }, `Left ${by}’s ${named}`);
+    const outcome = await store.changeShare("leave", { id }, `Left ${by}’s ${share?.project ?? "project"}`);
     if (outcome.kind === "done" && store.route.kind !== "home") store.show({ kind: "home" });
   };
 }
 
-/** The received share that covers a chat or a project group. */
-export function useReceived(topic?: string, group?: string) {
-  return useApp((s) => s.state.shares?.received.find((r) => (topic && r.topic === topic) || (group && r.group === group && (r.kind === "project" || !topic))));
+/** The received share of a project group. */
+export function useReceived(group?: string) {
+  return useApp((s) => (group ? s.state.shares?.received.find((r) => r.group === group) : undefined));
 }
 
-export function LeaveButton({ id, what, by, compact }: { id: string; what: string; by: string; compact?: boolean }) {
+export function LeaveButton({ id, by, compact }: { id: string; by: string; compact?: boolean }) {
   const leave = useLeave();
   const busy = useApp((s) => s.sharingBusy.has(`share:leave:${id}`));
   return (
-    <Button size="sm" variant="ghost" icon={<LogOut size={14} />} label={compact ? `Leave ${by}’s ${what}` : undefined} busy={busy} onClick={() => void leave(id, what, by)}>
+    <Button size="sm" variant="ghost" icon={<LogOut size={14} />} label={compact ? `Leave ${by}’s project` : undefined} busy={busy} onClick={() => void leave(id, by)}>
       {compact ? undefined : "Leave"}
     </Button>
   );
@@ -969,12 +958,12 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
   const [panel, setPanel] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [container, setContainer] = useState(false);
-  const received = useReceived(undefined, group);
+  const received = useReceived(group);
   if (sharedBy) {
     return (
       <>
-        {received && <SharedMark shared={{ by: received.by, role: received.role, kind: received.kind, state: received.state }} />}
-        {received && <LeaveButton id={received.id} what={project} by={received.by} />}
+        {received && <SharedMark shared={{ by: received.by, state: received.state }} />}
+        {received && <LeaveButton id={received.id} by={received.by} />}
       </>
     );
   }
@@ -995,7 +984,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
         </Button>
       )}
       {panel && <MachinePanel project={project} onClose={() => setPanel(false)} />}
-      {sheet && <ShareSheet project={project} title={project} shareable onClose={() => setSheet(false)} />}
+      {sheet && <ShareSheet project={project} shareable onClose={() => setSheet(false)} />}
       {container && <ContainerDialog existing={project} folder={folder} onClose={() => setContainer(false)} />}
     </>
   );
