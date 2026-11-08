@@ -557,6 +557,9 @@ traffic through new, reused, and exact-conversation runs.
 Sharing changes also run `python3 tests/sharing.py`, which has three owned workers stand
 for three people (`MUXSCOPE_PEER_TEST`) with an owned machine: shares, roles, the sender
 line, revocation, a link's raw caller, and the sharer's worker going away.
+Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the chooser on an
+owned worker against a scripted sharer on that seam: the received project's row, a
+viewer's and a collaborator's actions, sender labels, and an unreachable sharer.
 Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
 command against stand-in `sudo` and `tailscale` (`tests/stand_in_instances.py`) on a fake root,
 failing at several steps and rerunning; never a real user, sudo, or tailnet.
