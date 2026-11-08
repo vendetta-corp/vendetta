@@ -421,6 +421,11 @@ export interface PendingItem {
 export interface ProjectFile {
 	folder: string;
 	project: string;
+	/**
+	 * The file's content hash, which `trust_project` and
+	 * `approve_project_item` take back as what the owner was shown.
+	 */
+	hash?: string;
 	state: ProjectFileState;
 	/** Why it is invalid. */
 	error?: string;

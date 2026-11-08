@@ -90,7 +90,12 @@ def call(id, method, params):
             return frame
 call(1, "hello", {"plugin": "probe", "protocol": 1})
 params = json.loads(params)
-if "conversation_key" in params:
+if method == "resume_by_key":
+    entries = call(2, "list_history", {"limit": 500})["result"]["entries"]
+    key = params.pop("conversation_key")
+    params["id"] = next(entry["id"] for entry in entries if entry["conversation_key"] == key and entry["exited"])
+    method = "resume_agent"
+elif "conversation_key" in params:
     agents = call(2, "list_agents", {})["result"]["agents"]
     key = params.pop("conversation_key")
     params["id"] = next(agent["id"] for agent in agents if agent["conversation_key"] == key)
@@ -274,7 +279,15 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert ours()['state'] == 'untrusted'
     print('PASS an agent cannot trust a project folder, even from a detached tmux window, nor a shell')
 
-    owner.call('trust_project', {'folder': folder, 'trusted': True})
+    # Trusting takes the file as the owner was shown it.
+    shown = ours()['hash']
+    (shop / 'muxscope.toml').write_text(FILE + '\n# edited after it was shown\n')
+    error = owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown}, error=True)
+    assert 'changed' in error, error
+    (shop / 'muxscope.toml').write_text(FILE)
+    wait_for(lambda: ours()['hash'] == shown, 'The restored file was not read')
+    owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown})
+    print('PASS trusting refuses a file that changed since it was shown')
     wait_for(lambda: all(a['state'] == 'running' for a in agent_states().values()) and len(agent_states()) == 3,
              lambda: f'The declared agents did not start: {agent_states()}', timeout=120)
     lead, helper = declared('lead'), declared('helper')
@@ -309,6 +322,17 @@ def run(temp, env, shop, sessions, socket, config, log):
     time.sleep(1)
     assert '/exit' not in typed(lead['session_id']) and declared('lead')['pid'] == lead['pid']
     print('PASS an agent cannot quit a declared agent')
+
+    # Nor can a schedule, though the scheduler's control has no agent behind it.
+    quitter = owner.call('create_schedule', {
+        'id': 'quitter', 'on_demand': True, 'provider': 'omp', 'session_id': lead['session_id'],
+        'cwd': folder, 'tmux_session': 'shop', 'prompt': '/exit'})
+    assert quitter, quitter
+    owner.call('run_schedule', {'id': 'quitter'}, timeout=90)
+    time.sleep(2)
+    assert declared('lead')['pid'] == lead['pid'] and '/exit' not in typed(lead['session_id']), 'A schedule quit it'
+    owner.call('delete_schedule', {'id': 'quitter'})
+    print('PASS a schedule cannot quit a declared agent')
 
     schedules = wait_for(lambda: (lambda s: len(s) == 2 and s)(file_schedules()), 'File schedules did not sync')
     ping = schedules['ping']['schedule']
@@ -366,7 +390,7 @@ prompt = "EXTRA"
                                 'The detached approval probe did not answer'))
     assert 'owner_only' in (probe.get('error') or ''), probe
     for kind, id in (('agent', 'newbie'), ('schedule', 'extra')):
-        owner.call('approve_project_item', {'folder': folder, 'kind': kind, 'id': id})
+        owner.call('approve_project_item', {'folder': folder, 'kind': kind, 'id': id, 'hash': ours()['hash']})
     newbie = wait_for(lambda: declared('newbie'), 'An approved agent did not start')
     wait_for(lambda: 'NEWBIE BRIEF' in typed(newbie['session_id']), 'The approved agent got no brief')
     wait_for(lambda: 'extra' in file_schedules(), 'An approved schedule was not synced')
@@ -387,7 +411,7 @@ brief = "NEWBIE BRIEF"
     wait_for(lambda: agent_states().get('newbie', {}).get('state') == 'awaiting_approval',
              lambda: f'A re-added agent did not wait for approval again: {agent_states()}')
     assert declared('newbie') is None
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'newbie'})
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'newbie', 'hash': ours()['hash']})
     again = wait_for(lambda: declared('newbie'), 'The re-approved agent was not bound')
     assert again['conversation_key'] == newbie['conversation_key'], 'Re-approved, it did not take back its conversation'
     (shop / 'muxscope.toml').write_text(approved_file)
@@ -457,7 +481,7 @@ brief = "NEWBIE BRIEF"
     (shop / 'muxscope.toml').write_text(valid)
     wait_for(lambda: agent_states().get('deep', {}).get('state') == 'awaiting_approval',
              'The id back in the file did not wait for approval')
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep'})
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep', 'hash': ours()['hash']})
     back = wait_for(lambda: declared('deep'), 'The id back in the file was not bound')
     assert back['conversation_key'] == keys['deep'], (back, keys)
     time.sleep(3)
@@ -473,8 +497,25 @@ brief = "NEWBIE BRIEF"
     assert declared('helper') is None, 'A paused agent was restarted'
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'agent helper (Helper): paused' in status.stdout, status.stdout
-    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
-    again = wait_for(lambda: declared('helper'), 'Starting a paused agent did not resume it')
+    # Resuming it by hand is the owner's alone.
+    entry = wait_for(lambda: next((e for e in owner.call('list_history')['entries']
+                                   if e['exited'] and e['conversation_key'] == current['conversation_key']), None),
+                     'The paused conversation is not in the history')
+    (temp / 'resume.json').unlink(missing_ok=True)
+    (temp / f'ran-{by}').unlink(missing_ok=True)
+    (temp / f'run-{by}').write_text(json.dumps([
+        sys.executable, str(temp / 'probe.py'), str(owned_worker.control_socket(env)), str(temp / 'resume.json'),
+        'resume_by_key', json.dumps({'conversation_key': current['conversation_key']})]))
+    resume = json.loads(wait_for(lambda: (temp / 'resume.json').exists() and (temp / 'resume.json').read_text(),
+                                 'The bystander did not try to resume the declared agent'))
+    assert 'declared' in (resume.get('error') or ''), resume
+    time.sleep(2)
+    assert declared('helper') is None, 'An agent resumed a paused declared agent'
+    print('PASS an agent cannot resume a paused declared agent')
+    owner.call('resume_agent', {'id': entry['id']}, timeout=90)
+    again = wait_for(lambda: declared('helper'), 'The owner\'s resume did not resume it')
+    wait_for(lambda: agent_states()['helper']['state'] == 'running',
+             lambda: f'The owner\'s resume left it {agent_states()["helper"]}', timeout=15)
     assert again['conversation_key'] == current['conversation_key']
     print('PASS closing pauses a declared agent, and starting it resumes it')
 
@@ -502,7 +543,7 @@ brief = "NEWBIE BRIEF"
     current_file = (shop / 'muxscope.toml').read_text()
     (shop / 'muxscope.toml').write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'awaiting_approval', 'flaky was not seen')
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'flaky'})
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'flaky', 'hash': ours()['hash']})
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'failed',
              lambda: f'An uncertain start did not fail: {agent_states()}', timeout=150)
     reason = agent_states()['flaky']['reason']
@@ -570,7 +611,7 @@ def untrust(owner, folder, file_schedules, declared, agents, fresh):
     # A folder that is gone is untrusted by the path it was trusted at.
     gone = Path(folder).parent / 'gone'
     gone.mkdir()
-    owner.call('trust_project', {'folder': str(gone), 'trusted': True})
+    owner.call('trust_project', {'folder': str(gone), 'trusted': True, 'hash': ''})
     gone.rmdir()
     assert owner.call('trust_project', {'folder': str(gone), 'trusted': False}) == {'folder': str(gone), 'trusted': False}
     print('PASS a folder that no longer exists can be untrusted by its path')

@@ -76,14 +76,16 @@ pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> s
             loop {
                 heartbeat.beat();
                 if reconciler.declares() {
-                    // A new watcher hears only of changes: start from a listing.
+                    // A new watcher hears only of changes: registered first, then
+                    // a listing, so no change falls between them.
                     if listings.is_none() {
+                        listings = Some(watcher());
                         reconciler.live = reconciler
                             .control()
                             .ok()
                             .map(|(control, _)| Arc::new(listed(control)));
                     }
-                    let listings = listings.get_or_insert_with(|| watcher());
+                    let listings = listings.as_mut().expect("just registered");
                     let mut latest = None;
                     while let Ok(listing) = listings.try_recv() {
                         latest = Some(listing);
@@ -213,8 +215,8 @@ impl Reconciler {
     fn pass(&mut self, heartbeat: &muxscope_protocol::Heartbeat) -> Result<()> {
         let now = Instant::now();
         if self.first {
-            self.first = false;
             settle_uncertain_starts()?;
+            self.first = false;
         }
         let trust = project_file::trust()?;
         let trust_changed = self.last_trust.as_ref() != Some(&trust);
@@ -514,6 +516,13 @@ impl Reconciler {
                 run.started = None;
                 continue;
             }
+            // It ran, but never named its conversation: a fresh start would
+            // leave that one behind, so the owner decides.
+            if declared.session_id.is_none() && declared.process_key.is_some() {
+                run.started = None;
+                fail(declared, "start_uncertain")?;
+                continue;
+            }
             // Gone: a quick exit counts toward a crash loop.
             if let Some(started) = run.started.take() {
                 run.exited = Some(now);
@@ -586,22 +595,33 @@ impl Reconciler {
         // The fence, set only while it is as this pass saw it: an owner who
         // paused or deleted it since wins. Until it clears, its outcome is unknown.
         let Some(declared) = project_file::update(|store| {
+            // Trust and approval as they are now, not as the pass saw them.
+            let trust = project_file::trust()?;
             Ok(claim_start(
                 store,
                 declared,
                 chrono::Utc::now().timestamp_millis(),
+                &trust,
             ))
         })?
         else {
             return Ok(());
         };
         let declared = &declared;
+        let claimed = declared.starting.expect("claimed");
         let choice = choice_for(spec, store, &declared.folder);
         let result = match &declared.session_id {
             Some(session) => self.resume(declared, spec, project, &choice, session, heartbeat),
             None => {
                 let manager = manager_key(spec, store, &declared.folder);
-                self.fresh(spec, project, &choice, manager.as_deref(), heartbeat)
+                self.fresh(
+                    spec,
+                    project,
+                    &choice,
+                    manager.as_deref(),
+                    heartbeat,
+                    &(folder.clone(), id.clone(), claimed),
+                )
             }
         };
         let run = self.runs.entry(key).or_default();
@@ -614,19 +634,13 @@ impl Reconciler {
             }) => {
                 run.started = Some(Instant::now());
                 run.note = note;
-                project_file::update(|store| {
-                    if let Some(agent) = find(store, &folder, &id) {
-                        agent.starting = None;
-                        agent.process_key = Some(process_key.clone());
-                        if conversation_key != process_key {
-                            agent.conversation_key = Some(conversation_key.clone());
-                        }
-                        if let Some(session) = &session_id {
-                            agent.session_id = Some(session.clone());
-                        }
-                    }
-                    Ok(())
-                })?;
+                record_found(
+                    &(folder.clone(), id.clone(), claimed),
+                    &process_key,
+                    &conversation_key,
+                    session_id.as_deref(),
+                    true,
+                )?;
             }
             Err(Failed::Uncertain(error)) => {
                 eprintln!("Project files: {folder} {id}: start uncertain: {error:#}");
@@ -652,7 +666,7 @@ impl Reconciler {
                 run.quick += 1;
                 run.next = Some(Instant::now() + backoff(run.quick));
                 project_file::update(|store| {
-                    if let Some(agent) = find(store, &folder, &id) {
+                    if let Some(agent) = claimed_binding(store, &folder, &id, claimed) {
                         agent.starting = None;
                     }
                     Ok(())
@@ -679,6 +693,7 @@ impl Reconciler {
         choice: &crate::harnesses::Choice,
         manager: Option<&str>,
         heartbeat: &muxscope_protocol::Heartbeat,
+        claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
         // any error after that may have started it.
@@ -718,6 +733,21 @@ impl Reconciler {
         let briefing = (!spec.manager).then_some(spec.brief.as_ref()).flatten();
         let found = await_agent(control, &receipt, spec.provider, false, heartbeat)
             .map_err(|error| never_showed(false, error))?;
+        // Its keys, as soon as they are known: one that exits before its
+        // session is named is then never taken for one never started.
+        let session = found.session_id.clone().or_else(|| {
+            receipt["conversation_key"]
+                .as_str()
+                .and_then(crate::scheduling::conversation_of)
+                .map(|(_, session)| session.to_owned())
+        });
+        let _ = record_found(
+            claim,
+            &found.process_key,
+            &found.conversation_key,
+            session.as_deref(),
+            false,
+        );
         let mut note = None;
         if spec.manager {
             if receipt["briefed"] == false {
@@ -1015,6 +1045,7 @@ impl Reconciler {
                     }
                     pending
                 },
+                hash: project_file::content_hash(seen.text.as_deref()),
                 agents,
                 schedules: seen
                     .checked
@@ -1217,9 +1248,15 @@ fn manager_key(
 /// Sets the start fence on `seen`'s binding and returns it as it is now,
 /// unless it changed since: paused, failed, already starting, no longer
 /// trusted or managed, or its conversation forgotten or replaced.
-fn claim_start(store: &mut project_file::Store, seen: &Declared, now_ms: i64) -> Option<Declared> {
+fn claim_start(
+    store: &mut project_file::Store,
+    seen: &Declared,
+    now_ms: i64,
+    trust: &project_file::Trust,
+) -> Option<Declared> {
     let agent = find(store, &seen.folder, &seen.id)?;
-    if agent.paused
+    if !trust.approves(&agent.folder, "agent", &agent.id)
+        || agent.paused
         || agent.failed.is_some()
         || agent.starting.is_some()
         || !agent.active()
@@ -1245,12 +1282,51 @@ fn find<'a>(
 }
 
 fn fail(declared: &Declared, reason: &str) -> Result<()> {
-    fail_keys(
-        &declared.folder,
-        &declared.id,
-        reason,
-        Some("it exited soon after starting, five times in a row".into()),
-    )
+    let detail = if reason == "crash_loop" {
+        "it exited soon after starting, five times in a row"
+    } else {
+        "it exited before its provider named its conversation; starting it again starts a fresh one"
+    };
+    fail_keys(&declared.folder, &declared.id, reason, Some(detail.into()))
+}
+
+/// The binding a start claimed, while that claim still holds: an owner who
+/// deleted or restarted it since wins.
+fn claimed_binding<'a>(
+    store: &'a mut project_file::Store,
+    folder: &str,
+    id: &str,
+    claimed: i64,
+) -> Option<&'a mut Declared> {
+    find(store, folder, id).filter(|agent| agent.starting == Some(claimed))
+}
+
+/// Records a started agent's keys while its claim holds; `done` ends the
+/// claim.
+fn record_found(
+    claim: &(String, String, i64),
+    process_key: &str,
+    conversation_key: &str,
+    session_id: Option<&str>,
+    done: bool,
+) -> Result<()> {
+    project_file::update(|store| {
+        if let Some(agent) = claimed_binding(store, &claim.0, &claim.1, claim.2) {
+            if done {
+                agent.starting = None;
+            }
+            if !process_key.is_empty() {
+                agent.process_key = Some(process_key.to_owned());
+            }
+            if !conversation_key.is_empty() && conversation_key != process_key {
+                agent.conversation_key = Some(conversation_key.to_owned());
+            }
+            if let Some(session) = session_id {
+                agent.session_id = Some(session.to_owned());
+            }
+        }
+        Ok(())
+    })
 }
 
 fn fail_keys(folder: &str, id: &str, reason: &str, detail: Option<String>) -> Result<()> {
@@ -1431,12 +1507,12 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn bound(session: Option<&str>) -> Declared {
+    fn bound(folder: &str, session: Option<&str>) -> Declared {
         Declared {
-            folder: "/p".into(),
+            folder: folder.into(),
             id: "a".into(),
             provider: "omp".into(),
-            cwd: "/p".into(),
+            cwd: folder.into(),
             process_key: None,
             conversation_key: None,
             session_id: session.map(str::to_owned),
@@ -1451,16 +1527,39 @@ mod tests {
 
     #[test]
     fn a_start_is_claimed_only_while_the_binding_is_as_seen() {
-        let seen = bound(Some("s1"));
+        use std::os::unix::fs::MetadataExt;
+        let dir = crate::test_support::tempdir().unwrap();
+        let folder = dir.path().to_str().unwrap().to_owned();
+        let meta = std::fs::metadata(&folder).unwrap();
+        let trusted = |approved: &[&str]| project_file::Trust {
+            folders: BTreeMap::from([(
+                folder.clone(),
+                project_file::Trusted {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                    trusted_ms: 1,
+                    approved: approved.iter().map(|item| (*item).to_owned()).collect(),
+                },
+            )]),
+        };
+        let trust = trusted(&["agent:a"]);
+        let seen = bound(&folder, Some("s1"));
         let mut store = project_file::Store {
             agents: vec![seen.clone()],
         };
-        let claimed = claim_start(&mut store, &seen, 7).unwrap();
+        // Untrusted or unapproved now, though the pass saw it otherwise.
+        assert!(claim_start(&mut store, &seen, 6, &project_file::Trust::default()).is_none());
+        assert!(claim_start(&mut store, &seen, 6, &trusted(&[])).is_none());
+        let claimed = claim_start(&mut store, &seen, 7, &trust).unwrap();
         assert_eq!(claimed.starting, Some(7));
         assert!(
-            claim_start(&mut store, &seen, 8).is_none(),
+            claim_start(&mut store, &seen, 8, &trust).is_none(),
             "already starting"
         );
+        // A claim the owner replaced writes nothing back.
+        store.agents[0].starting = Some(99);
+        assert!(claimed_binding(&mut store, &folder, "a", 7).is_none());
+        assert!(claimed_binding(&mut store, &folder, "a", 99).is_some());
         for change in [
             |agent: &mut Declared| agent.paused = true,
             |agent: &mut Declared| agent.session_id = None,
@@ -1474,7 +1573,7 @@ mod tests {
             let mut store = project_file::Store {
                 agents: vec![agent],
             };
-            assert!(claim_start(&mut store, &seen, 9).is_none());
+            assert!(claim_start(&mut store, &seen, 9, &trust).is_none());
             assert!(store.agents[0].starting.is_none());
         }
     }

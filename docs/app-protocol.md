@@ -544,7 +544,9 @@ project's `muxscope.toml`: clients show it read-only; `update` and `delete` refu
 `read_only`, while `enable`, `disable`, and `run` work.
 
 `agents` actions `project_files` (every project file with its agents' states, as the core's
-`project_files`), `trust_project {folder, trusted}`, `approve_project_item {folder, kind, id}`
+`project_files`, each with its `hash`), `trust_project {folder, trusted, hash}`,
+`approve_project_item {folder, kind, id, hash}`, both refused with `changed` when the file
+differs from the `hash` the device showed,
 (an agent or schedule a trusted file added, which waits until approved), and
 `start_declared {folder, id}` are the owner's; Telegram and Discord offer none of them. While a device is connected, the
 server sends a `project_files {files}` event, the same list, whenever the core reports a

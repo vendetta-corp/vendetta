@@ -592,7 +592,26 @@ pub(crate) fn canonical(path: &str) -> Result<String> {
 /// Trusts or stops trusting a folder; the caller checked it is the owner.
 /// Trusting a folder approves everything its file declares now. A folder
 /// that is gone is untrusted by the path it was trusted at.
-pub(crate) fn set_trust(folder: &str, trusted: bool) -> Result<Value> {
+/// A file's content as clients were shown it: the SHA-256 of its text, or
+/// empty when there is none.
+pub(crate) fn content_hash(text: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    text.map(|text| format!("{:x}", Sha256::digest(text.as_bytes())))
+        .unwrap_or_default()
+}
+
+/// Refuses, with `changed`, a decision about a file that is no longer what
+/// the owner was shown; returns its text.
+fn as_shown(folder: &str, shown: &str) -> Result<Option<String>> {
+    let text = read(Path::new(folder))?;
+    ensure!(
+        content_hash(text.as_deref()) == shown,
+        "changed: {folder}'s muxscope.toml changed since it was shown; look at it again"
+    );
+    Ok(text)
+}
+
+pub(crate) fn set_trust(folder: &str, trusted: bool, shown: Option<&str>) -> Result<Value> {
     if !trusted {
         let stored = Path::new(folder).is_absolute().then(|| folder.to_owned());
         let folder = match canonical(folder) {
@@ -609,9 +628,9 @@ pub(crate) fn set_trust(folder: &str, trusted: bool) -> Result<Value> {
     }
     let folder = canonical(folder)?;
     let meta = fs::metadata(&folder)?;
-    let approved = read(Path::new(&folder))
-        .ok()
-        .flatten()
+    // What trusting approves is the file the owner was shown.
+    let shown = shown.context("Trusting a folder takes the hash of the file you were shown")?;
+    let approved = as_shown(&folder, shown)?
         .map(|text| items_in(&text))
         .unwrap_or_default();
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
@@ -639,13 +658,18 @@ pub(crate) fn set_trust(folder: &str, trusted: bool) -> Result<Value> {
 }
 
 /// The owner approves an agent or schedule added to a trusted folder's file.
-pub(crate) fn approve(folder: &str, kind: &str, id: &str) -> Result<Value> {
+pub(crate) fn approve(folder: &str, kind: &str, id: &str, shown: &str) -> Result<Value> {
     ensure!(
         matches!(kind, "agent" | "schedule"),
         "Approve an agent or a schedule"
     );
     check_id(if kind == "agent" { "Agent" } else { "Schedule" }, id)?;
     let folder = canonical(folder)?;
+    let text = as_shown(&folder, shown)?.unwrap_or_default();
+    ensure!(
+        items_in(&text).contains(&item(kind, id)),
+        "{folder}'s muxscope.toml has no {kind} {id}"
+    );
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
         ensure!(store.trusts(&folder), "{folder} is not trusted");
         let entry = store.folders.get_mut(&folder).expect("trusted");
@@ -922,6 +946,56 @@ pub(crate) fn forget_conversations(keys: &[String]) -> Result<()> {
     })
 }
 
+/// The owner resumes a declared agent's conversation by hand: its pause and
+/// failure clear, and the start fence is set for that resume, so the
+/// reconciler waits for it rather than starting its own. Returns the binding
+/// it claimed, or none when no managed binding names `keys`.
+pub(crate) fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
+    update(|store| {
+        let Some(agent) = store.agents.iter_mut().find(|agent| {
+            agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key))
+        }) else {
+            return Ok(None);
+        };
+        ensure!(
+            agent.starting.is_none(),
+            "declared: {} is starting already",
+            agent.id
+        );
+        let now = chrono::Utc::now().timestamp_millis();
+        agent.paused = false;
+        agent.failed = None;
+        agent.starting = Some(now);
+        Ok(Some((agent.folder.clone(), agent.id.clone(), now)))
+    })
+    .inspect(|claim| {
+        // As start_declared, the owner's start resets its backoff.
+        if let Some((folder, id, _)) = claim {
+            RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
+        }
+    })
+}
+
+/// Settles an owner's resume: a failed one may have launched, so it is not
+/// repeated on its own.
+pub(crate) fn settle_owner_resume(
+    claim: &(String, String, i64),
+    failed: Option<String>,
+) -> Result<()> {
+    let Some(detail) = failed else {
+        return Ok(());
+    };
+    update(|store| {
+        if let Some(agent) = store.agents.iter_mut().find(|agent| {
+            agent.folder == claim.0 && agent.id == claim.1 && agent.starting == Some(claim.2)
+        }) {
+            agent.starting = None;
+            agent.failed = Some(Failure::new("start_uncertain", Some(detail.clone())));
+        }
+        Ok(())
+    })
+}
+
 /// The owner starts a paused or failed agent.
 pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
     let folder = canonical(folder)?;
@@ -931,9 +1005,15 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
             .iter_mut()
             .find(|agent| agent.folder == folder && agent.id == id && agent.active())
             .with_context(|| format!("{folder} declares no agent {id} Muxscope has seen"))?;
+        // Clearing a start in flight would lose the agent it starts.
+        ensure!(agent.starting.is_none(), "{id} is starting already");
         agent.paused = false;
         agent.failed = None;
-        agent.starting = None;
+        // One that never named its conversation starts a fresh one.
+        if agent.session_id.is_none() {
+            agent.process_key = None;
+            agent.conversation_key = None;
+        }
         Ok(())
     })?;
     RESTARTS
@@ -959,6 +1039,8 @@ pub(crate) struct FileStatus {
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The file's content hash, which trusting and approving take back.
+    pub hash: String,
     pub agents: Vec<AgentStatus>,
     pub schedules: Vec<String>,
     /// Agents and schedules added to a trusted file that wait for the

@@ -319,6 +319,19 @@ impl Deletion {
                     eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
                     Vec::new()
                 });
+        // The agents no close has gone out to yet (an exited one never needs
+        // one): only theirs is a pause to take back if this fails. One whose
+        // close went out stays paused, exited by now or not.
+        let mut unclosed: Vec<(String, String)> = self
+            .entries
+            .iter()
+            .map(|(entry, _)| {
+                (
+                    crate::lifecycle::conversation(entry),
+                    crate::lifecycle::process(entry),
+                )
+            })
+            .collect();
         let result = (|| {
             let original = if self.targets.is_empty() {
                 Vec::new()
@@ -360,6 +373,16 @@ impl Deletion {
                     entry.exited
                         || !selected.contains(&(entry.server.as_str(), entry.pane.as_str()))
                 });
+                unclosed = remaining
+                    .entries
+                    .iter()
+                    .map(|(entry, _)| {
+                        (
+                            crate::lifecycle::conversation(entry),
+                            crate::lifecycle::process(entry),
+                        )
+                    })
+                    .collect();
             }
             let deadline = Instant::now() + Duration::from_secs(2);
             while self
@@ -389,19 +412,12 @@ impl Deletion {
             Ok(())
         })();
         if result.is_err() {
-            // A declared agent still running was not closed: not paused either.
-            let alive: Vec<String> = self
-                .entries
-                .iter()
-                .filter(|(entry, _)| !entry.process_exited())
-                .flat_map(|(entry, _)| {
-                    [
-                        crate::lifecycle::conversation(entry),
-                        crate::lifecycle::process(entry),
-                    ]
-                })
+            // Only a close that never went out or was refused takes back its pause.
+            let unclosed: Vec<String> = unclosed
+                .into_iter()
+                .flat_map(|(conversation, process)| [conversation, process])
                 .collect();
-            let _ = crate::project_file::unpause(&paused, &alive);
+            let _ = crate::project_file::unpause(&paused, &unclosed);
             for request in &requests {
                 if !crate::lifecycle::recover_prepared(&directory, request).unwrap_or(false) {
                     let _ = crate::lifecycle::transition(
