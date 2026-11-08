@@ -5439,7 +5439,7 @@ test("says which projects' files need the owner, in the projects view and the ov
   const files = page.getByRole("region", { name: "Project files" });
   // shop's and peak-coach's wait for trust, api's and billing's have items to approve, recipes' is invalid.
   await expect(files.locator(".overview__item")).toHaveCount(5);
-  await expect(files.locator(".overview__item", { hasText: "api" })).toContainText("1 added to muxscope.toml waits for your approval");
+  await expect(files.locator(".overview__item", { hasText: "api" })).toContainText("2 added to muxscope.toml wait for your approval");
   await expect(files.locator(".overview__item", { hasText: "peak-coach" })).toContainText("waits for you to trust its folder");
   await expect(files.locator(".overview__item", { hasText: "billing" })).toContainText("2 added to muxscope.toml wait for your approval");
   await files.locator(".overview__item", { hasText: "recipes" }).click();
