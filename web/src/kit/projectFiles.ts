@@ -2,54 +2,19 @@
 // declares with their states, and what a trusted file added since, waiting for
 // the owner's approval (docs/project-file.md).
 import { MAX_TEAM_DEPTH } from "./chatState";
-import { arr, obj, str } from "./models";
+import { arr } from "./models";
 import type * as Wire from "./wire";
 
-export type ProjectFile = Wire.ProjectFile & { hash: string; agents: DeclaredAgent[]; schedules: string[]; pending: Wire.PendingItem[] };
+export type ProjectFile = Wire.ProjectFile & Required<Pick<Wire.ProjectFile, "hash" | "agents" | "schedules" | "pending">>;
 export type DeclaredAgent = Wire.DeclaredAgent;
 export type DeclaredState = Wire.DeclaredState;
+export type FileSchedule = Wire.FileSchedule;
 
-const FILE_STATES: Wire.ProjectFileState[] = ["untrusted", "invalid", "missing", "trusted"];
-const AGENT_STATES: DeclaredState[] = ["running", "starting", "waiting", "paused", "failed", "superseded", "awaiting_approval", "untrusted"];
-
-/** `project_files`' `files`, as the reply and the event carry them; anything unreadable is left out. */
+/** `project_files`' `files`, as the reply and the event carry them, with the lists the wire leaves out when empty. */
 export function parseProjectFiles(value: unknown): ProjectFile[] {
-  return arr(value).flatMap((entry): ProjectFile[] => {
-    const f = obj(entry);
-    const folder = str(f.folder);
-    const state = f.state as Wire.ProjectFileState;
-    if (!folder || !FILE_STATES.includes(state)) return [];
-    const agents = arr(f.agents).flatMap((raw): DeclaredAgent[] => {
-      const a = obj(raw);
-      const id = str(a.id);
-      // A state this client does not know reads as waiting: never running, never startable.
-      const agentState = AGENT_STATES.includes(a.state as DeclaredState) ? (a.state as DeclaredState) : "waiting";
-      if (!id) return [];
-      const name = str(a.name);
-      const reason = str(a.reason);
-      const key = str(a.conversation_key);
-      const manager = str(a.manager);
-      return [{ id, state: agentState, ...(name ? { name } : {}), ...(reason ? { reason } : {}), ...(key ? { conversation_key: key } : {}), ...(manager ? { manager } : {}) }];
-    });
-    const pending = arr(f.pending).flatMap((raw): Wire.PendingItem[] => {
-      const p = obj(raw);
-      const kind = str(p.kind);
-      const id = str(p.id);
-      return kind && id ? [{ kind, id }] : [];
-    });
-    const error = str(f.error);
-    return [
-      {
-        folder,
-        project: str(f.project) ?? folder.split("/").filter(Boolean).at(-1) ?? folder,
-        hash: str(f.hash) ?? "",
-        state,
-        ...(error ? { error } : {}),
-        agents,
-        schedules: arr(f.schedules).flatMap((s) => (typeof s === "string" ? [s] : [])),
-        pending,
-      },
-    ];
+  return arr(value).map((entry) => {
+    const file = entry as Wire.ProjectFile;
+    return { ...file, hash: file.hash ?? "", agents: file.agents ?? [], schedules: file.schedules ?? [], pending: file.pending ?? [] };
   });
 }
 
@@ -119,6 +84,30 @@ export function declaredTree(agents: readonly DeclaredAgent[]): DeclaredRow[] {
   // Anything left sits in a loop: listed at the top, never lost.
   for (const agent of agents) visit(agent, 0);
   return rows;
+}
+
+const PROVIDERS: Record<string, string> = { claude: "Claude Code", codex: "Codex", omp: "omp", opencode: "OpenCode" };
+const providerName = (provider: string) => PROVIDERS[provider] ?? provider;
+
+/** What starting a declared agent starts, in one line: "Lead (lead): Claude Code, opus, medium effort, manages a team, in Lead's team". */
+export function agentLine(agent: DeclaredAgent, agents: readonly DeclaredAgent[] = []): string {
+  const manager = agent.manager ? agents.find((a) => a.id === agent.manager) : undefined;
+  const parts = [providerName(agent.provider), agent.model, agent.effort && `${agent.effort} effort`, agent.manages && "manages a team", agent.manager && `in ${manager?.name ?? agent.manager}’s team`];
+  return `Agent ${agent.name ?? agent.id}${agent.name && agent.name !== agent.id ? ` (${agent.id})` : ""}: ${parts.filter(Boolean).join(", ")}`;
+}
+
+/** When a file schedule runs and what it starts, in one line: "Schedule nightly-review: cron 0 3 * * * (Europe/Athens), prompts lead". */
+export function scheduleLine(schedule: FileSchedule): string {
+  const when = schedule.cron ? `cron ${schedule.cron}${schedule.timezone ? ` (${schedule.timezone})` : ""}` : schedule.at ? `once at ${schedule.at}` : "on demand";
+  const what = schedule.agent ? `prompts ${schedule.agent}` : `${schedule.reuse ? "the same" : "a new"} ${providerName(schedule.provider)} agent each run${schedule.cwd ? ` in ${schedule.cwd}` : ""}`;
+  return `Schedule ${schedule.id}: ${when}, ${what}`;
+}
+
+/** What approving a pending item starts, from the detail it carries. */
+export function pendingLine(item: Wire.PendingItem, agents: readonly DeclaredAgent[] = []): string {
+  if (item.agent) return agentLine(item.agent, agents);
+  if (item.schedule) return scheduleLine(item.schedule);
+  return `${item.kind === "agent" ? "Agent" : "Schedule"} ${item.id}`;
 }
 
 /** Whether a refusal says the file changed since the owner was shown it. */

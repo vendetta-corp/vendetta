@@ -4,21 +4,32 @@
 import { CalendarClock, Check, FileCode2, Play, ShieldCheck } from "lucide-react";
 import { shortPath } from "../kit/launch";
 import { type AgentState, type Topic } from "../kit/models";
-import { type DeclaredAgent, type ProjectFile, DECLARED_LABEL, awaitsApproval, canStart, declaredTree, reasonText } from "../kit/projectFiles";
+import { type DeclaredAgent, type ProjectFile, DECLARED_LABEL, agentLine, awaitsApproval, canStart, declaredTree, pendingLine, reasonText, scheduleLine } from "../kit/projectFiles";
+import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, type Confirmation, cx } from "./common";
 
 const FILE_LABEL: Record<ProjectFile["state"], string> = { untrusted: "Waiting for trust", invalid: "Invalid", missing: "Missing", trusted: "Trusted" };
 
+/** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {
-  const agents = file.agents.map((a) => `Agent ${a.name ?? a.id}`);
-  const schedules = file.schedules.map((id) => `Schedule ${id}`);
   return {
     title: `Trust ${shortPath(file.folder)}?`,
-    items: [...agents, ...schedules],
+    items: [...file.agents.map((a) => agentLine(a, file.agents)), ...file.schedules.map(scheduleLine)],
     message: "Its agents start and keep running, and its schedules are added. Later edits to them apply without asking; anything the file adds afterwards waits for your approval.",
     confirm: "Trust folder",
     onConfirm: () => void store.trustProject(file, true),
+  };
+}
+
+/** Approving starts the one agent, or adds the one schedule, the file added since it was trusted. */
+export function approveConfirmation(file: ProjectFile, item: PendingItem): Confirmation {
+  return {
+    title: `Approve ${item.id}?`,
+    items: [pendingLine(item, file.agents)],
+    message: item.kind === "agent" ? `It was added to ${shortPath(file.folder)}/muxscope.toml since you trusted the folder. Approving starts it, and it keeps running.` : `It was added to ${shortPath(file.folder)}/muxscope.toml since you trusted the folder. Approving adds it to the scheduler.`,
+    confirm: "Approve",
+    onConfirm: () => void store.approveProjectItem(file, item.kind, item.id),
   };
 }
 
@@ -76,16 +87,16 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
       {file.agents.length > 0 && (
         <div className="list" aria-label="Declared agents">
           {declaredTree(file.agents).map(({ agent, depth }) => (
-            <DeclaredRow key={agent.id} file={file} agent={agent} depth={depth} />
+            <DeclaredRow key={agent.id} file={file} agent={agent} depth={depth} onConfirm={onConfirm} />
           ))}
         </div>
       )}
       {pendingSchedules.map((p) => (
-        <PendingSchedule key={p.id} file={file} id={p.id} />
+        <PendingSchedule key={p.id} file={file} item={p} onConfirm={onConfirm} />
       ))}
       {file.schedules.length > 0 && (
         <a className="project-file__schedules small" href={`#/schedules/${encodeURIComponent(file.project)}`}>
-          <CalendarClock size={13} aria-hidden /> Schedules from the file: <span className="mono">{file.schedules.join(", ")}</span>
+          <CalendarClock size={13} aria-hidden /> Schedules from the file: <span className="mono">{file.schedules.map((x) => x.id).join(", ")}</span>
         </a>
       )}
     </section>
@@ -98,12 +109,13 @@ function rowState(agent: DeclaredAgent, topic?: Topic): AgentState {
   return agent.state === "starting" || agent.state === "waiting" ? "starting" : agent.state === "running" ? "unknown" : "exited";
 }
 
-function DeclaredRow({ file, agent, depth }: { file: ProjectFile; agent: DeclaredAgent; depth: number }) {
+function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFile; agent: DeclaredAgent; depth: number; onConfirm: (c: Confirmation) => void }) {
   const topic = useApp((s) => Object.values(s.state.topics).find((t) => t.declared?.folder === file.folder && t.declared.id === agent.id));
   const busy = useApp((s) => s.fileBusy.has(`${file.folder} agent:${agent.id}`));
   const name = agent.name ?? agent.id;
   const why = reasonText(agent.reason);
   const approve = file.state === "trusted" && awaitsApproval(file, agent);
+  const pending = file.pending.find((p) => p.kind === "agent" && p.id === agent.id) ?? { kind: "agent", id: agent.id, agent };
   const state = rowState(agent, topic);
   const body = (
     <>
@@ -132,7 +144,7 @@ function DeclaredRow({ file, agent, depth }: { file: ProjectFile; agent: Declare
         <span className="row__link declared-row__open">{body}</span>
       )}
       {approve && (
-        <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => void store.approveProjectItem(file, "agent", agent.id)}>
+        <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => onConfirm(approveConfirmation(file, pending))}>
           Approve
         </Button>
       )}
@@ -145,7 +157,8 @@ function DeclaredRow({ file, agent, depth }: { file: ProjectFile; agent: Declare
   );
 }
 
-function PendingSchedule({ file, id }: { file: ProjectFile; id: string }) {
+function PendingSchedule({ file, item, onConfirm }: { file: ProjectFile; item: PendingItem; onConfirm: (c: Confirmation) => void }) {
+  const id = item.id;
   const busy = useApp((s) => s.fileBusy.has(`${file.folder} schedule:${id}`));
   return (
     <div className="project-file__pending">
@@ -153,7 +166,7 @@ function PendingSchedule({ file, id }: { file: ProjectFile; id: string }) {
       <span>
         Schedule <span className="mono">{id}</span> was added since you trusted the file and waits for your approval.
       </span>
-      <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => void store.approveProjectItem(file, "schedule", id)}>
+      <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => onConfirm(approveConfirmation(file, item))}>
         Approve
       </Button>
     </div>

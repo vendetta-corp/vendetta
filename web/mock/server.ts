@@ -1552,6 +1552,8 @@ function change(next: J): J {
  * billing's are trusted with an agent (and billing's a schedule) added since, billing's with a declared
  * team, and recipes' does not check.
  */
+const BILLING_DOCS = { id: "docs", name: "API docs", state: "awaiting_approval", manager: "lead", provider: "omp", effort: "low", manages: false };
+const BILLING_DEPS = { id: "weekly-deps", cron: "0 9 * * 1", timezone: "Europe/Athens", provider: "codex", reuse: true, cwd: "/home/demo/billing/backend" };
 const INITIAL_PROJECT_FILES: J[] = [
   {
     folder: "/home/demo/shop", project: "shop", hash: "shop-1", state: "untrusted",
@@ -1575,19 +1577,22 @@ const INITIAL_PROJECT_FILES: J[] = [
   },
   {
     folder: "/home/demo/peak-coach", project: "peak-coach", hash: "coach-1", state: "untrusted",
-    agents: [{ id: "coach", name: "Coach", state: "untrusted" }, { id: "meals", name: "Meal planner", state: "untrusted", manager: "coach" }],
-    schedules: ["morning-plan"],
+    agents: [
+      { id: "coach", name: "Coach", state: "untrusted", provider: "claude", model: "opus", effort: "medium", manages: true },
+      { id: "meals", name: "Meal planner", state: "untrusted", manager: "coach", provider: "codex", manages: false },
+    ],
+    schedules: [{ id: "morning-plan", cron: "30 7 * * *", timezone: "Europe/Athens", agent: "coach", provider: "claude", reuse: false }],
   },
   {
     folder: "/home/demo/billing", project: "billing", hash: "billing-1", state: "trusted",
     agents: [
-      { id: "lead", name: "Billing lead", state: "running", conversation_key: "claude:billing-lead" },
-      { id: "backend", name: "Invoice API", state: "paused", manager: "lead" },
-      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop", manager: "lead" },
-      { id: "docs", name: "API docs", state: "awaiting_approval", manager: "lead" },
+      { id: "lead", name: "Billing lead", state: "running", conversation_key: "claude:billing-lead", provider: "claude", model: "opus", effort: "high", manages: true },
+      { id: "backend", name: "Invoice API", state: "paused", manager: "lead", provider: "codex", manages: false },
+      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop", manager: "lead", provider: "claude", model: "sonnet", manages: false },
+      BILLING_DOCS,
     ],
-    schedules: ["nightly-review", "weekly-deps"],
-    pending: [{ kind: "agent", id: "docs" }, { kind: "schedule", id: "weekly-deps" }],
+    schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }, BILLING_DEPS],
+    pending: [{ kind: "agent", id: "docs", agent: BILLING_DOCS }, { kind: "schedule", id: "weekly-deps", schedule: BILLING_DEPS }],
   },
   { folder: "/home/demo/recipes", project: "recipes", hash: "recipes-1", state: "invalid", error: "agents.cook: unknown key `nmae`", agents: [], schedules: [] },
 ];
@@ -2353,6 +2358,7 @@ function handle(ws: any, frame: J) {
           // As the server: the owner trusts a folder once; its agents start.
           const file = projectFiles.find((f) => f.folder === frame.args?.folder);
           if (!file || typeof frame.args?.trusted !== "boolean") return fail("Unknown project folder");
+          if (frame.args.trusted && file.state === "invalid") return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
           if (frame.args.trusted && frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
           file.state = frame.args.trusted ? "trusted" : "untrusted";
           file.pending = [];
@@ -2372,6 +2378,7 @@ function handle(ws: any, frame: J) {
         case "approve_project_item": {
           // As the server: an id a trusted file added runs once approved.
           const file = projectFiles.find((f) => f.folder === frame.args?.folder);
+          if (file?.state === "invalid") return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
           if (!file || file.state !== "trusted") return fail("That folder is not trusted");
           if (frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
           file.pending = (file.pending ?? []).filter((p: J) => !(p.kind === frame.args?.kind && p.id === frame.args?.id));

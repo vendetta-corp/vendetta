@@ -5361,13 +5361,20 @@ test("shows a project's declared team with each agent's state, nested by its dec
   await expect(declaredRow(card, "lead").locator('a[href="#/topic/t16"]')).toBeVisible();
   await expect(declaredRow(card, "lead").getByRole("button")).toHaveCount(0);
   await expect(declaredRow(card, "tests").getByRole("button", { name: "Start" })).toBeVisible();
+  // Approving says exactly what it starts, and sends the hash shown.
   await declaredRow(card, "docs").getByRole("button", { name: "Approve" }).click();
+  const confirm = page.getByRole("dialog", { name: "Approve docs?" });
+  await expect(confirm.locator("li")).toHaveText(["Agent API docs (docs): omp, low effort, in Billing lead’s team"]);
+  await confirm.getByRole("button", { name: "Approve" }).click();
   await expect(page.locator(".toast")).toContainText("Approved docs");
   expect(approved).toEqual([{ folder: "/home/demo/billing", kind: "agent", id: "docs", hash: "billing-1" }]);
   await expect(declaredRow(card, "docs")).toContainText("Running");
   await expect(declaredRow(card, "docs").getByRole("button")).toHaveCount(0);
   // A schedule the file added waits too.
   await card.locator(".project-file__pending", { hasText: "weekly-deps" }).getByRole("button", { name: "Approve" }).click();
+  const schedule = page.getByRole("dialog", { name: "Approve weekly-deps?" });
+  await expect(schedule.locator("li")).toHaveText(["Schedule weekly-deps: cron 0 9 * * 1 (Europe/Athens), the same Codex agent each run in /home/demo/billing/backend"]);
+  await schedule.getByRole("button", { name: "Approve" }).click();
   await expect(card.locator(".project-file__pending")).toHaveCount(0);
   expect(approved.at(-1)).toEqual({ folder: "/home/demo/billing", kind: "schedule", id: "weekly-deps", hash: "billing-1" });
   // The paused member's chat is listed with the exited ones until Start runs it again.
@@ -5393,9 +5400,12 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   await fetch(`${MOCK}/project-file?folder=/home/demo/peak-coach&hash=coach-2`);
   await card.getByRole("button", { name: "Trust" }).click();
   const dialog = page.getByRole("dialog", { name: "Trust ~/peak-coach?" });
-  await expect(dialog).toContainText("Agent Coach");
-  await expect(dialog).toContainText("Agent Meal planner");
-  await expect(dialog).toContainText("Schedule morning-plan");
+  // Exactly what trusting starts: each agent and schedule, as the file the page showed declares them.
+  await expect(dialog.locator("li")).toHaveText([
+    "Agent Coach (coach): Claude Code, opus, medium effort, manages a team",
+    "Agent Meal planner (meals): Codex, in Coach’s team",
+    "Schedule morning-plan: cron 30 7 * * * (Europe/Athens), prompts coach",
+  ]);
   await dialog.getByRole("button", { name: "Trust folder" }).click();
   await expect(page.locator(".toast")).toContainText("The file changed since it was shown. Look at it again.");
   await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
