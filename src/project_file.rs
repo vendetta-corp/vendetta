@@ -760,16 +760,40 @@ pub(crate) fn is_declared(conversation: &str, process: &str) -> bool {
 }
 
 /// The owner stopped it: it is not started again until they start it.
-pub(crate) fn pause(keys: &[&str]) -> Result<bool> {
+/// Returns the bindings this paused, which `unpause` takes back.
+pub(crate) fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
     update(|store| {
-        let mut any = false;
+        let mut paused = Vec::new();
         for agent in &mut store.agents {
-            if agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key)) {
-                any |= !agent.paused;
+            if agent.active()
+                && !agent.paused
+                && keys.iter().any(|key| !key.is_empty() && agent.names(key))
+            {
                 agent.paused = true;
+                paused.push((agent.folder.clone(), agent.id.clone()));
             }
         }
-        Ok(any)
+        Ok(paused)
+    })
+}
+
+/// Takes back `pause`'s pause of those bindings among `paused` that `keys`
+/// name: their stop failed, and they still run.
+pub(crate) fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
+    if paused.is_empty() {
+        return Ok(());
+    }
+    update(|store| {
+        for agent in &mut store.agents {
+            if paused
+                .iter()
+                .any(|(folder, id)| agent.folder == *folder && agent.id == *id)
+                && keys.iter().any(|key| !key.is_empty() && agent.names(key))
+            {
+                agent.paused = false;
+            }
+        }
+        Ok(())
     })
 }
 
