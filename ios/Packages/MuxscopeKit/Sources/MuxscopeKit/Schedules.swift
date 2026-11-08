@@ -148,6 +148,9 @@ public struct Schedule: Equatable, Sendable, Identifiable {
     /// Edited and deleted only in its file.
     public var readOnly: Bool { file != nil }
 
+    /// What it is called: a file schedule by its id in the file, not the internal one.
+    public var title: String { file?.id ?? id }
+
     public init(
         id: String, cron: String? = nil, at: String? = nil, onDemand: Bool = false, timezone: String? = nil,
         provider: String? = nil, sessionId: String? = nil, target: ScheduleTarget = .new, sessionFile: String? = nil,
@@ -242,7 +245,7 @@ public struct SchedulerStatus: Equatable, Sendable {
     public init(json: JSON) {
         running = json["running"].bool ?? false
         schedules = (json["schedules"].array ?? []).compactMap(Schedule.init(record:))
-            .sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 }
 

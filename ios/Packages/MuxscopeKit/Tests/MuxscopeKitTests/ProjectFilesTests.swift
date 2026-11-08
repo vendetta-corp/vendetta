@@ -169,7 +169,10 @@ final class ProjectFilesTests: XCTestCase {
         let schedule = Schedule(record: record)!
         XCTAssertTrue(schedule.readOnly)
         XCTAssertEqual(schedule.file, ScheduleSource(folder: "/src/shop", id: "nightly", agent: "lead"))
-        XCTAssertFalse(Schedule(record: ["schedule": ["id": "mine", "prompt": "x"]])!.readOnly)
+        XCTAssertEqual(schedule.title, "nightly")
+        let mine = Schedule(record: ["schedule": ["id": "mine", "prompt": "x"]])!
+        XCTAssertFalse(mine.readOnly)
+        XCTAssertEqual(mine.title, "mine")
     }
 }
 
