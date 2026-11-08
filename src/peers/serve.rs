@@ -387,6 +387,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
         control,
         allowed: HashMap::new(),
         references: HashSet::new(),
+        pages: HashSet::new(),
         process_keys: Arc::new(Mutex::new(HashSet::new())),
         subscription: None,
     };
@@ -433,6 +434,9 @@ struct Session {
     allowed: HashMap<String, Shown>,
     /// Final references this connection was given, which `read_final` takes.
     references: HashSet<String>,
+    /// Pages the text this connection was shown links, which
+    /// `read_agent_page` takes: a machine's pages are all its chats'.
+    pages: HashSet<String>,
     /// Process keys of the shared agents last listed, whose transcript
     /// events this connection hears.
     process_keys: Arc<Mutex<HashSet<String>>>,
@@ -723,6 +727,14 @@ impl Session {
             "share_role: a viewer cannot {method}"
         );
         let via = via(params.as_object_mut().and_then(|map| map.remove("via")));
+        if method == "read_agent_page" {
+            ensure!(
+                params["page"]
+                    .as_str()
+                    .is_some_and(|page| self.pages.contains(page)),
+                "share_none: a page you were not shown"
+            );
+        }
         if method == "wait_for_agent" {
             let seconds = params["timeout_seconds"].as_u64().unwrap_or(10);
             params["timeout_seconds"] = json!(seconds.min(WAIT_SECONDS));
@@ -761,7 +773,21 @@ impl Session {
         if method == "read_agent_messages" {
             self.remember_references(&result);
         }
+        if matches!(method, "read_agent_messages" | "read_agent_history") {
+            self.remember_pages(&result);
+        }
         Ok(result)
+    }
+
+    fn remember_pages(&mut self, result: &Value) {
+        let mut texts = Vec::new();
+        texts_of(result, &mut texts);
+        for page in texts.into_iter().flat_map(pages_in) {
+            if self.pages.len() >= 4096 {
+                self.pages.clear();
+            }
+            self.pages.insert(page);
+        }
     }
 
     fn remember_references(&mut self, result: &Value) {
@@ -783,7 +809,9 @@ impl Session {
             self.references.contains(&reference.to_string()),
             "share_none: a reply you were not shown"
         );
-        self.control.call("read_final", params)
+        let result = self.control.call("read_final", params)?;
+        self.remember_pages(&result);
+        Ok(result)
     }
 
     fn create(&mut self, params: Value) -> Result<Value> {
@@ -874,6 +902,69 @@ impl Session {
         }
         Ok(json!({ "projects": projects }))
     }
+}
+
+/// Every string under a `text` key, at any depth.
+fn texts_of<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
+    match value {
+        Value::Object(map) => {
+            for (key, value) in map {
+                match value {
+                    Value::String(text) if key == "text" => texts.push(text),
+                    _ => texts_of(value, texts),
+                }
+            }
+        }
+        Value::Array(list) => list.iter().for_each(|value| texts_of(value, texts)),
+        _ => {}
+    }
+}
+
+/// The pages a text links, as a machine's page links name them: a web
+/// client's `?page=NAME`, or a `NAME.html` file. Anything it names counts:
+/// it only lets a person read what they were shown a link to.
+fn pages_in(text: &str) -> Vec<String> {
+    let ends = |c: char| c.is_whitespace() || "<>()[]\"'`&#".contains(c);
+    let mut pages = Vec::new();
+    for (at, _) in text.match_indices("?page=") {
+        let tail = &text[at + "?page=".len()..];
+        let name = &tail[..tail.find(ends).unwrap_or(tail.len())];
+        pages.extend(page_name(
+            name.trim_end_matches(['.', ',', ';', ':', '!', '?']),
+        ));
+    }
+    for (at, _) in text.match_indices(".html") {
+        let head = &text[..at];
+        let start = head
+            .rfind(|c: char| ends(c) || c == '/')
+            .map_or(0, |start| {
+                start + head[start..].chars().next().map_or(1, char::len_utf8)
+            });
+        pages.extend(page_name(&head[start..]));
+    }
+    pages
+}
+
+fn page_name(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    let name = String::from_utf8(out).ok()?;
+    (!name.is_empty()
+        && name.len() <= 150
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c == '/' || c.is_control()))
+    .then_some(name)
 }
 
 fn write_events(
@@ -984,6 +1075,25 @@ mod tests {
         assert!(slots.take("groceries", "carol").is_some());
         drop(bob);
         assert!(slots.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_page_is_one_a_shown_text_links() {
+        let shown = json!({"messages": [
+            {"text": "[The plan](file:///home/agent/.local/state/muxscope/pages/plan.html)"},
+            {"text": "See https://host.ts.net/?page=my%20board&x=1, or (list.html)."},
+            {"text": "nothing here", "final_reference": {"text": "not.html"}},
+        ]});
+        let mut texts = Vec::new();
+        texts_of(&shown, &mut texts);
+        let pages: HashSet<String> = texts.into_iter().flat_map(pages_in).collect();
+        let expected: HashSet<String> = ["plan", "my board", "list", "not"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(pages, expected);
+        assert_eq!(pages_in("../secret.html"), ["secret"]);
+        assert!(pages_in(".hidden.html").is_empty());
     }
 
     #[test]

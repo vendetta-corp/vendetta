@@ -560,7 +560,9 @@ deletions apply, and a deleted conversation leaves every receiver.
 A person makes at most 4 calls into one of the sharer's machines at once, and all
 people together 8, so the owner keeps the rest of its link; more are refused
 (`machine_busy`), as is a call while every channel of the link is busy, which leaves the
-calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds. The
+calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds.
+`read_agent_page` across a share takes only a page that a message or reply the
+connection was shown links (`share_none` otherwise): a machine's pages are all its chats'. The
 listener takes a connection only from a uid in its directory, read from the socket before
 anything else, at most 16 at once from each uid and 64 in all. A link
 takes frames of at most 24 MiB from another person's worker and keeps no listing entry
