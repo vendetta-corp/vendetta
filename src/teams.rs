@@ -486,6 +486,43 @@ pub fn brief(
     text
 }
 
+/// What a briefed manager is told when it joins `above`'s team.
+pub fn joined(above: &Listed, muted: bool) -> String {
+    let mut text = format!(
+        "Muxscope team change: you joined {}'s team ({}). That manager leads you now, not the \
+owner directly; you keep leading your own team.",
+        shown_name(above),
+        above.key
+    );
+    text.push_str(if muted {
+        " You are muted: your finished turns, questions, approvals, errors, and exit reach it as \
+its \"Muxscope team update\" prompts, never the owner, and so do your replies to its prompts \
+and the owner's. A turn a team update of yours starts reaches it only when you run `muxscope \
+agent notify` in that turn."
+    } else {
+        " You are not muted, so your replies and alerts still reach the owner as well."
+    });
+    text
+}
+
+/// What a briefed manager is told when it leaves `former`'s team.
+pub fn left(former: &Listed, muted: bool) -> String {
+    let mut text = format!(
+        "Muxscope team change: you left {}'s team ({}). You report to the owner again; you keep \
+leading your own team.",
+        shown_name(former),
+        former.key
+    );
+    if muted {
+        text.push_str(
+            " You are still muted, so nothing you do alerts the owner until they unmute you.",
+        );
+    } else {
+        text.push_str(OWNER);
+    }
+    text
+}
+
 /// What a manager is told when its team changes without its asking.
 pub fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
     let mut parts = Vec::new();
@@ -725,6 +762,18 @@ mod tests {
         );
         assert!(loud.contains("not muted") && !loud.contains("never the owner"));
         assert!(loud.contains("Replies to the owner's prompts always reach them"));
+        // A briefed manager joining or leaving a team is told where its replies go.
+        let joined_muted = joined(&lead, true);
+        assert!(joined_muted.contains("you joined Release lead's team (conv-lead)"));
+        assert!(joined_muted.contains("never the owner"));
+        assert!(joined(&lead, false).contains("still reach the owner"));
+        let left_muted = left(&lead, true);
+        assert!(left_muted.contains("you left Release lead's team (conv-lead)"));
+        assert!(
+            left_muted.contains("You report to the owner again")
+                && left_muted.contains("still muted")
+        );
+        assert!(left(&lead, false).contains("Replies to the owner's prompts always reach them"));
         let notice = notice(&[], std::slice::from_ref(&member)).unwrap();
         assert!(notice.contains("left your team") && notice.contains("conv-a"));
         assert!(super::notice(&[], &[]).is_err());

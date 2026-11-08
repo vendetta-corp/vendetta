@@ -8,7 +8,8 @@ one; muting: who may mute whom, refusals, `muted` on every listing, and the
 change events; and a manager deleting members it no longer needs, only its
 own and never a kept one. Nested teams: a manager's create --manager starts a
 sub-manager in its team, muted, briefed with its manager, with its own members;
-cycles and the Master refuse; releasing a sub-manager keeps its team; a manager
+cycles and the Master refuse; releasing a sub-manager keeps its team, and a
+briefed manager is told as it leaves or joins a team; a manager
 deletes a sub-manager only once its team is empty. Every agent is a harmless
 fixture that logs its input."""
 import json
@@ -505,17 +506,38 @@ def main():
             assert {t['manager']: t['members'] for t in rpc.call('teams')['teams']}[sub] == [deep_key]
             print('PASS a cycle refuses at any depth, and the Master never joins a sub-manager')
 
-            # Released, a sub-manager leaves its manager and keeps its own team.
+            # Released, a sub-manager leaves its manager and keeps its own team; both
+            # are told, once, and its mute stays as it was.
             before = typed(receipt['pane'])
+            sub_before = typed(sub_receipt['pane'])
             released = rpc.call('release_agents', {'agents': [sub]})
             assert released['released'] == [sub] and released['dismissed'] == [], released
-            assert released['notified'] is True, released
+            assert released['notified'] is True and released['members_notified'] == [sub], released
             wait_for(lambda: 'left your team' in typed(receipt['pane'])[len(before):],
                      'The manager was not told')
+            told = wait_for(lambda: 'You report to the owner again' in typed(sub_receipt['pane'])[len(sub_before):]
+                            and typed(sub_receipt['pane'])[len(sub_before):],
+                            'The sub-manager was not told it left')
+            assert lead in told and 'still muted' in told, told
             assert placed()[sub]['managed_by'] is None and placed()[deep_key]['managed_by'] == sub
-            assert rpc.call('assign_agents', {'manager': lead, 'members': [sub]})['members'] == [sub]
-            assert placed()[sub]['managed_by'] == lead
-            print('PASS a released sub-manager leaves its manager, keeping its own team')
+            assert placed()[sub]['muted'] is True
+            sub_before = typed(sub_receipt['pane'])
+            rejoined = rpc.call('assign_agents', {'manager': lead, 'members': [sub]})
+            assert rejoined['members'] == [sub] and rejoined['members_notified'] == [sub], rejoined
+            told = wait_for(lambda: 'you joined' in typed(sub_receipt['pane'])[len(sub_before):]
+                            and typed(sub_receipt['pane'])[len(sub_before):],
+                            'The sub-manager was not told it joined')
+            assert f'team ({lead})' in told and 'never the owner' in told, told
+            assert told.count('Muxscope team change') == 1, told
+            assert 'OWNED MANAGER INSTRUCTIONS' not in told, 'A briefed manager was briefed again'
+            assert placed()[sub]['managed_by'] == lead and placed()[sub]['muted'] is True
+            # An agent that is no manager gets no such notice.
+            plain = rpc.call('release_agents', {'agents': [key['c']]})
+            assert plain['members_notified'] == [], plain
+            assert rpc.call('assign_agents', {'manager': lead, 'members': [key['c']]})[
+                'members_notified'] == []
+            print('PASS a released sub-manager leaves its manager, keeping its own team and mute; '
+                  'a briefed manager is told once as it leaves and joins a team')
 
             # A manager deletes a sub-manager only once its team is empty.
             refused = run_as(manager_pid, 'delete', sub, code=1)
