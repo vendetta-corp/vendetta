@@ -1167,6 +1167,16 @@ impl Control {
         known(keys, &live, &history)
     }
 
+    /// The manager whose team `key` is in, as a brief names it, when `key`
+    /// is muted: its replies reach that manager, not the owner.
+    fn above(&mut self, key: &str) -> Option<crate::teams::Listed> {
+        let manager = crate::teams::current().manager_of(key)?.to_owned();
+        if !crate::mutes::current().contains(key) {
+            return None;
+        }
+        self.known(&[manager]).pop()
+    }
+
     /// Refuses a team call that names too many agents, the same one twice,
     /// or the Master.
     fn check_team_call(&mut self, keys: &[String]) -> Result<()> {
@@ -1381,9 +1391,10 @@ impl Control {
                         })
                     });
                 if ready {
+                    let above = self.above(&key);
                     let brief = self
                         .listed(members)
-                        .map(|listed| crate::teams::brief(project, &listed, task));
+                        .map(|listed| crate::teams::brief(project, &listed, task, above.as_ref()));
                     let told = brief
                         .map_err(|error| format!("{error:#}"))
                         .and_then(|brief| self.brief(&key, &brief, task).map_or(Ok(()), Err));
@@ -1429,6 +1440,8 @@ impl Control {
                 .cloned()
                 .unwrap_or_else(|| {
                     json!({"conversation_key": key, "state": "unknown",
+                        "manager": teams.is_manager(key),
+                        "managed_by": teams.manager_of(key),
                         "muted": crate::mutes::current().contains(key),
                         "kept": crate::kept::current().contains(key)})
                 })
@@ -1472,7 +1485,8 @@ impl Control {
         } else {
             let team = crate::teams::current().members(manager).to_vec();
             let project = self.known(&[manager.to_owned()]).remove(0).project;
-            crate::teams::brief(&project, &self.known(&team), None)
+            let above = self.above(manager);
+            crate::teams::brief(&project, &self.known(&team), None, above.as_ref())
         };
         let told = if change.briefed {
             self.tell_manager(manager, &text)
@@ -1593,8 +1607,14 @@ impl Control {
             .or_else(|| conversation_of(key, &history["entries"]))
             .transpose()?
             .with_context(|| format!("Unknown agent {key}"))?;
-        if crate::teams::current().manager_of(&conversation) != Some(caller.as_str()) {
+        let teams = crate::teams::current();
+        if teams.manager_of(&conversation) != Some(caller.as_str()) {
             return Ok(rejected("A manager deletes only members of its own team"));
+        }
+        if !teams.members(&conversation).is_empty() {
+            return Ok(rejected(
+                "It manages a team that still has members; it deletes or releases them first",
+            ));
         }
         let kept = crate::kept::checked().map_err(anyhow::Error::msg)?;
         let mut processes = live["agents"]
@@ -4261,11 +4281,13 @@ impl Control {
                     );
                     self.check_team_call(&args.members)?;
                     self.listed(&args.members)?;
-                    // Refuses the members a team cannot take before anything starts.
-                    crate::teams::current()
-                        .as_ref()
-                        .clone()
-                        .assign("\0new manager", &args.members)?;
+                    // Refuses the members a team cannot take before anything
+                    // starts: a manager's new manager joins its team.
+                    let mut trial = crate::teams::current().as_ref().clone();
+                    if let Some(launcher) = self.launcher().filter(|key| trial.is_manager(key)) {
+                        trial.assign(&launcher, &["\0new manager".to_owned()])?;
+                    }
+                    trial.assign("\0new manager", &args.members)?;
                 } else {
                     ensure!(
                         args.members.is_empty() && args.task.is_none() && args.team.is_empty(),
@@ -4289,9 +4311,7 @@ impl Control {
                 // An agent its manager starts runs as the owner configured for
                 // teams, but for what its profile names.
                 let choice = match &launcher {
-                    Some(launcher)
-                        if !args.manager && crate::teams::current().is_manager(launcher) =>
-                    {
+                    Some(launcher) if crate::teams::current().is_manager(launcher) => {
                         let teams = crate::teams::current();
                         let mut choice = crate::harnesses::team_choice(
                             provider,
@@ -4378,10 +4398,17 @@ impl Control {
                             receipt.target
                         )
                     })?;
+                    // A manager's new manager joins its team, muted, as members do.
+                    let above = launcher
+                        .as_ref()
+                        .filter(|launcher| crate::teams::current().is_manager(launcher));
                     crate::teams::update(|teams| {
                         teams.assign(key, &args.members)?;
                         for (name, choice) in &args.team {
                             teams.set_choice(key, name, choice.clone())?;
+                        }
+                        if let Some(above) = above {
+                            teams.assign(above, std::slice::from_ref(key))?;
                         }
                         Ok(())
                     })
@@ -4393,6 +4420,12 @@ impl Control {
                             )
                         },
                     )?;
+                    if above.is_some() {
+                        muted = crate::mutes::update(|mutes| {
+                            crate::mutes::set(mutes, std::slice::from_ref(key), true)
+                        })
+                        .is_ok();
+                    }
                     briefing = Some(self.brief_manager(
                         &receipt,
                         key,

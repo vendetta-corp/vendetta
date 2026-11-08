@@ -211,3 +211,9 @@ prompt, so you are the owner's news of them:
   owner, rather than flagging every turn.
 - Link each agent and reply you mention (see References). Team updates carry the links.
 - `muxscope agent unmute KEY` lets a member alert the owner itself; `mute` stops it.
+
+Teams nest. `muxscope agent create --manager --task …` makes a sub-manager in your team:
+it leads its own agents and reports to you as a muted member. If your brief says you are
+in another manager's team, you are that sub-manager: your events and flagged replies
+reach your manager, not the owner, so where this section says the owner, read your
+manager.

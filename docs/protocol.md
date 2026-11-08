@@ -132,23 +132,25 @@ session ID. `muxscope-protocol` exposes the presentation subset as `AgentInfo`.
 A manager is an agent with a team: other agents it leads, usually in one project.
 Teams are kept by conversation key (the process key until the provider names a
 conversation, then the conversation's) in the state directory's `teams.json`, and
-survive restarts and resumes. One level: a manager is never a member, and an agent is
-in at most one team. The Master neither manages a team nor joins one.
+survive restarts and resumes. Teams nest to any depth: a manager may be a member of
+another manager's team (a sub-manager), never in a cycle, and an agent is in at most
+one team. The Master neither manages a team nor joins one.
 `list_agents` and `list_history` entries carry `manager` (it manages a team),
-`managed_by` (its manager's conversation key, or `null`), `muted`, and `kept`
-([Auto-delete](#auto-delete)).
+`managed_by` (its direct manager's conversation key, or `null`), `muted`, and `kept`
+([Auto-delete](#auto-delete)). An entry may carry both `manager: true` and
+`managed_by`; a client nests the tree by following `managed_by` from each entry.
 
 | Method | Notes |
 |---|---|
-| `teams` | `{teams: [{manager, members: [key], choices}]}`, members in the order they joined. |
-| `team {manager?}` | `{manager, members, choices}`: the manager and each member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown"}` when neither does), and its team's `choices`. Without `manager`, the calling agent's team. |
+| `teams` | `{teams: [{manager, members: [key], choices}]}`, members in the order they joined. A sub-manager is one team's `manager` and another's member. |
+| `team {manager?}` | `{manager, members, choices}`: the manager and each direct member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown", manager, managed_by, muted, kept}` when neither does), and its team's `choices`. A member with `manager: true` leads a team of its own. Without `manager`, the calling agent's team. |
 | `set_team_choice {manager?, provider?, model?, effort?}` | Sets what the manager's agents of `provider` (default: `[harnesses] default`) run with, replacing what it had; a part left out falls to `[harnesses.PROVIDER] team`. `{manager, choices}`. Without `manager`, the calling agent's team; an agent sets only its own. Refuses an effort or model the provider does not take. |
 | `launch_options` | What `create_agent` takes: `{default_provider, providers: [{provider, models, efforts, team: {model?, effort?}}]}`, each launchable provider's suggested models (`[harnesses.PROVIDER] models`; any other may be named), its efforts lowest first (none for OpenCode), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). |
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else `[harnesses.PROVIDER] team`'s. |
-| `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/muxscope/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent a manager creates joins its team, muted; every tmux receipt carries `muted`. |
-| `assign_agents {manager?, members}` | Moves `members` into the manager's team, making it a manager. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. `{manager, members: [joined], notified, notice_error?}`. Refuses, changing nothing, unknown keys, the Master, a manager joining, a member managing, and an agent managing itself. |
-| `delete_member {agent}` | A manager deletes a member of its own team it no longer needs: stops it, if live, with one SIGTERM once it is idle with no question open, waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. `{agent: conversation_key, deleted: true, topics}`. Refuses, changing nothing, with `rejected: true` and `reason`, a caller that is not the member's manager (the owner deletes elsewhere), a kept conversation, and a member working, asking, or waiting on an approval. |
-| `release_agents {agents}` | Takes each member out of its team and dismisses each manager among them, freeing its members; managers that did not ask are told who left. `{released, dismissed, notified, notice_error?}`. |
+| `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/muxscope/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent a manager creates joins its team, muted; every tmux receipt carries `muted`. A manager that a manager creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
+| `assign_agents {manager?, members}` | Moves `members` into the manager's team, making it a manager. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. `{manager, members: [joined], notified, notice_error?}`. A manager may join a team and a member may manage one; a muted member that becomes a manager is briefed as a sub-manager. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
+| `delete_member {agent}` | A manager deletes a member of its own team it no longer needs: stops it, if live, with one SIGTERM once it is idle with no question open, waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. `{agent: conversation_key, deleted: true, topics}`. Refuses, changing nothing, with `rejected: true` and `reason`, a caller that is not the member's manager (the owner deletes elsewhere), a kept conversation, a member working, asking, or waiting on an approval, and a sub-manager whose team still has members. |
+| `release_agents {agents}` | Takes each member out of its team; a sub-manager keeps its own team. Dismisses each manager among them that is in no team, freeing its members. Managers that did not ask are told who left. `{released, dismissed, notified, notice_error?}`. |
 
 A muted agent's finished turns, questions, and approvals notify the owner nowhere;
 its chats still update. Its own `muxscope alert` and `muxscope timer` still sound.
@@ -160,7 +162,8 @@ events within 20 s of the first, through `send_message`'s guards, member titles 
 text quoted as untrusted data. A finished turn whose reply the manager already read
 through `read_agent_messages` or `read_agent_history` is left out. A notice the
 manager does not take, refused or with no live manager, gives the owner those
-events' alerts instead; none is retried.
+events' alerts instead; none is retried. A muted sub-manager is a member like any:
+its events reach its direct manager only, never one further up.
 
 A manager's turn that a team update starts is **quiet**: its final reply and progress
 alert nobody, unless the manager flags it while it runs. `list_agents` entries carry
@@ -178,7 +181,8 @@ alert nobody, unless the manager flags it while it runs. `list_agents` entries c
 A final reply is quiet when the listing that first shows its turn over says
 `quiet: true`; any later listing says the same until the next turn starts, so a reply
 read after its turn ended reads the same value. Questions, approvals, and errors of a
-quiet turn alert as usual.
+quiet turn alert as usual. For a muted sub-manager "alert" means reach its manager:
+its quiet turn reaches nobody, and once flagged reaches its manager as a team update.
 
 | Method | Notes |
 |---|---|
