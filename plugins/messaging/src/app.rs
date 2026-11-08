@@ -256,6 +256,7 @@ pub(crate) struct State {
     deletes: HashMap<String, i64>,
     /// The project machine of each chat whose agent runs in one.
     machines: HashMap<String, wire::AgentMachine>,
+    declared: HashMap<String, wire::Declared>,
     /// The anchor of the final reply each chat is being sent, until the next
     /// running turn or owner message: its photos and videos follow its text.
     pub reply_anchor: HashMap<Option<String>, String>,
@@ -270,6 +271,7 @@ pub(crate) struct BoundChat {
     pub kept: bool,
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
+    pub declared: Option<wire::Declared>,
 }
 
 /// A chat's place in a team.
@@ -352,6 +354,7 @@ impl Hub {
                 kept: HashSet::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
+                declared: HashMap::new(),
                 reply_anchor: HashMap::new(),
             }),
             media: Mutex::new(media),
@@ -780,6 +783,7 @@ impl State {
             kept: self.kept.contains(&topic.id),
             deletes_ms: self.deletes.get(&topic.id).copied(),
             machine: self.machines.get(&topic.id).cloned(),
+            declared: self.declared.get(&topic.id).cloned(),
         }
     }
 
@@ -792,6 +796,7 @@ impl State {
         let mut kept = HashSet::new();
         let mut deletes = HashMap::new();
         let mut machines = HashMap::new();
+        let mut declared = HashMap::new();
         for chat in chats {
             self.chats.insert(
                 muxscope_protocol::reference::conversation_hash(&chat.conversation_key),
@@ -805,6 +810,9 @@ impl State {
             }
             if let Some(machine) = chat.machine {
                 machines.insert(chat.topic.clone(), machine);
+            }
+            if let Some(file) = chat.declared {
+                declared.insert(chat.topic.clone(), file);
             }
             if let Some(at) = chat.deletes_ms {
                 deletes.insert(chat.topic, at);
@@ -830,10 +838,18 @@ impl State {
                 .filter(|topic| self.machines.get(*topic) != machines.get(*topic))
                 .cloned(),
         );
+        changed.extend(
+            self.declared
+                .keys()
+                .chain(declared.keys())
+                .filter(|topic| self.declared.get(*topic) != declared.get(*topic))
+                .cloned(),
+        );
         self.muted = muted;
         self.kept = kept;
         self.deletes = deletes;
         self.machines = machines;
+        self.declared = declared;
         let mut changed: Vec<String> = changed.into_iter().collect();
         changed.sort();
         for topic in changed {
@@ -2864,6 +2880,7 @@ impl Transport for App {
                     kept: chat.kept,
                     deletes_ms: chat.deletes_ms,
                     machine: chat.machine.clone(),
+                    declared: chat.declared.clone(),
                 })
             })
             .collect();

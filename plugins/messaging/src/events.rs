@@ -68,6 +68,8 @@ pub(super) struct History {
     deletes: HashMap<String, i64>,
     /// The project machine of each conversation that ran in one.
     machines: HashMap<String, crate::app_wire::AgentMachine>,
+    /// The project file that declares each declared conversation.
+    declared: HashMap<String, crate::app_wire::Declared>,
 }
 
 impl Observed {
@@ -183,7 +185,8 @@ impl Router {
             .iter()
             .chain(&history.kept)
             .chain(history.deletes.keys())
-            .chain(history.machines.keys());
+            .chain(history.machines.keys())
+            .chain(history.declared.keys());
         Some(
             keys.map(|key| {
                 let flags = Flags {
@@ -191,6 +194,7 @@ impl Router {
                     kept: history.kept.contains(key),
                     deletes_ms: history.deletes.get(key).copied(),
                     machine: history.machines.get(key).cloned(),
+                    declared: history.declared.get(key).cloned(),
                 };
                 (key.clone(), flags)
             })
@@ -233,6 +237,12 @@ impl Router {
                             key(entry)?,
                             crate::app_wire::AgentMachine::from_entry(entry)?,
                         ))
+                    })
+                    .collect(),
+                declared: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        Some((key(entry)?, crate::app_wire::Declared::from_entry(entry)?))
                     })
                     .collect(),
             });

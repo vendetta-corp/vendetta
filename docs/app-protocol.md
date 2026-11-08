@@ -97,6 +97,10 @@ Events (`type`):
   auto-delete never removes it. `deletes_ms`, on a stopped conversation only
   while auto-delete is on and would remove it, is when it will; clients show
   "Deletes in …" from it, and a bookmark glyph on kept chats' rows and header.
+  `declared` `{folder,id,paused,failed?}`, only for an agent a project's
+  [`muxscope.toml`](project-file.md) declares: it always runs, a stop pauses it,
+  and `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
+  declared badge, and Start (`agents` `start_declared {folder,id}`) while paused or failed.
   `machine` `{name,state}`, only for an agent in a [project machine](machines.md),
   names it, with `state` `running`, `stopped` (its conversations are exited until
   resumed), `unreachable` (the state shown is the last one reported, and it takes
@@ -535,7 +539,13 @@ starting from the newest one its runs started), `reuse_from` (a conversation key
 `session_id`. `list` shows a reusing schedule's agent as its record's `conversation`, and their
 reply as its own `conversation`. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
-that chat as `topic`.
+that chat as `topic`. A schedule with `source` `{kind: "file", folder, id, agent?}` comes from a
+project's `muxscope.toml`: clients show it read-only; `update` and `delete` refuse it with
+`read_only`, while `enable`, `disable`, and `run` work.
+
+`agents` actions `project_files` (every project file with its agents' states, as the core's
+`project_files`), `trust_project {folder, trusted}`, and `start_declared {folder, id}` are
+the owner's; Telegram and Discord offer none of them.
 
 `task_result` and `schedule_result` carry `request`, `action`, and either
 `ok: true` with `value`, or `ok: false` with `message` and `uncertain`. An
@@ -692,7 +702,9 @@ as `{owner,response,text,ts_ms}` with `text` one plain paragraph
 `ended` those that exited in the last day, whose `id` `resume` takes);
 `projects` `{name,attention,running,ready}`; `schedules`
 `{available,worker_running,paused,next,problems}` of `{id,provider,project,prompt,reminder,next_ms?,problem?,at_ms?}`,
-`problem` `failed`, `uncertain`, or `recovery`; and `tasks`
+`problem` `failed`, `uncertain`, or `recovery`, and `file` on a project file's schedule;
+`project_files` `{folder,project,state,error?}`, the files waiting for trust (`state`
+`untrusted`) or `invalid`, when there are any; and `tasks`
 `{available,timezone,pending,items}` of `{id,title,project?,due_ms?,all_day,deadline,overdue}`,
 the unfinished tasks overdue, due, or starting today. Clients reread it on
 `topic` events and every minute.

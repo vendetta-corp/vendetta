@@ -196,6 +196,9 @@ struct Agent {
     /// fields are empty: it is never matched by pane or process.
     #[serde(default, deserialize_with = "machine")]
     machine: Option<crate::app_wire::AgentMachine>,
+    /// The project file that declares it.
+    #[serde(default, deserialize_with = "declared")]
+    declared: Option<crate::app_wire::Declared>,
 }
 
 fn unknown_is_managed() -> bool {
@@ -245,6 +248,16 @@ fn machine<'de, D: serde::Deserializer<'de>>(
     crate::app_wire::AgentMachine::from_entry(&json!({"machine": value}))
         .map(Some)
         .ok_or_else(|| serde::de::Error::custom("invalid machine"))
+}
+
+/// A listing's `declared`; one this plugin cannot read is none.
+fn declared<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<crate::app_wire::Declared>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(crate::app_wire::Declared::from_entry(
+        &json!({"declared": value}),
+    ))
 }
 
 impl Agent {

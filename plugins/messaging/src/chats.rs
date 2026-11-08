@@ -41,6 +41,8 @@ pub(super) struct Flags {
     pub deletes_ms: Option<i64>,
     /// The project machine it runs in.
     pub machine: Option<crate::app_wire::AgentMachine>,
+    /// The project file that declares it.
+    pub declared: Option<crate::app_wire::Declared>,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -182,6 +184,7 @@ impl Router {
                     kept: agent.kept,
                     deletes_ms: agent.deletes_ms,
                     machine: agent.machine.clone(),
+                    declared: agent.declared.clone(),
                 },
             );
             let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
@@ -194,6 +197,7 @@ impl Router {
                 // A kept conversation is never auto-deleted.
                 deletes_ms: listed.deletes_ms.filter(|_| !kept),
                 machine: listed.machine,
+                declared: listed.declared,
             });
         }
         for key in settled_mutes {

@@ -383,6 +383,46 @@ export interface Group {
 	name: string;
 }
 
+/**
+ * The `muxscope.toml` that declares an agent: always running, paused by a
+ * stop, failed after a crash loop until the owner starts it.
+ */
+export interface Declared {
+	/** The project folder. */
+	folder: string;
+	/** Its id in the file. */
+	id: string;
+	paused: boolean;
+	/** Why it failed: `crash_loop` or `start_uncertain`. */
+	failed?: string;
+}
+
+export type ProjectFileState = "untrusted" | "invalid" | "trusted";
+
+export type DeclaredState = "running" | "starting" | "waiting" | "paused" | "failed" | "superseded" | "untrusted";
+
+/** One agent a project file declares. */
+export interface DeclaredAgent {
+	id: string;
+	name?: string;
+	state: DeclaredState;
+	reason?: string;
+	conversation_key?: string;
+}
+
+/** A project's `muxscope.toml`, as `project_files` lists it. */
+export interface ProjectFile {
+	folder: string;
+	project: string;
+	state: ProjectFileState;
+	/** Why it is invalid. */
+	error?: string;
+	/** Its agents; the overview leaves them out. */
+	agents?: DeclaredAgent[];
+	/** Its schedules' ids in the file. */
+	schedules?: string[];
+}
+
 /** Whether a project machine can be reached (docs/machines.md). */
 export type MachineState = "running" | "stopped" | "unreachable" | "unavailable";
 
@@ -460,6 +500,8 @@ export interface Topic {
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */
 	machine?: AgentMachine;
+	/** The project file that declares the agent; absent for any other. */
+	declared?: Declared;
 }
 
 export interface QueueItem {
@@ -538,6 +580,8 @@ export interface HistoryEntry {
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */
 	machine?: AgentMachine;
+	/** The project file that declares the agent. */
+	declared?: Declared;
 }
 
 /**
@@ -614,6 +658,8 @@ export interface OverviewAgent {
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */
 	machine?: AgentMachine;
+	/** The project file that declares the agent. */
+	declared?: Declared;
 	/**
 	 * A live agent's newest prompts, replies, and in-between text, oldest
 	 * first, when it has a transcript.
@@ -639,6 +685,8 @@ export interface OverviewSchedule {
 	prompt: string;
 	/** A personal hub reminder. */
 	reminder: boolean;
+	/** From a project's `muxscope.toml`: read-only but for pause and run now. */
+	file?: boolean;
 	next_ms?: number;
 	problem?: ScheduleProblem;
 	at_ms?: number;
@@ -691,6 +739,8 @@ export interface Overview {
 	projects: OverviewProject[];
 	schedules: OverviewSchedules;
 	tasks: OverviewTasks;
+	/** Project files waiting for trust or invalid. */
+	project_files?: ProjectFile[];
 }
 
 export interface CanvasWindow {

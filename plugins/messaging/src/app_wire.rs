@@ -645,6 +645,95 @@ pub enum MachineState {
     Unavailable,
 }
 
+/// The `muxscope.toml` that declares an agent: always running, paused by a
+/// stop, failed after a crash loop until the owner starts it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Declared {
+    /// The project folder.
+    pub folder: String,
+    /// Its id in the file.
+    pub id: String,
+    pub paused: bool,
+    /// Why it failed: `crash_loop` or `start_uncertain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
+impl Declared {
+    /// A worker entry's `declared`.
+    pub(crate) fn from_entry(entry: &serde_json::Value) -> Option<Self> {
+        let declared = entry.get("declared")?;
+        Some(Self {
+            folder: declared["folder"].as_str()?.to_owned(),
+            id: declared["id"].as_str()?.to_owned(),
+            paused: declared["paused"] == true,
+            failed: declared["failed"].as_str().map(str::to_owned),
+        })
+    }
+}
+
+/// A project's `muxscope.toml`, as `project_files` lists it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectFile {
+    pub folder: String,
+    pub project: String,
+    pub state: ProjectFileState,
+    /// Why it is invalid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Its agents; the overview leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<DeclaredAgent>,
+    /// Its schedules' ids in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<String>,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectFileState {
+    /// Waiting for the owner to trust its folder: nothing in it runs.
+    Untrusted,
+    /// It does not check: nothing changed from it.
+    Invalid,
+    Trusted,
+}
+
+/// One agent a project file declares.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclaredAgent {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub state: DeclaredState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclaredState {
+    Running,
+    Starting,
+    /// Waiting to start, or to start again after an exit.
+    Waiting,
+    /// The owner stopped it; `start_declared` starts it.
+    Paused,
+    /// It kept exiting, or its start is uncertain; `start_declared` starts it.
+    Failed,
+    /// An old conversation left running unmanaged after its file changed.
+    Superseded,
+    /// Its folder is not trusted.
+    Untrusted,
+}
+
 /// The project machine an agent runs in; absent for the computer's own.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -757,6 +846,9 @@ pub struct Topic {
     /// The project machine the agent runs in; absent for the computer's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<AgentMachine>,
+    /// The project file that declares the agent; absent for any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<Declared>,
 }
 
 /// A page pinned to a chat, as its file now is.
@@ -889,6 +981,9 @@ pub struct HistoryEntry {
     /// The project machine the agent runs in; absent for the computer's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<AgentMachine>,
+    /// The project file that declares the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<Declared>,
 }
 
 /// A project a new agent can start in. `projects` lists them most recently
@@ -957,6 +1052,9 @@ pub struct Overview {
     pub projects: Vec<OverviewProject>,
     pub schedules: OverviewSchedules,
     pub tasks: OverviewTasks,
+    /// Project files waiting for trust or invalid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_files: Vec<ProjectFile>,
 }
 
 #[typeshare]
@@ -983,6 +1081,9 @@ pub struct OverviewAgent {
     /// The project machine the agent runs in; absent for the computer's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<AgentMachine>,
+    /// The project file that declares the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<Declared>,
     /// A live agent's newest prompts, replies, and in-between text, oldest
     /// first, when it has a transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1042,6 +1143,9 @@ pub struct OverviewSchedule {
     pub prompt: String,
     /// A personal hub reminder.
     pub reminder: bool,
+    /// From a project's `muxscope.toml`: read-only but for pause and run now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_ms: Option<Millis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
