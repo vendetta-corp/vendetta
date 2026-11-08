@@ -19,6 +19,7 @@ import {
   str,
 } from "./models";
 import type { Launch } from "./support";
+import { type Job, type Person, type Shares, groupTitle, parseGroup, parseJobs, parsePeople, parseShares } from "./sharing";
 import { isQuiet } from "./timers";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -48,6 +49,14 @@ export interface ChatState {
   voiceMaxSeconds?: number;
   /** The server's Web Push key (base64url), while it offers Web Push. */
   webPushKey?: string;
+  /** This device's person is the admin: it manages people. */
+  admin?: boolean;
+  /** The people on this computer, as the newest `people` event or list said. */
+  people?: Person[];
+  /** Shares given and received, as the newest `shares` event or list said. */
+  shares?: Shares;
+  /** Slow jobs (people and container projects), as the newest `jobs` event said. */
+  jobs?: Job[];
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -119,7 +128,9 @@ export type Effect =
   | { type: "webPushUnregistered" }
   | { type: "resynced" }
   /** A `progress` event did not apply to the held copy: ask for the message (`get_message`). */
-  | { type: "getMessage"; topic?: string; id: string };
+  | { type: "getMessage"; topic?: string; id: string }
+  /** A shared chat went because its share ended. */
+  | { type: "shareEnded"; title: string; by: string };
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
@@ -202,7 +213,11 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
     case "task_result":
     case "agents_result":
     case "page_result":
-    case "timer_result": {
+    case "timer_result":
+    case "people_result":
+    case "projects_result":
+    case "shares_result":
+    case "claude_login_result": {
       const request = str(f.request);
       if (!request) return [state, []];
       const type = str(f.type);
@@ -265,6 +280,7 @@ function features(features: Wire.Features) {
     transcription: features.transcription === true,
     voiceMaxSeconds: features.voice_max_seconds,
     webPushKey: features.web_push_key,
+    admin: features.admin === true,
   };
 }
 
@@ -281,7 +297,10 @@ function applySnapshot(state: ChatState, f: Record<string, unknown>): ChatState 
     }
   }
   const groups: Record<string, ProjectGroup> = {};
-  for (const group of snapshot.groups) groups[group.id] = group;
+  for (const value of snapshot.groups) {
+    const group = parseGroup(value);
+    if (group) groups[group.id] = group;
+  }
   const topics: Record<string, Topic> = {};
   for (const value of snapshot.topics) {
     const topic = fromWireTopic(value);
@@ -358,9 +377,16 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       return [{ ...state, queues }, []];
     }
     case "group": {
-      const group = f.group as unknown as Wire.Group;
+      const group = parseGroup(f.group);
+      if (!group) return [state, []];
       return [{ ...state, groups: { ...state.groups, [group.id]: group } }, []];
     }
+    case "people":
+      return [{ ...state, people: parsePeople(f) }, []];
+    case "shares":
+      return [{ ...state, shares: parseShares(f) }, []];
+    case "jobs":
+      return [{ ...state, jobs: parseJobs(f) }, []];
     case "topic": {
       const topic = fromWireTopic(f.topic as unknown as Wire.Topic);
       topic.read = Math.max(topic.read, state.topics[topic.id]?.read ?? 0);
@@ -369,11 +395,14 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
     case "topic_deleted": {
       const topicId = str(f.topic);
       if (!topicId) return [state, []];
+      // A shared chat goes when its share ends: say so, as nothing else would.
+      const gone = state.topics[topicId];
+      const ended: Effect[] = gone?.shared ? [{ type: "shareEnded", title: gone.title, by: gone.shared.by }] : [];
       const topics = { ...state.topics };
       const messages = { ...state.messages };
       delete topics[topicId];
       delete messages[topicId];
-      return [{ ...state, topics, messages }, []];
+      return [{ ...state, topics, messages }, ended];
     }
     case "message": {
       const message = fromWire(f.message as unknown as Wire.Message);
@@ -685,6 +714,8 @@ export interface TreeSection {
   topics: Topic[];
   /** Agents started from this app whose chats have not appeared yet. */
   launches?: Launch[];
+  /** The project's group: its sharer and machine. */
+  group?: ProjectGroup;
 }
 
 export interface Tree {
@@ -746,7 +777,7 @@ export function tree(state: ChatState, filter = "", exited = true): Tree {
       (exited || topic.state !== "exited" || topic.master) &&
       (!query ||
       topic.title.toLowerCase().includes(query) ||
-      (topic.group ? state.groups[topic.group]?.name.toLowerCase().includes(query) ?? false : false)),
+      (topic.group && state.groups[topic.group] ? groupTitle(state.groups[topic.group]).toLowerCase().includes(query) : false)),
   );
   const masters = visible.filter((t) => t.master);
   const master = masters.reduce<Topic | undefined>((best, t) => (!best || activity(state, t) > activity(state, best) ? t : best), undefined);
@@ -800,7 +831,7 @@ export function tree(state: ChatState, filter = "", exited = true): Tree {
   const team = (topic: Topic, depth: number): TreeRow[] => [{ topic, depth }, ...(members.get(topic.id) ?? []).sort(order).flatMap((member) => team(member, depth + 1))];
   const sections: TreeSection[] = [...byGroup.entries()].map(([group, topics]) =>
     withRows(
-      { id: group || "ungrouped", title: state.groups[group]?.name ?? "Other", rows: [], topics: [] },
+      { id: group || "ungrouped", title: state.groups[group] ? groupTitle(state.groups[group]) : "Other", rows: [], topics: [], ...(state.groups[group] ? { group: state.groups[group] } : {}) },
       topics.sort(order).flatMap((topic) => team(topic, 0)),
     ),
   );
