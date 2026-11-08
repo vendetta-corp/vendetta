@@ -336,7 +336,7 @@ extension WireContainerProject {
 
     public var originLabel: String {
         switch origin {
-        case .existing: "From \(repo)"
+        case .existing: "Existing folder"
         case .new: "New repository"
         case .clone: "Cloned"
         }

@@ -713,9 +713,14 @@ final class AppModel {
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
                 prerenderRecent()
-            case .unshared(let title, let by):
+            case .unshared(let topic, let project, let by):
+                // Its chat is gone: never left open with a composer that would send elsewhere.
+                if wide, selection == .topic(topic) { selection = nil }
+                path.removeAll { $0 == .topic(topic) }
                 // A share this device left says so itself.
-                if leftShares.isEmpty { toast = Toast(text: "\(by) no longer shares “\(title)” with you", isWarning: true) }
+                // One notice for a project's chats going together.
+                let text = "\(by) no longer shares \(project) with you"
+                if leftShares.isEmpty && toast?.text != text { toast = Toast(text: text, isWarning: true) }
             case .claudeLoginChanged:
                 if claudeLogin != nil { Task { await refreshClaudeLogin() } }
             case .pushRegistered:

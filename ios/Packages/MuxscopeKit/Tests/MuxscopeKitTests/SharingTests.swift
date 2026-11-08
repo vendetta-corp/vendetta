@@ -119,12 +119,13 @@ final class SharingTests: XCTestCase {
 
     func testARemovedSharedChatSaysSoAndAnOwnOneDoesNot() {
         var state = ChatState()
-        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["shared": shared("viewer", kind: "chat")])])
-        _ = state.apply(["type": "topic", "seq": 2, "topic": topic(["id": "t2", "title": "Mine"])])
+        _ = state.apply(["type": "group", "seq": 1, "group": ["id": "g", "name": "groceries", "shared_by": "Georgi"]])
+        _ = state.apply(["type": "topic", "seq": 2, "topic": topic(["shared": shared("viewer", kind: "chat")])])
+        _ = state.apply(["type": "topic", "seq": 3, "topic": topic(["id": "t2", "title": "Mine"])])
         XCTAssertEqual(
-            state.apply(["type": "topic_deleted", "seq": 3, "topic": "t1"]), [.unshared(title: "Grocery list", by: "Georgi")])
+            state.apply(["type": "topic_deleted", "seq": 4, "topic": "t1"]), [.unshared(topic: "t1", project: "groceries", by: "Georgi")])
         XCTAssertNil(state.topics["t1"])
-        XCTAssertEqual(state.apply(["type": "topic_deleted", "seq": 4, "topic": "t2"]), [])
+        XCTAssertEqual(state.apply(["type": "topic_deleted", "seq": 5, "topic": "t2"]), [])
     }
 
     // MARK: Events
@@ -302,7 +303,8 @@ final class SharingTests: XCTestCase {
         XCTAssertTrue(projects[0].canStop && !projects[0].canStart && projects[0].canFetch)
         XCTAssertTrue(projects[1].canStart && !projects[1].canStop)
         XCTAssertEqual(projects[0].unfetched, ["fix-cart"])
-        XCTAssertEqual(projects[0].originLabel, "From ~/projects/groceries")
+        XCTAssertEqual(projects[0].originLabel, "Existing folder")
+        XCTAssertEqual(projects[1].originLabel, "Cloned")
     }
 
     func testANewProjectNamesItselfFromItsSource() {
