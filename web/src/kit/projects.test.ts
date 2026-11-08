@@ -83,10 +83,10 @@ describe("the projects view", () => {
   it("lists a project only its muxscope.toml names, and says what each project's file needs from the owner", () => {
     const state = world();
     const files = parseProjectFiles([
-      { folder: "/p/shop", project: "shop", hash: "a", state: "trusted", pending: [{ kind: "agent", id: "docs" }] },
-      { folder: "/p/api", project: "api", hash: "b", state: "untrusted" },
-      { folder: "/p/api-wt", project: "api", hash: "c", state: "invalid", error: "bad" },
-      { folder: "/p/muxscope", project: "muxscope", hash: "d", state: "trusted" },
+      { folder: "/p/shop", project: "shop", hash: "a", state: "trusted", trusted: true, pending: [{ kind: "agent", id: "docs" }] },
+      { folder: "/p/api", project: "api", hash: "b", state: "untrusted", trusted: false },
+      { folder: "/p/api-wt", project: "api", hash: "c", state: "invalid", trusted: true, error: "bad" },
+      { folder: "/p/muxscope", project: "muxscope", hash: "d", state: "trusted", trusted: true },
     ]);
     const summaries = projectSummaries(state, chat.tree(state), history, files);
     expect(summaries.at(-1)).toMatchObject({ name: "api", fileNeed: "untrusted", counts: {}, exited: 0 });

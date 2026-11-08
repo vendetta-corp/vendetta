@@ -8,7 +8,7 @@ final class ProjectFilesTests: XCTestCase {
         "type": "project_files", "seq": 9,
         "files": [
             [
-                "folder": "/src/shop", "project": "shop", "hash": "h1", "state": "trusted",
+                "folder": "/src/shop", "project": "shop", "hash": "h1", "state": "trusted", "trusted": true,
                 "agents": [
                     ["id": "lead", "name": "Lead", "state": "running", "conversation_key": "claude:1", "provider": "claude",
                      "manages": true],
@@ -23,10 +23,10 @@ final class ProjectFilesTests: XCTestCase {
                     ["kind": "schedule", "id": "weekly", "schedule": ["id": "weekly", "provider": "codex", "reuse": true]],
                 ],
             ],
-            ["folder": "/src/blog", "project": "blog", "hash": "h2", "state": "untrusted"],
-            ["folder": "/src/bad", "project": "bad", "state": "invalid", "error": "line 3: unknown key `nmae`"],
+            ["folder": "/src/blog", "project": "blog", "hash": "h2", "state": "untrusted", "trusted": false],
+            ["folder": "/src/bad", "project": "bad", "state": "invalid", "trusted": true, "error": "line 3: unknown key `nmae`"],
             // A file the app can't read is left out; the rest stay.
-            ["folder": "/src/new", "project": "new", "state": "trusted", "agents": [["id": "x", "state": "dancing", "provider": "omp"]]],
+            ["folder": "/src/new", "project": "new", "state": "trusted", "trusted": true, "agents": [["id": "x", "state": "dancing", "provider": "omp"]]],
         ],
     ]
 

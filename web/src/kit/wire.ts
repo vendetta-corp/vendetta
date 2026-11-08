@@ -434,6 +434,10 @@ export interface FileSchedule {
 	agent?: string;
 	provider: string;
 	reuse?: boolean;
+	/**
+	 * The folder it starts in, absolute: the file's `cwd` resolved inside
+	 * the project folder. Absent when it prompts a declared agent.
+	 */
 	cwd?: string;
 }
 
@@ -457,6 +461,14 @@ export interface ProjectFile {
 	 */
 	hash?: string;
 	state: ProjectFileState;
+	/**
+	 * Whether its folder is trusted. A file that does not check is
+	 * `untrusted` with an `error` in an untrusted folder, which nobody can
+	 * trust until it checks, and `invalid` in a trusted one, which the owner
+	 * can untrust; `missing` is always trusted. Offer Trust only when it is
+	 * false and there is no `error`, and Untrust only when it is true.
+	 */
+	trusted?: boolean;
 	/** Why it is invalid. */
 	error?: string;
 	/** Its agents; the overview leaves them out. */

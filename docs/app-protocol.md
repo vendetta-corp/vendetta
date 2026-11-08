@@ -544,7 +544,7 @@ project's `muxscope.toml`: clients show it read-only; `update` and `delete` refu
 `read_only`, while `enable`, `disable`, and `run` work.
 
 `agents` actions `project_files` (every project file with its agents' states, as the core's
-`project_files`, each with its `hash`; each agent with its `provider`, `model`, `effort`, `manages`, and declared `manager`'s id; each schedule with its timing and target but no prompt; each pending item with its agent or schedule: what the dialogs list), `trust_project {folder, trusted, hash}`,
+`project_files`, each with its `hash` and `trusted` (whether its folder is trusted: offer Trust only when false with no `error`, Untrust only when true); each schedule's `cwd` absolute; each agent with its `provider`, `model`, `effort`, `manages`, and declared `manager`'s id; each schedule with its timing and target but no prompt; each pending item with its agent or schedule: what the dialogs list), `trust_project {folder, trusted, hash}`,
 `approve_project_item {folder, kind, id, hash}`, both refused with `changed` when the file
 differs from the `hash` the device showed, and when it does not check,
 (an agent or schedule a trusted file added, which waits until approved), and
@@ -709,7 +709,7 @@ as `{owner,response,text,ts_ms}` with `text` one plain paragraph
 `projects` `{name,attention,running,ready}`; `schedules`
 `{available,worker_running,paused,next,problems}` of `{id,provider,project,prompt,reminder,next_ms?,problem?,at_ms?}`,
 `problem` `failed`, `uncertain`, or `recovery`, and `file` on a project file's schedule;
-`project_files` `{folder,project,state,error?,pending}`, the files waiting for trust
+`project_files` `{folder,project,state,trusted,error?,pending}`, the files waiting for trust
 (`state` `untrusted`), `invalid`, `missing`, or with `pending` `{kind,id}` items awaiting
 approval, when there are any; and `tasks`
 `{available,timezone,pending,items}` of `{id,title,project?,due_ms?,all_day,deadline,overdue}`,
