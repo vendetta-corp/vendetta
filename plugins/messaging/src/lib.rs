@@ -615,6 +615,8 @@ pub(crate) struct Chat {
     pub deletes_ms: Option<i64>,
     /// The project machine its agent runs in.
     pub machine: Option<crate::app_wire::AgentMachine>,
+    /// The project file that declares its agent.
+    pub declared: Option<crate::app_wire::Declared>,
 }
 
 pub(crate) trait Transport: Send {

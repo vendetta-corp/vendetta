@@ -1464,6 +1464,9 @@ fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
         "delete_plan" => "plan_history_deletion",
         "delete" => "delete_history",
         "overview" => "overview",
+        "project_files" => "project_files",
+        "trust_project" => "trust_project",
+        "start_declared" => "start_declared",
         "canvas" => "canvas",
         "canvas_move" => "canvas_move",
         "canvas_tidy" => "canvas_tidy",
@@ -2399,6 +2402,7 @@ fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 kept: entry["kept"].as_bool().unwrap_or(false),
                 deletes_ms: entry["deletes_ms"].as_i64(),
                 machine: wire::AgentMachine::from_entry(entry),
+                declared: wire::Declared::from_entry(entry),
             })
         })
         .collect();
@@ -2571,6 +2575,7 @@ fn overview(value: &Value) -> wire::Overview {
                     kept: agent["kept"].as_bool().unwrap_or_default(),
                     deletes_ms: agent["deletes_ms"].as_i64(),
                     machine: wire::AgentMachine::from_entry(agent),
+                    declared: wire::Declared::from_entry(agent),
                     peek: peek(&agent["peek"]),
                 }
             })
@@ -2582,6 +2587,7 @@ fn overview(value: &Value) -> wire::Overview {
         project: text(&schedule["project"]),
         prompt: text(&schedule["prompt"]),
         reminder: schedule["reminder"] == true,
+        file: schedule["file"] == true,
         next_ms: millis(&schedule["next_ms"]),
         problem: match schedule["status"].as_str() {
             Some("failed") => Some(wire::ScheduleProblem::Failed),
@@ -2632,6 +2638,7 @@ fn overview(value: &Value) -> wire::Overview {
                 })
                 .collect(),
         },
+        project_files: serde_json::from_value(value["project_files"].clone()).unwrap_or_default(),
     }
 }
 

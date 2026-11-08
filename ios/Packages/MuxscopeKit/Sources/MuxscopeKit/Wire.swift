@@ -629,6 +629,87 @@ public struct WireGroup: Codable, Equatable, Sendable {
 	}
 }
 
+/// The `muxscope.toml` that declares an agent: always running, paused by a
+/// stop, failed after a crash loop until the owner starts it.
+public struct WireDeclared: Codable, Equatable, Sendable {
+	/// The project folder.
+	public let folder: String
+	/// Its id in the file.
+	public let id: String
+	public let paused: Bool
+	/// Why it failed: `crash_loop` or `start_uncertain`.
+	public let failed: String?
+
+	public init(folder: String, id: String, paused: Bool, failed: String?) {
+		self.folder = folder
+		self.id = id
+		self.paused = paused
+		self.failed = failed
+	}
+}
+
+public enum WireProjectFileState: String, Codable, Equatable, Sendable {
+	/// Waiting for the owner to trust its folder: nothing in it runs.
+	case untrusted
+	/// It does not check: nothing changed from it.
+	case invalid
+	case trusted
+}
+
+public enum WireDeclaredState: String, Codable, Equatable, Sendable {
+	case running
+	case starting
+	/// Waiting to start, or to start again after an exit.
+	case waiting
+	/// The owner stopped it; `start_declared` starts it.
+	case paused
+	/// It kept exiting, or its start is uncertain; `start_declared` starts it.
+	case failed
+	/// An old conversation left running unmanaged after its file changed.
+	case superseded
+	/// Its folder is not trusted.
+	case untrusted
+}
+
+/// One agent a project file declares.
+public struct WireDeclaredAgent: Codable, Equatable, Sendable {
+	public let id: String
+	public let name: String?
+	public let state: WireDeclaredState
+	public let reason: String?
+	public let conversation_key: String?
+
+	public init(id: String, name: String?, state: WireDeclaredState, reason: String?, conversation_key: String?) {
+		self.id = id
+		self.name = name
+		self.state = state
+		self.reason = reason
+		self.conversation_key = conversation_key
+	}
+}
+
+/// A project's `muxscope.toml`, as `project_files` lists it.
+public struct WireProjectFile: Codable, Equatable, Sendable {
+	public let folder: String
+	public let project: String
+	public let state: WireProjectFileState
+	/// Why it is invalid.
+	public let error: String?
+	/// Its agents; the overview leaves them out.
+	public let agents: [WireDeclaredAgent]?
+	/// Its schedules' ids in the file.
+	public let schedules: [String]?
+
+	public init(folder: String, project: String, state: WireProjectFileState, error: String?, agents: [WireDeclaredAgent]?, schedules: [String]?) {
+		self.folder = folder
+		self.project = project
+		self.state = state
+		self.error = error
+		self.agents = agents
+		self.schedules = schedules
+	}
+}
+
 /// Whether a project machine can be reached (docs/machines.md).
 public enum WireMachineState: String, Codable, Equatable, Sendable {
 	case running
@@ -740,8 +821,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
 	public let machine: WireAgentMachine?
+	/// The project file that declares the agent; absent for any other.
+	public let declared: WireDeclared?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -758,6 +841,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.kept = kept
 		self.deletes_ms = deletes_ms
 		self.machine = machine
+		self.declared = declared
 	}
 }
 
@@ -873,8 +957,10 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
 	public let machine: WireAgentMachine?
+	/// The project file that declares the agent.
+	public let declared: WireDeclared?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -886,6 +972,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.kept = kept
 		self.deletes_ms = deletes_ms
 		self.machine = machine
+		self.declared = declared
 	}
 }
 
@@ -988,11 +1075,13 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
 	public let machine: WireAgentMachine?
+	/// The project file that declares the agent.
+	public let declared: WireDeclared?
 	/// A live agent's newest prompts, replies, and in-between text, oldest
 	/// first, when it has a transcript.
 	public let peek: [WireOverviewMessage]?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, peek: [WireOverviewMessage]?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -1005,6 +1094,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.kept = kept
 		self.deletes_ms = deletes_ms
 		self.machine = machine
+		self.declared = declared
 		self.peek = peek
 	}
 }
@@ -1038,16 +1128,19 @@ public struct WireOverviewSchedule: Codable, Equatable, Sendable {
 	public let prompt: String
 	/// A personal hub reminder.
 	public let reminder: Bool
+	/// From a project's `muxscope.toml`: read-only but for pause and run now.
+	public let file: Bool?
 	public let next_ms: Int64?
 	public let problem: WireScheduleProblem?
 	public let at_ms: Int64?
 
-	public init(id: String, provider: String, project: String, prompt: String, reminder: Bool, next_ms: Int64?, problem: WireScheduleProblem?, at_ms: Int64?) {
+	public init(id: String, provider: String, project: String, prompt: String, reminder: Bool, file: Bool?, next_ms: Int64?, problem: WireScheduleProblem?, at_ms: Int64?) {
 		self.id = id
 		self.provider = provider
 		self.project = project
 		self.prompt = prompt
 		self.reminder = reminder
+		self.file = file
 		self.next_ms = next_ms
 		self.problem = problem
 		self.at_ms = at_ms
@@ -1124,8 +1217,10 @@ public struct WireOverview: Codable, Equatable, Sendable {
 	public let projects: [WireOverviewProject]
 	public let schedules: WireOverviewSchedules
 	public let tasks: WireOverviewTasks
+	/// Project files waiting for trust or invalid.
+	public let project_files: [WireProjectFile]?
 
-	public init(as_of_ms: Int64, attention: [WireOverviewAgent], running: [WireOverviewAgent], ready: [WireOverviewAgent], ended: [WireOverviewAgent], projects: [WireOverviewProject], schedules: WireOverviewSchedules, tasks: WireOverviewTasks) {
+	public init(as_of_ms: Int64, attention: [WireOverviewAgent], running: [WireOverviewAgent], ready: [WireOverviewAgent], ended: [WireOverviewAgent], projects: [WireOverviewProject], schedules: WireOverviewSchedules, tasks: WireOverviewTasks, project_files: [WireProjectFile]?) {
 		self.as_of_ms = as_of_ms
 		self.attention = attention
 		self.running = running
@@ -1134,6 +1229,7 @@ public struct WireOverview: Codable, Equatable, Sendable {
 		self.projects = projects
 		self.schedules = schedules
 		self.tasks = tasks
+		self.project_files = project_files
 	}
 }
 

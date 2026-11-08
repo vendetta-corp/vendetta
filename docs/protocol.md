@@ -67,6 +67,7 @@ connections always scan afresh.
 | `actions` | The actions the worker and plugins offer for keys changed; reread `actions`. |
 | `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
 | `machines` | A [project machine](#project-machines) started, stopped, or its link or runtime changed; reread `list_machines`. `agents` and `history` follow. |
+| `project_files` | A [project file](#project-files) appeared, changed, or was trusted, or a declared agent's state changed; reread `project_files`. `agents` and `history` follow. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -195,13 +196,31 @@ its quiet turn reaches nobody, and once flagged reaches its manager as a team up
 Deleting a conversation from the history takes it out of its team, unmutes it, and
 stops keeping it.
 
+## Project files
+
+A project's `muxscope.toml` ([Project file](project-file.md)) declares agents the worker
+keeps running and schedules it keeps in step. `list_agents` and `list_history` entries of
+a declared agent carry `declared: {folder, id, paused, failed}`; scheduler records of a
+file schedule carry `source: {kind: "file", folder, id, agent?}`, and `update_schedule`
+and `delete_schedule` refuse them (`read_only`). The overview adds `project_files`, the
+untrusted and invalid ones.
+
+| Method | Notes |
+|---|---|
+| `project_files {}` | `{files: [{folder, project, state, error?, agents: [{id, name?, state, reason?, conversation_key?}], schedules: [id]}]}`: `state` `untrusted`, `invalid`, or `trusted`; an agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, or `untrusted`. Any client. |
+| `trust_project {folder, trusted}` | Trusts or stops trusting a folder, by canonical path. The chooser, supervised plugins, and callers no agent runs; refused to agents. `{folder, trusted}`. |
+| `start_declared {folder, id}` | Starts a paused or failed declared agent again, resetting its backoff. Same callers. |
+
+A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
+`delete_member`, and `close_agent` from an agent; the owner's `close_agent` pauses it.
+
 ## Auto-delete
 
 With `[auto_delete]` enabled, the worker deletes a stopped conversation once it has
 been stopped (its last recorded activity) longer than `after`, exactly as a confirmed
 `delete_history` does: its history entry, and a deletion request for each app chat,
 Telegram topic, and Discord channel bound to it. Conversation files stay. It never
-deletes a kept conversation, a live one, one a schedule reuses or targets by session,
+deletes a kept conversation, a declared one, a live one, one a schedule reuses or targets by session,
 the Master, a manager whose team has members, a member whose manager is running, or
 one whose earlier deletion request never finished, and deletes nothing while the kept, team, schedule, or deletion state
 cannot be read. A pass runs 20 s after the worker starts, 5 s after the configuration
@@ -216,7 +235,7 @@ is enabled and they are not excluded; absent otherwise.
 | Method | Notes |
 |---|---|
 | `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's alone: the chooser, supervised plugins, and callers no agent runs; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
-| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, deletes_ms?}`, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `live`, `master`, `manager`, `team` (its manager is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
+| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, deletes_ms?}`, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (its manager is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
 
 Agents running in a [project machine](#project-machines) are listed too, under their
 own keys; see there for what differs.
