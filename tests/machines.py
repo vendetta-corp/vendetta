@@ -203,13 +203,11 @@ image = "muxscope-test-machine"
 prefix = "{prefix}"
 memory = "1g"
 
-[machines.projects.{name}]
-repo = "{repo}"
-
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
+    owned_worker.container_projects(env, {name: repo})
     cli = [str(BINARY), '--config', str(config), 'machine']
     tag = None
     # The image's base, removed again if this run is what pulled it.

@@ -68,6 +68,61 @@ pub enum Command {
     },
     /// A shell in the machine's clone.
     Shell { name: String },
+    /// Container projects: which of your projects run in a machine.
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum ProjectCommand {
+    /// Run a project in a container: an existing one, a new empty one, or a clone.
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["existing", "new", "clone"])))]
+    Add {
+        /// The project's name: required with --new; with --clone, its URL's by default.
+        name: Option<String>,
+        /// A folder of yours: its git repository.
+        #[arg(long, value_name = "DIR")]
+        existing: Option<PathBuf>,
+        /// An empty repository in ~/projects/NAME.
+        #[arg(long)]
+        new: bool,
+        /// Clone URL into ~/projects/NAME.
+        #[arg(long, value_name = "URL")]
+        clone: Option<String>,
+        /// With --existing, make a folder that is not a git repository one first:
+        /// git init and one commit of what is there.
+        #[arg(long)]
+        make_git: bool,
+        /// This machine's memory limit, as 512m or 2g.
+        #[arg(long)]
+        memory: Option<String>,
+        /// The admin acts in this Muxscope: an existing folder must be in this home.
+        #[arg(long, hide = true)]
+        remote: bool,
+    },
+    /// Stop running a project in a container. Your checkout stays.
+    Remove {
+        name: String,
+        /// Also delete its volumes (login, transcripts, history) and its clone.
+        #[arg(long)]
+        purge: bool,
+        /// With --purge, even when branches were not fetched.
+        #[arg(long, requires = "purge")]
+        force: bool,
+        /// Print the plan as JSON and remove nothing.
+        #[arg(long)]
+        plan: bool,
+        /// Remove only while the plan is this one (as --plan printed it).
+        #[arg(long, value_name = "PLAN")]
+        expect: Option<String>,
+        /// Confirm without a terminal, as typing NAME would.
+        #[arg(long, value_name = "NAME")]
+        confirm: Option<String>,
+    },
+    /// The container projects, as JSON.
+    List,
 }
 
 #[derive(clap::Subcommand)]
@@ -163,6 +218,9 @@ impl Machines {
 }
 
 pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+    if let Command::Project { command } = command {
+        return project(config, command);
+    }
     let context = Machines::load(config)?;
     match command {
         Command::Image {
@@ -209,6 +267,92 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             println!("Sent {branch} to {name} as refs/remotes/owner/{branch}");
             Ok(())
         }
+        Command::Project { .. } => unreachable!(),
+    }
+}
+
+fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
+    use super::container::{self, Source};
+    match command {
+        ProjectCommand::Add {
+            name,
+            existing,
+            new,
+            clone,
+            make_git,
+            memory,
+            remote,
+        } => {
+            let source = match (existing, new, clone) {
+                (Some(folder), _, _) => Source::Existing(folder),
+                (_, true, _) => {
+                    Source::New(name.clone().context("--new needs the project's name")?)
+                }
+                (_, _, Some(url)) => Source::Clone {
+                    url,
+                    name: name.clone(),
+                },
+                _ => bail!("Say where the project comes from: --existing, --new, or --clone"),
+            };
+            let plan = container::resolve(config.clone(), source, make_git, memory, remote)?;
+            if let Some(name) = &name {
+                ensure!(
+                    *name == plan.name,
+                    "{} is named {}: a container project takes its folder's name",
+                    plan.repo.display(),
+                    plan.name
+                );
+            }
+            container::create(config, &plan)
+        }
+        ProjectCommand::Remove {
+            name,
+            purge,
+            force,
+            plan,
+            expect,
+            confirm,
+        } => {
+            let removal = container::removal(config.clone(), &name, purge)?;
+            if plan {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &json!({"plan": removal.plan, "lines": removal.lines})
+                    )?
+                );
+                return Ok(());
+            }
+            println!("Removing container project {name}:");
+            for line in &removal.lines {
+                println!("  {line}");
+            }
+            match confirm {
+                Some(typed) => ensure!(typed == name, "--confirm must be {name}"),
+                None => {
+                    use std::io::{BufRead, IsTerminal, Write};
+                    ensure!(
+                        std::io::stdin().is_terminal(),
+                        "Removing a container project needs a terminal to confirm, or --confirm {name}"
+                    );
+                    print!("Type {name} to remove: ");
+                    std::io::stdout().flush()?;
+                    let mut line = String::new();
+                    std::io::stdin().lock().read_line(&mut line)?;
+                    ensure!(line.trim() == name, "Not removed");
+                }
+            }
+            container::remove(config, expect.as_deref().unwrap_or(&removal.plan), force)
+        }
+        ProjectCommand::List => {
+            let context = Machines::load(config)?;
+            let machines = status_entries(&context, None)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&container::listing(&json!({"machines": machines}))?)?
+            );
+            Ok(())
+        }
     }
 }
 
@@ -234,14 +378,11 @@ fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Resul
     std::process::exit(status.code().unwrap_or(1));
 }
 
-/// The build context's files, and a tag naming them.
-fn build_context(directory: &Path) -> Result<String> {
-    use sha2::Digest;
+/// The build context's files.
+fn context_files() -> Result<[(&'static str, Vec<u8>); 4]> {
     let executable = std::env::current_exe()?;
     let bin = executable.parent().context("No install directory")?;
-    let mut hash = sha2::Sha256::new();
-    std::fs::create_dir_all(directory)?;
-    for (name, bytes) in [
+    Ok([
         ("Dockerfile", DOCKERFILE.as_bytes().to_vec()),
         ("entrypoint.sh", ENTRYPOINT.as_bytes().to_vec()),
         ("muxscope", std::fs::read(&executable)?),
@@ -250,24 +391,69 @@ fn build_context(directory: &Path) -> Result<String> {
             std::fs::read(bin.join("muxscope-host-tmux"))
                 .context("muxscope-host-tmux is not installed beside muxscope")?,
         ),
-    ] {
+    ])
+}
+
+fn context_hash(files: &[(&str, Vec<u8>)]) -> String {
+    use sha2::Digest;
+    let mut hash = sha2::Sha256::new();
+    for (name, bytes) in files {
         hash.update(name.as_bytes());
-        hash.update(&bytes);
+        hash.update(bytes);
+    }
+    let digest = hash.finalize();
+    digest[..6]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The tag this install's image has, without a pinned Claude.
+fn tag_prefix(context: &Machines, hash: &str) -> String {
+    format!(
+        "{}:{}-{hash}",
+        context.settings.image,
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Whether the image last built is this install's and still there.
+pub fn image_current(context: &Machines) -> Result<bool> {
+    let Some(built) = context.built()? else {
+        return Ok(false);
+    };
+    let expected = tag_prefix(context, &context_hash(&context_files()?));
+    // The proxy's mode is the tag's last part: an image of the other mode is stale.
+    let token = context.settings.claude_proxy == super::ProxyMode::Token;
+    let rest = built.tag.strip_prefix(&expected);
+    let ours = rest.is_some_and(|rest| {
+        let rest = rest
+            .strip_suffix("-token")
+            .filter(|_| token)
+            .or((!token).then_some(rest));
+        rest.is_some_and(|rest| {
+            !rest.ends_with("-token") && (rest.is_empty() || rest.starts_with("-claude"))
+        })
+    });
+    Ok(ours && context.runtime.image_id(&built.tag)?.is_some())
+}
+
+/// Writes the build context's files, and returns a tag naming them.
+fn build_context(directory: &Path) -> Result<String> {
+    let files = context_files()?;
+    private_directory(directory)?;
+    for (name, bytes) in &files {
         let path = directory.join(name);
-        std::fs::write(&path, &bytes)?;
-        if name != "Dockerfile" {
+        std::fs::write(&path, bytes)?;
+        if *name != "Dockerfile" {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
         }
     }
-    let digest = hash.finalize();
-    Ok(digest[..6]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(context_hash(&files))
 }
 
-fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
+pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
     let directory = context
         .state
         .join(format!("machines/.build-{}", std::process::id()));
@@ -275,9 +461,8 @@ fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
         let hash = build_context(&directory)?;
         let mode = context.settings.claude_proxy;
         let tag = format!(
-            "{}:{}-{hash}{}{}",
-            context.settings.image,
-            env!("CARGO_PKG_VERSION"),
+            "{}{}{}",
+            tag_prefix(context, &hash),
             claude
                 .map(|version| format!("-claude{version}"))
                 .unwrap_or_default(),
@@ -364,8 +549,18 @@ fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
     result
 }
 
+/// A folder of machines' files, private to this user, as the state is.
+fn private_directory(path: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    Ok(())
+}
+
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    std::fs::create_dir_all(path.parent().context("No parent")?)?;
+    private_directory(path.parent().context("No parent")?)?;
     let temporary = path.with_extension("tmp");
     std::fs::write(&temporary, bytes)?;
     std::fs::rename(temporary, path)?;
@@ -417,8 +612,9 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
         context.built()?.is_some(),
         "No machine image yet: run muxscope machine image build"
     );
-    std::fs::create_dir_all(&machine.directory)?;
-    std::fs::create_dir_all(&machine.inbox)?;
+    super::projects::directory(&context.state)?;
+    private_directory(&machine.directory)?;
+    private_directory(&machine.inbox)?;
     // --no-hardlinks: the container is the owner's uid and must not share
     // object files with the owner's repository.
     let mut clone = Process::new("git");
@@ -496,6 +692,69 @@ fn claude_ready(machine: &Machine) -> Result<()> {
     Ok(())
 }
 
+/// `create`, finishing what an earlier run left: the clone, volumes, and
+/// container each made only when missing, the container started.
+pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
+    if let Some(container) = context.owned(machine)? {
+        if container.status != Status::Running {
+            context
+                .runtime
+                .checked(&strings(&["start", &machine.container]), "Starting")?;
+        }
+        return Ok(());
+    }
+    ensure!(
+        context.runtime.inspect(&machine.container)?.is_none(),
+        "{} already exists and is not this Muxscope's",
+        machine.container
+    );
+    context.image()?;
+    super::projects::directory(&context.state)?;
+    private_directory(&machine.directory)?;
+    private_directory(&machine.inbox)?;
+    if !machine.clone.join(".git").exists() {
+        ensure!(
+            !machine.clone.exists(),
+            "{} exists and is not a clone",
+            machine.clone.display()
+        );
+        let mut clone = Process::new("git");
+        clone
+            .args(["clone", "--quiet", "--no-hardlinks", "--no-tags", "--"])
+            .arg(&machine.repo)
+            .arg(&machine.clone)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE");
+        checked(clone, "Cloning the project")?;
+    }
+    for volume in [&machine.claude_volume, &machine.state_volume] {
+        match context.runtime.volume_owner(volume)? {
+            Some((instance, owner)) => ensure!(
+                instance == context.instance && owner == machine.name,
+                "The volume {volume} was not made by this Muxscope for machine {}",
+                machine.name
+            ),
+            None => {
+                ensure!(
+                    !context.runtime.volume_exists(volume)?,
+                    "The volume {volume} already exists"
+                );
+                context.runtime.checked(
+                    &strings(&[
+                        "volume",
+                        "create",
+                        &format!("--label={LABEL_MACHINE}={}", machine.name),
+                        &format!("--label={LABEL_INSTANCE}={}", context.instance),
+                        volume,
+                    ]),
+                    "Creating a volume",
+                )?;
+            }
+        }
+    }
+    context.run(machine)
+}
+
 pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
     let container = context.owned(machine)?.with_context(|| {
         format!(
@@ -533,7 +792,7 @@ fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
 
 /// Branches in the clone whose commits the owner's repo does not have:
 /// work that removing the clone would lose.
-fn unfetched(machine: &Machine) -> Result<Vec<String>> {
+pub fn unfetched(machine: &Machine) -> Result<Vec<String>> {
     if !machine.clone.exists() {
         return Ok(Vec::new());
     }
@@ -651,7 +910,7 @@ fn update(context: &Machines, machine: &Machine, reference: Option<&str>) -> Res
     Ok(branch)
 }
 
-fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -> Result<()> {
+pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -> Result<()> {
     let container = context.owned(machine)?;
     if purge {
         // Stopped first, so nothing commits after the check.
@@ -716,6 +975,19 @@ fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -> Re
 }
 
 fn status(context: &Machines, name: Option<&str>, json_output: bool) -> Result<()> {
+    let entries = status_entries(context, name)?;
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({"machines": entries}))?
+        );
+        return Ok(());
+    }
+    status_print(&entries);
+    Ok(())
+}
+
+fn status_entries(context: &Machines, name: Option<&str>) -> Result<Vec<serde_json::Value>> {
     let built = context.built()?;
     let names: Vec<String> = match name {
         Some(name) => vec![name.to_owned()],
@@ -746,14 +1018,11 @@ fn status(context: &Machines, name: Option<&str>, json_output: bool) -> Result<(
             "unfetched": unfetched, "error": error,
         }));
     }
-    if json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({"machines": entries}))?
-        );
-        return Ok(());
-    }
-    for entry in &entries {
+    Ok(entries)
+}
+
+fn status_print(entries: &[serde_json::Value]) {
+    for entry in entries {
         println!(
             "{}\t{}\t{}\tmemory {}{}",
             entry["name"].as_str().unwrap_or_default(),
@@ -783,7 +1052,6 @@ fn status(context: &Machines, name: Option<&str>, json_output: bool) -> Result<(
     if !entries.is_empty() {
         println!("Never cd into a clone on the host: its git config belongs to the machine.");
     }
-    Ok(())
 }
 
 #[cfg(test)]

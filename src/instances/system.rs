@@ -105,6 +105,18 @@ impl System {
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
     }
 
+    /// Whether sudo runs without a password: what the worker, which has no
+    /// terminal to ask on, needs.
+    pub(crate) fn sudo_without_password(&self) -> Result<bool> {
+        Ok(Command::new(self.program("sudo"))
+            .args(["-n", "true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?
+            .success())
+    }
+
     /// Ask for the sudo password once, up front, unless sudo needs none:
     /// `sudo -v` asks even then where some sudoers entries need one.
     pub(crate) fn validate_sudo(&self) -> Result<()> {

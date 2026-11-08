@@ -5,8 +5,10 @@
 //! "Project machines" section is the contract.
 
 pub mod cli;
+pub mod container;
 pub mod inside;
 pub mod link;
+pub mod projects;
 pub mod proxy_check;
 pub mod report;
 pub mod route;
@@ -43,6 +45,9 @@ pub struct Settings {
     pub prefix: String,
     /// How machines' Claude reaches the admin's Claude proxy.
     pub claude_proxy: ProxyMode,
+    /// The container projects, from the worker's state (`projects.json`),
+    /// never the configuration.
+    #[serde(skip)]
     pub projects: BTreeMap<String, Project>,
 }
 
@@ -79,11 +84,9 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     pub repo: PathBuf,
-    #[serde(default)]
     pub memory: Option<String>,
 }
 
@@ -127,12 +130,14 @@ fn valid_image(image: &str) -> bool {
 }
 
 /// Names of the host's own files beside machines' folders and clones.
-const RESERVED: [&str; 5] = [
+const RESERVED: [&str; 7] = [
     "inbox",
     "history.json",
     "history.tmp",
     "image.json",
     "image.tmp",
+    "projects.json",
+    "projects.lock",
 ];
 
 pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
@@ -160,19 +165,19 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
     for (name, project) in &settings.projects {
         ensure!(
             muxscope_protocol::valid_machine_name(name),
-            "machines.projects.{name}: a machine name is 1 to 63 of a-z, 0-9, '_', '.', '-', starting with a letter or digit"
+            "{name}: a machine name is 1 to 63 of a-z, 0-9, '_', '.', '-', starting with a letter or digit"
         );
         ensure!(
             !RESERVED.contains(&name.as_str()),
-            "machines.projects.{name}: that name is one of Muxscope's own files there"
+            "{name}: that name is one of Muxscope's own files there"
         );
         ensure!(
             name != master_project,
-            "machines.projects.{name}: the Master's project cannot be a machine"
+            "{name}: the Master's project cannot be a machine"
         );
         ensure!(
             !project.repo.as_os_str().is_empty(),
-            "machines.projects.{name}: repo is required"
+            "{name}: repo is required"
         );
     }
     Ok(())
@@ -200,7 +205,7 @@ impl Machine {
         let project = settings
             .projects
             .get(name)
-            .with_context(|| format!("No machine {name} in [machines.projects]"))?;
+            .with_context(|| format!("{name} is not a container project"))?;
         let repo = expand_home(&project.repo);
         let directory = state.join("machines").join(name);
         let container = format!("{}{name}", settings.prefix);
@@ -270,9 +275,13 @@ pub fn refuse_clone(cwd: &str) -> Result<()> {
     Ok(())
 }
 
-/// The current settings, read afresh, so config changes apply without a restart.
+/// The current settings, read afresh, so config and project changes apply
+/// without a restart.
 pub fn settings(config: Option<PathBuf>) -> Result<Settings> {
-    Ok(crate::config::Config::load(config)?.machines)
+    let mut settings = crate::config::Config::load(config)?.machines;
+    let state = muxscope_protocol::state_directory();
+    settings.projects = projects::as_settings(&projects::read(&state)?);
+    Ok(settings)
 }
 
 #[cfg(test)]
@@ -288,9 +297,7 @@ mod tests {
         let defaults = Settings::default();
         assert_eq!(settings(""), defaults);
         validate(&defaults, "master").unwrap();
-        let good = settings(
-            "runtime = \"podman\"\nmemory = \"1g\"\n[projects.groceries]\nrepo = \"~/projects/groceries\"\nmemory = \"512m\"\n",
-        );
+        let good = settings("runtime = \"podman\"\nmemory = \"1g\"\n");
         assert_eq!(good.runtime, Kind::Podman);
         validate(&good, "master").unwrap();
         for bad in [
@@ -298,18 +305,39 @@ mod tests {
             "image = \"muxscope-machine:1\"",
             "memory = \"lots\"",
             "memory = \"64m\"",
-            "[projects.Groceries]\nrepo = \"/r\"",
-            "[projects.master]\nrepo = \"/r\"",
-            "[projects.inbox]\nrepo = \"/r\"",
-            "[projects.\"history.json\"]\nrepo = \"/r\"",
-            "[projects.\"image.json\"]\nrepo = \"/r\"",
-            "[projects.g]\nrepo = \"\"",
-            "[projects.g]\nrepo = \"/r\"\nmemory = \"1t\"",
         ] {
             assert!(validate(&settings(bad), "master").is_err(), "{bad}");
         }
+        let with = |name: &str, repo: &str, memory: Option<&str>| {
+            let mut settings = Settings::default();
+            settings.projects.insert(
+                name.into(),
+                Project {
+                    repo: repo.into(),
+                    memory: memory.map(str::to_owned),
+                },
+            );
+            settings
+        };
+        validate(&with("groceries", "/r", Some("512m")), "master").unwrap();
+        for (name, repo, memory) in [
+            ("Groceries", "/r", None),
+            ("master", "/r", None),
+            ("inbox", "/r", None),
+            ("history.json", "/r", None),
+            ("image.json", "/r", None),
+            ("projects.json", "/r", None),
+            ("g", "", None),
+            ("g", "/r", Some("1t")),
+        ] {
+            assert!(
+                validate(&with(name, repo, memory), "master").is_err(),
+                "{name}"
+            );
+        }
         assert!(toml::from_str::<Settings>("runtime = \"lxc\"").is_err());
-        assert!(toml::from_str::<Settings>("[projects.g]\nrepo = \"/r\"\nimage = \"x\"").is_err());
+        // The list lives in the worker's state: the configuration has none.
+        assert!(toml::from_str::<Settings>("[projects.g]\nrepo = \"/r\"").is_err());
     }
 
     #[test]
@@ -334,7 +362,14 @@ mod tests {
 
     #[test]
     fn a_machine_names_its_container_volumes_and_clone() {
-        let settings = settings("[projects.groceries]\nrepo = \"/home/me/projects/groceries\"\n");
+        let mut settings = Settings::default();
+        settings.projects.insert(
+            "groceries".into(),
+            Project {
+                repo: "/home/me/projects/groceries".into(),
+                memory: None,
+            },
+        );
         let machine = Machine::new(&settings, "groceries", Path::new("/state")).unwrap();
         assert_eq!(machine.container, "muxscope-groceries");
         assert_eq!(machine.claude_volume, "muxscope-groceries-claude");

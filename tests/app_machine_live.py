@@ -164,9 +164,6 @@ image = "muxscope-test-machine"
 prefix = "{prefix}"
 memory = "1g"
 
-[machines.projects.{name}]
-repo = "{repo}"
-
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
@@ -176,6 +173,7 @@ listen = "127.0.0.1:{port}"
 public_url = "wss://example.invalid:{port}/v1"
 ''')
     write_config()
+    owned_worker.container_projects(env, {name: repo})
     env['MUXSCOPE_CONFIG'] = str(config)
     cli = [str(BINARY), '--config', str(config), 'machine']
     tag = None

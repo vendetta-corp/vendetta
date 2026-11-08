@@ -40,7 +40,11 @@ enum Command {
 #[derive(Subcommand)]
 enum AppCommand {
     /// Show a one-time pairing code and QR for a new device.
-    Pair,
+    Pair {
+        /// Print `{code, qr, web_url, expires_ms}` as JSON, the QR as its link.
+        #[arg(long)]
+        json: bool,
+    },
     /// List paired devices as JSON.
     Devices,
     /// Revoke one paired device; its connections close within seconds.
@@ -126,7 +130,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
     let directory = muxscope_protocol::notifications_directory();
     muxscope_protocol::private_state_directory(&directory)?;
     match command {
-        AppCommand::Pair => {
+        AppCommand::Pair { json } => {
             let loaded = config::load(config)?;
             let app = loaded
                 .settings
@@ -137,6 +141,20 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
                 "muxscope://pair?url={}&code={code}",
                 percent_encode(&app.public_url)
             );
+            if json {
+                let expires_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as u64
+                    + app_pairing::ttl_minutes() * 60_000;
+                let web_url = muxscope_protocol::web_base(&app.public_url)
+                    .unwrap_or_else(|| app.public_url.clone());
+                println!(
+                    "{}",
+                    serde_json::json!({"code": code, "qr": link, "web_url": web_url,
+                        "expires_ms": expires_ms})
+                );
+                return Ok(());
+            }
             let shown = qr(&link);
             if !shown {
                 println!("{link}");
