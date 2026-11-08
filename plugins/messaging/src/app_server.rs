@@ -2196,6 +2196,11 @@ fn forget_client(shared: &Shared) {
 /// agent's terminal or added to the chat, and nothing is retried; the router
 /// sees the exit as any other and marks the chat exited.
 fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+    // Another person's agent: only they stop it, and nothing is sent.
+    ensure!(
+        muxscope_protocol::peer_identity(conversation).is_none(),
+        "sharer_only: Only the person who shares this project can stop its agents. Nothing was stopped."
+    );
     let client = client(shared)?;
     let id = chat_agent(shared, &client, conversation, "Nothing was stopped.")?;
     // Record restorable metadata before the process exits, so a later prompt

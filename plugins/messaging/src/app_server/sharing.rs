@@ -5,7 +5,7 @@
 //! people, for the share sheet. The worker's `people`, `shares`, `jobs`, and
 //! `claude_login` events reach every device as the app's own.
 
-use super::{CALL_TIMEOUT, Shared, chats, client, spawn_request};
+use super::{CALL_TIMEOUT, Shared, client, spawn_request};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ pub(super) fn request(
     };
     let admin = shared.admin.load(Ordering::Acquire);
     // A refusal here is the request's answer, as the worker's would be.
-    let planned = call(kind, &action, &args, admin, &chats(shared));
+    let planned = call(kind, &action, &args, admin);
     let shape = (kind.to_owned(), action.clone());
     spawn_request(shared, connection, kind, request, action, move |worker| {
         let (method, arguments) = planned?;
@@ -54,13 +54,7 @@ pub(super) fn request(
 
 /// The worker method behind an app action, and its arguments. Refused
 /// locally, sending nothing, when the device may not ask it.
-fn call(
-    kind: &str,
-    action: &str,
-    args: &Value,
-    admin: bool,
-    chats: &std::collections::HashMap<String, String>,
-) -> Result<(&'static str, Value)> {
+fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static str, Value)> {
     let text = |key: &str| -> Result<String> {
         args[key]
             .as_str()
@@ -131,25 +125,10 @@ fn call(
         }
         "shares" => Ok(match action {
             "list" => ("shares", json!({})),
-            "share" => {
-                let mut out = picked(&["kind", "project", "person", "role"]);
-                if let Some(topic) = args["topic"].as_str() {
-                    let key = chats
-                        .iter()
-                        .find(|(_, chat)| chat.as_str() == topic)
-                        .map(|(key, _)| key.clone())
-                        .context("That chat has no agent conversation to share")?;
-                    ensure!(
-                        muxscope_protocol::peer_identity(&key).is_none(),
-                        "share_none: This chat is shared with you; only its sharer shares it."
-                    );
-                    out["conversation_key"] = json!(key);
-                }
-                ("share", out)
-            }
-            "set_role" => (
-                "set_share_role",
-                json!({"id": text("id")?, "role": text("role")?}),
+            // Only a whole container project is shared, with one level of access.
+            "share" => (
+                "share",
+                json!({"project": text("project")?, "person": text("person")?}),
             ),
             "unshare" => ("unshare", json!({"id": text("id")?})),
             "leave" => ("leave_share", json!({"id": text("id")?})),
@@ -164,7 +143,7 @@ fn call(
 }
 
 /// A worker reply as the app takes it: people marked with this device's
-/// person, plans as opaque text, shares with their chats and groups here.
+/// person, plans as opaque text, received shares with their groups here.
 fn result(shared: &Shared, kind: &str, action: &str, value: Value) -> Value {
     match (kind, action) {
         ("people", "list") => people(&value),
@@ -198,53 +177,29 @@ fn people(value: &Value) -> Value {
     json!({"people": people})
 }
 
-/// `shares {}` with each chat share's app chat, and each received project's group.
+/// `shares {}` with each received project's group here.
 fn shares(shared: &Shared, value: &Value) -> Value {
-    let chats = chats(shared);
     let hub = shared.hub.lock();
-    let given: Vec<Value> = value["given"]
+    let given: Vec<wire::Share> = value["given"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|share| {
-            let mut share = share.clone();
-            if let Some(topic) = share["conversation_key"]
-                .as_str()
-                .and_then(|key| chats.get(key))
-            {
-                share["topic"] = json!(topic);
-            }
-            share
-        })
+        .filter_map(|share| serde_json::from_value(share.clone()).ok())
         .collect();
-    let received: Vec<Value> = value["received"]
+    let received: Vec<wire::ReceivedShare> = value["received"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|share| {
+        .filter_map(|share| {
             let mut share = share.clone();
-            if let Some(topic) = share["conversation_key"]
-                .as_str()
-                .and_then(|key| chats.get(key))
-            {
-                share["topic"] = json!(topic);
-            }
             if let (Some(person), Some(project)) =
                 (share["person"].as_str(), share["project"].as_str())
                 && let Some(group) = hub.group_of(&crate::shared_project(person, project))
             {
                 share["group"] = json!(group);
             }
-            share
+            serde_json::from_value(share).ok()
         })
-        .collect();
-    let given: Vec<wire::Share> = given
-        .into_iter()
-        .filter_map(|share| serde_json::from_value(share).ok())
-        .collect();
-    let received: Vec<wire::ReceivedShare> = received
-        .into_iter()
-        .filter_map(|share| serde_json::from_value(share).ok())
         .collect();
     json!(wire::Shares { given, received })
 }
@@ -353,16 +308,10 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn none() -> std::collections::HashMap<String, String> {
-        std::collections::HashMap::new()
-    }
-
     #[test]
     fn only_the_admin_manages_people_and_sees_the_claude_login() {
         assert_eq!(
-            call("people", "list", &json!({}), false, &none())
-                .unwrap()
-                .0,
+            call("people", "list", &json!({}), false).unwrap().0,
             "people"
         );
         for (kind, action, args) in [
@@ -377,16 +326,13 @@ mod tests {
             ),
             ("claude_login", "", json!({})),
         ] {
-            let error = call(kind, action, &args, false, &none()).unwrap_err();
+            let error = call(kind, action, &args, false).unwrap_err();
             assert_eq!(
                 wire::Refusal::parse(&error.to_string()).map(|(reason, _)| reason),
                 Some(wire::Refusal::AdminOnly),
                 "{kind} {action}"
             );
-            assert!(
-                call(kind, action, &args, true, &none()).is_ok(),
-                "{kind} {action}"
-            );
+            assert!(call(kind, action, &args, true).is_ok(), "{kind} {action}");
         }
         // A person's own container projects need no admin.
         let (method, args) = call(
@@ -394,7 +340,6 @@ mod tests {
             "create",
             &json!({"from": {"new": "soup"}}),
             false,
-            &none(),
         )
         .unwrap();
         assert_eq!(method, "container_project_create");
@@ -402,38 +347,47 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_share_names_its_conversation_and_never_a_received_one() {
-        let own = "muxscope:machine:v1/9:groceries/8:conv-key".to_owned();
-        let peer = muxscope_protocol::peer_key(
-            "ana",
-            &muxscope_protocol::machine_key("recipes", "muxscope:conversation:v1/6:claude/2:c1")
-                .unwrap(),
-        )
-        .unwrap();
-        let chats: std::collections::HashMap<String, String> =
-            [(own.clone(), "t1".to_owned()), (peer, "t2".to_owned())].into();
+    fn only_a_whole_project_is_shared() {
         let (method, args) = call(
             "shares",
             "share",
-            &json!({"kind": "chat", "topic": "t1", "person": "ana", "role": "viewer"}),
+            &json!({"kind": "chat", "project": "groceries", "person": "ana", "role": "viewer",
+                    "topic": "t1"}),
             false,
-            &chats,
         )
         .unwrap();
         assert_eq!(method, "share");
-        assert_eq!(
-            args,
-            json!({"kind": "chat", "conversation_key": own, "person": "ana", "role": "viewer"})
+        assert_eq!(args, json!({"project": "groceries", "person": "ana"}));
+        assert!(
+            call(
+                "shares",
+                "share",
+                &json!({"person": "ana", "topic": "t1"}),
+                false
+            )
+            .is_err()
         );
-        let error = call(
-            "shares",
-            "share",
-            &json!({"kind": "chat", "topic": "t2", "person": "carol", "role": "viewer"}),
-            false,
-            &chats,
-        )
-        .unwrap_err();
-        assert!(error.to_string().starts_with("share_none:"), "{error}");
+        assert!(
+            call(
+                "shares",
+                "set_role",
+                &json!({"id": "s-1", "role": "viewer"}),
+                false
+            )
+            .is_err()
+        );
+        assert_eq!(
+            call("shares", "unshare", &json!({"id": "s-1"}), false)
+                .unwrap()
+                .0,
+            "unshare"
+        );
+        assert_eq!(
+            call("shares", "leave", &json!({"id": "s-1"}), false)
+                .unwrap()
+                .0,
+            "leave_share"
+        );
     }
 
     #[test]
@@ -443,21 +397,11 @@ mod tests {
             "remove",
             &json!({"plan": "{\"name\":\"ana\",\"hash\":\"x\"}"}),
             true,
-            &none(),
         )
         .unwrap();
         assert_eq!(method, "instance_remove");
         assert_eq!(args, json!({"plan": {"name": "ana", "hash": "x"}}));
-        assert!(
-            call(
-                "people",
-                "remove",
-                &json!({"plan": "not json"}),
-                true,
-                &none()
-            )
-            .is_err()
-        );
+        assert!(call("people", "remove", &json!({"plan": "not json"}), true).is_err());
     }
 
     #[test]

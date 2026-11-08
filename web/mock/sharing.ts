@@ -1,18 +1,18 @@
 // The mock's sharing world (docs/app-protocol.md "People", "Container projects",
 // "Shares", "Claude login"): this device's person is the admin, Georgi; Ana
-// shares a container project (recipes) as Collaborator and Boris a chat as
-// Viewer, his Muxscope out of reach; Georgi shares groceries with Ana and the
-// garden chat with Boris. Off by default so the other fixtures stay as they
+// shares her container project recipes and Boris his project trip, his Muxscope
+// out of reach; Georgi shares groceries with Ana and garden with Boris. A share
+// is a whole container project, with one level of access: the receiver prompts,
+// answers, interrupts, resumes, and starts agents; the sharer alone stops,
+// deletes, renames, and manages the machine. Off by default so the other fixtures stay as they
 // are; MOCK_SHARING=1 or `/sharing?on` turns it on (and resets).
 //   /sharing?on | ?off            the world, reset
 //   /sharing/peer?name=ana&state=unreachable|linked
 //                                 a person's link: their chats follow
 //   /sharing/revoke?id=r-ana-recipes
 //                                 a sharer ends a share: its chats go (topic_deleted)
-//   /sharing/role?id=r-ana-recipes&role=viewer
-//                                 a sharer changes a role
 //   /sharing/prompt?topic=t9&text=…
-//                                 Ana prompts a chat Georgi shares with her
+//                                 Ana prompts a chat of a project Georgi shares with her
 //   /sharing/job-fail?step=image  the next job fails at that step
 //   /sharing/jobs                 the jobs so far
 type J = any;
@@ -71,12 +71,12 @@ export function createSharing(d: SharingDeps) {
   function world() {
     people = structuredClone(INITIAL_PEOPLE);
     given = [
-      { id: "s-groceries", kind: "project", project: "groceries", person: "ana", name: "Ana", role: "collaborator", created_ms: now - 50 * minute },
-      { id: "s-garden", kind: "chat", project: "garden", topic: "t10", conversation_key: "k-t10", person: "boris", name: "Boris", role: "viewer", created_ms: now - 40 * minute },
+      { id: "s-groceries", project: "groceries", person: "ana", name: "Ana", created_ms: now - 50 * minute },
+      { id: "s-garden", project: "garden", person: "boris", name: "Boris", created_ms: now - 40 * minute },
     ];
     received = [
-      { id: "r-ana-recipes", kind: "project", project: "recipes", group: "g-peer-ana-recipes", person: "ana", by: "Ana", role: "collaborator" },
-      { id: "r-boris-trip", kind: "chat", project: "trip", topic: "ts3", group: "g-peer-boris-trip", person: "boris", by: "Boris", role: "viewer" },
+      { id: "r-ana-recipes", project: "recipes", group: "g-peer-ana-recipes", person: "ana", by: "Ana" },
+      { id: "r-boris-trip", project: "trip", group: "g-peer-boris-trip", person: "boris", by: "Boris" },
     ];
     instances = [
       {
@@ -91,8 +91,8 @@ export function createSharing(d: SharingDeps) {
     ];
     projects = {
       georgi: [
-        { name: "groceries", state: "running", repo: "/home/georgi/projects/groceries", origin: "existing", image_current: true, memory: "4g", agents: 1, shares: [{ id: "s-groceries", name: "Ana", role: "collaborator", kind: "project" }] },
-        { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"] },
+        { name: "groceries", state: "running", repo: "/home/georgi/projects/groceries", origin: "existing", image_current: true, memory: "4g", agents: 1, shares: [{ id: "s-groceries", name: "Ana" }] },
+        { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"], shares: [{ id: "s-garden", name: "Boris" }] },
       ],
       ana: [{ name: "recipes", state: "running", repo: "/home/ana/projects/recipes", origin: "clone", image_current: true, memory: "4g", agents: 2 }],
       boris: [],
@@ -152,40 +152,38 @@ export function createSharing(d: SharingDeps) {
       const share = received.find((s) => s.id === received_.share);
       if (!share) return {};
       return {
-        shared: { by: share.by, role: share.role, kind: share.kind, state: stateOf(share.person) },
+        shared: { by: share.by, state: stateOf(share.person) },
         machine: { ...t.peerMachine },
       };
     }
     const machine = d.machines[t.id]?.name;
     const project = d.groups.find((g) => g.id === t.group)?.name;
     const to = given
-      .filter((s) => (s.kind === "chat" ? s.topic === t.id : s.project === project && machine))
-      .map(({ id, name, role, kind }) => ({ id, name, role, kind }));
+      .filter((s) => s.project === project && machine)
+      .map(({ id, name }) => ({ id, name }));
     return to.length ? { shares: to } : {};
   }
 
-  /** Why the worker refuses this request in a received chat, or nothing. `need` is the role it takes, or "never". */
-  function refusal(topic: string | undefined | null, need: "viewer" | "collaborator" | "never"): { reason: string; message: string } | undefined {
+  /** Why the worker refuses this request in a received chat, or nothing: "never" is what the sharer alone does. */
+  function refusal(topic: string | undefined | null, need: "shared" | "never"): { reason: string; message: string } | undefined {
     if (!on || !topic) return undefined;
     const share = sharedTopics[topic] && received.find((s) => s.id === sharedTopics[topic].share);
     if (!share) return undefined;
     if (stateOf(share.person) !== "linked") return { reason: "peer_unreachable", message: `${share.by}'s Muxscope is not reachable; nothing was sent.` };
-    if (need === "never") return { reason: "share_role", message: "Only the person who shares this chat can do that." };
-    if (need === "collaborator" && share.role !== "collaborator") return { reason: "share_role", message: `${share.by} shares this chat with you to view, not to prompt.` };
+    if (need === "never") return { reason: "sharer_only", message: `Only ${share.by}, who shares this project, can do that.` };
     return undefined;
   }
 
   /** What each `agents` action on a received chat takes. */
   function agentsRefusal(frame: J): { reason: string; message: string } | undefined {
     const topic = frame.args?.topic ?? frame.args?.id;
-    const need: Record<string, "viewer" | "collaborator" | "never"> = {
-      info: "viewer", commands: "collaborator", interrupt: "collaborator", resume: "collaborator", mute: "viewer",
+    const need: Record<string, "shared" | "never"> = {
+      info: "shared", commands: "shared", interrupt: "shared", resume: "shared", mute: "shared",
       stop: "never", delete: "never", delete_plan: "never", rename: "never", keep: "never", avatar: "never", assign: "never", release: "never",
     };
     if (frame.action === "create" && frame.args?.group && on) {
       const share = received.find((s) => s.group === frame.args.group);
-      if (share && share.kind !== "project") return { reason: "share_role", message: "Only a shared project lets you start agents in it." };
-      if (share && share.role !== "collaborator") return { reason: "share_role", message: `${share.by} shares this project with you to view, not to start agents.` };
+      if (share && stateOf(share.person) !== "linked") return { reason: "peer_unreachable", message: `${share.by}'s Muxscope is not reachable; nothing was started.` };
     }
     return need[frame.action] ? refusal(topic, need[frame.action]) : undefined;
   }
@@ -465,37 +463,13 @@ export function createSharing(d: SharingDeps) {
             const person = people.find((p) => p.name === args.person);
             if (!person) return fail("unknown", "No such person."), true;
             if (person.me) return fail("invalid", "You cannot share with yourself."), true;
-            if (args.role !== "viewer" && args.role !== "collaborator") return fail("invalid", "A role is viewer or collaborator."), true;
-            let entry: J;
-            if (args.kind === "project") {
-              const project = (projects[ME.name] ?? []).find((p) => p.name === args.project);
-              if (!project) return fail("not_container", "Only container projects can be shared."), true;
-              entry = { kind: "project", project: project.name };
-            } else if (args.kind === "chat") {
-              const topic = d.topics[args.topic];
-              if (!topic || sharedTopics[args.topic]) return fail("share_none", "No such chat of yours."), true;
-              if (!d.machines[args.topic]) return fail("not_container", "Only chats in container projects can be shared."), true;
-              entry = { kind: "chat", project: d.machines[args.topic].name, topic: args.topic, conversation_key: `k-${args.topic}` };
-            } else return fail("invalid", "A share is of a chat or a project."), true;
-            const same = given.find((s) => s.person === person.name && s.kind === entry.kind && s.project === entry.project && s.topic === entry.topic);
-            if (same) {
-              same.role = args.role;
-              announceShares();
-              refreshGiven();
-              return ok({ share: { ...same } }), true;
-            }
-            const share = { id: `s-${nextShare++}`, ...entry, person: person.name, name: person.display_name, role: args.role, created_ms: Date.now() };
+            // A whole container project, with one level of access.
+            const project = (projects[ME.name] ?? []).find((p) => p.name === args.project);
+            if (!project) return fail("not_container", "Only container projects can be shared."), true;
+            const same = given.find((s) => s.person === person.name && s.project === project.name);
+            if (same) return ok({ share: { ...same } }), true;
+            const share = { id: `s-${nextShare++}`, project: project.name, person: person.name, name: person.display_name, created_ms: Date.now() };
             given.push(share);
-            syncProjectShares();
-            announceShares();
-            refreshGiven();
-            return ok({ share: { ...share } }), true;
-          }
-          case "set_role": {
-            const share = given.find((s) => s.id === args.id);
-            if (!share) return fail("share_none", "No such share."), true;
-            if (args.role !== "viewer" && args.role !== "collaborator") return fail("invalid", "A role is viewer or collaborator."), true;
-            share.role = args.role;
             syncProjectShares();
             announceShares();
             refreshGiven();
@@ -546,7 +520,7 @@ export function createSharing(d: SharingDeps) {
   /** A container project's listed shares follow the given ones. */
   function syncProjectShares() {
     for (const p of projects[ME.name] ?? []) {
-      const to = given.filter((s) => s.kind === "project" && s.project === p.name).map(({ id, name, role, kind }) => ({ id, name, role, kind }));
+      const to = given.filter((s) => s.project === p.name).map(({ id, name }) => ({ id, name }));
       if (to.length) p.shares = to;
       else delete p.shares;
     }
@@ -579,14 +553,6 @@ export function createSharing(d: SharingDeps) {
         // Clients toast a received share's chats going themselves, as the server sends no toast.
         endReceived(share.id);
         return new Response("revoked");
-      }
-      case "/sharing/role": {
-        const share = received.find((s) => s.id === q("id"));
-        if (!share) return new Response("no such share", { status: 404 });
-        share.role = q("role") === "viewer" ? "viewer" : "collaborator";
-        announceShares();
-        refreshTopics(share.person);
-        return new Response(share.role);
       }
       case "/sharing/prompt": {
         const topic = q("topic") || "t9";
