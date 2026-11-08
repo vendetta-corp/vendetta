@@ -185,8 +185,11 @@ pub(crate) fn sender(key: &str, text: &str) -> Option<(String, String)> {
 pub(crate) fn refusal(error: &str) -> &str {
     for (code, sentence) in [
         ("share_none: ", "This is not shared with you, or no longer."),
-        // What the sharer keeps for themselves, should their worker still say so.
-        ("share_role: ", "The sharer keeps that for themselves."),
+        ("sharer_only: ", "The sharer keeps that for themselves."),
+        (
+            "machine_busy: ",
+            "The machine is busy; try again in a moment.",
+        ),
         ("share_revoked: ", "This share was revoked."),
         (
             "peer_unsupported: ",
@@ -695,6 +698,14 @@ mod tests {
         assert_eq!(
             refusal("peer_unreachable: Georgi's Muxscope cannot be reached right now"),
             "Georgi's Muxscope cannot be reached right now"
+        );
+        assert_eq!(
+            refusal("worker error: sharer_only: only the person who shares it stops an agent"),
+            "The sharer keeps that for themselves."
+        );
+        assert_eq!(
+            refusal("machine_busy: every channel of the machine's link is in use; try again"),
+            "The machine is busy; try again in a moment."
         );
         assert_eq!(
             refusal("share_none: nobody called x"),
