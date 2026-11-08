@@ -523,6 +523,7 @@ impl Session {
             "create_agent" => self.create(params),
             "directory" => self.take_directory(params),
             "projects" => self.projects(),
+            "claude_target" => self.claude_target(params),
             _ if allowed(method) => self.by_id(method, params),
             _ => bail!("peer_unsupported: {method} is not offered across a share"),
         }
@@ -813,6 +814,25 @@ impl Session {
         ensure!(people.len() <= 256, "Too many people");
         self.peers.take_directory(people);
         Ok(json!({}))
+    }
+
+    /// An instance's machine needs its Claude proxy socket before its container
+    /// exists: the admin adds the target, for that instance's uid only.
+    fn claude_target(&mut self, params: Value) -> Result<Value> {
+        ensure!(
+            self.directory().me.admin && !self.person.admin,
+            "admin_only: only the admin's Claude proxy serves an instance's machines"
+        );
+        let machine = params["machine"].as_str().unwrap_or_default();
+        let (dir, changed) = crate::claude_proxy::request_instance_machine(
+            &self.person.name,
+            self.person.uid,
+            machine,
+        )?;
+        if changed {
+            (self.peers.context.publish)(&Event::ClaudeProxyTargets);
+        }
+        Ok(json!({ "dir": dir }))
     }
 
     /// The admin's view of this person's projects: names and machine states,

@@ -466,6 +466,26 @@ fn claude_ready(machine: &Machine) -> Result<()> {
     let admin = std::env::var_os("HOME")
         .is_none_or(|home| !crate::claude_proxy::is_instance(std::path::Path::new(&home)));
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
+    if !admin && !dir.is_dir() {
+        // The admin's proxy makes an instance's machine folders: ask it, through
+        // this instance's worker and its link to the admin.
+        let asked = muxscope_protocol::socket_path().and_then(|socket| {
+            muxscope_protocol::Client::connect(&socket, "machines")?.call(
+                "claude_target",
+                serde_json::json!({ "machine": machine.name }),
+            )
+        });
+        if let Err(error) = asked {
+            anyhow::bail!(
+                "claude_unavailable: the admin's Claude proxy cannot serve {}: {error:#}",
+                machine.name
+            );
+        }
+        let deadline = std::time::Instant::now() + wait;
+        while !dir.is_dir() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     if !crate::claude_proxy::prepare_machine(dir, admin, wait)? {
         eprintln!(
             "The Claude proxy has no socket for {} yet; its Claude waits for it. \

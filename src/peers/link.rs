@@ -379,6 +379,27 @@ fn linked(
     }
 }
 
+/// The admin's Claude proxy serves each instance's machines: their names,
+/// as the instance lists them, become targets for its uid.
+fn claude_targets(peers: &Peers, link: &Link, client: &Client) {
+    let person = link.person.lock().unwrap().clone();
+    if !peers.directory().me.admin || person.admin {
+        return;
+    }
+    let Ok(projects) = client.call_timeout("projects", json!({}), REFRESH_CALL) else {
+        return;
+    };
+    let machines = projects["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|project| project["machine"]["name"].as_str().map(str::to_owned))
+        .collect();
+    if crate::claude_proxy::set_instance_machines(&person.name, person.uid, machines) {
+        (peers.context.publish)(&Event::ClaudeProxyTargets);
+    }
+}
+
 /// The admin tells each instance who everyone is, when that changes.
 fn send_directory(peers: &Peers, link: &Link, client: &Client) -> Result<()> {
     let directory = peers.directory();
@@ -413,6 +434,7 @@ fn bounded(list: Vec<Value>, limit: usize) -> Vec<Value> {
 }
 
 fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result<()> {
+    claude_targets(peers, link, client);
     let agents = client.call_timeout("list_agents", json!({}), REFRESH_CALL)?;
     let history = client.call_timeout("list_history", json!({"limit": 2000}), REFRESH_CALL)?;
     let shares = client.call_timeout("shares_with_me", json!({}), REFRESH_CALL)?;

@@ -648,10 +648,14 @@ history copies stay with them.
 
 ### Claude login
 
-`claude_login {request}` replies `claude_login_result {request, ok, value?}`, `value`
-`{enabled, present, expires_ms?, targets: [{target, state, as_of_ms?, detail?}]}`,
-`state` `working`, `pending`, `failing`, `unreachable`, or `own`. Status only; it
-never carries a token. Its design is pending.
+`claude_login {request}` (admin devices) replies `claude_login_result {request, ok,
+value?}`, `value` the worker's `claude_login` ([protocol](protocol.md#claude-proxy)):
+`{plugin: "running"|"unavailable", source: {present, expires_ms, refreshed_ms, refresh:
+"ok"|"running"|"failed"|null} | null, targets: [{id, kind: "machine"|"instance",
+instance, machine, state, last_used_ms, requests, input_tokens, output_tokens, error}]}`,
+`state` `waiting`, `ready`, `active`, `refused`, or `error`. Status only; it never
+carries a token. Settings shows the login's expiry, a failed refresh as "run /login in
+your Claude", and one row per target.
 
 ### Queue
 
