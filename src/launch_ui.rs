@@ -52,6 +52,16 @@ fn launched(
             warning,
         });
     }
+    // In another person's machine: nothing here opens it; it is listed once it starts.
+    if value["shared"].is_object() {
+        return Ok(Launched {
+            receipt: None,
+            warning: Some(
+                "It started in its sharer's machine; it is listed here once it runs, and the apps open its chat."
+                    .into(),
+            ),
+        });
+    }
     if value["machine"].is_object() {
         let key = value["process_key"]
             .as_str()
@@ -216,6 +226,18 @@ pub struct Dialog {
     error: String,
     /// What went wrong after the launch, which still happened.
     warning: String,
+    /// Start in another person's shared project, as a collaborator.
+    shared: Option<SharedProject>,
+}
+
+/// Another person's project this person may start agents in.
+pub struct SharedProject {
+    /// Their person name.
+    pub person: String,
+    /// The project as they name it.
+    pub project: String,
+    /// Their display name.
+    pub by: String,
 }
 
 impl Dialog {
@@ -242,7 +264,15 @@ impl Dialog {
             receiver: None,
             error: String::new(),
             warning: String::new(),
+            shared: None,
         }
+    }
+
+    /// Start in another person's shared project, in their machine: only the
+    /// provider, model, and effort are this person's to choose.
+    pub fn in_shared(mut self, shared: SharedProject) -> Self {
+        self.shared = Some(shared);
+        self
     }
 
     /// Launch in the host the chooser opened from.
@@ -324,6 +354,13 @@ impl Dialog {
     /// fields an ordinary launch has always had, and the request only for a
     /// manager.
     fn inputs(&self) -> Vec<Input> {
+        if self.shared.is_some() {
+            let mut inputs = vec![Input::Provider, Input::Project, Input::Model];
+            if !self.efforts().is_empty() {
+                inputs.push(Input::Effort);
+            }
+            return inputs;
+        }
         let mut inputs = vec![
             Input::Provider,
             Input::Project,
@@ -355,6 +392,18 @@ impl Dialog {
     }
 
     fn arguments(&self) -> anyhow::Result<serde_json::Value> {
+        if let Some(shared) = &self.shared {
+            let provider = PROVIDERS[self.provider];
+            let mut value = serde_json::json!({"provider": provider,
+                "person": shared.person, "project": shared.project});
+            if let Some(model) = checked_model(&self.model)? {
+                value["model"] = model.into();
+            }
+            if let Some(effort) = effort_name(provider, self.effort) {
+                value["effort"] = effort.into();
+            }
+            return Ok(value);
+        }
         anyhow::ensure!(
             !(self.manager && self.terminal),
             "A manager starts in its project's Agents tab, not a terminal window"
@@ -643,6 +692,9 @@ impl Dialog {
             .map_or("Existing environment", |profile| profile.name.as_str());
         let terminal_project =
             format!("{} · new terminal window", crate::codex::project(&self.cwd));
+        let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
+            format!("{} · {}'s machine", shared.project, shared.by)
+        });
         let effort = effort_name(PROVIDERS[self.provider], self.effort).unwrap_or("Default");
         let fallback = crate::harnesses::team(PROVIDERS[self.provider]);
         let team_effort = effort_name(PROVIDERS[self.provider], self.team_effort)
@@ -668,6 +720,9 @@ impl Dialog {
                 Input::Provider => dialog::Field::choice("Provider", provider),
                 Input::Project if self.terminal => {
                     dialog::Field::fixed("Project", &terminal_project)
+                }
+                Input::Project if self.shared.is_some() => {
+                    dialog::Field::fixed("Project", &shared_project)
                 }
                 Input::Project => dialog::Field::text("Project", &self.project),
                 Input::Folder => dialog::Field::text("Folder", &self.cwd).path(),
@@ -1635,6 +1690,33 @@ mod tests {
         );
         window.manager = true;
         assert!(window.arguments().is_err());
+    }
+
+    #[test]
+    fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
+        let mut dialog =
+            Dialog::new(String::new(), String::new(), Vec::new()).in_shared(SharedProject {
+                person: "georgi".into(),
+                project: "groceries".into(),
+                by: "Georgi".into(),
+            });
+        dialog.seed_provider(Provider::Claude);
+        assert!(!dialog.inputs().contains(&Input::Folder));
+        let arguments = dialog.arguments().unwrap();
+        assert_eq!(arguments["person"], "georgi");
+        assert_eq!(arguments["project"], "groceries");
+        assert_eq!(arguments["provider"], "claude");
+        assert!(arguments.get("cwd").is_none());
+        let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+        assert!(screen.contains("groceries · Georgi's machine"), "{screen}");
+        let started = launched(
+            &serde_json::json!({"machine": {"name": "groceries"},
+                "process_key": "k", "shared": {"person": "georgi"}}),
+            |_| panic!("nothing of another person's opens here"),
+        )
+        .unwrap();
+        assert!(started.receipt.is_none());
+        assert!(started.warning.unwrap().contains("sharer's machine"));
     }
 
     #[test]

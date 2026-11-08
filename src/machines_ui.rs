@@ -25,6 +25,8 @@ pub(crate) struct MachineAgent {
     pub project: String,
     /// Another person shares it with this one.
     pub shared: Option<muxscope_protocol::Shared>,
+    /// A received one's project as its sharer names it.
+    pub sharer_project: String,
     /// Who this person shares it with, by display name.
     pub shares: Vec<String>,
 }
@@ -117,6 +119,7 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
         }
         let name = machine["name"].as_str().unwrap_or_default().to_owned();
         let mut project = value["project"].as_str().unwrap_or_default().to_owned();
+        let sharer_project = shared.as_ref().map(|_| project.clone()).unwrap_or_default();
         if let Some(shared) = &shared {
             project = received_project(&project, &shared.by);
             value["project"] = json!(project);
@@ -143,6 +146,7 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
                 conversation_key,
                 project,
                 shared,
+                sharer_project,
                 shares,
             },
         );
@@ -671,6 +675,7 @@ mod tests {
         assert_eq!(values[0]["project"], "groceries ⇄ Georgi");
         let received = &machines[&handle(&key)];
         assert_eq!(received.project, "groceries ⇄ Georgi");
+        assert_eq!(received.sharer_project, "groceries");
         assert!(!received.collaborator());
         assert_eq!(received.shared.as_ref().unwrap().by, "Georgi");
         let own = machines.values().find(|m| m.shared.is_none()).unwrap();
