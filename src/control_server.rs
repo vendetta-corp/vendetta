@@ -46,6 +46,9 @@ const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
 const FILE_TICK: Duration = Duration::from_millis(250);
 /// The shortest pass a write wakes: writes within it are seen together.
 const WAKE_GAP: Duration = Duration::from_millis(50);
+/// How long a changed status record waits for others written with it, so
+/// agents changing together are one scan, not one per pass they straddle.
+const STATUS_SETTLE: Duration = Duration::from_millis(20);
 const AGENT_SCAN: Duration = Duration::from_secs(1);
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
@@ -1233,6 +1236,10 @@ fn scan(
         &mut observed.config,
         fingerprint(&crate::auto_delete::stamp().ok()),
     );
+    if statuses {
+        thread::sleep(STATUS_SETTLE);
+        observed.statuses = Some(status_stamp(&crate::hooks::directory()));
+    }
     if statuses
         || names
         || teams
