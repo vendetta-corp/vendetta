@@ -23,6 +23,18 @@ impl Wake {
         }
     }
 
+    /// Wakes only for a change to a file named `name` in a watched directory.
+    pub(crate) fn named(name: &str) -> Self {
+        #[cfg(target_os = "linux")]
+        let inner = linux::Inotify::new().map(|inner| inner.only(name));
+        #[cfg(not(target_os = "linux"))]
+        let _ = name;
+        Self {
+            #[cfg(target_os = "linux")]
+            inner,
+        }
+    }
+
     /// Watches exactly these directories: new ones are added, gone ones
     /// dropped. A directory that cannot be watched only waits for the tick.
     pub(crate) fn watch(&mut self, directories: &HashSet<PathBuf>) {
@@ -43,8 +55,7 @@ impl Wake {
         if let Some(inner) = self.inner.as_mut() {
             if inner.wait(deadline) {
                 sleep_until(earliest.min(deadline));
-                inner.drain();
-                return true;
+                return inner.drain();
             }
             return false;
         }
@@ -86,6 +97,8 @@ mod linux {
     pub(super) struct Inotify {
         fd: OwnedFd,
         watches: HashMap<PathBuf, i32>,
+        /// The one file name whose events count, when set.
+        only: Option<Vec<u8>>,
     }
 
     impl Inotify {
@@ -94,7 +107,13 @@ mod linux {
             (fd >= 0).then(|| Self {
                 fd: unsafe { OwnedFd::from_raw_fd(fd) },
                 watches: HashMap::new(),
+                only: None,
             })
+        }
+
+        pub(super) fn only(mut self, name: &str) -> Self {
+            self.only = Some(name.as_bytes().to_vec());
+            self
         }
 
         pub(super) fn watch(&mut self, directories: &HashSet<PathBuf>) {
@@ -147,8 +166,10 @@ mod linux {
 
         /// Reads every pending event, forgetting watches the kernel removed
         /// (their directory went), so the next [`Self::watch`] adds them again.
-        pub(super) fn drain(&mut self) {
+        /// Whether any event counts: any at all, or one for the `only` name.
+        pub(super) fn drain(&mut self) -> bool {
             let mut buffer = [0u8; 16 * 1024];
+            let mut counted = self.only.is_none();
             loop {
                 let read = unsafe {
                     libc::read(
@@ -158,10 +179,10 @@ mod linux {
                     )
                 };
                 let Ok(read) = usize::try_from(read) else {
-                    return;
+                    return counted;
                 };
                 if read == 0 {
-                    return;
+                    return counted;
                 }
                 let mut offset = 0;
                 let header = std::mem::size_of::<libc::inotify_event>();
@@ -173,6 +194,14 @@ mod linux {
                     };
                     if event.mask & libc::IN_IGNORED != 0 {
                         self.watches.retain(|_, watch| *watch != event.wd);
+                    }
+                    if let Some(only) = &self.only {
+                        let start = (offset + header).min(read);
+                        let end = (start + event.len as usize).min(read);
+                        let name = &buffer[start..end];
+                        let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
+                        // A lost queue may have held it.
+                        counted |= name == only.as_slice() || event.mask & libc::IN_Q_OVERFLOW != 0;
                     }
                     offset += header + event.len as usize;
                 }
@@ -205,6 +234,19 @@ mod tests {
         let quiet = Instant::now();
         wake.sleep(quiet, quiet + Duration::from_millis(100));
         assert!(quiet.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_named_wake_counts_only_that_file() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut wake = Wake::named("muxscope.toml");
+        wake.watch(&HashSet::from([dir.path().to_path_buf()]));
+        std::fs::write(dir.path().join("other.txt"), "x").unwrap();
+        let now = Instant::now();
+        assert!(!wake.sleep(now, now + Duration::from_millis(300)), "another file counted");
+        std::fs::write(dir.path().join("muxscope.toml"), "x").unwrap();
+        let now = Instant::now();
+        assert!(wake.sleep(now, now + Duration::from_secs(5)), "its file did not count");
     }
 
     #[test]
