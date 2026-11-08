@@ -588,6 +588,19 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "overview":
                 value = overview()
+            case "project_files":
+                value = ["files": .array(Self.projectFiles)]
+            case "trust_project", "approve_project_item", "start_declared":
+                // As the worker: trust and approval take the hash shown, refused with `changed` otherwise.
+                if let message = Self.decide(frame["action"].string ?? "", frame["args"]) {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": .string(message)])
+                    return
+                }
+                value = [:]
+                push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": value])
+                event(["type": "project_files", "files": .array(Self.projectFiles)])
+                return
             case "canvas":
                 Self.take(sizes: frame["args"]["sizes"])
                 Self.canvasReads += 1
@@ -1169,6 +1182,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if topic["state"] == "running" { topic["tools"] = tools[id] }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
+        topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false] }
         return withKeep(.object(topic))
     }
 
@@ -1485,6 +1499,17 @@ final class MockPlanner: @unchecked Sendable {
          "conversation": ["provider": "claude", "session_id": "s-running", "conversation_key": "conv-running",
                           "since_ms": .number((Date().timeIntervalSince1970 - 7200) * 1000)],
          "last_outcome": ["status": "submitted", "at_ms": .number((Date().timeIntervalSince1970 - 3600) * 1000), "occurrence": "manual:4"]],
+        // Kept in step with shop's muxscope.toml: read-only but for pause and run now.
+        ["schedule": ["id": "file-5a1c0ffee123-nightly-review", "cron": "0 3 * * *", "timezone": "Europe/Athens", "enabled": true,
+                      "new": true, "provider": "claude", "cwd": "/home/me/projects/shop", "tmux_session": "shop",
+                      "prompt": "Review yesterday's merges.",
+                      "source": ["kind": "file", "folder": "/home/me/projects/shop", "id": "nightly-review", "agent": "lead"]],
+         "recovery_needed": false],
+        ["schedule": ["id": "file-5a1c0ffee123-restock", "cron": "0 9 * * 1", "enabled": false, "reuse": true,
+                      "provider": "codex", "cwd": "/home/me/projects/shop/backend", "tmux_session": "shop",
+                      "prompt": "Check for outdated dependencies.",
+                      "source": ["kind": "file", "folder": "/home/me/projects/shop", "id": "restock"]],
+         "recovery_needed": false],
     ]
     private var history: [JSON] = [
         ["id": "flake-watch", "occurrence": "webhook:ci-failed:run-7", "status": "submitted",
@@ -1564,6 +1589,7 @@ final class MockPlanner: @unchecked Sendable {
             var value: JSON = [:]
             var error: String?
             let index = schedules.firstIndex { $0["schedule"]?["id"].string == args["id"].string }
+            let readOnly = index.map { schedules[$0]["schedule"]?["source"] != nil } == true
             switch action {
             case "list":
                 // With the scheduler's next run and cron in words.
@@ -1597,6 +1623,8 @@ final class MockPlanner: @unchecked Sendable {
                     config["enabled"] = true
                     schedules.append(["schedule": .object(config), "recovery_needed": false])
                 }
+            case "update" where readOnly, "delete" where readOnly:
+                error = "read_only: its project's muxscope.toml keeps it; edit the file"
             case "update":
                 if let index, case .object(var config) = args {
                     if let problem = invalid(config) {
@@ -2263,10 +2291,17 @@ extension MockSocket {
         return [
             "as_of_ms": .number(now), "attention": .array(attention), "running": .array(running), "ready": .array(ready),
             "ended": .array(ended), "projects": .array(projects),
+            "project_files": .array(Self.projectFiles.filter { $0["state"] != "trusted" || !($0["pending"].array ?? []).isEmpty }.map {
+                ["folder": $0["folder"], "project": $0["project"], "hash": $0["hash"], "state": $0["state"],
+                 "error": $0["error"], "pending": $0["pending"]]
+            }),
             "schedules": [
                 "available": true, "worker_running": true, "paused": 0,
                 "next": [["id": "daily-health", "provider": "claude", "project": "dot", "prompt": "Daily cluster health check",
-                          "reminder": false, "next_ms": .number(now + 3 * 3_600_000)]],
+                          "reminder": false, "next_ms": .number(now + 3 * 3_600_000)],
+                         ["id": "file-5a1c0ffee123-nightly-review", "provider": "claude", "project": "shop",
+                          "prompt": "Review yesterday's merges.", "reminder": false, "file": true,
+                          "next_ms": .number(now + 9 * 3_600_000)]],
                 "problems": [["id": "weekly-report", "provider": "omp", "project": "muxscope",
                               "prompt": "Summarize last week's commits", "reminder": false, "problem": "recovery",
                               "at_ms": .number(now - 90_000_000)]],
@@ -2506,5 +2541,81 @@ extension MockSocket {
         Self.asked.record(message: receipt)
         event(["type": "message", "message": receipt])
         event(["type": "topic", "topic": Self.topic("t-question", "Refactor", "running", group: "g-mux")])
+    }
+}
+
+// MARK: Project files
+
+extension MockSocket {
+    static let shopFolder = "/home/me/projects/shop"
+
+    /// Chats of agents shop's muxscope.toml declares, by their id in it.
+    static let declaredChats: [String: String] = ["t-store": "lead"]
+
+    /// Every project file, as `project_files` lists them: shop's trusted, its
+    /// lead's team with one paused, one failed, and one awaiting approval;
+    /// blog's waiting for trust; xdealer's invalid.
+    nonisolated(unsafe) static var projectFiles: [JSON] = [
+        [
+            "folder": .string(shopFolder), "project": "shop", "hash": "shop-1", "state": "trusted",
+            "agents": [
+                ["id": "lead", "name": "Storefront lead", "state": "running", "conversation_key": "conv-t-store"],
+                ["id": "search", "name": "Search index", "state": "paused", "manager": "lead"],
+                ["id": "images", "name": "Image resizer", "state": "failed", "reason": "crash_loop", "manager": "lead"],
+                ["id": "reviews", "name": "Review moderation", "state": "awaiting_approval", "manager": "lead"],
+            ],
+            "schedules": ["nightly-review", "restock"],
+            "pending": [["kind": "agent", "id": "reviews"], ["kind": "schedule", "id": "weekly-digest"]],
+        ],
+        [
+            "folder": "/home/me/projects/blog", "project": "blog", "hash": "blog-1", "state": "untrusted",
+            "agents": [
+                ["id": "writer", "name": "Writer", "state": "untrusted"],
+                ["id": "editor", "name": "Editor", "state": "untrusted", "manager": "writer"],
+            ],
+            "schedules": ["weekly-post"],
+        ],
+        [
+            "folder": "/home/me/work/xdealer", "project": "xdealer", "hash": "xdealer-1", "state": "invalid",
+            "error": "agents.sync: unknown key `nmae`",
+        ],
+    ]
+
+    /// Carries out a trust, approval, or start as the worker would; the refusal's text otherwise.
+    static func decide(_ action: String, _ args: JSON) -> String? {
+        guard let index = projectFiles.firstIndex(where: { $0["folder"] == args["folder"] }),
+            case .object(var file) = projectFiles[index]
+        else { return "No project file in \(args["folder"].string ?? "that folder")" }
+        let folder = args["folder"].string ?? ""
+        if action != "start_declared" && args["hash"] != file["hash"] {
+            return "changed: \(folder)'s muxscope.toml changed since it was shown; look at it again"
+        }
+        var agents = file["agents"]?.array ?? []
+        func set(_ id: String, _ state: String) {
+            for i in agents.indices where agents[i]["id"].string == id {
+                if case .object(var agent) = agents[i] {
+                    agent["state"] = .string(state)
+                    agent["reason"] = nil
+                    agents[i] = .object(agent)
+                }
+            }
+        }
+        switch action {
+        case "trust_project":
+            let trusted = args["trusted"] == true
+            file["state"] = trusted ? "trusted" : "untrusted"
+            for agent in agents { set(agent["id"].string ?? "", trusted ? "starting" : "untrusted") }
+        case "approve_project_item":
+            file["pending"] = .array((file["pending"]?.array ?? []).filter { $0["kind"] != args["kind"] || $0["id"] != args["id"] })
+            if args["kind"] == "agent" { set(args["id"].string ?? "", "starting") }
+        default:
+            guard let agent = agents.first(where: { $0["id"] == args["id"] }),
+                ["paused", "failed"].contains(agent["state"].string ?? "")
+            else { return "Only a paused or failed declared agent starts" }
+            set(args["id"].string ?? "", "starting")
+        }
+        file["agents"] = agents.isEmpty ? nil : .array(agents)
+        projectFiles[index] = .object(file)
+        return nil
     }
 }
