@@ -2156,7 +2156,12 @@ fn contents(
             lines.push(Line::default());
         }
         lines.push(if message.owner {
-            Line::styled(format!("› {}", message.text), Style::default().fg(BLUE))
+            // A shared conversation's prompt names its sender.
+            let text = match crate::machines_ui::sender(&window.process_key, &message.text) {
+                Some((name, rest)) => format!("{name}: {rest}"),
+                None => message.text.clone(),
+            };
+            Line::styled(format!("› {text}"), Style::default().fg(BLUE))
         } else if message.response {
             Line::styled(message.text.clone(), Style::default().fg(MUTED))
         } else {

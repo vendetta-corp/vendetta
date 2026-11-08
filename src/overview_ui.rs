@@ -2776,11 +2776,19 @@ fn agent_section(
         };
         for message in shown {
             let mark = if message["owner"] == true { "› " } else { "" };
+            // A shared conversation's prompt names its sender.
+            let said = match crate::machines_ui::sender(
+                text(&agent["process_key"]),
+                text(&message["text"]),
+            ) {
+                Some((name, rest)) if message["owner"] == true => format!("{name}: {rest}"),
+                _ => text(&message["text"]).to_owned(),
+            };
             lines.push(Line::styled(
                 format!(
                     "  {mark}{}",
                     dialog::head(
-                        &dialog::one_line(text(&message["text"])),
+                        &dialog::one_line(&said),
                         width.saturating_sub(2 + mark.chars().count())
                     )
                 ),

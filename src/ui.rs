@@ -925,8 +925,9 @@ fn process_label(pid: u32, process_key: Option<&str>) -> String {
     if !crate::machines_ui::is_handle(pid) {
         return format!("PID {pid}");
     }
-    match process_key.and_then(muxscope_protocol::machine_identity) {
-        Some((name, _)) => format!("in machine {name}"),
+    match process_key.and_then(crate::machines_ui::machine_of) {
+        Some((name, None)) => format!("in machine {name}"),
+        Some((name, Some(person))) => format!("in {person}'s machine {name}"),
         None => "in a machine".into(),
     }
 }
@@ -951,6 +952,85 @@ fn machine_state(machine: &crate::machines_ui::MachineAgent) -> Option<Icon> {
         muxscope_protocol::MachineState::Unreachable
         | muxscope_protocol::MachineState::Unavailable => Some(Icon::Unreachable),
     }
+}
+
+/// A share's marks.
+const SHARED: Color = Color::Rgb(245, 194, 231);
+
+/// What a machine agent's preview header says of its shares: who shares it,
+/// with this person's role, and whether their Muxscope answers; or who this
+/// person shares it with.
+fn share_line(machine: &crate::machines_ui::MachineAgent, icons: &IconSet) -> String {
+    if let Some(shared) = &machine.shared {
+        let role = match shared.role {
+            muxscope_protocol::ShareRole::Viewer => "viewer",
+            muxscope_protocol::ShareRole::Collaborator => "collaborator",
+        };
+        let reach = match shared.state {
+            muxscope_protocol::SharedState::Linked => String::new(),
+            muxscope_protocol::SharedState::Unreachable => {
+                format!(" · {}'s Muxscope is not reachable", shared.by)
+            }
+        };
+        return format!(
+            " · {} shared by {} · {role}{reach}",
+            icons.get(Icon::Received),
+            shared.by
+        );
+    }
+    if machine.shares.is_empty() {
+        return String::new();
+    }
+    format!(
+        " · {} shared with {}",
+        icons.get(Icon::Given),
+        machine.shares.join(", ")
+    )
+}
+
+/// The share marks of what `machines` lists: `⇄` when another person shares
+/// any of it, and the given-share glyph with how many people see it.
+fn share_spans<'a>(
+    machines: impl IntoIterator<Item = &'a crate::machines_ui::MachineAgent>,
+    icons: &IconSet,
+) -> Vec<Span<'static>> {
+    let (mut received, mut people) = (false, std::collections::BTreeSet::new());
+    for machine in machines {
+        received |= machine.shared.is_some();
+        people.extend(machine.shares.iter().cloned());
+    }
+    let mut spans = Vec::new();
+    if received {
+        spans.push(Span::styled(
+            format!("{} ", icons.get(Icon::Received)),
+            SHARED,
+        ));
+    }
+    if !people.is_empty() {
+        spans.push(Span::styled(
+            format!("{}{} ", icons.get(Icon::Given), people.len()),
+            SHARED,
+        ));
+    }
+    spans
+}
+
+/// The role this person has on a received project's entries: a collaborator
+/// when any lets them drive it.
+fn received_role<'a>(
+    machines: impl IntoIterator<Item = &'a crate::machines_ui::MachineAgent>,
+) -> Option<&'static str> {
+    let roles: Vec<_> = machines
+        .into_iter()
+        .filter_map(|machine| machine.shared.as_ref().map(|shared| shared.role))
+        .collect();
+    (!roles.is_empty()).then(|| {
+        if roles.contains(&muxscope_protocol::ShareRole::Collaborator) {
+            "collaborator"
+        } else {
+            "viewer"
+        }
+    })
 }
 
 /// An agent's state icon, dimmed to its machine's state when that is down.
@@ -982,6 +1062,12 @@ fn summary(
         .iter()
         .any(|i| machines.contains_key(&unplaced[*i].agent.pid))
         .then(|| Span::styled(format!("{} ", icons.get(Icon::Machine)), MACHINE));
+    let shares = share_spans(
+        row.agents
+            .iter()
+            .filter_map(|i| machines.get(&unplaced[*i].agent.pid)),
+        icons,
+    );
     if row.kind == Kind::Session {
         // Members follow tab/pane order. Keep multiple agents in a pane stable
         // across process-table refreshes instead of grouping by provider/state.
@@ -1000,6 +1086,7 @@ fn summary(
         );
         // The project runs agents in its machine.
         spans.extend(machine_badge);
+        spans.extend(shares);
         return Line::from(spans);
     }
     let mut spans = Vec::new();
@@ -1012,6 +1099,7 @@ fn summary(
         }
         spans.push(provider_span(provider, icons, large));
         spans.extend(machine_badge.clone());
+        spans.extend(shares.iter().cloned());
         // A machine agent whose machine is down shows that, not its last state.
         let (down, agents): (Vec<_>, Vec<_>) = agents
             .into_iter()
@@ -1310,14 +1398,22 @@ impl App {
 
     /// Whether a project row has a machine's agents or conversations.
     fn row_has_machine(&self, row: &Row) -> bool {
+        self.row_machines(row).next().is_some()
+    }
+
+    /// A row's machine agents and, for a project row, its machine conversations.
+    fn row_machines<'a>(
+        &'a self,
+        row: &'a Row,
+    ) -> impl Iterator<Item = &'a crate::machines_ui::MachineAgent> + 'a {
         row.agents
             .iter()
-            .any(|&index| self.machine(self.unplaced[index].agent.pid).is_some())
-            || self
-                .teams
-                .machines
-                .values()
-                .any(|machine| row.kind == Kind::Session && machine.project == row.label)
+            .filter_map(|&index| self.machine(self.unplaced[index].agent.pid))
+            .chain(
+                self.teams.machines.values().filter(move |machine| {
+                    row.kind == Kind::Session && machine.project == row.label
+                }),
+            )
     }
 
     /// A history entry's conversation key: a machine's as the worker lists it.
@@ -1445,6 +1541,108 @@ impl App {
         }
     }
 
+    /// The received agent, conversation, or project the selection is, with
+    /// whether it is a live agent.
+    fn selected_received(&self) -> Option<(&crate::machines_ui::MachineAgent, bool)> {
+        if let Some(entry) = self.selected_entry() {
+            return self
+                .machine(entry.pid)
+                .filter(|machine| machine.shared.is_some())
+                .map(|machine| (machine, !entry.exited));
+        }
+        if let Some(found) = self.selected_hostless() {
+            return self
+                .machine(found.agent.pid)
+                .filter(|machine| machine.shared.is_some())
+                .map(|machine| (machine, true));
+        }
+        let row = self
+            .rows
+            .get(self.selected)
+            .filter(|_| self.focus == Focus::Tree)?;
+        if row.kind != Kind::Session {
+            return None;
+        }
+        self.row_machines(row)
+            .find(|machine| machine.shared.is_some())
+            .map(|machine| (machine, false))
+    }
+
+    /// The tagged rows' received agents.
+    fn tagged_received(&self) -> Option<&crate::machines_ui::MachineAgent> {
+        self.rows
+            .iter()
+            .filter(|row| self.tags.contains(&row.key))
+            .filter_map(|row| row.hostless())
+            .filter_map(|index| self.machine(self.unplaced[index].agent.pid))
+            .find(|machine| machine.shared.is_some())
+    }
+
+    /// Why `action` does nothing on what another person shares with this one,
+    /// said before anything is sent: what a share never allows, and what this
+    /// person's role does not. The sharer's worker checks again, and decides.
+    fn share_refusal(&self, action: Action) -> Option<String> {
+        let tagged = matches!(
+            action,
+            Action::CloseTagged | Action::Stop | Action::Keep | Action::Absorb | Action::Release
+        )
+        .then(|| self.tagged_received())
+        .flatten();
+        let (machine, live) = match self.selected_received() {
+            Some(found) => found,
+            None => (tagged?, true),
+        };
+        let shared = machine.shared.as_ref()?;
+        let by = clean(&shared.by);
+        let unreachable = shared.state == muxscope_protocol::SharedState::Unreachable;
+        let viewer = !machine.collaborator();
+        Some(match action {
+            Action::Close | Action::CloseTagged | Action::Stop => format!(
+                "{by} stops and deletes their own agents; you can leave the share in the apps."
+            ),
+            Action::Rename
+            | Action::Keep
+            | Action::Absorb
+            | Action::Release
+            | Action::TeamChoice => {
+                format!("That is for your own agents, not ones {by} shares with you.")
+            }
+            Action::Schedule => {
+                format!("Schedules stay with their owner; {by}'s agents cannot be scheduled here.")
+            }
+            Action::Trust => format!("{by}'s project file is theirs to trust."),
+            Action::NewAgent => {
+                let project_share = self.teams.machines.values().any(|other| {
+                    other.project == machine.project
+                        && other.shared.as_ref().is_some_and(|other| {
+                            other.kind == muxscope_protocol::ShareKind::Project
+                                && other.role == muxscope_protocol::ShareRole::Collaborator
+                        })
+                });
+                if unreachable {
+                    format!("{by}'s Muxscope is not reachable.")
+                } else if viewer {
+                    format!("A viewer cannot start agents in {by}'s project.")
+                } else if !project_share {
+                    format!("Only a project share lets you start agents in {by}'s project.")
+                } else {
+                    return None;
+                }
+            }
+            Action::Confirm if live => format!(
+                "{by}'s agents run on their computer: the preview shows its screen, and the apps open its chat."
+            ),
+            Action::Confirm if self.selected_entry().is_none() => {
+                format!("{by}'s project has no session here; its agents are listed beneath it.")
+            }
+            Action::Confirm if unreachable => format!("{by}'s Muxscope is not reachable."),
+            Action::Confirm if viewer => {
+                format!("A viewer cannot resume {by}'s conversations.")
+            }
+            _ => return None,
+        })
+    }
+
     /// The selected live machine agent, in either view.
     fn selected_machine(&self) -> Option<&crate::machines_ui::MachineAgent> {
         self.selected_hostless()
@@ -1483,6 +1681,24 @@ impl App {
         // A project opens into its agents; one with none opens its session.
         if self.opens_agents() {
             self.enter_agents();
+            return None;
+        }
+        if let Some(refusal) = self.share_refusal(Action::Confirm) {
+            self.error = refusal;
+            return None;
+        }
+        // A collaborator resumes a shared conversation in its sharer's machine.
+        if let Some(entry) = self.selected_entry().filter(|entry| entry.exited)
+            && let Some(shared) = self.machine(entry.pid).and_then(|m| m.shared.clone())
+        {
+            if let Err(error) = resume_shared(hosts.socket(), entry) {
+                self.error = crate::machines_ui::refusal(&format!("{error:#}")).to_owned();
+                return None;
+            }
+            self.notice = format!(
+                "Resumed in {}'s machine; it is listed here once it starts.",
+                clean(&shared.by)
+            );
             return None;
         }
         let hostless = match self.focus {
@@ -1679,6 +1895,13 @@ impl App {
             self.error = "That conversation is no longer in the history.".into();
             return;
         };
+        if let Some(shared) = self.machine(found.pid).and_then(|m| m.shared.as_ref()) {
+            self.error = format!(
+                "{} stops and deletes their own agents; you can leave the share in the apps.",
+                clean(&shared.by)
+            );
+            return;
+        }
         if self.machine(found.pid).is_some() {
             return self.delete_machine_conversation(&found, socket);
         }
@@ -1774,6 +1997,10 @@ impl App {
             return;
         }
         self.focus = Focus::Tree;
+        if let Some(refusal) = self.share_refusal(action) {
+            self.error = refusal;
+            return;
+        }
         match action {
             Action::Close if placed.is_none() => {
                 self.error = format!(
@@ -2485,16 +2712,17 @@ impl App {
         frame.render_widget(block, area);
         let hints = self.jump_hints();
         let now = chrono::Utc::now().timestamp_millis();
-        // Each row's marks: machine, muted, kept. They fill one column as wide as
+        // Each row's marks: machine, shares, muted, kept. They fill one column as wide as
         // the most any shown row has, so ages and titles line up.
         let marks = |entry: &crate::history::Entry| {
             let conversation = self.conversation(entry);
             let mut marks = Vec::new();
-            if self.machine(entry.pid).is_some() {
+            if let Some(machine) = self.machine(entry.pid) {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Machine)),
                     MACHINE,
                 ));
+                marks.extend(share_spans([machine], &self.icons));
             }
             if self.teams.muted.contains(&conversation) {
                 marks.push(Span::styled(
@@ -6056,6 +6284,22 @@ impl App {
                         format!(" {}", self.icons.get(Icon::Machine)),
                         MACHINE,
                     ));
+                    // Another person's, with this person's role; or this
+                    // person's, with how many people see some of it.
+                    if let Some(role) = received_role(self.row_machines(row)) {
+                        spans.push(Span::styled(format!(" {role}"), SHARED));
+                    }
+                    let given = share_spans(
+                        self.row_machines(row)
+                            .filter(|machine| machine.shared.is_none()),
+                        &self.icons,
+                    );
+                    if !given.is_empty() {
+                        spans.push(Span::raw(" "));
+                        spans.extend(given.into_iter().map(|span| {
+                            Span::styled(span.content.trim_end().to_owned(), span.style)
+                        }));
+                    }
                 }
                 spans.extend(self.file_span(row));
                 spans.append(&mut cells);
@@ -6450,7 +6694,7 @@ impl App {
             };
             frame.render_widget(
                 Paragraph::new(clean(&format!(
-                    "{}\n{} machine {}{state}",
+                    "{}\n{} machine {}{state}{}",
                     if agent.title.is_empty() {
                         agent.provider.as_str()
                     } else {
@@ -6458,6 +6702,7 @@ impl App {
                     },
                     self.icons.get(Icon::Machine),
                     machine.name,
+                    share_line(machine, &self.icons),
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
@@ -6876,11 +7121,30 @@ fn restore(
     entry: &crate::history::Entry,
 ) -> Result<TerminalRef> {
     let server = crate::server::shared(socket)?;
+    let id = history_id(&server, entry)?;
+    let receipt = server.call("resume_agent", serde_json::json!({"id": id}))?;
+    restored(&receipt, |key| {
+        crate::machines_ui::focus(socket, server_key, key)
+    })
+}
+
+/// Resumes a conversation another person shares, in their machine, through
+/// the worker, which forwards it to theirs. Nothing here shows it: it is
+/// listed once it starts.
+fn resume_shared(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<()> {
+    let server = crate::server::shared(socket)?;
+    let id = history_id(&server, entry)?;
+    server.call("resume_agent", serde_json::json!({"id": id}))?;
+    Ok(())
+}
+
+/// The worker's id for a history entry on `server`'s connection.
+fn history_id(server: &crate::server::Server, entry: &crate::history::Entry) -> Result<String> {
     let listed = server.call("list_history", serde_json::json!({}))?;
     let mut entries = listed["entries"].as_array().cloned().unwrap_or_default();
     // Machine conversations match by their handles, as the chooser lists them.
     crate::machines_ui::assign(&mut entries);
-    let id = entries
+    entries
         .iter()
         .find(|value| {
             serde_json::from_value::<crate::history::Entry>(serde_json::Value::clone(value))
@@ -6889,12 +7153,8 @@ fn restore(
                 })
         })
         .and_then(|value| value["id"].as_str())
-        .context("This conversation is no longer in the worker's history")?
-        .to_owned();
-    let receipt = server.call("resume_agent", serde_json::json!({"id": id}))?;
-    restored(&receipt, |key| {
-        crate::machines_ui::focus(socket, server_key, key)
-    })
+        .context("This conversation is no longer in the worker's history")
+        .map(str::to_owned)
 }
 
 /// Where a `resume_agent` receipt says the conversation resumed. One resumed
@@ -8388,6 +8648,14 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     )
                 )
             {
+                continue;
+            }
+            // What a share does not allow says why, and sends nothing.
+            if let Some(refusal) = action
+                .filter(|action| *action != Action::Confirm)
+                .and_then(|action| app.share_refusal(action))
+            {
+                app.error = refusal;
                 continue;
             }
             match action {

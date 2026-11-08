@@ -66,10 +66,14 @@ pub enum Icon {
     Invalid,
     /// A trusted project file that is gone or empty.
     Missing,
+    /// An agent, or a project, another person shares with this one.
+    Received,
+    /// An agent, or a project, this person shares with others.
+    Given,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 39] = [
+const GLYPHS: [(&str, &str); 41] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{f185}", "Claude"),   // nf-fa-sun_o
@@ -109,6 +113,8 @@ const GLYPHS: [(&str, &str); 39] = [
     ("\u{f023}", "⚿"),        // nf-fa-lock
     ("\u{f06a}", "‼"),        // nf-fa-exclamation_circle
     ("\u{f016}", "∅"),        // nf-fa-file_o
+    ("\u{f04e1}", "⇄"),       // nf-md-swap_horizontal
+    ("\u{f1e0}", "⇉"),        // nf-fa-share_alt
 ];
 
 pub struct IconSet {
@@ -244,6 +250,8 @@ mod tests {
         assert_eq!(icons.get(Icon::Unreachable), "⌁");
         assert_eq!(icons.get(Icon::Declared), "≡");
         assert_eq!(icons.get(Icon::Missing), "∅");
+        assert_eq!(icons.get(Icon::Received), "⇄");
+        assert_eq!(icons.get(Icon::Given), "⇉");
         assert_eq!(icons.provider(Provider::OpenCode).0, "OpenCode");
         assert_eq!(icons.provider(Provider::parse("unrecognized")).0, "Agent");
     }
