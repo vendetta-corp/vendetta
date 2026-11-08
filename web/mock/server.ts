@@ -40,6 +40,7 @@ const groups = [
   { id: "g-groceries", name: "groceries" },
   { id: "g-garden", name: "garden" },
   { id: "g-docs", name: "docs-site" },
+  { id: "g-billing", name: "billing" },
 ];
 
 const topics: Record<string, J> = {
@@ -69,6 +70,11 @@ const topics: Record<string, J> = {
   // A sub-manager in Docs lead's team, with a team of its own: three levels, as teams nest.
   t13: { id: "t13", title: "API reference lead", state: "idle", group: "g-docs", master: false, manager: true, managed_by: "t11", read: "0", created_ms: now - 14 * 60 * minute, offBoard: true, muted: true },
   t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managed_by: "t13", read: "0", created_ms: now - 13 * 60 * minute, offBoard: true, muted: true },
+  // billing's muxscope.toml declares a team: its lead runs, one member is paused, one failed in a crash loop,
+  // and a fourth, added after the folder was trusted, waits for approval with no chat yet.
+  t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, offBoard: true, declared: { folder: "/home/demo/billing", id: "lead", paused: false } },
+  t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managed_by: "t16", read: "0", created_ms: now - 29 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true } },
+  t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managed_by: "t16", read: "0", created_ms: now - 28 * 60 * minute, offBoard: true, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, failed: "crash_loop" } },
   t15: { id: "t15", title: "Error codes table", state: "idle", group: "g-docs", master: false, managed_by: "t13", read: "0", created_ms: now - 12 * 60 * minute, offBoard: true, muted: true },
 };
 
@@ -616,6 +622,8 @@ let tasks: J[] = [
 let schedules: J[] = [
   { schedule: { id: "daily-health-check", cron: "0 9 * * *", timezone: tasksZone, new: true, provider: "claude", cwd: "/home/me/projects/muxscope", tmux_session: "muxscope", prompt: "Check the cluster and report anything unusual.", enabled: true }, recovery_needed: false, last_outcome: { status: "succeeded", at_ms: now - 5 * 3_600_000, occurrence: "minute:1" } },
   { schedule: { id: "tesla-news", cron: "30 7 * * 1-5", timezone: tasksZone, new: true, cwd: "/home/me/projects/xdealer", tmux_session: "xdealer", prompt: "Research Tesla news.", enabled: true }, recovery_needed: true, last_outcome: { status: "uncertain", at_ms: now - 26 * 3_600_000, occurrence: "minute:2" } },
+  // From billing's muxscope.toml: read-only here but for pause and run now.
+  { schedule: { id: "file-5b1e0c9a7d21-nightly-review", cron: "0 3 * * *", timezone: tasksZone, new: true, provider: "claude", cwd: "/home/demo/billing", tmux_session: "billing", prompt: "Review yesterday's merges.", enabled: true, source: { kind: "file", folder: "/home/demo/billing", id: "nightly-review", agent: "lead" } }, recovery_needed: false },
   { schedule: { id: "weekly-review", at: new Date(now - 86_400_000).toISOString(), new: false, provider: "omp", session_id: "omp-123", cwd: "/home/me/projects/muxscope", tmux_session: "muxscope", prompt: "Weekly review.", enabled: true }, last_claimed_at: new Date(now - 86_400_000).toISOString(), recovery_needed: false },
 ];
 let schedulerRunning = true;
@@ -750,6 +758,7 @@ function reset() {
   for (const k of Object.keys(pageStates)) delete pageStates[k];
   tasks = structuredClone(initial.tasks);
   schedules = structuredClone(initial.schedules);
+  projectFiles.splice(0, projectFiles.length, ...structuredClone(INITIAL_PROJECT_FILES));
   schedulerRunning = true;
   for (const k of Object.keys(delays)) delete delays[k];
   for (const k of Object.keys(failures)) delete failures[k];
@@ -968,7 +977,7 @@ function overview(): J {
     .filter(({ date }) => date && date <= today)
     .map(({ t, time, date }) => ({ id: t.id, title: t.title, project: t.project_ids?.[0], due_ms: time.instant ? Date.parse(time.instant) : Date.parse(`${date}T23:59:00Z`), all_day: !!time.date, deadline: !!t.deadline, overdue: !!t.deadline && date! < today }))
     .sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.due_ms - b.due_ms);
-  const schedule = (r: J) => ({ id: r.schedule.id, provider: r.schedule.provider ?? "codex", project: r.schedule.tmux_session, prompt: r.schedule.prompt, reminder: false });
+  const schedule = (r: J) => ({ id: r.schedule.id, provider: r.schedule.provider ?? "codex", project: r.schedule.tmux_session, prompt: r.schedule.prompt, reminder: false, ...(r.schedule.source ? { file: true } : {}) });
   return {
     as_of_ms: Date.now(),
     attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
@@ -986,6 +995,7 @@ function overview(): J {
         .map((r) => ({ ...schedule(r), problem: r.recovery_needed ? "recovery" : r.last_outcome.status, at_ms: r.last_outcome?.at_ms })),
     },
     tasks: { available: true, timezone: tasksZone, pending: 0, items },
+    project_files: fileOverview(),
   };
 }
 
@@ -1537,8 +1547,12 @@ function change(next: J): J {
   return after;
 }
 
-/** Project files: one waiting for trust, as `project_files` lists them. */
-const projectFiles: J[] = [
+/**
+ * Project files, as `project_files` lists them: shop's and peak-coach's wait for trust, api's and
+ * billing's are trusted with an agent (and billing's a schedule) added since, billing's with a declared
+ * team, and recipes' does not check.
+ */
+const INITIAL_PROJECT_FILES: J[] = [
   {
     folder: "/home/demo/shop", project: "shop", hash: "shop-1", state: "untrusted",
     agents: [
@@ -1559,7 +1573,33 @@ const projectFiles: J[] = [
       { kind: "schedule", id: "weekly-deps", schedule: { id: "weekly-deps", cron: "0 9 * * 1", provider: "codex", reuse: true, cwd: "/home/demo/api" } },
     ],
   },
+  {
+    folder: "/home/demo/peak-coach", project: "peak-coach", hash: "coach-1", state: "untrusted",
+    agents: [{ id: "coach", name: "Coach", state: "untrusted" }, { id: "meals", name: "Meal planner", state: "untrusted", manager: "coach" }],
+    schedules: ["morning-plan"],
+  },
+  {
+    folder: "/home/demo/billing", project: "billing", hash: "billing-1", state: "trusted",
+    agents: [
+      { id: "lead", name: "Billing lead", state: "running", conversation_key: "claude:billing-lead" },
+      { id: "backend", name: "Invoice API", state: "paused", manager: "lead" },
+      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop", manager: "lead" },
+      { id: "docs", name: "API docs", state: "awaiting_approval", manager: "lead" },
+    ],
+    schedules: ["nightly-review", "weekly-deps"],
+    pending: [{ kind: "agent", id: "docs" }, { kind: "schedule", id: "weekly-deps" }],
+  },
+  { folder: "/home/demo/recipes", project: "recipes", hash: "recipes-1", state: "invalid", error: "agents.cook: unknown key `nmae`", agents: [], schedules: [] },
 ];
+const projectFiles: J[] = structuredClone(INITIAL_PROJECT_FILES);
+
+/** The overview's project files: those waiting for trust, invalid, missing, or with items awaiting approval. */
+const fileOverview = () => projectFiles.filter((f) => f.state !== "trusted" || f.pending?.length).map(({ folder, project, state, error, pending }) => ({ folder, project, state, error, pending: pending ?? [] }));
+
+/** A declared agent's chat changes with its file's state: paused, failed, or started again. */
+function declaredTopic(folder: string, id: string): J | undefined {
+  return Object.values(topics).find((t) => t.declared?.folder === folder && t.declared.id === id);
+}
 
 function emit(frame: J) {
   seq += 1;
@@ -2033,6 +2073,8 @@ function handle(ws: any, frame: J) {
           const previous = find();
           if (frame.action === "create" && previous) return refuse("Schedule ID already exists");
           if (frame.action === "update" && !previous) return refuse("Schedule ID not found");
+          if (previous?.schedule.source) return refuse("read_only: its project's muxscope.toml declares it; edit the file");
+          if (String(args.id ?? "").startsWith("file-")) return refuse("Schedule IDs starting with file- are the project files'");
           const record = scheduleFrom(args, previous);
           if (typeof record === "string") return refuse(record);
           schedules = previous ? schedules.map((r) => (r === previous ? record : r)) : [...schedules, record];
@@ -2054,6 +2096,7 @@ function handle(ws: any, frame: J) {
           return setTimeout(() => ok({ status: "submitted" }), 1500);
         }
         case "delete":
+          if (find()?.schedule.source) return out(ws, JSON.stringify({ type: "schedule_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "read_only: its project's muxscope.toml declares it; edit the file" }));
           schedules = schedules.filter((s) => s.schedule.id !== args.id);
           return ok();
         case "start":
@@ -2214,6 +2257,7 @@ function handle(ws: any, frame: J) {
         case "rename": {
           const topic = topics[frame.args?.topic];
           if (!topic) return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, message: "That chat has no conversation to name" }));
+          if (topic.declared) return fail("named_in_file: its project's muxscope.toml names it; rename it there");
           const name = String(frame.args?.name ?? "").trim();
           topic.original ??= topic.title;
           topic.title = name || topic.original;
@@ -2228,6 +2272,13 @@ function handle(ws: any, frame: J) {
           if (topic.state === "question" || topic.state === "approval") return fail("The agent is waiting for a question or an approval in its terminal; resolve it there first. Nothing was stopped.");
           return later(() => {
             if (!topics[topic.id]) return;
+            // The owner's stop of a declared agent pauses it: its file's state says so too.
+            if (topic.declared) {
+              topics[topic.id].declared = { ...topic.declared, paused: true };
+              const agent = projectFiles.find((f) => f.folder === topic.declared.folder)?.agents.find((a: J) => a.id === topic.declared.id);
+              if (agent) agent.state = "paused";
+              emit({ type: "project_files", files: projectFiles });
+            }
             setState(topic.id, "exited");
             ok({});
           }, 300);
@@ -2304,7 +2355,17 @@ function handle(ws: any, frame: J) {
           if (!file || typeof frame.args?.trusted !== "boolean") return fail("Unknown project folder");
           if (frame.args.trusted && frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
           file.state = frame.args.trusted ? "trusted" : "untrusted";
+          file.pending = [];
           for (const agent of file.agents) agent.state = frame.args.trusted ? "running" : "untrusted";
+          // Untrusted, its agents run on as ordinary agents and its schedules are removed.
+          if (!frame.args.trusted) {
+            for (const t of Object.values(topics)) {
+              if (t.declared?.folder !== file.folder) continue;
+              delete t.declared;
+              emit({ type: "topic", topic: t });
+            }
+            schedules = schedules.filter((r) => r.schedule.source?.folder !== file.folder);
+          }
           emit({ type: "project_files", files: projectFiles });
           return ok({ folder: file.folder, trusted: frame.args.trusted });
         }
@@ -2322,8 +2383,14 @@ function handle(ws: any, frame: J) {
           const file = projectFiles.find((f) => f.folder === frame.args?.folder);
           const agent = file?.agents.find((a) => a.id === frame.args?.id);
           if (!file || !agent) return fail("No such declared agent");
+          if (agent.state !== "paused" && agent.state !== "failed") return fail("It is neither paused nor failed");
           agent.state = "running";
           delete agent.reason;
+          const chat = declaredTopic(file.folder, agent.id);
+          if (chat) {
+            chat.declared = { folder: file.folder, id: agent.id, paused: false };
+            later(() => setState(chat.id, "idle"), 400);
+          }
           emit({ type: "project_files", files: projectFiles });
           return ok({ folder: file.folder, id: agent.id, started: true });
         }
@@ -2679,6 +2746,12 @@ Bun.serve({
     }
     const marked = marks.route(url);
     if (marked) return marked;
+    // A file edited since the owner was shown it: trusting or approving with the old hash is refused.
+    if (url.pathname === "/project-file") {
+      const file = projectFiles.find((f) => f.folder === url.searchParams.get("folder"));
+      if (file) file.hash = url.searchParams.get("hash") ?? `${file.hash}+`;
+      return new Response(file ? "ok" : "unknown folder", { status: file ? 200 : 404 });
+    }
     if (url.pathname === "/topics") {
       // More agents in one project, as if started elsewhere.
       const group = url.searchParams.get("group") ?? "g-shop";
