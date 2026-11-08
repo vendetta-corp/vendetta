@@ -9,10 +9,10 @@ project machine's agent and an ended conversation shared with ana. (tests/sharin
 checks real sharers with a real machine; this one checks what the chooser makes of
 what ana's worker lists.)
 
-Checks: the received project's own row with the sharer and role; the agent's mark
-and preview header; its screen through the link; a viewer's refusals, each a
-sentence, with nothing sent; the role raised to collaborator, a refusal from the
-sharer shown as its sentence, then a resume and a new agent sent to the sharer; the
+Checks: the received project's own row with the sharer; the agent's mark and
+preview header; its screen through the link; refusals of what the sharer keeps,
+each a sentence, with nothing sent; a refusal from the sharer shown as its
+sentence, then a resume and a new agent sent to the sharer; the
 sender label on a prompt in the overview; a stopped machine; and the sharer's
 Muxscope going away. Nothing of the user's is touched.
 
@@ -68,7 +68,6 @@ class Sharer:
         self.socket_name = socket_name
         self.lock = threading.Lock()
         self.calls = []
-        self.role = 'viewer'
         self.machine_state = 'running'
         self.refuse_next = None
         self.listener = None
@@ -80,7 +79,9 @@ class Sharer:
         self.ended_process = key('machine', self.MACHINE, key('process', 'boot', 'claude', '160', '1'))
 
     def share(self):
-        return {'id': 's-1', 'role': self.role, 'kind': 'project'}
+        # A project share is full access; the role and kind stay only while
+        # the receiving worker still reads them.
+        return {'id': 's-1', 'role': 'collaborator', 'kind': 'project'}
 
     def machine(self):
         return {'name': self.MACHINE, 'state': self.machine_state, 'pid': 170, 'pane': '%3',
@@ -116,7 +117,7 @@ class Sharer:
                 return {'entries': [self.ended()]}
             if method == 'shares_with_me':
                 return {'by': 'Georgi', 'shares': [{'id': 's-1', 'by': 'Georgi', 'person': 'georgi',
-                                                   'role': self.role, 'kind': 'project',
+                                                   'role': 'collaborator', 'kind': 'project',
                                                    'project': self.MACHINE, 'state': 'linked'}]}
             if method == 'overview':
                 agent = self.agent()
@@ -335,39 +336,28 @@ def main():
             tree = shown(lambda s: project_row(s) and 'Shopping list' in s and s,
                          'the received project and its agent')
             project = next(line for line in tree.splitlines() if project_row(line))
-            assert 'viewer' in project and '▣' in project, project
+            assert '▣' in project and 'viewer' not in project, project
             assert any(agent_row(line) for line in tree.splitlines()), tree
-            print('PASS the received project has its own row with the sharer and role; its agent has ⇄')
+            print('PASS the received project has its own row with the sharer; its agent has ⇄')
 
             select_row(agent_row, 'the shared agent')
-            shown(lambda s: 'shared by Georgi · viewer' in s, 'the preview header to name the sharer')
+            shown(lambda s: 'shared by Georgi' in s, 'the preview header to name the sharer')
             shown(lambda s: 'SHARED SCREEN' in s, 'the preview to show the screen through the link')
             print('PASS the preview names the sharer and shows the agent\'s screen through the link')
 
-            # A viewer: each refusal is a sentence, and nothing reaches the sharer.
+            # What the sharer keeps: each refusal is a sentence, and nothing reaches the sharer.
             for keys, sentence in ((('Enter',), 'run on their computer'),
                                    (('S',), 'stops and deletes their own agents'),
                                    (('x',), 'stops and deletes their own agents'),
-                                   (('R',), 'not ones Georgi shares with you'),
-                                   (('n',), 'A viewer cannot start agents')):
+                                   (('R',), 'not ones Georgi shares with you')):
                 select_row(agent_row, 'the shared agent')
                 press(*keys)
                 shown(lambda s: sentence in s, f'{keys} to say: {sentence}')
-            press('g')
-            select_row(lambda line: 'Old receipts' in line, 'the shared ended conversation')
-            press('Enter')
-            shown(lambda s: 'A viewer cannot resume Georgi' in s, 'a viewer\'s Enter on an ended one to refuse')
             assert not sharer.mutations(), sharer.mutations()
-            print('PASS a viewer\'s Enter, S, x, R, n, and resume say why, sending nothing')
+            print('PASS Enter, S, x, and R on a shared agent say why, sending nothing')
             close_chooser()
 
-            # Collaborator: the role comes with the next listing.
-            with sharer.lock:
-                sharer.role = 'collaborator'
-            wait(lambda: any((a.get('shared') or {}).get('role') == 'collaborator'
-                             for a in control.call('list_agents')['agents']), 'the raised role', timeout=30)
             open_chooser(focus='history')
-            shown(lambda s: project_row(s) and 'collaborator' in s, 'the project row to say collaborator')
             select_row(lambda line: 'Old receipts' in line, 'the shared ended conversation')
             with sharer.lock:
                 sharer.refuse_next = 'share_revoked: this share no longer exists'
@@ -380,7 +370,7 @@ def main():
             shown(lambda s: "Resumed in Georgi's machine" in s, 'the resume\'s notice')
             resumed = sharer.mutations('resume_agent')
             assert len(resumed) == 2 and resumed[-1][1]['id'] == 'g-ended', resumed
-            print('PASS a collaborator resumes in the sharer\'s machine; the sharer\'s refusal is a sentence')
+            print('PASS Enter resumes in the sharer\'s machine; the sharer\'s refusal is a sentence')
 
             press('g')
             select_row(agent_row, 'the shared agent')

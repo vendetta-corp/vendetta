@@ -31,15 +31,6 @@ pub(crate) struct MachineAgent {
     pub shares: Vec<String>,
 }
 
-impl MachineAgent {
-    /// Whether this person's role lets them drive it: always for their own.
-    pub(crate) fn collaborator(&self) -> bool {
-        self.shared
-            .as_ref()
-            .is_none_or(|shared| shared.role == muxscope_protocol::ShareRole::Collaborator)
-    }
-}
-
 /// The project row a received project is listed as: its name and its sharer's.
 pub(crate) fn received_project(project: &str, by: &str) -> String {
     format!("{project} ⇄ {by}")
@@ -194,10 +185,8 @@ pub(crate) fn sender(key: &str, text: &str) -> Option<(String, String)> {
 pub(crate) fn refusal(error: &str) -> &str {
     for (code, sentence) in [
         ("share_none: ", "This is not shared with you, or no longer."),
-        (
-            "share_role: ",
-            "Your role on this share does not allow that.",
-        ),
+        // What the sharer keeps for themselves, should their worker still say so.
+        ("share_role: ", "The sharer keeps that for themselves."),
         ("share_revoked: ", "This share was revoked."),
         (
             "peer_unsupported: ",
@@ -659,13 +648,11 @@ mod tests {
                 "provider": "claude", "pid": 0, "pane": "", "project": "groceries",
                 "process_key": key, "conversation_key": key,
                 "machine": {"name": "groceries", "state": "running", "host_pane": null},
-                "shared": {"by": "Georgi", "person": person, "role": "viewer",
-                           "kind": "project", "key": inner, "state": state},
+                "shared": {"by": "Georgi", "person": person, "key": inner, "state": state},
             })
         };
         let mut own = machine_entry(&inner_key(171), "running");
-        own["shares"] = json!([{"id": "s-1", "person": "ana", "name": "Ana",
-                                "role": "collaborator", "kind": "chat"}]);
+        own["shares"] = json!([{"id": "s-1", "person": "ana", "name": "Ana"}]);
         let mut values = vec![
             shared("georgi", "linked"),
             // Claiming another sharer than its key names: dropped.
@@ -678,11 +665,9 @@ mod tests {
         let received = &machines[&handle(&key)];
         assert_eq!(received.project, "groceries ⇄ Georgi");
         assert_eq!(received.sharer_project, "groceries");
-        assert!(!received.collaborator());
         assert_eq!(received.shared.as_ref().unwrap().by, "Georgi");
         let own = machines.values().find(|m| m.shared.is_none()).unwrap();
         assert_eq!(own.shares, ["Ana"]);
-        assert!(own.collaborator());
         // An unreachable sharer reads as an unreachable machine.
         let mut down = vec![shared("georgi", "unreachable")];
         assert_eq!(
@@ -707,10 +692,6 @@ mod tests {
             "Its link is down."
         );
         assert_eq!(refusal("Unknown agent handle"), "Unknown agent handle");
-        assert_eq!(
-            refusal("worker error: share_role: a viewer cannot send_message"),
-            "Your role on this share does not allow that."
-        );
         assert_eq!(
             refusal("peer_unreachable: Georgi's Muxscope cannot be reached right now"),
             "Georgi's Muxscope cannot be reached right now"

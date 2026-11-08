@@ -52,18 +52,18 @@ stay live and searchable. `?` shows the legend.
 
 ### Shared projects
 
-What another person shares with you (see [instances](instances.md)) is listed under
-its own project row, the project and the sharer (`groceries ⇄ Georgi`), with your
-role: viewer or collaborator. Its agents show `nf-md-swap_horizontal` (fallback ⇄).
-Your own shared agents and projects show `nf-fa-share_alt` (fallback ⇉) with how
-many people see them; the preview names them.
+What another person shares with you (see [instances](instances.md)), a whole
+container project, is listed under its own project row, the project and the sharer
+(`groceries ⇄ Georgi`). Its agents show `nf-md-swap_horizontal` (fallback ⇄). Your own
+shared projects and their agents show `nf-fa-share_alt` (fallback ⇉) with how many
+people see them; the preview names them.
 
-The preview shows a shared agent's screen; its chat opens in the apps. A collaborator
-resumes its ended conversations with Enter and starts agents in a shared project with
-**n**. Stopping, deleting, renaming, keeping, teams, and schedules stay with the
-sharer; the chooser says so and sends nothing. When the sharer's Muxscope cannot be
-reached, its agents are dimmed and refuse input. Sharing and leaving a share are in
-the apps and `muxscope share`.
+The preview shows a shared agent's screen; its chat opens in the apps. Enter resumes a
+shared project's ended conversations and **n** starts agents in it. Stopping,
+deleting, renaming, keeping, teams, and schedules stay with the sharer; the chooser
+says so and sends nothing. When the sharer's Muxscope cannot be reached, its agents
+are dimmed and refuse input. Sharing and leaving a share are in the apps and
+`muxscope share`.
 
 In the overview, a shared conversation's prompts are labeled with who sent them.
 
