@@ -5,7 +5,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type Topic, machineDown, stateLabel } from "../kit/models";
 import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SkeletonRows, StateDot, TeamTags, cx } from "./common";
+import type * as Wire from "../kit/wire";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SkeletonRows, StateDot, TeamTags, cx } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -20,6 +21,15 @@ function Section({ title, count, children }: { title: string; count?: number; ch
       {children}
     </section>
   );
+}
+
+/** What a project file the overview lists needs from the owner. */
+function fileLine(file: Wire.ProjectFile): string {
+  const pending = file.pending?.length ?? 0;
+  if (file.state === "untrusted") return "muxscope.toml waits for you to trust its folder";
+  if (file.state === "invalid") return `muxscope.toml is invalid${file.error ? `: ${file.error}` : ""}`;
+  if (file.state === "missing") return "muxscope.toml is missing; what it declared runs on";
+  return `${pending} added to muxscope.toml wait${pending === 1 ? "s" : ""} for your approval`;
 }
 
 function Nothing({ children }: { children: ReactNode }) {
@@ -81,6 +91,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const muted = useApp((s) => !!agent.topic && !!s.state.topics[agent.topic]?.muted);
   // The chat's topic events are newer than the overview read.
   const machine = useApp((s) => (agent.topic && s.state.topics[agent.topic] ? s.state.topics[agent.topic].machine : agent.machine));
+  const declared = useApp((s) => (agent.topic && s.state.topics[agent.topic] ? s.state.topics[agent.topic].declared : agent.declared));
   // Keeping comes from its chat, else from history once read.
   const kept = useApp((s) => keptOf(s, agent).kept);
   const deletesMs = useApp((s) => (state === "exited" ? keptOf(s, agent).deletesMs : undefined));
@@ -104,6 +115,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
           {agent.title}
           {muted && <MutedMark />}
           {kept && <KeptMark />}
+          <DeclaredMark declared={declared} />
         </strong>
         <span className="muted small">
           <TeamTags topic={agent.topic} className="line-tag" />
@@ -276,6 +288,22 @@ export function OverviewPanel({ onClose }: { onClose?: () => void }) {
       <Section title="Needs you" count={overview.attention.length}>
         <Agents agents={overview.attention} now={now} onResume={onResume} onConfirm={setConfirm} empty="Nothing needs you." />
       </Section>
+      {!!overview.project_files?.length && (
+        <Section title="Project files" count={overview.project_files.length}>
+          <ul className="overview__list">
+            {overview.project_files.map((file) => (
+              <li key={file.folder}>
+                <a className="overview__item" href={`#/project/${encodeURIComponent(file.project)}`}>
+                  <span className="overview__text">
+                    <strong>{file.project}</strong>
+                    <span className={cx("small", file.state === "invalid" ? "tone-alarm-text" : "muted")}>{fileLine(file)}</span>
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Section title="Working" count={overview.running.length}>
         <Agents agents={overview.running} now={now} onResume={onResume} onConfirm={setConfirm} empty="No agent is working." />
       </Section>
@@ -297,7 +325,7 @@ export function OverviewPanel({ onClose }: { onClose?: () => void }) {
                   <a className="overview__item" href={`#/schedule/${encodeURIComponent(schedule.id)}`}>
                     <span className="overview__text">
                       <strong>{schedule.prompt || schedule.id}</strong>
-                      <span className="muted small">{[schedule.project, PROVIDERS[schedule.provider] ?? schedule.provider].filter(Boolean).join(" · ")}</span>
+                      <span className="muted small">{[schedule.project, PROVIDERS[schedule.provider] ?? schedule.provider, schedule.file && "muxscope.toml"].filter(Boolean).join(" · ")}</span>
                     </span>
                     <span className={cx("overview__when small", schedule.problem && "is-problem")}>
                       {schedule.problem ? problemLabel[schedule.problem] : schedule.next_ms !== undefined ? when(schedule.next_ms, now) : ""}
