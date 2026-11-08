@@ -14,6 +14,7 @@ muxscope instance pair ana         # a new pairing code for their app or browser
 muxscope instance list             # each instance's port, worker, and version
 muxscope instance update           # after you deploy: your installed version, workers restarted
 muxscope instance remove ana       # confirm, then their user, home, and serve port go
+muxscope instance rename ana "Ana" # what people see them called
 ```
 
 Run them as yourself. Steps that need root go through `sudo`, each printed before it
@@ -65,6 +66,21 @@ home with their conversations and containers.
 Only users `add` made are touched; the record is `instances.json` in your state
 directory.
 
-Your app and web devices can do all of this too (People, in Settings), so a paired
-device of yours can cause `sudo` actions. Revoke a lost device at once:
-`muxscope-messaging app devices`, then `muxscope-messaging app revoke ID`.
+## From the apps
+
+Your app and web devices can do all of this too (People, in Settings): add a person
+with their display name, show a new pairing code (made by their own Muxscope), update one
+or all, rename, and remove. Your worker runs the same commands, without a terminal, and
+the app shows each step; a failed one shows its output and Retry runs it again from its
+checks. `remove` shows its plan first, and goes only while nothing in it changed.
+
+This needs `sudo` without a password (`sudo -n true`). Where sudo asks for one, the app
+says so and nothing runs: run `muxscope instance add NAME` in a terminal instead.
+
+A paired device of yours can therefore cause `sudo` actions. Revoke a lost device at
+once: `muxscope-messaging app devices`, then `muxscope-messaging app revoke ID`.
+
+People see each other's names only. You also see each person's project names and
+machine states, and can start, stop, fetch, recreate, and remove their container
+projects, and make new ones in their home: their Muxscope does it as them. You never
+see their chats unless they share one.

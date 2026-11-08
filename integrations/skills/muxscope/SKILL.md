@@ -197,6 +197,24 @@ muxscope share leave ID                              # leave one given to you
 Agents shared with this person appear in `muxscope agent list` with `shared`
 (who shares it). Create one in a project shared with you with `--person NAME`.
 
+### Container projects
+
+A container project runs its agents in a machine, on a private clone. Make or
+remove one only when the owner asks:
+
+```sh
+muxscope machine project add --existing ~/projects/groceries  # its git repository
+muxscope machine project add --existing DIR --make-git        # not one yet: only if the owner said so
+muxscope machine project add --new NAME                       # an empty repository
+muxscope machine project add --clone URL                      # cloned with their git
+muxscope machine project list
+muxscope machine project remove NAME --confirm NAME           # the checkout stays
+```
+
+Each prints its steps; running a failed one again finishes it. The owner's
+instances (other people's Muxscope on this computer) are theirs to manage
+from the apps or `muxscope instance` in a terminal.
+
 ### References
 
 Link an agent or one of its replies so the owner can tap through to it in the app,

@@ -336,7 +336,7 @@ the schedule tools and may acknowledge their uncertain runs.
 
 ## Project machines
 
-A project listed under `[machines.projects.NAME]` ([Machines](machines.md)) runs every
+A container project ([Machines](machines.md)) runs every
 agent in one container, the machine `NAME`, with a worker of its own. The host worker
 links each running machine and lists its agents and history beside its own; clients
 talk only to the host worker, with the methods above. Everything a machine reports is
@@ -508,7 +508,7 @@ only these, with the caller's shares applied:
 - `leave_share {id}`;
 - from the admin only: `directory {people}` (to instances), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this instance's app),
-  `display_name {}`, and the [container project](#container-projects) methods; to the
+  `jobs {}`, and the [container project](#container-projects) methods; to the
   admin only, from an instance: `claude_target {machine}`, which makes that machine a
   [Claude proxy](#claude-proxy) target for the instance's uid before its container
   exists, `{dir}`. The
@@ -628,7 +628,7 @@ otherwise, changing nothing). A paired app device of the admin can therefore cau
 | Method | Notes |
 |---|---|
 | `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}]}]}`: the registry, with each person's project names and machine states over the link; never their chats. |
-| `instance_add {name, display_name?}` | A job (`instance_add`): `instance add`'s steps but `pair`. |
+| `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done, its `result` is `{name, web_url}`. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
@@ -644,8 +644,9 @@ callers).
 | Method | Notes |
 |---|---|
 | `container_projects {instance?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares, error?}]}`, `state` as `list_machines`, or `absent`. |
-| `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `~/projects/NAME`; or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `create`, `restart`, `ready`. |
-| `machine_start`, `machine_stop`, `machine_recreate`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `muxscope machine`. |
+| `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME; or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `create`, `restart`, `ready`. |
+| `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `muxscope machine`: `{name, said}`. |
+| `machine_recreate {instance?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |
 | `container_project_remove_plan {instance?, name, purge}` | `{plan, lines}`: the container, with `purge` its volumes and clone, its unfetched branches, and the shares that end. The checkout stays. |
 | `container_project_remove {plan, force?}` | A job, only while the plan is unchanged; unfetched branches need `force`. |
 
@@ -653,7 +654,7 @@ callers).
 
 | Method | Notes |
 |---|---|
-| `jobs {}` | `{jobs: [{id, kind, instance, target, step, steps, state, error?, started_ms, ended_ms?}]}`, the newest 32, kept in memory: `kind` `instance_add`, `instance_update`, `instance_remove`, `project_create`, `project_remove`, or `machine_recreate`; `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers. |
+| `jobs {}` | `{jobs: [{id, kind, instance, target, step, steps, state, error?, result?, started_ms, ended_ms?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `instance_add`, `instance_update`, `instance_remove`, `project_create`, `project_remove`, or `machine_recreate`; `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers. |
 
 ### Claude login
 
