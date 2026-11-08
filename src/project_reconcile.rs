@@ -38,7 +38,19 @@ const STARTS_PER_MINUTE: usize = 4;
 const STARTUP: Duration = Duration::from_secs(30);
 const MAX_ROOTS: usize = 512;
 
+/// Tests pace restarts a second apart and lift the start limit.
+fn fast() -> bool {
+    std::env::var_os("MUXSCOPE_TEST_FAST_RESTARTS").is_some()
+}
+
+fn starts_per_minute() -> usize {
+    if fast() { 60 } else { STARTS_PER_MINUTE }
+}
+
 fn backoff(quick: u32) -> Duration {
+    if fast() {
+        return Duration::from_secs(1);
+    }
     match quick {
         0 | 1 => Duration::from_secs(5),
         2 => Duration::from_secs(30),
@@ -123,6 +135,7 @@ struct Reconciler {
     first: bool,
     /// A watched folder changed.
     woken: bool,
+    born: Instant,
 }
 
 impl Reconciler {
@@ -142,6 +155,7 @@ impl Reconciler {
             wake: crate::file_wake::Wake::new(),
             first: true,
             woken: false,
+            born: Instant::now(),
         }
     }
 
@@ -166,16 +180,23 @@ impl Reconciler {
             self.first = false;
             settle_uncertain_starts()?;
         }
-        if self
-            .roots_at
-            .is_none_or(|at| now.duration_since(at) >= COLD)
+        let trust = project_file::trust()?;
+        let trust_changed = self.last_trust.as_ref() != Some(&trust);
+        self.last_trust = Some(trust.clone());
+        // Soon after the worker starts its hosts may still be coming up.
+        let every = if now.duration_since(self.born) < COLD {
+            Duration::from_secs(5)
+        } else {
+            COLD
+        };
+        if trust_changed
+            || self
+                .roots_at
+                .is_none_or(|at| now.duration_since(at) >= every)
         {
             self.roots_at = Some(now);
             self.find_roots();
         }
-        let trust = project_file::trust()?;
-        let trust_changed = self.last_trust.as_ref() != Some(&trust);
-        self.last_trust = Some(trust.clone());
         let restarts: Vec<_> = std::mem::take(&mut *project_file::RESTARTS.lock().unwrap());
         for key in restarts {
             self.runs.remove(&key);
@@ -301,6 +322,7 @@ impl Reconciler {
     /// Schedules and bindings from each file.
     fn apply(&mut self, trust: &project_file::Trust) -> Result<()> {
         let mut wanted: BTreeMap<String, Option<Checked>> = BTreeMap::new();
+        let mut invalid = BTreeSet::new();
         for (folder, seen) in &self.files {
             let trusted = trust.trusts(folder);
             let present = seen.text.is_some() || seen.error.is_some();
@@ -308,6 +330,7 @@ impl Reconciler {
                 None
             } else if seen.error.is_some() {
                 // An invalid file changes nothing.
+                invalid.insert(folder.clone());
                 continue;
             } else {
                 seen.checked.clone()
@@ -335,7 +358,7 @@ impl Reconciler {
                     .is_some_and(|seen| seen.text.is_some())
             }
         });
-        for folder in held {
+        for folder in held.into_iter().filter(|folder| !invalid.contains(folder)) {
             wanted.entry(folder).or_insert(None);
         }
         for (folder, checked) in wanted {
@@ -483,7 +506,7 @@ impl Reconciler {
             {
                 continue;
             }
-            if start.is_none() && self.starts.len() < STARTS_PER_MINUTE {
+            if start.is_none() && self.starts.len() < starts_per_minute() {
                 start = Some((declared.clone(), spec, project));
             }
         }
@@ -589,7 +612,12 @@ impl Reconciler {
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let before = listed_keys(control);
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
-        if let Some(name) = &spec.name {
+        // Claude takes its name at launch; the names store names the rest.
+        if let Some(name) = spec
+            .name
+            .as_ref()
+            .filter(|_| spec.provider == Provider::Claude)
+        {
             args["name"] = json!(name);
         }
         if let Some(model) = &choice.model {
@@ -677,8 +705,10 @@ impl Reconciler {
         let (_, rest) = target.split_once(':').unwrap_or_default();
         let (_, pane) = rest.split_once('.').unwrap_or_default();
         let receipt = json!({"pane": pane, "server_key": receipt.server_key});
+        // The resume fence keeps a conversation from running twice: one that
+        // never showed is a failed start.
         let found =
-            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Uncertain)?;
+            await_agent(control, &receipt, spec.provider, false).map_err(Failed::Certain)?;
         Ok(Started {
             process_key: found.process_key,
             conversation_key: found.conversation_key,

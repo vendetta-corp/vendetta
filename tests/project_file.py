@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""A project's muxscope.toml through an owned worker on an owned tmux server:
+nothing runs until the owner trusts the folder, and an agent cannot trust it;
+declared agents start with their briefs, names, and team; a killed one is
+resumed in its own conversation; quick exits back off and a crash loop fails
+it, with the owner told; closing pauses it, and starting it resumes it;
+deleting its conversation pauses it and its next start is fresh; an invalid
+file changes nothing; file schedules follow the file, refuse edits, and
+still pause and run now. Every agent is a harmless fixture `omp` that logs
+its input and keeps its conversation in an owned session folder."""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+from machines import RELAY, Owner  # noqa: E402
+
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+
+# A fake omp: a new conversation, or the one `--resume FILE` names, kept as
+# an omp session file; reports itself idle, logs its input, runs the argv a
+# trigger file names as an agent's command, and with `crash` present exits
+# soon after a resume.
+FAKE = '''#!{python}
+import ctypes, json, os, pathlib, subprocess, sys, threading, time, tty, uuid
+ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
+temp = pathlib.Path({temp!r})
+sessions = pathlib.Path({sessions!r})
+pane = os.environ["TMUX_PANE"]
+pid = os.getpid()
+start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
+args = sys.argv[1:]
+if "--resume" in args:
+    file = pathlib.Path(args[args.index("--resume") + 1])
+    session = json.loads(file.read_text().splitlines()[0])["id"]
+else:
+    session = "pf-" + uuid.uuid4().hex
+    folder = sessions / "fixture"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{{int(time.time()*1000)}}_{{session}}.jsonl").write_text(
+        json.dumps(dict(type="session", id=session, cwd=os.getcwd())) + "\\n")
+hook = dict(provider="omp", pid=pid, process_start=start, session_id=session,
+            state="idle", detail="Fixture ready", updated_ms=int(time.time() * 1000))
+path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
+path.with_suffix(".tmp").write_text(json.dumps(hook))
+path.with_suffix(".tmp").replace(path)
+with open(temp / "starts.jsonl", "a") as starts:
+    starts.write(json.dumps(dict(pid=pid, pane=pane, session=session, args=args)) + "\\n")
+if "--resume" in args and (temp / "crash").exists():
+    time.sleep(2.5)
+    sys.exit(1)
+def commands():
+    trigger = temp / ("run-" + str(pid))
+    while True:
+        if trigger.exists():
+            argv = json.loads(trigger.read_text())
+            trigger.unlink()
+            done = subprocess.run(argv, capture_output=True, text=True)
+            (temp / ("ran-" + str(pid))).write_text(json.dumps(dict(code=done.returncode,
+                stdout=done.stdout, stderr=done.stderr)))
+        time.sleep(.1)
+threading.Thread(target=commands, daemon=True).start()
+tty.setraw(0)
+with open(temp / ("input-" + session), "ab", buffering=0) as log:
+    os.write(1, b"\\x1b[2J\\x1b[?2004h\\x1b[HFIXTURE READY")
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        log.write(data)
+'''
+
+FILE = '''
+[agents.lead]
+name = "Lead"
+provider = "omp"
+manager = true
+brief = "LEAD BRIEF"
+
+[agents.helper]
+name = "Helper"
+provider = "omp"
+manager = "lead"
+brief = "HELPER BRIEF"
+
+[schedules.ping]
+agent = "lead"
+prompt = "PING FROM FILE"
+
+[schedules.later]
+cron = "0 3 * * *"
+provider = "omp"
+prompt = "LATER"
+'''
+
+
+def wait_for(predicate, message, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(.25)
+    raise AssertionError(message() if callable(message) else message)
+
+
+def main():
+    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    with tempfile.TemporaryDirectory(prefix='muxscope-project-') as temporary:
+        temp = Path(temporary).resolve()
+        socket = temp / 'tmux.sock'
+        state = temp / 'state'
+        hooks = state / 'muxscope'
+        (hooks / 'history').mkdir(parents=True)
+        hooks.chmod(0o700)
+        config_home = temp / 'config'
+        (config_home / 'muxscope').mkdir(parents=True)
+        sessions = temp / 'omp' / 'sessions'
+        bin_dir = temp / 'bin'
+        bin_dir.mkdir()
+        fake = bin_dir / 'omp'
+        fake.write_text(FAKE.format(python=sys.executable, temp=str(temp), hooks=str(hooks),
+                                    sessions=str(sessions)))
+        fake.chmod(0o755)
+        shop = temp / 'shop'
+        (shop / '.git').mkdir(parents=True)
+        (shop / 'muxscope.toml').write_text(FILE)
+        other = temp / 'other'
+        other.mkdir()
+        relay_socket = temp / 'relay.sock'
+        (temp / 'relay.py').write_text(RELAY)
+        config = config_home / 'muxscope/config.toml'
+        config.write_text(owned_worker.tmux_table(socket) + f'''
+[harnesses]
+default = "omp"
+
+[plugins.relay]
+command = ["{sys.executable}", "{temp / 'relay.py'}"]
+listen = "{relay_socket}"
+''')
+        env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
+               'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
+               'PI_CODING_AGENT_DIR': str(temp / 'omp'), 'MUXSCOPE_TEST_FAST_RESTARTS': '1',
+               'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
+        for key in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE'):
+            env.pop(key, None)
+        tmux = ['tmux', '-S', str(socket)]
+        subprocess.check_call([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'shop',
+                               '-x', '160', '-y', '40', '-c', str(shop), 'sleep', '100000'], env=env)
+        # A bystander agent elsewhere, which tries to trust the folder.
+        subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'other', '-c', str(other),
+                               str(fake)], env=env)
+        log = temp / 'worker.log'
+        try:
+            with owned_worker.worker(BINARY, socket, config, env, log):
+                run(temp, env, shop, sessions)
+        except BaseException:
+            print(log.read_text(errors='replace')[-6000:], file=sys.stderr)
+            raise
+        finally:
+            subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
+
+
+def run(temp, env, shop, sessions):
+    owner = Owner(temp / 'relay.sock')
+    folder = str(shop)
+
+    def files():
+        return {file['folder']: file for file in owner.call('project_files')['files']}
+
+    def ours():
+        return files().get(folder)
+
+    def agent_states():
+        file = ours()
+        return {agent['id']: agent for agent in (file or {}).get('agents', [])}
+
+    def agents():
+        return owner.call('list_agents')['agents']
+
+    def declared(id):
+        return next((agent for agent in agents()
+                     if (agent.get('declared') or {}).get('id') == id), None)
+
+    def starts():
+        path = temp / 'starts.jsonl'
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def typed(session):
+        path = temp / f'input-{session}'
+        return path.read_bytes().decode(errors='replace') if path.exists() else ''
+
+    def file_schedules():
+        records = owner.call('list_schedules')['schedules']
+        return {record['schedule']['source']['id']: record for record in records
+                if record['schedule'].get('source')}
+
+    # Trust gates everything.
+    found = wait_for(lambda: (lambda file: file and file['agents'] and file)(ours()),
+                     lambda: f'The project file was not found: {files()}', timeout=90)
+    assert found['state'] == 'untrusted' and found['project'] == 'shop', found
+    assert {a['id']: a['state'] for a in found['agents']} == {'lead': 'untrusted', 'helper': 'untrusted'}, found
+    time.sleep(4)
+    assert not [s for s in starts() if s['pid'] != bystander_pid(temp)], 'An untrusted file started agents'
+    assert not file_schedules(), 'An untrusted file synced schedules'
+    print('PASS an untrusted file shows waiting for trust and runs nothing')
+
+    status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
+    assert 'waiting for trust' in status.stdout and 'agent lead (Lead)' in status.stdout, status
+    print('PASS project status shows the file and its agents waiting for trust')
+
+    # An agent may not trust it.
+    by = bystander_pid(temp)
+    (temp / f'run-{by}').write_text(json.dumps([str(BINARY), 'project', 'trust', folder]))
+    ran = json.loads(wait_for(lambda: (temp / f'ran-{by}').exists() and (temp / f'ran-{by}').read_text(),
+                              'The bystander did not run its command'))
+    assert ran['code'] != 0 and 'Only the owner' in ran['stderr'], ran
+    assert ours()['state'] == 'untrusted'
+    print('PASS an agent cannot trust a project folder')
+
+    owner.call('trust_project', {'folder': folder, 'trusted': True})
+    wait_for(lambda: all(a['state'] == 'running' for a in agent_states().values()) and len(agent_states()) == 2,
+             lambda: f'The declared agents did not start: {agent_states()}', timeout=120)
+    lead, helper = declared('lead'), declared('helper')
+    assert lead and helper, agents()
+    assert lead['title'] == 'Lead' and helper['title'] == 'Helper', (lead['title'], helper['title'])
+    assert wait_for(lambda: 'LEAD BRIEF' in typed(lead['session_id']), 'The manager got no brief')
+    assert wait_for(lambda: 'HELPER BRIEF' in typed(helper['session_id']), 'The member got no brief')
+    helper = wait_for(lambda: (lambda a: a and a['managed_by'] == lead['conversation_key'] and a)(declared('helper')),
+                      lambda: f'The member is not in its manager\'s team: {declared("helper")}')
+    assert helper['muted'] is True and declared('lead')['manager'] is True, helper
+    print('PASS trusting starts declared agents with names, briefs, and the team, muted')
+
+    schedules = wait_for(lambda: (lambda s: len(s) == 2 and s)(file_schedules()), 'File schedules did not sync')
+    ping = schedules['ping']['schedule']
+    assert ping['id'].startswith('file-') and ping['source']['agent'] == 'lead', ping
+    for method, params in (('delete_schedule', {'id': ping['id']}),
+                           ('update_schedule', {'id': ping['id'], 'cron': '* * * * *', 'new': True,
+                                                'cwd': folder, 'tmux_session': 'shop', 'prompt': 'x'})):
+        error = owner.call(method, params, error=True)
+        assert 'read_only' in error, (method, error)
+    owner.call('disable_schedule', {'id': ping['id']})
+    assert file_schedules()['ping']['schedule']['enabled'] is False
+    owner.call('run_schedule', {'id': ping['id']}, timeout=90)
+    wait_for(lambda: 'PING FROM FILE' in typed(lead['session_id']), 'Run now did not prompt the declared agent')
+    print('PASS file schedules are read-only, but pause and run now')
+
+    # The file changes them; the owner's pause stays.
+    (shop / 'muxscope.toml').write_text(FILE.replace('PING FROM FILE', 'PING CHANGED')
+                                        .split('[schedules.later]')[0])
+    wait_for(lambda: (lambda s: set(s) == {'ping'} and s['ping']['schedule']['prompt'] == 'PING CHANGED')(
+        file_schedules()), lambda: f'File schedules did not follow the file: {file_schedules()}')
+    assert file_schedules()['ping']['schedule']['enabled'] is False, 'The pause was lost'
+    print('PASS file schedules follow the file and keep the owner\'s pause')
+
+    # Killed: resumed in its own conversation.
+    os.kill(helper['pid'], signal.SIGKILL)
+    resumed = wait_for(lambda: (lambda a: a and a['pid'] != helper['pid'] and a)(declared('helper')),
+                       'The killed agent was not resumed', timeout=60)
+    assert resumed['conversation_key'] == helper['conversation_key'], (resumed, helper)
+    assert '--resume' in starts()[-1]['args'], starts()[-1]
+    time.sleep(1)
+    assert typed(helper['session_id']).count('HELPER BRIEF') == 1, 'A resume sent the brief again'
+    print('PASS a killed declared agent is resumed in its own conversation')
+
+    # An invalid file changes nothing.
+    valid = (shop / 'muxscope.toml').read_text()
+    (shop / 'muxscope.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
+    wait_for(lambda: ours()['state'] == 'invalid' and 'bogus' in (ours().get('error') or ''),
+             lambda: f'The invalid file was not shown: {ours()}')
+    assert set(file_schedules()) == {'ping'}
+    before = declared('helper')
+    os.kill(before['pid'], signal.SIGKILL)
+    wait_for(lambda: (lambda a: a and a['pid'] != before['pid'] and a)(declared('helper')),
+             'An invalid file stopped resuming', timeout=60)
+    status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
+    assert 'invalid' in status.stdout and 'bogus' in status.stdout, status.stdout
+    (shop / 'muxscope.toml').write_text(valid)
+    wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
+    print('PASS an invalid file keeps agents and schedules as they were')
+
+    # Close pauses it; start resumes it.
+    current = declared('helper')
+    closed = owner.call('close_agent', {'id': current['id']}, timeout=60)
+    assert closed.get('terminated') is True, closed
+    wait_for(lambda: agent_states()['helper']['state'] == 'paused', 'Closing did not pause it')
+    time.sleep(5)
+    assert declared('helper') is None, 'A paused agent was restarted'
+    status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
+    assert 'agent helper (Helper): paused' in status.stdout, status.stdout
+    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
+    again = wait_for(lambda: declared('helper'), 'Starting a paused agent did not resume it')
+    assert again['conversation_key'] == current['conversation_key']
+    print('PASS closing pauses a declared agent, and starting it resumes it')
+
+    # Quick exits back off, then fail it, and the owner is told.
+    (temp / 'crash').write_text('')
+    count = len(starts())
+    os.kill(again['pid'], signal.SIGKILL)
+    wait_for(lambda: agent_states()['helper']['state'] == 'failed',
+             lambda: f'A crash loop did not fail it: {agent_states()}', timeout=120)
+    assert agent_states()['helper']['reason'] == 'crash_loop'
+    # The kill was the first quick exit; four quick resumes make five.
+    assert len(starts()) - count == 4, starts()[count:]
+    alerts = owner.call('alerts')['alerts']
+    assert any('keeps exiting' in alert['text'] for alert in alerts), alerts
+    notices = owner.call('notifications')['notifications']
+    assert any('keeps exiting' in notice['text'] for notice in notices), notices
+    time.sleep(4)
+    assert len(starts()) - count == 4, 'A failed agent was started again'
+    (temp / 'crash').unlink()
+    print('PASS quick exits back off and a crash loop fails the agent and tells the owner')
+
+    # Deleting its conversation pauses it; its next start is fresh.
+    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
+    live = wait_for(lambda: declared('helper'), 'The failed agent did not start again')
+    owner.call('close_agent', {'id': live['id']}, timeout=60)
+    entry = wait_for(lambda: next((e for e in owner.call('list_history')['entries']
+                                   if e['exited'] and e['conversation_key'] == live['conversation_key']), None),
+                     'The closed conversation was not recorded')
+    plan = owner.call('plan_history_deletion', {'id': entry['id']})
+    owner.call('delete_history', {'plan': plan['plan']})
+    wait_for(lambda: agent_states()['helper']['state'] == 'paused'
+             and not agent_states()['helper'].get('conversation_key'), 'Deleting did not pause it')
+    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
+    fresh = wait_for(lambda: declared('helper'), 'The deleted agent did not start fresh')
+    assert fresh['conversation_key'] != live['conversation_key']
+    assert '--resume' not in starts()[-1]['args'], starts()[-1]
+    wait_for(lambda: 'HELPER BRIEF' in typed(fresh['session_id']), 'The fresh start got no brief')
+    print('PASS deleting a declared agent\'s conversation pauses it, and its next start is fresh')
+
+    # Untrusting leaves agents running, unmanaged, and removes the schedules.
+    owner.call('trust_project', {'folder': folder, 'trusted': False})
+    wait_for(lambda: not file_schedules(), 'Untrusting kept the file schedules')
+    wait_for(lambda: declared('helper') is None and any(a['pid'] == fresh['pid'] for a in agents()),
+             'Untrusting stopped or kept managing the agents')
+    print('PASS untrusting leaves agents running unmanaged and removes file schedules')
+
+
+def bystander_pid(temp):
+    path = temp / 'starts.jsonl'
+    lines = path.read_text().splitlines() if path.exists() else []
+    assert lines, 'The bystander did not start'
+    # It started first, before the worker.
+    return json.loads(lines[0])['pid']
+
+
+if __name__ == '__main__':
+    main()
