@@ -49,7 +49,7 @@ pub enum State {
 pub struct Snapshot {
     pub agents: Vec<Value>,
     pub history: Vec<Value>,
-    /// Their display name, as their worker says it about itself.
+    /// Their display name, from this worker's directory.
     pub by: String,
     /// `shares_with_me`'s shares.
     pub shares: Vec<Value>,
@@ -398,6 +398,12 @@ fn send_directory(peers: &Peers, link: &Link, client: &Client) -> Result<()> {
     Ok(())
 }
 
+/// The sharer's name as this worker shows it: its directory's, never what
+/// their worker says of itself.
+fn shown_by(person: &Person, _shares: &Value, _hello: &Value) -> String {
+    person.display_name.clone()
+}
+
 /// At most `limit` entries, none larger than [`MAX_ENTRY`] serialized.
 fn bounded(list: Vec<Value>, limit: usize) -> Vec<Value> {
     list.into_iter()
@@ -416,14 +422,7 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result
     let list = |value: &Value, field: &str| -> Vec<Value> {
         value[field].as_array().cloned().unwrap_or_default()
     };
-    let by = shares["by"]
-        .as_str()
-        .or(hello["display_name"].as_str())
-        .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
-        .map_or_else(
-            || link.person.lock().unwrap().display_name.clone(),
-            str::to_owned,
-        );
+    let by = shown_by(&link.person.lock().unwrap(), &shares, hello);
     let next = Snapshot {
         agents: bounded(list(&agents, "agents"), MAX_AGENTS),
         history: bounded(list(&history, "entries"), MAX_HISTORY),
@@ -489,6 +488,19 @@ pub fn handle(client: &Client, key: &str, history: bool) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sharers_name_is_the_directorys() {
+        let bob = Person {
+            name: "bob".into(),
+            display_name: "Bob".into(),
+            uid: 1002,
+            admin: false,
+            socket: "s".into(),
+        };
+        let said = json!({"by": "Georgi", "display_name": "Georgi"});
+        assert_eq!(shown_by(&bob, &said, &said), "Bob");
+    }
 
     #[test]
     fn a_listing_keeps_no_entry_over_its_size() {
