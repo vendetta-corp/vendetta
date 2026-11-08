@@ -397,7 +397,7 @@ prompt = "EXTRA"
     newbie = wait_for(lambda: declared('newbie'), 'An approved agent did not start')
     wait_for(lambda: 'NEWBIE BRIEF' in typed(newbie['session_id']), 'The approved agent got no brief')
     wait_for(lambda: 'extra' in file_schedules(), 'An approved schedule was not synced')
-    assert not ours()['pending']
+    wait_for(lambda: not ours()['pending'], lambda: f"Approved items still pending: {ours()['pending']}")
     print('PASS what a trusted file adds waits for the owner, who alone approves it')
 
     # An id removed and added back needs approval again.
