@@ -79,7 +79,21 @@ pub struct Target {
     pub instance: Option<String>,
     pub machine: Option<String>,
     pub dir: PathBuf,
+    /// `dir` as the target's processes see it: [`MOUNT`] in a machine.
+    pub inside: PathBuf,
     pub uid: u32,
+    /// Whether it gets the admin's Claude login, git login, or both.
+    pub claude: bool,
+    pub git: bool,
+}
+
+/// An instance the proxy serves: its name, uid, and which logins it takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Served {
+    pub name: String,
+    pub uid: u32,
+    pub claude: bool,
+    pub git: bool,
 }
 
 /// An admin machine's target folder: `<state>/machines/NAME/claude`.
@@ -253,10 +267,10 @@ pub fn is_instance(home: &Path) -> bool {
 
 /// Every target, from the machines, the instance registry, and the
 /// instances' reported machines. An instance with its own Claude account
-/// (`claude = "own"`) has none.
+/// (`claude = "own"`) and git (`git = "own"`) has none.
 pub fn targets(
     machines: &[(String, PathBuf)],
-    instances: &[(String, u32)],
+    instances: &[Served],
     reported: &Reported,
     my_uid: u32,
 ) -> Vec<Target> {
@@ -268,17 +282,24 @@ pub fn targets(
             instance: None,
             machine: Some(name.clone()),
             dir: machine_dir(directory),
+            inside: MOUNT.into(),
             uid: my_uid,
+            claude: true,
+            git: true,
         });
     }
-    for (instance, uid) in instances {
+    for served in instances {
+        let (instance, uid) = (&served.name, &served.uid);
         targets.push(Target {
             id: format!("instance:{instance}"),
             kind: "instance",
             instance: Some(instance.clone()),
             machine: None,
             dir: instance_host_dir(instance),
+            inside: instance_host_dir(instance),
             uid: *uid,
+            claude: served.claude,
+            git: served.git,
         });
         // Its machines, as its link reported them, only under the uid this
         // registry has for it. The listener's directory check already refuses
@@ -296,7 +317,10 @@ pub fn targets(
                 instance: Some(instance.clone()),
                 machine: Some(machine.clone()),
                 dir: instance_machine_dir(instance, machine),
+                inside: MOUNT.into(),
                 uid: *uid,
+                claude: served.claude,
+                git: served.git,
             });
         }
     }
@@ -331,27 +355,38 @@ pub fn current_targets() -> Result<Vec<Target>> {
 }
 
 /// The instances the proxy serves: this registry's ready ones that use the
-/// admin's login, by name and uid. Under the core's test seam, where every
-/// worker runs as one user and no registry is made, the seam's directory
-/// stands in for the registry: its people besides the admin, at their uid.
-fn served_instances(state: &Path) -> Result<Vec<(String, u32)>> {
+/// admin's Claude or git login, by name and uid. Under the core's test seam,
+/// where every worker runs as one user and no registry is made, the seam's
+/// directory stands in for the registry: its people besides the admin, at
+/// their uid, with both logins.
+fn served_instances(state: &Path) -> Result<Vec<Served>> {
     if std::env::var_os(crate::peers::identity::TEST_ENV).is_some() {
         let directory = crate::peers::identity::directory(state, None)?;
         return Ok(directory
             .people
             .into_iter()
             .filter(|person| !person.admin)
-            .map(|person| (person.name, person.uid))
+            .map(|person| Served {
+                name: person.name,
+                uid: person.uid,
+                claude: true,
+                git: true,
+            })
             .collect());
     }
     Ok(crate::instances::registry::Store::peek(state)?
         .instances
         .into_iter()
-        .filter(|instance| {
-            instance.state == crate::instances::registry::State::Ready
-                && instance.claude == crate::instances::registry::Claude::Proxy
+        .filter(|instance| instance.state == crate::instances::registry::State::Ready)
+        .filter_map(|instance| {
+            Some(Served {
+                uid: instance.uid?,
+                claude: instance.claude == crate::instances::registry::Claude::Proxy,
+                git: instance.git == crate::instances::registry::Git::Proxy,
+                name: instance.name,
+            })
         })
-        .filter_map(|instance| Some((instance.name, instance.uid?)))
+        .filter(|served| served.claude || served.git)
         .collect())
 }
 
@@ -394,6 +429,9 @@ fn valid(report: &Value) -> bool {
                                 | "input_tokens"
                                 | "output_tokens"
                                 | "error"
+                                | "git_requests"
+                                | "git_refused"
+                                | "git_last_used_ms"
                         )
                     })
                 })
@@ -515,6 +553,17 @@ pub fn describe(status: &Value, now: u64) -> String {
                 .map(|e| format!(" ({e})"))
                 .unwrap_or_default(),
         ));
+        let git = target["git_requests"].as_u64().unwrap_or(0);
+        let refused = target["git_refused"].as_u64().unwrap_or(0);
+        if git > 0 || refused > 0 {
+            let used = target["git_last_used_ms"]
+                .as_u64()
+                .map_or(String::new(), |at| format!(", used {}", ago(now, at)));
+            out.push_str(&format!(
+                "  {:<40} git: {git} requests, {refused} refused{used}\n",
+                ""
+            ));
+        }
     }
     out
 }
@@ -529,7 +578,16 @@ mod tests {
             "groceries".to_owned(),
             PathBuf::from("/s/machines/groceries"),
         )];
-        let instances = vec![("ana".to_owned(), 1001), ("eve".to_owned(), 1002)];
+        let served = |name: &str, uid, claude, git| Served {
+            name: name.into(),
+            uid,
+            claude,
+            git,
+        };
+        let instances = vec![
+            served("ana", 1001, true, true),
+            served("eve", 1002, false, true),
+        ];
         let mut reported = BTreeMap::new();
         reported.insert("ana".to_owned(), (1001, vec!["shop".to_owned()]));
         // A report naming another uid is not this instance's.
@@ -539,28 +597,45 @@ mod tests {
         let targets = targets(&machines, &instances, &reported, 1000);
         let ids: Vec<_> = targets
             .iter()
-            .map(|t| (t.id.as_str(), t.dir.display().to_string(), t.uid))
+            .map(|t| {
+                (
+                    t.id.as_str(),
+                    t.dir.display().to_string(),
+                    t.inside.display().to_string(),
+                    t.uid,
+                    (t.claude, t.git),
+                )
+            })
             .collect();
-        let expected: Vec<(&str, String, u32)> = vec![
+        type Row<'a> = (&'a str, String, String, u32, (bool, bool));
+        let expected: Vec<Row> = vec![
             (
                 "machine:groceries",
                 "/s/machines/groceries/claude".into(),
+                MOUNT.into(),
                 1000,
+                (true, true),
             ),
             (
                 "instance:ana",
                 "/var/lib/muxscope-claude/ana/host".into(),
+                "/var/lib/muxscope-claude/ana/host".into(),
                 1001,
+                (true, true),
             ),
             (
                 "instance:ana/machine:shop",
                 "/var/lib/muxscope-claude/ana/machines/shop".into(),
+                MOUNT.into(),
                 1001,
+                (true, true),
             ),
             (
                 "instance:eve",
                 "/var/lib/muxscope-claude/eve/host".into(),
+                "/var/lib/muxscope-claude/eve/host".into(),
                 1002,
+                (false, true),
             ),
         ];
         assert_eq!(ids, expected);
@@ -618,7 +693,8 @@ mod tests {
         let status = json!({"plugin": "running",
             "source": {"present": true, "expires_ms": now + 3_600_000, "refreshed_ms": now - 120_000, "refresh": "ok"},
             "targets": [{"id": "machine:groceries", "state": "active", "last_used_ms": now - 5000,
-                         "requests": 3, "input_tokens": 10, "output_tokens": 2, "error": null}]});
+                         "requests": 3, "input_tokens": 10, "output_tokens": 2, "error": null,
+                         "git_requests": 4, "git_refused": 1, "git_last_used_ms": now - 60_000}]});
         let text = describe(&status, now);
         assert!(
             text.starts_with("Claude login: present, expires in 60m; last refresh ok 2m ago\n"),
@@ -627,6 +703,10 @@ mod tests {
         assert!(text.contains("machine:groceries"), "{text}");
         assert!(
             text.contains("active   used 5s ago, 3 requests, 10 in / 2 out tokens"),
+            "{text}"
+        );
+        assert!(
+            text.contains("git: 4 requests, 1 refused, used 1m ago"),
             "{text}"
         );
         assert!(describe(&json!({"plugin": "unavailable"}), now).contains("not running"));

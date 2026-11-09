@@ -25,9 +25,9 @@ pub const HEAD_IDLE: Duration = Duration::from_secs(30);
 /// From its first byte, a request head must be whole within this.
 pub const HEAD_DEADLINE: Duration = Duration::from_secs(10);
 /// Each wait for a request head's bytes, so its deadlines are checked.
-const HEAD_READ: Duration = Duration::from_millis(500);
+pub(crate) const HEAD_READ: Duration = Duration::from_millis(500);
 /// Each wait for a request body's bytes.
-const BODY_READ: Duration = Duration::from_secs(60);
+pub(crate) const BODY_READ: Duration = Duration::from_secs(60);
 const CONNECT: Duration = Duration::from_secs(30);
 pub const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// Usage is read from SSE lines and JSON bodies up to this size.
@@ -200,7 +200,7 @@ impl Upstream {
         }
     }
 
-    fn connect(&self) -> Result<Box<dyn Stream>> {
+    pub(crate) fn connect(&self) -> Result<Box<dyn Stream>> {
         let address = (self.host.as_str(), self.port)
             .to_socket_addrs()?
             .next()
@@ -220,7 +220,7 @@ impl Upstream {
     }
 }
 
-trait Stream: Read + Write + Send {}
+pub(crate) trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
 /// Counters for one target, shared by its connections.
@@ -243,10 +243,10 @@ pub struct Connection {
     pub stats: Arc<Stats>,
 }
 
-struct Request {
-    method: String,
-    target: String,
-    headers: Vec<(String, Vec<u8>)>,
+pub(crate) struct Request {
+    pub method: String,
+    pub target: String,
+    pub headers: Vec<(String, Vec<u8>)>,
 }
 
 /// Reads one request head; `Ok(None)` at a clean end between requests, or
@@ -254,7 +254,7 @@ struct Request {
 /// come within [`HEAD_DEADLINE`]: a connection that trickles a head never
 /// holds its slot for long. The stream's read timeout must be at most
 /// [`HEAD_READ`], so each wait ends in time to check.
-fn read_head(
+pub(crate) fn read_head(
     reader: &mut impl BufRead,
     idle: Duration,
     deadline: Duration,
@@ -329,7 +329,7 @@ fn read_head(
     }))
 }
 
-fn header<'a>(headers: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
+pub(crate) fn header<'a>(headers: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
     headers
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -337,7 +337,7 @@ fn header<'a>(headers: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> 
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Framing {
+pub(crate) enum Framing {
     None,
     Length(u64),
     Chunked,
@@ -347,7 +347,7 @@ enum Framing {
 /// A request's body framing, refused when it could be read two ways: both
 /// `Transfer-Encoding` and `Content-Length`, either twice, a coding other than
 /// `chunked`, or a length that is not plain digits.
-fn request_framing(headers: &[(String, Vec<u8>)]) -> Result<Framing> {
+pub(crate) fn request_framing(headers: &[(String, Vec<u8>)]) -> Result<Framing> {
     let named = |name: &str| {
         headers
             .iter()
@@ -380,7 +380,7 @@ fn request_framing(headers: &[(String, Vec<u8>)]) -> Result<Framing> {
     Ok(Framing::None)
 }
 
-fn framing(headers: &[(String, Vec<u8>)], request: bool) -> Result<Framing> {
+pub(crate) fn framing(headers: &[(String, Vec<u8>)], request: bool) -> Result<Framing> {
     if let Some(encoding) = header(headers, "transfer-encoding") {
         ensure!(
             String::from_utf8_lossy(encoding)
@@ -404,7 +404,7 @@ fn framing(headers: &[(String, Vec<u8>)], request: bool) -> Result<Framing> {
 /// Copies one framed body, raw, from `source` to `sink`, flushing after each
 /// read so a stream reaches the client as it arrives. Decoded bytes go to
 /// `tap`. Returns the decoded size.
-fn relay(
+pub(crate) fn relay(
     framing: Framing,
     source: &mut impl BufRead,
     sink: &mut impl Write,
@@ -741,36 +741,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             Err(error) => return Err(error),
         }
         upstream.get_mut().flush()?;
-        // The response head.
-        let mut response_head = Vec::new();
-        loop {
-            let start = response_head.len();
-            let read = upstream
-                .by_ref()
-                .take(MAX_HEAD as u64)
-                .read_until(b'\n', &mut response_head)?;
-            ensure!(read > 0, "The upstream closed before answering");
-            ensure!(
-                response_head.len() <= MAX_HEAD,
-                "The response head is too large"
-            );
-            if &response_head[start..] == b"\r\n" {
-                break;
-            }
-        }
-        let mut parsed_headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
-        let mut parsed = httparse::Response::new(&mut parsed_headers);
-        ensure!(
-            parsed.parse(&response_head)?.is_complete(),
-            "Incomplete response head"
-        );
-        let status = parsed.code.unwrap_or(502);
-        let reason = parsed.reason.unwrap_or("").to_owned();
-        let response_headers: Vec<(String, Vec<u8>)> = parsed
-            .headers
-            .iter()
-            .map(|header| (header.name.to_owned(), header.value.to_vec()))
-            .collect();
+        let (status, reason, response_headers) = read_response_head(&mut upstream)?;
         let no_body = request.method == "HEAD"
             || status == 204
             || status == 304
@@ -834,8 +805,45 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
     }
 }
 
+pub(crate) type Headers = Vec<(String, Vec<u8>)>;
+
+/// The upstream's response head: status, reason, and headers.
+pub(crate) fn read_response_head(upstream: &mut impl BufRead) -> Result<(u16, String, Headers)> {
+    let mut response_head = Vec::new();
+    loop {
+        let start = response_head.len();
+        let read = upstream
+            .by_ref()
+            .take(MAX_HEAD as u64)
+            .read_until(b'\n', &mut response_head)?;
+        ensure!(read > 0, "The upstream closed before answering");
+        ensure!(
+            response_head.len() <= MAX_HEAD,
+            "The response head is too large"
+        );
+        if &response_head[start..] == b"\r\n" {
+            break;
+        }
+    }
+    let mut parsed_headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut parsed = httparse::Response::new(&mut parsed_headers);
+    ensure!(
+        parsed.parse(&response_head)?.is_complete(),
+        "Incomplete response head"
+    );
+    Ok((
+        parsed.code.unwrap_or(502),
+        parsed.reason.unwrap_or("").to_owned(),
+        parsed
+            .headers
+            .iter()
+            .map(|header| (header.name.to_owned(), header.value.to_vec()))
+            .collect(),
+    ))
+}
+
 /// Reads and drops a request body the proxy answers itself.
-fn discard(framing: Framing, reader: &mut impl BufRead) -> Result<()> {
+pub(crate) fn discard(framing: Framing, reader: &mut impl BufRead) -> Result<()> {
     relay(
         framing,
         reader,
