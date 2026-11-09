@@ -451,7 +451,9 @@ messaging is explicitly configured.
   belongs to that terminal. The configured entry key toggles back to navigation;
   it and the additional return key stay local. Preserve list
   selection, reject closed/restarted targets, clean up temporary paste buffers,
-  and never resize the source. Compact interaction uses the full content area.
+  and resize only an agent's pane in its owned Agents window that no client shows
+  and whose size is not set by hand: zoomed on it and sized to the preview, until
+  a client shows the window again. Compact interaction uses the full content area.
   Keep its configurable frame rate independent of agent scanning; don't add input
   polling or capture time to the frame interval. Pause capture when hidden or in help.
   Keep prompt/footer rows beneath the cursor visible when following near the bottom.

@@ -371,6 +371,15 @@ pub trait Backend: Send + Sync {
     /// tab zoomed on it, or with every pane of the tab laid out and it in focus.
     fn zoom(&self, viewport: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()>;
 
+    /// Size the pane at `location` to `width`×`height`, alone in its tab, so a
+    /// preview of that size shows it whole. Only a tab this host owns for
+    /// agents and no viewport shows changes; elsewhere, or on a host that cannot
+    /// size a pane, it does nothing.
+    fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
+        let _ = (location, width, height);
+        Ok(())
+    }
+
     /// A new ordinary project session with a shell in `cwd`.
     fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef>;
 

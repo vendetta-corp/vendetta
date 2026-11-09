@@ -405,6 +405,95 @@ impl Tmux {
         Ok(())
     }
 
+    /// Size an agent pane to `width`×`height` for a preview: its owned Agents
+    /// window zoomed on it and sized so, never a window any client shows or
+    /// one whose size is set by hand. The size holds only until a client shows
+    /// the window again, which sizes it to that client as ever.
+    pub fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
+        ensure!(
+            (FIT_MIN.0..=FIT_MAX).contains(&width) && (FIT_MIN.1..=FIT_MAX).contains(&height),
+            "Preview size out of range"
+        );
+        let (_, window, pane) = muxscope_host::split_target(&location.target)?;
+        let (window, pane) = window.zip(pane).context("Name a pane to fit")?;
+        ensure!(
+            exact_id(window, '@') && exact_id(pane, '%'),
+            "Name a pane by its window and pane IDs"
+        );
+        let physical = Self::at(location)?;
+        let state = physical.call(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{window_id}\t#{@muxscope_agents}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_width}\t#{pane_height}",
+            ";",
+            "show-options",
+            "-wq",
+            "-t",
+            pane,
+            "window-size",
+            ";",
+            "list-clients",
+            "-F",
+            "client\t#{window_id}",
+        ])?;
+        let mut lines = state.lines();
+        let fields: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+        let [found, owner, zoomed, active, pane_width, pane_height] = fields[..] else {
+            bail!("Unreadable pane state");
+        };
+        let mut manual = false;
+        let mut shown = false;
+        for line in lines {
+            match line.split_once('\t') {
+                Some(("client", id)) => shown |= id == window,
+                _ => manual |= line.starts_with("window-size"),
+            }
+        }
+        if found != window || !managed::valid_owner(owner) || manual || shown {
+            return Ok(());
+        }
+        if zoomed == "1"
+            && active == "1"
+            && pane_width == width.to_string()
+            && pane_height == height.to_string()
+        {
+            return Ok(());
+        }
+        let (width, height) = (width.to_string(), height.to_string());
+        physical.call(&[
+            "select-pane",
+            "-Z",
+            "-t",
+            pane,
+            ";",
+            "if-shell",
+            "-F",
+            "-t",
+            pane,
+            "#{!=:#{window_zoomed_flag},1}",
+            &queue(&["resize-pane", "-Z", "-t", pane]),
+            ";",
+            "resize-window",
+            "-t",
+            window,
+            "-x",
+            &width,
+            "-y",
+            &height,
+            ";",
+            // resize-window leaves the size set by hand; a client showing the
+            // window again sizes it as before.
+            "set-option",
+            "-wu",
+            "-t",
+            window,
+            "window-size",
+        ])?;
+        Ok(())
+    }
+
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
         validate_session(name, cwd)?;
         // Creation rejects duplicate names atomically; never attach to or reuse
@@ -665,6 +754,10 @@ pub(crate) fn pane_environment(pid: u32) -> Option<(String, Option<String>)> {
 }
 
 /// A tmux ID such as `$1`, `@2`, or `%3`.
+/// The smallest and largest size [`Tmux::fit`] gives a pane.
+const FIT_MIN: (u16, u16) = (20, 5);
+const FIT_MAX: u16 = 1000;
+
 pub fn exact_id(value: &str, prefix: char) -> bool {
     value
         .strip_prefix(prefix)
@@ -920,5 +1013,82 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].name, "work");
         assert_eq!(std::path::Path::new(&sessions[0].cwd), cwd);
+    }
+
+    #[test]
+    fn fit_sizes_only_an_owned_agents_window_set_by_no_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("owned.sock"),
+        };
+        let run = |args: &[&str]| {
+            assert!(tmux.command().args(args).status().unwrap().success());
+        };
+        run(&[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "work",
+            "-x",
+            "200",
+            "-y",
+            "60",
+            "sleep 30",
+        ]);
+        run(&["split-window", "-t", "work:0", "sleep 30"]);
+        run(&["split-window", "-t", "work:0", "sleep 30"]);
+        run(&["new-window", "-t", "work:1", "sleep 30"]);
+        run(&["split-window", "-t", "work:1", "sleep 30"]);
+        let owner = "v1-0123abcd-0123-4567-89ab-0123456789ab";
+        run(&["set-option", "-w", "-t", "work:0", WINDOW_OPTION, owner]);
+        let size = |target: &str| {
+            tmux.call(&["display-message", "-p", "-t", target,
+                "#{pane_width}x#{pane_height} #{window_zoomed_flag} #{window_width}x#{window_height}"])
+                .unwrap()
+                .trim()
+                .to_owned()
+        };
+        let panes = tmux.raw_panes::<()>().unwrap();
+        let at = |window: &str, index: usize| {
+            panes
+                .iter()
+                .filter(|pane| pane.window_index.to_string() == window)
+                .nth(index)
+                .unwrap()
+                .location()
+        };
+        let agent = at("0", 1);
+        let pane = muxscope_host::split_target(&agent.target)
+            .unwrap()
+            .2
+            .unwrap()
+            .to_owned();
+        tmux.fit(&agent, 120, 30).unwrap();
+        let fitted = size(&pane);
+        let local = tmux
+            .call(&["show-options", "-wq", "-t", &pane, "window-size"])
+            .unwrap();
+        // A window someone else owns keeps its size and layout.
+        let other = at("1", 0);
+        let other_pane = muxscope_host::split_target(&other.target)
+            .unwrap()
+            .2
+            .unwrap()
+            .to_owned();
+        let before = size(&other_pane);
+        tmux.fit(&other, 120, 30).unwrap();
+        let ordinary = size(&other_pane);
+        // A size set by hand stays the owner's.
+        run(&["resize-window", "-t", "work:0", "-x", "150", "-y", "40"]);
+        tmux.fit(&agent, 100, 20).unwrap();
+        let manual = size(&pane);
+        assert!(tmux.fit(&agent, 5, 2).is_err());
+        let _ = tmux.command().arg("kill-server").status();
+        assert_eq!(fitted, "120x30 1 120x30");
+        assert!(local.trim().is_empty(), "{local}");
+        assert_eq!(ordinary, before);
+        assert_eq!(manual, "150x40 1 150x40");
     }
 }

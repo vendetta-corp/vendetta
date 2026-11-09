@@ -174,7 +174,9 @@ says why.
 ### Preview
 
 The preview mirrors the selected pane live, with colors, at 30 fps by
-default. In the projects view it shows only a live agent's terminal. It never resizes the source pane, and it hides on narrow terminals.
+default. In the projects view it shows only a live agent's terminal. An agent in its project's Agents window is shown alone at the preview's size,
+while no terminal shows that window; other panes are shown at their own size. It
+hides on narrow terminals.
 **Shift+Enter** sends your keys, Ctrl+C, and pastes to that exact pane; press
 Shift+Enter or **Alt+q** to return. Typing stops if the pane closes or restarts.
 
