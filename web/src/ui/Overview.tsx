@@ -8,7 +8,7 @@ import { groupTitle } from "../kit/sharing";
 import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SkeletonRows, StateDot, TeamTags, cx } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -16,10 +16,14 @@ export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Cod
 function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   return (
     <section className="overview__section" aria-label={title}>
-      <h2>
-        {title}
-        {count ? <span className="muted"> {count}</span> : null}
-      </h2>
+      <SectionLabel
+        title={
+          <>
+            {title}
+            {count ? <span className="overview__count num"> {count}</span> : null}
+          </>
+        }
+      />
       {children}
     </section>
   );
@@ -196,11 +200,11 @@ function ProjectCounts({ project }: { project: OverviewProject }) {
   if (!items.length) return null;
   const label = items.map((item) => `${item.count} ${item.label}`).join(", ");
   return (
-    <span className="state-counts overview__counts" role="img" aria-label={label} title={label}>
+    <span className="state-counts q-counts overview__counts" role="img" aria-label={label} title={label}>
       {items.map(({ state, count }) => (
-        <span key={state} data-state={state} className="state-count num" aria-hidden>
+        <span key={state} data-state={state} className={cx("state-count q-counts__item", `tone-${stateTone[state]}`)} aria-hidden>
           {count}
-          <StateDot state={state} size={7} />
+          <StateGlyph state={state} size={8} mono />
         </span>
       ))}
     </span>
@@ -361,7 +365,7 @@ export function OverviewPanel({ onClose }: { onClose?: () => void }) {
                     <strong>{task.title}</strong>
                     {task.project && <span className="muted small">{task.project}</span>}
                   </span>
-                  <span className={cx("chip", task.overdue ? "chip--alarm" : "chip--ask")}>{taskDue(task, zone)}</span>
+                  <span className={cx("overview__due", task.overdue ? "tone-alarm-text" : "tone-ask-text")}>{taskDue(task, zone)}</span>
                 </a>
               </li>
             ))}
