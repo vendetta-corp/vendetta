@@ -1931,11 +1931,11 @@ a.team-tag--member:hover {
   content: "";
   flex: 1;
   height: 1px;
-  background: var(--color-rule);
+  background: var(--q-rule);
 }
 .day span {
-  font: 400 var(--text-2xs) / 1 var(--font-mono);
-  color: var(--color-muted);
+  font: 500 var(--q-meta) / 1 var(--font-body);
+  color: var(--q-muted);
 }
 .jump {
   position: absolute;
@@ -2005,9 +2005,9 @@ a.team-tag--member:hover {
   align-items: center;
   gap: 6px;
   padding: 0;
-  font-size: 0.72rem;
-  color: var(--color-muted);
-  font: 400 var(--text-2xs) / 1.4 var(--font-mono);
+  color: var(--q-faint);
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .message__listening {
   flex: none;
@@ -2046,23 +2046,16 @@ a.team-tag--member:hover {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Answers sit on the page at reading width; only the owner's prompts get a neutral surface. */
 .bubble--agent {
-  color: var(--color-ink-2);
+  color: var(--q-ink-2);
 }
 .bubble--owner {
   position: relative;
-  padding: 7px var(--space-sm) 7px 26px;
-  border-radius: var(--radius-control);
-  background: var(--color-owner);
-  color: var(--color-ink);
-}
-.bubble--owner::before {
-  content: "\203A";
-  position: absolute;
-  left: 11px;
-  top: 7px;
-  font: 600 var(--text-body) / var(--line) var(--font-mono);
-  color: var(--color-muted);
+  padding: var(--q-inset-pad) var(--space-sm);
+  border-radius: var(--q-inset-radius);
+  background: var(--q-paper-2);
+  color: var(--q-ink);
 }
 
 /* A prompt someone else sent in the owner's place: a compact card labeled with its sender, never the owner's band. */
@@ -2118,33 +2111,29 @@ a.origin__name {
 .bubble--progress {
   color: var(--color-ink-2);
 }
-/* The final reply, the one that notifies, matters most. */
+/* The final reply, the one that notifies, matters most: on the page in full ink, never a card. */
 .bubble--final {
-  padding: var(--space-sm) var(--space-md);
-  border: var(--rule-hair) solid var(--color-rule-2);
-  border-radius: var(--radius-card);
-  background: var(--color-paper-2);
-  color: var(--color-ink);
+  color: var(--q-ink);
 }
+/* A run of in-between responses, folded: one quiet line under the turn's rule. */
 .folded {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
   max-width: 100%;
   margin-top: var(--space-xs);
-  padding: 6px 10px;
-  border: var(--rule-hair) solid var(--color-rule);
-  border-radius: var(--radius-control);
+  padding: 4px 8px 4px var(--space-sm);
+  border: 0;
+  border-left: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
   background: transparent;
-  color: var(--color-muted);
+  color: var(--q-muted);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease);
 }
 .folded:hover {
-  border-color: var(--color-rule-2);
-}
-.folded.is-active {
-  border-color: var(--color-rule-2);
+  background: var(--q-paper-2);
 }
 .folded__text {
   display: grid;
@@ -2153,9 +2142,8 @@ a.origin__name {
   gap: 1px;
 }
 .folded__count {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  font: 500 var(--text-xs) / 1.4 var(--font-mono);
+  font: 500 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-ink-2);
 }
 .folded.is-active .folded__count {
   color: var(--tone-live);
@@ -2173,21 +2161,21 @@ a.origin__name {
   gap: var(--space-3xs);
   justify-items: start;
   padding: var(--space-3xs) 0 var(--space-3xs) var(--space-sm);
-  border-left: 2px solid var(--color-rule-2);
+  border-left: var(--rule-hair) solid var(--q-rule-2);
 }
 .thinking__label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
-  color: var(--color-muted);
+  font: 500 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-ink-2);
 }
 .thinking__text {
   margin: 0;
   font-size: var(--text-sm);
   font-style: italic;
   line-height: 1.5;
-  color: var(--color-muted);
+  color: var(--q-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2353,10 +2341,8 @@ button.thinking__label {
   gap: var(--space-xs);
 }
 .progress__label {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--color-muted);
-  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-muted);
 }
 .progress__label.is-active {
   color: var(--tone-live);
@@ -2623,6 +2609,31 @@ button.thinking__label {
   font-size: var(--text-2xs);
   font-weight: 600;
   color: var(--color-muted);
+}
+/* A turn's tool lines in a reply: under a hairline rule, the verb in ink and its argument in mono. */
+.md > .tool-line {
+  /* The reply's own size, so pulling up by the block gap joins the rule. */
+  font-size: inherit;
+  line-height: 1.4;
+  padding: 3px 0 3px var(--space-sm);
+  border-left: var(--rule-hair) solid var(--q-rule-2);
+  color: var(--q-muted);
+}
+.md > .tool-line .tool-line__detail {
+  font-size: var(--text-xs);
+}
+.md > .tool-line + .tool-line {
+  margin-top: -0.65em;
+}
+.md > .tool-line .tool-line__dot {
+  display: none;
+}
+.md > .tool-line .tool-line__name {
+  font: 500 var(--text-sm) / 1.5 var(--font-body);
+  color: var(--q-ink);
+}
+.md > .tool-line .tool-line__name + .tool-line__detail {
+  margin-left: -4px;
 }
 /* The last call made, while the agent thinks before the next: "last did", not "doing now". */
 .tool-line.is-done :is(.tool-line__dot, .tool-line__name) {
