@@ -36,7 +36,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Divider()
+            Hairline()
             if let replyTo {
                 HStack {
                     ReplyQuote(message: replyTo)
@@ -106,7 +106,7 @@ struct Composer: View {
                         .focused($focused)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .accessibilityIdentifier("composer")
                 }
                 // Where Muxscope transcribes nothing, Send stands in for the voice button.
@@ -140,11 +140,11 @@ struct Composer: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
-        .background(.bar)
-        .animation(.snappy(duration: 0.2), value: canSend)
-        .animation(.snappy(duration: 0.25), value: recorder.active)
-        .animation(.snappy, value: replyTo?.id)
-        .animation(.snappy, value: attachments.count)
+        .background(Quiet.paper)
+        .animation(.quietMotion, value: canSend)
+        .animation(.quietMotion, value: recorder.active)
+        .animation(.quietMotion, value: replyTo?.id)
+        .animation(.quietMotion, value: attachments.count)
         .onDisappear { _ = recorder.finish(cancel: true) }
         .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: 10, matching: .images)
         .onChange(of: picked) { _, items in load(items) }
@@ -458,7 +458,6 @@ struct VoiceButton: View {
                     Circle()
                         .fill(tint)
                         .frame(width: big, height: big)
-                        .shadow(color: tint.opacity(0.35), radius: 10, y: 3)
                     Image(systemName: "mic.fill")
                         .font(.system(size: big * 0.36, weight: .semibold))
                         .foregroundStyle(.white)
@@ -867,18 +866,11 @@ struct ComposerModes: View {
     var body: some View {
         if compact {
             HStack(spacing: 6) { buttons }
-                .labelStyle(.iconOnly)
-                .font(.footnote.weight(.medium))
-                .buttonStyle(.bordered)
-                .controlSize(.small)
         } else {
             HStack(spacing: 8) {
                 buttons
                 Spacer()
             }
-            .font(.footnote.weight(.medium))
-            .buttonStyle(.bordered)
-            .controlSize(.small)
             .padding(.horizontal, 12)
             .padding(.top, 8)
         }
@@ -891,19 +883,45 @@ struct ComposerModes: View {
                 Haptics.select()
                 model.startVoiceMode(topic: topic)
             } label: {
-                Label("Voice", systemImage: "waveform")
+                mode("Voice", symbol: "waveform", active: false)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Voice")
             .accessibilityHint("Talk with the agent and hear its replies")
             .accessibilityIdentifier("voice-mode")
         }
         if topic != nil {
-            Toggle(isOn: $queueMode) {
-                Label(queueMode ? "Queue on" : "Queue", systemImage: "clock.arrow.circlepath")
+            // A chip, filled while on.
+            Button {
+                Haptics.select()
+                queueMode.toggle()
+            } label: {
+                mode(queueMode ? "Queue on" : "Queue", symbol: "clock.arrow.circlepath", active: queueMode)
             }
-            .toggleStyle(.button)
-            .tint(queueMode ? .orange : Color.app)
+            .buttonStyle(.plain)
+            .accessibilityLabel(queueMode ? "Queue on" : "Queue")
+            .accessibilityAddTraits(queueMode ? .isSelected : [])
             .accessibilityHint("Sends wait until the agent's turn ends")
             .accessibilityIdentifier("queue-mode")
+        }
+    }
+
+    @ViewBuilder
+    private func mode(_ text: String, symbol: String, active: Bool) -> some View {
+        if compact {
+            let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+            Image(systemName: symbol)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(active ? Quiet.ink : Quiet.ink2)
+                .frame(width: 34, height: 28)
+                .background(active ? Quiet.paper3 : Color.clear, in: shape)
+                .overlay(shape.strokeBorder(active ? Color.clear : Quiet.rule2, lineWidth: 1))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        } else {
+            Chip(text, symbol: symbol, active: active)
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
         }
     }
 }
