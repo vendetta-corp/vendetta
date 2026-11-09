@@ -1,0 +1,98 @@
+[
+ {
+  "typed": "Test626",
+  "name": "test626"
+ },
+ {
+  "typed": "test626",
+  "name": "test626"
+ },
+ {
+  "typed": "My App",
+  "name": "my-app"
+ },
+ {
+  "typed": "  My   App  ",
+  "name": "my-app"
+ },
+ {
+  "typed": "MyApp",
+  "name": "myapp"
+ },
+ {
+  "typed": "shop.v2",
+  "name": "shop.v2"
+ },
+ {
+  "typed": "big_project",
+  "name": "big_project"
+ },
+ {
+  "typed": "a--b",
+  "name": "a--b"
+ },
+ {
+  "typed": "Hello, World!",
+  "name": "hello-world"
+ },
+ {
+  "typed": "über café",
+  "name": "ber-caf"
+ },
+ {
+  "typed": "Ünïcödé",
+  "name": "n-c-d"
+ },
+ {
+  "typed": "-leading",
+  "name": "leading"
+ },
+ {
+  "typed": ".hidden",
+  "name": "hidden"
+ },
+ {
+  "typed": "trailing.",
+  "name": "trailing"
+ },
+ {
+  "typed": "x / y",
+  "name": "x-y"
+ },
+ {
+  "typed": "2024 Plans",
+  "name": "2024-plans"
+ },
+ {
+  "typed": "日本",
+  "name": null
+ },
+ {
+  "typed": "!!!",
+  "name": null
+ },
+ {
+  "typed": "",
+  "name": null
+ },
+ {
+  "typed": "   ",
+  "name": null
+ },
+ {
+  "typed": "_",
+  "name": null
+ },
+ {
+  "typed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ },
+ {
+  "typed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ },
+ {
+  "typed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b",
+  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ }
+]

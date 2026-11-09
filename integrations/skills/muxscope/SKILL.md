@@ -248,7 +248,7 @@ remove one only when the owner asks:
 ```sh
 muxscope machine project add --existing ~/projects/groceries  # its git repository
 muxscope machine project add --existing DIR --make-git        # not one yet: only if the owner said so
-muxscope machine project add --new NAME                       # an empty repository
+muxscope machine project add --new NAME                       # an empty repository; any name, folded for the machine
 muxscope machine project add --clone URL                      # cloned with their git
 muxscope machine project list
 muxscope machine project remove NAME --confirm NAME           # the checkout stays

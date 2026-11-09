@@ -68,8 +68,13 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 | `[machines] claude_proxy` | `"socket"` | How Claude reaches the Claude proxy: `socket`, or `token` for a Claude version whose socket mode broke. |
 | `[machines] checkouts` | `"~/projects"` | Where new and cloned container projects are made. |
 
-`NAME` is the host project (its git root's name) and the machine's name: `a-z 0-9 _ . -`,
-starting with a letter or digit, at most 63. The Master's project cannot be a machine.
+A name is typed as you like: capitals, spaces, and other characters fold into the
+machine's name, `a-z 0-9 _ . -`, lowercase, with one `-` for each run of anything else,
+trimmed, at most 63 (`Test 626` becomes `test-626`). A new or cloned project's folder takes
+the folded name, so folder and machine match; an existing folder keeps its own name
+(`~/projects/MyApp` runs as `myapp`). Refused only when nothing usable is left, when it
+folds to one of Muxscope's own names or the Master's project, or when another container
+project already has it, which the refusal names.
 
 ## Commands
 

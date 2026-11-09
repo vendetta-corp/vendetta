@@ -619,7 +619,9 @@ A paired admin device can cause `sudo` actions: revoke a lost one at once.
   unfetched?, shares?, error?}]}`, `state` `running`, `stopped`, `unreachable`,
   `unavailable`, or `absent`; `origin` `existing`, `new`, or `clone`.
 - `create {from, make_git?}`: `from` `{existing: folder}` ("Run in a container"),
-  `{new: name}`, or `{clone: url, name?}` → `{job}`.
+  `{new: name}`, or `{clone: url, name?}` → `{job}`. A name goes as typed; the worker
+  folds it into the machine's name (`fixtures/machine-names.json`), and clients preview
+  that under the field ("Makes ~/projects/test626"), with an error only when nothing is left.
 - `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their machine methods.
 - `remove_plan {name, purge}` → `{plan, lines}`, then `remove {plan, force?}` → `{job}`.
 

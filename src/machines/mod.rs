@@ -134,7 +134,7 @@ fn valid_image(image: &str) -> bool {
 }
 
 /// Names of the host's own files beside machines' folders and clones.
-const RESERVED: [&str; 7] = [
+pub(crate) const RESERVED: [&str; 7] = [
     "inbox",
     "history.json",
     "history.tmp",

@@ -2,7 +2,9 @@
 """Container projects through the worker's methods, as the apps make them, on
 owned machines only (`muxscope-test-*` containers, volumes, and image).
 
-Checks: a folder that is not a git repository is refused `not_git` until the
+Checks: names are typed as people like (capitals, spaces) and fold to the
+machine's (an existing folder keeps its own name, a new one takes the folded
+one), refused only when nothing is left, reserved, or taken; a folder that is not a git repository is refused `not_git` until the
 person says to make it one; existing, new, and cloned projects are jobs whose
 steps the worker follows, the image built once; a clone URL that would run a
 command is refused; removal goes as planned, keeps unfetched work unless forced,
@@ -102,7 +104,7 @@ prefix = "{prefix}"
 memory = "1g"
 checkouts = "{checkouts}"
 ''')
-    names = ['retry', 'plain', 'fresh', 'origin']
+    names = ['retry', 'plain', 'fresh-start', 'origin']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -138,7 +140,8 @@ checkouts = "{checkouts}"
             print('PASS a create failed at its image step is finished by Retry')
 
             # A folder that is not a git repository is refused until the person says.
-            plain = scratch / 'plain'
+            # Its own name keeps its capitals; its machine's is folded.
+            plain = scratch / 'Plain'
             plain.mkdir()
             (plain / 'notes.txt').write_text('milk\n')
             refused = control.call('container_project_create',
@@ -193,28 +196,44 @@ checkouts = "{checkouts}"
             assert listed('plain') is None
             print('PASS removal as planned keeps the checkout')
 
+            # Names: only nothing left, a reserved name, or a taken one is refused.
+            for typed, says in (('!!!', 'no letters or digits'),
+                                ('Projects.JSON', '“Projects.JSON” becomes projects.json, which is one of')):
+                refused = control.call('container_project_create', {'from': {'new': typed}}, error=True)
+                assert says in refused, refused
+            assert control.call('container_projects')['projects'] == []
+
             # New: an empty repository with one commit; the image is built once.
             (checkouts / 'taken').mkdir(parents=True)
-            refused = control.call('container_project_create', {'from': {'new': 'taken'}}, error=True)
-            assert 'already exists' in refused, refused
-            job = control.call('container_project_create', {'from': {'new': 'fresh'}})['job']
+            refused = control.call('container_project_create', {'from': {'new': 'Taken'}}, error=True)
+            assert f'{checkouts / "taken"} already exists' in refused, refused
+            job = control.call('container_project_create', {'from': {'new': ' Fresh Start! '}})['job']
+            assert job['target'] == 'fresh-start', job
             started = time.monotonic()
             ended, seen = wait_job(control, job, timeout=300)
             assert ended['state'] == 'done', ended
             assert time.monotonic() - started < 120, 'the image was built again'
             assert json.loads((machines / 'image.json').read_text())['tag'] == tag
-            fresh = checkouts / 'fresh'
-            assert run(['git', '-C', str(fresh), 'log', '--format=%s']).stdout.strip() == 'Start fresh'
+            fresh = checkouts / 'fresh-start'
+            assert run(['git', '-C', str(fresh), 'log', '--format=%s']).stdout.strip() == 'Start fresh-start'
             # The same request again finishes nothing new.
             ended, _ = wait_job(control, control.call('container_project_create',
-                                                      {'from': {'new': 'fresh'}})['job'])
+                                                      {'from': {'new': 'fresh-start'}})['job'])
             assert ended['state'] == 'done', ended
-            assert listed('fresh')['origin'] == 'new'
-            plan = control.call('container_project_remove_plan', {'name': 'fresh', 'purge': True})
+            assert listed('fresh-start')['origin'] == 'new'
+            # Another folder whose name folds the same is taken, and says by what.
+            other = scratch / 'Fresh Start'
+            other.mkdir()
+            run(['git', 'init', '-q', str(other)])
+            refused = control.call('container_project_create', {'from': {'existing': str(other)}},
+                                   error=True)
+            assert '“Fresh Start” becomes fresh-start, which is already a container project' in refused, \
+                refused
+            plan = control.call('container_project_remove_plan', {'name': 'fresh-start', 'purge': True})
             ended, _ = wait_job(control, control.call('container_project_remove',
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
-            print('PASS a new project is a repository with one commit; the image is reused')
+            print('PASS a typed name folds; nothing left, reserved, and taken are refused; the image is reused')
 
             # Clone: a local URL; one that would run a command is refused.
             for url in ('--upload-pack=touch /tmp/x', 'ext::sh -c touch% /tmp/x'):

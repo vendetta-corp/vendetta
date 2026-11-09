@@ -117,6 +117,16 @@ fn name_from_url(url: &str) -> Option<String> {
     (!last.is_empty()).then(|| last.to_owned())
 }
 
+/// The machine name a typed name folds to, refused only when nothing is left.
+fn fold(typed: &str) -> Result<String> {
+    muxscope_protocol::machine_name(typed).with_context(|| {
+        format!(
+            "“{}” has no letters or digits a project name can use",
+            typed.trim()
+        )
+    })
+}
+
 /// Checks a request and names what it makes. `remote` is the admin acting in
 /// this person's Muxscope, whose existing folder must be in this home.
 pub fn resolve(
@@ -133,7 +143,7 @@ pub fn resolve(
     let home = home()?;
     let config_loaded = crate::config::Config::load(config)?;
     let projects = super::expand_home(&config_loaded.machines.checkouts);
-    let (name, repo, origin, make_git) = match &source {
+    let (typed, name, repo, origin, make_git) = match &source {
         Source::Existing(folder) => {
             let folder = std::fs::canonicalize(folder)
                 .with_context(|| format!("{} does not exist", folder.display()))?;
@@ -159,23 +169,45 @@ pub fn resolve(
                 folder.display(),
                 repo.display()
             );
-            let name = repo
+            // The folder keeps its own name; its machine takes the folded one.
+            let typed = repo
                 .file_name()
                 .and_then(|name| name.to_str())
                 .context("The folder has no name")?
                 .to_owned();
-            (name, repo, Origin::Existing, make)
+            (typed.clone(), fold(&typed)?, repo, Origin::Existing, make)
         }
-        Source::New(name) => (name.clone(), projects.join(name), Origin::New, false),
+        // A new or cloned project's folder takes the folded name, as its machine does.
+        Source::New(typed) => {
+            let name = fold(typed)?;
+            let repo = projects.join(&name);
+            (typed.trim().to_owned(), name, repo, Origin::New, false)
+        }
         Source::Clone { url, name } => {
             ensure!(valid_url(url), "Not a URL git clones from: {url}");
-            let name = match name {
+            let typed = match name {
                 Some(name) => name.clone(),
                 None => name_from_url(url).context("Name the project: its URL has no name")?,
             };
-            (name.clone(), projects.join(&name), Origin::Clone, false)
+            let name = fold(&typed)?;
+            let repo = projects.join(&name);
+            (typed.trim().to_owned(), name, repo, Origin::Clone, false)
         }
     };
+    // Says what a typed name became when it differs.
+    let became = if typed == name {
+        name.clone()
+    } else {
+        format!("“{typed}” becomes {name}, which")
+    };
+    ensure!(
+        !super::RESERVED.contains(&name.as_str()),
+        "{became} is one of Muxscope's own names there: pick another"
+    );
+    ensure!(
+        name != config_loaded.master.project,
+        "{became} is the Master's project, which cannot be a container project"
+    );
     let mut settings = config_loaded.machines.clone();
     settings.projects.insert(
         name.clone(),
@@ -189,7 +221,8 @@ pub fn resolve(
     match projects::read(&state)?.get(&name) {
         // The same request again finishes it.
         Some(entry) if entry.repo == repo && entry.origin == origin => {}
-        Some(_) => bail!("{name} is already a container project"),
+        Some(_) if typed == name => bail!("{name} is already a container project"),
+        Some(_) => bail!("{became} is already a container project"),
         None => {
             if origin != Origin::Existing {
                 ensure!(

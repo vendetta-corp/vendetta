@@ -102,8 +102,9 @@ pub enum ProjectCommand {
     #[command(group(clap::ArgGroup::new("source").required(true).args(["existing", "new", "clone"])))]
     Add {
         /// The project's name: required with --new; with --clone, its URL's by default.
+        /// Typed as you like: it becomes lowercase, with '-' for spaces and other characters.
         name: Option<String>,
-        /// A folder of yours: its git repository.
+        /// A folder of yours: its git repository. Its machine takes the folder's name, folded the same way.
         #[arg(long, value_name = "DIR")]
         existing: Option<PathBuf>,
         /// An empty repository in ~/projects/NAME.
@@ -334,7 +335,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             let plan = container::resolve(config.clone(), source, make_git, memory, remote)?;
             if let Some(name) = &name {
                 ensure!(
-                    *name == plan.name,
+                    muxscope_protocol::machine_name(name).as_deref() == Some(plan.name.as_str()),
                     "{} is named {}: a container project takes its folder's name",
                     plan.repo.display(),
                     plan.name
