@@ -479,3 +479,7 @@
 .overview__provider {
   vertical-align: -1px;
 }
+.schedule-row__bar {
+  margin-right: 5px;
+  vertical-align: -1px;
+}

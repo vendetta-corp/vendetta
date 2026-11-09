@@ -6,7 +6,7 @@ import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type 
 import { dayString, formatDay, formatMoment, formatTime, localZone, stamp } from "../kit/time";
 import { shortPath } from "../kit/launch";
 import { routePath, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
 import { usePullToRefresh } from "./touch";
 
 function when(date: Date): string {
@@ -100,6 +100,7 @@ function ScheduleRow({ schedule, selected, project }: { schedule: Schedule; sele
         </span>
       </span>
       <span className="schedule-row__project" title={schedule.tmuxSession}>
+        <ProjectBar project={schedule.tmuxSession} small className="schedule-row__bar" />
         {schedule.tmuxSession}
       </span>
     </a>
