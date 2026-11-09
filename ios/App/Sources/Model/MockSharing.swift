@@ -47,6 +47,8 @@ final class MockSharing: @unchecked Sendable {
     var receivedTopics: [(id: String, title: String, state: String, group: String)] = []
     var receivedGroups: [JSON] = []
     var scheduled = false
+    /// Container projects removed: their conversations went with them.
+    var removedProjects: Set<String> = []
     /// The garden project of Georgi's: its group and chat exist only in this world.
     static let gardenGroup: JSON = ["id": "g-garden", "name": "garden", "machine": ["name": "garden", "state": "stopped"]]
 
@@ -154,7 +156,7 @@ final class MockSharing: @unchecked Sendable {
 
     func topics(_ make: (String, String, String, String) -> JSON) -> [JSON] {
         guard Self.on else { return [] }
-        var all = [make("t-garden", "Watering schedule", "exited", "g-garden")]
+        var all = removedProjects.contains("garden") ? [] : [make("t-garden", "Watering schedule", "exited", "g-garden")]
         for topic in receivedTopics where sharedTopics[topic.id] != nil { all.append(make(topic.id, topic.title, topic.state, topic.group)) }
         return all
     }
@@ -600,6 +602,10 @@ final class MockSharing: @unchecked Sendable {
             let repo = project["repo"]?.string ?? ""
             let purge = args["purge"] == true
             var lines = ["The container \(name ?? "")"]
+            // As the worker's: each of its conversations, deleted with its chats.
+            if owner == "georgi" && name == "garden" && !removedProjects.contains("garden") {
+                lines.append("Its conversation Watering schedule, with its chats and topics")
+            }
             if purge { lines.append("Its volumes and its clone of \(repo)") }
             let unfetched = (project["unfetched"]?.array ?? []).compactMap(\.string)
             if !unfetched.isEmpty { lines.append("Branches not fetched yet, which go with it: \(unfetched.joined(separator: ", "))") }
@@ -621,6 +627,11 @@ final class MockSharing: @unchecked Sendable {
             let job = startJob(socket, kind: "project_remove", instance: owner, target: target, steps: steps) {
                 self.projects[owner]?.removeAll { $0["name"]?.string == target }
                 self.given.removeAll { $0["project"]?.string == target }
+                // Its conversations go as a confirmed deletion, with their chats.
+                if owner == "georgi" && target == "garden" {
+                    self.removedProjects.insert(target)
+                    socket.event(["type": "topic_deleted", "topic": "t-garden"])
+                }
                 self.announceShares(socket)
                 self.refreshGiven(socket)
             }
