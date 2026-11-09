@@ -9,7 +9,8 @@ async function open(page: Page, route: string) {
   await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
 }
 
 /** How many `media` requests a blob got. */
