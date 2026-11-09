@@ -161,19 +161,14 @@
   gap: 6px;
 }
 .canvas__corner .lists-button {
-  border: var(--rule-hair) solid var(--color-rule-2);
-  background: var(--canvas-chrome);
-  box-shadow: var(--shadow-card);
+  border: var(--rule-hair) solid var(--q-rule-2);
+  background: var(--q-paper-2);
 }
+/* How many need the owner: a mono figure in the question tone, no fill. */
 .lists-button__count {
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-round);
-  font-size: var(--text-2xs);
-  line-height: 18px;
-  text-align: center;
-  color: var(--color-paper);
-  background: var(--tone-alarm);
+  font: 600 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--tone-ask);
 }
 .lists-sheet {
   position: fixed;
@@ -193,13 +188,12 @@
   height: 55dvh;
   display: flex;
   flex-direction: column;
-  border-top: var(--rule-hair) solid var(--color-rule-2);
+  border-top: var(--rule-hair) solid var(--q-rule-2);
   border-radius: var(--radius-card) var(--radius-card) 0 0;
   background: var(--color-paper);
-  box-shadow: 0 -8px 32px oklch(0% 0 0 / 0.3);
   outline: none;
-  transition: height var(--dur-long) var(--ease-out), transform var(--dur-short) var(--ease-out);
-  animation: lists-rise var(--dur-long) var(--ease-out);
+  transition: height var(--dur-long) var(--q-ease), transform var(--q-dur) var(--q-ease);
+  animation: lists-rise var(--dur-long) var(--q-ease);
 }
 .lists-sheet__panel.is-tall {
   height: calc(100dvh - 48px);
@@ -213,7 +207,7 @@
   align-items: center;
   gap: var(--space-xs);
   padding: var(--space-md) var(--space-md) var(--space-xs);
-  border-bottom: var(--rule-hair) solid var(--color-rule);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
   touch-action: none;
   cursor: grab;
 }
@@ -231,7 +225,7 @@
   width: 36px;
   height: 4px;
   border-radius: var(--radius-round);
-  background: var(--color-rule-2);
+  background: var(--q-rule-2);
 }
 .lists-sheet__body {
   flex: 1;
