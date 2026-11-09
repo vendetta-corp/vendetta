@@ -137,6 +137,13 @@ extension AppModel {
         return false
     }
 
+    /// Agents start in a project for its owner, and in one another person
+    /// shares while that person's Muxscope answers.
+    func startsAgents(in project: String) -> Bool {
+        guard let group = listing.groups.values.first(where: { $0.name == project && $0.sharedBy != nil }) else { return true }
+        return shares?.received(group: group.id)?.state != .unreachable
+    }
+
     // MARK: Jobs
 
     /// Starts a job; its `jobs` events report each step. Returns its ID.

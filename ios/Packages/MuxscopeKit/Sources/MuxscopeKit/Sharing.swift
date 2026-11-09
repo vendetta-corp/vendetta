@@ -102,44 +102,51 @@ extension WireJob {
             } else {
                 status = .waiting
             }
-            return JobStep(id: name, title: Self.stepTitle(name), status: status)
+            return JobStep(id: name, title: Self.stepTitle(name, kind: kind), status: status)
         }
     }
 
-    /// A step's name in words: `image` is "Build the image".
-    public static func stepTitle(_ step: String) -> String {
+    /// A step's name in words, as its job means it: `image` is "Build the
+    /// image", `restart` "Start it after a reboot" in a new project and
+    /// "Restart their worker" in an update. The worker's step names are in
+    /// src/admin and src/machines/container.rs.
+    public static func stepTitle(_ step: String, kind: WireJobKind? = nil) -> String {
+        let removing = kind == .instanceRemove || kind == .projectRemove
         switch step {
-        case "config": "Write the configuration"
-        case "image": "Build the image"
-        case "clone": "Clone the repository"
-        case "create": "Create the machine"
-        case "restart_enabled": "Start it after a reboot"
-        case "login", "claude": "Connect Claude"
-        case "ready": "Ready"
-        case "record": "Record them"
-        case "groups": "Add them to groups"
-        case "home": "Prepare their home"
-        case "subids": "Give them container IDs"
-        case "copy": "Copy Muxscope"
-        case "claude_socket": "Connect them to Claude"
-        case "worker": "Start their worker"
-        case "container": "Remove the container"
-        case "user": "Create the user"
-        case "install": "Install Muxscope"
-        case "setup": "Set up Muxscope"
-        case "service", "services": "Start the worker"
-        case "linger": "Keep it running"
-        case "serve", "tailscale": "Serve the web client"
-        case "pair": "Make a pairing code"
-        case "stop": "Stop the machine"
-        case "remove": "Remove"
-        case "volumes": "Delete the volumes"
-        case "shares": "End the shares"
-        case "update": "Update"
-        case "restart": "Restart"
+        // A container project made or recreated.
+        case "config": return "Write the configuration"
+        case "image": return "Build the image"
+        case "clone": return "Clone the repository"
+        case "claude": return "Connect Claude"
+        case "create": return "Create the machine"
+        case "recreate": return "Recreate the machine"
+        case "restart": return kind == .instanceUpdate ? "Restart their worker" : "Start it after a reboot"
+        case "ready": return "Ready"
+        // A person added, updated, or removed.
+        case "record": return "Record them"
+        case "removing": return "Mark them as leaving"
+        case "user": return removing ? "Remove the user" : "Create the user"
+        case "groups": return "Add them to groups"
+        case "home": return removing ? "Delete their home" : "Prepare their home"
+        case "subids": return removing ? "Take back container IDs" : "Give them container IDs"
+        case "linger": return removing ? "Stop keeping them running" : "Keep them running"
+        case "copy": return "Copy Muxscope"
+        case "setup": return "Set up Muxscope"
+        case "worker": return "Start their worker"
+        case "serve": return removing ? "Stop serving the web client" : "Serve the web client"
+        case "installed": return "Installed"
+        case "processes": return "End their processes"
+        case "mounts": return "Unmount their folders"
+        case "files": return "Remove their files"
+        case "claude_socket": return removing ? "Remove their Claude socket" : "Connect them to Claude"
+        // A container project removed.
+        case "shares": return "End the shares"
+        case "container": return "Remove the container"
+        case "volumes": return "Delete the volumes"
+        case "forget": return kind == .projectRemove ? "Forget the project" : "Forget them"
         default:
-            step.replacingOccurrences(of: "_", with: " ").prefix(1).uppercased()
-                + step.replacingOccurrences(of: "_", with: " ").dropFirst()
+            let words = step.replacingOccurrences(of: "_", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
         }
     }
 

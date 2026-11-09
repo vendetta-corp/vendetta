@@ -20,13 +20,12 @@ final class MockSharing: @unchecked Sendable {
         ProcessInfo.processInfo.arguments.contains("-UITestSharing") || ProcessInfo.processInfo.environment["MUX_SHARING"] != nil
     }
 
-    static let instanceSteps = [
-        "record", "user", "groups", "home", "linger", "subids", "copy", "setup", "claude_socket", "worker", "serve", "ready",
-    ]
-    static let updateSteps = ["copy", "setup", "claude_socket", "worker", "ready"]
-    static let removeSteps = ["shares", "worker", "linger", "user", "home", "claude_socket", "record"]
-    static let projectSteps = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"]
-    static let projectRemoveSteps = ["shares", "container", "volumes", "clone"]
+    // The worker's own steps (src/admin, src/machines/container.rs).
+    static let instanceSteps = ["record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve", "ready"]
+    static let updateSteps = ["copy", "setup", "restart", "installed"]
+    static let removeSteps = ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]
+    static let projectSteps = ["config", "image", "clone", "claude", "create", "restart", "ready"]
+    static let projectRemoveSteps = ["shares", "container", "forget"]
     static let stepSeconds = 0.6
 
     let base = (Date().timeIntervalSince1970 * 1000).rounded()
@@ -562,7 +561,7 @@ final class MockSharing: @unchecked Sendable {
         case "update": machine { $0["image_current"] = true }
         case "recreate":
             guard index != nil, let name else { return fail("unknown", "No such container project.") }
-            let job = startJob(socket, kind: "machine_recreate", instance: owner, target: name, steps: ["image", "create", "ready"]) {
+            let job = startJob(socket, kind: "machine_recreate", instance: owner, target: name, steps: ["recreate"]) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
                     self.projects[owner]![at]["state"] = "running"
                     self.projects[owner]![at]["image_current"] = true
@@ -592,7 +591,7 @@ final class MockSharing: @unchecked Sendable {
                 return fail("unfetched", "Branches not fetched yet: \(unfetched.joined(separator: ", ")). Fetch them, or remove with force.")
             }
             let target = parts[1]
-            let steps = Self.projectRemoveSteps.filter { parts[2] == "true" || ($0 != "volumes" && $0 != "clone") }
+            let steps = Self.projectRemoveSteps
             let job = startJob(socket, kind: "project_remove", instance: owner, target: target, steps: steps) {
                 self.projects[owner]?.removeAll { $0["name"]?.string == target }
                 self.given.removeAll { $0["project"]?.string == target }
