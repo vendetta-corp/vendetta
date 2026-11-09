@@ -146,26 +146,30 @@ struct HistoryList: View {
         let live = entries.filter { !$0.exited }
         let exited = entries.filter(\.exited)
         List {
-            Group {
-            HomeSummary()
-            HomeTabs(tab: $tab)
+            // The status above the sections takes the quiet rows itself: isim draws a false `if`
+            // in a Group as an empty row.
+            HomeSummary().quietListRows()
+            HomeTabs(tab: $tab).quietListRows()
             if !loaded && model.history.isEmpty {
-                Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }
+                Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }.quietListRows()
             } else if let error = model.historyError, model.history.isEmpty {
                 ContentUnavailableView("History Unavailable", systemImage: "clock.badge.exclamationmark", description: Text(error))
+                    .quietListRows()
             } else if entries.isEmpty && !query.isEmpty {
-                ContentUnavailableView.search(text: query)
+                ContentUnavailableView.search(text: query).quietListRows()
             } else if entries.isEmpty {
                 ContentUnavailableView(
                     "No History Yet", systemImage: "clock",
                     description: Text("Conversations appear here once Muxscope sees them."))
+                    .quietListRows()
             }
-            if !live.isEmpty {
-                Section { ForEach(live) { row($0) } } header: { header("Live", count: live.count) }
-            }
-            if !exited.isEmpty {
-                Section { ForEach(exited) { row($0) } } header: { header("Exited", count: exited.count) }
-            }
+            Group {
+                if !live.isEmpty {
+                    Section { ForEach(live) { row($0) } } header: { header("Live", count: live.count) }
+                }
+                if !exited.isEmpty {
+                    Section { ForEach(exited) { row($0) } } header: { header("Exited", count: exited.count) }
+                }
             }
             .quietListRows()
         }

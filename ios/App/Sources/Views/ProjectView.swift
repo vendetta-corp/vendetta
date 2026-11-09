@@ -40,21 +40,20 @@ struct ProjectView: View {
         }
         let pinned = model.pins.pinned(project: project)
         List {
-            Group {
-                // The head: who shares it, then its shortcuts, straight under the search field.
-                if let line = sharedLine {
-                    Section {
-                        Label(line, systemImage: "person.2")
-                            .font(Quiet.Fonts.meta)
-                            .foregroundStyle(Quiet.muted)
-                            .accessibilityIdentifier("project-shared-line")
-                            .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter))
-                    }
+            // The head: who shares it, then its shortcuts, straight under the search field.
+            if let line = sharedLine {
+                Section {
+                    Label(line, systemImage: "person.2")
+                        .font(Quiet.Fonts.meta)
+                        .foregroundStyle(Quiet.muted)
+                        .accessibilityIdentifier("project-shared-line")
+                        .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter))
                 }
-                shortcuts
-                    .listRowInsets(EdgeInsets(top: 8, leading: Quiet.Metrics.gutter, bottom: 4, trailing: Quiet.Metrics.gutter))
+                .quietListRows()
             }
-            .quietListRows()
+            shortcuts
+                .listRowInsets(EdgeInsets(top: 8, leading: Quiet.Metrics.gutter, bottom: 4, trailing: Quiet.Metrics.gutter))
+                .quietListRows()
             ForEach(files) { ProjectFileSection(file: $0) }
                 .listRowBackground(Color.clear)
             Group {
