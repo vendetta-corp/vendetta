@@ -717,10 +717,10 @@ export function LimitBar({ fraction, resets }: { fraction: number; resets?: stri
 }
 
 /** A state's glyph and words in its tone, with no fill behind them: `◆ Asks: …`. */
-export function TintedStatus({ state, children, className }: { state: AgentState; children: ReactNode; className?: string }) {
+export function TintedStatus({ state, children, glyph = true, className }: { state: AgentState; children: ReactNode; glyph?: boolean; className?: string }) {
   return (
     <span className={cx("q-status", `tone-${stateTone[state]}`, className)}>
-      <StateGlyph state={state} size={9} />
+      {glyph && <StateGlyph state={state} size={9} />}
       <span className="q-status__text">{children}</span>
     </span>
   );
@@ -784,6 +784,16 @@ export function StepTimeline({ steps, className }: { steps: QuietStep[]; classNa
   );
 }
 
+/** How long ago, as Linear writes it: `now`, `2m`, `3h`, `1d`, `2w`. */
+export function age(at: number, now = Date.now()): string {
+  const s = Math.max(0, (now - at) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
+  if (s < 604_800) return `${Math.floor(s / 86_400)}d`;
+  return `${Math.floor(s / 604_800)}w`;
+}
+
 /** A row's leading mark: a monochrome icon (or the chat's own picture) in a neutral circle, the state at its corner. */
 export function RowMark({ state, icon, dim, children }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode }) {
   const inner = children ?? icon;
@@ -816,7 +826,12 @@ export function QuietRow({ title, secondary, status, meta, time, unread = 0, mut
           <UnreadCount count={unread} />
         </span>
         <span className="q-row__second">
-          {status ? <TintedStatus state={status.state}>{status.text}</TintedStatus> : secondary && <span className="q-row__text">{secondary}</span>}
+          {status ? (
+            // The mark's corner already carries the glyph; the words take the colour.
+            <TintedStatus state={status.state} glyph={false}>
+              {status.text}
+            </TintedStatus>
+          ) : secondary && <span className="q-row__text">{secondary}</span>}
           {time && <span className="q-row__time">{time}</span>}
         </span>
         {meta && <MetaLine parts={meta} />}
