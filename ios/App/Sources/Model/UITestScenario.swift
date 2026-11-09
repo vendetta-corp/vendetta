@@ -535,8 +535,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 teamChoice(frame)
                 return
             case "projects":
-                // As the worker ranks them: most recently used first.
-                value = ["sessions": .array(Self.sessions.map { ["name": .string($0.name), "cwd": .string($0.cwd)] })]
+                // As the worker ranks them: most recently used first. A fresh Muxscope with
+                // nothing in tmux (`-UITestNoProjects` or MUX_NO_PROJECTS) lists none.
+                let fresh = ProcessInfo.processInfo.arguments.contains("-UITestNoProjects")
+                    || ProcessInfo.processInfo.environment["MUX_NO_PROJECTS"] != nil
+                value = ["sessions": .array(fresh ? [] : Self.sessions.map { ["name": .string($0.name), "cwd": .string($0.cwd)] })]
             case "options":
                 value = Self.launchOptions
             case "info":

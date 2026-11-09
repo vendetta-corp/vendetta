@@ -122,6 +122,16 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         ((try? value["sessions"].decode([WireProject].self)) ?? []).map { ProjectSession(name: $0.name, cwd: $0.cwd) }
     }
 
+    /// The projects a new agent can start in: the server's, then the person's
+    /// own container projects it does not list yet, as a fresh Muxscope has
+    /// none of the first until an agent starts in one. One still being made
+    /// is not ready to.
+    public static func launchable(_ projects: [ProjectSession], containers: [WireContainerProject]) -> [ProjectSession] {
+        let listed = Set(projects.map(\.name))
+        let ready = containers.filter { $0.state != .absent && !$0.repo.isEmpty && !listed.contains($0.name) }
+        return projects + ready.map { ProjectSession(name: $0.name, cwd: $0.repo) }
+    }
+
     /// Its folder as people read it, with the home folder as ~.
     public var shortPath: String {
         cwd.replacingOccurrences(of: "^/(home|Users)/[^/]+", with: "~", options: .regularExpression)

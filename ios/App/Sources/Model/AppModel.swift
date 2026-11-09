@@ -307,6 +307,11 @@ final class AppModel {
     /// highlight once.
     private(set) var referenceTarget: ReferenceTarget?
     private(set) var projects: [ProjectSession] = []
+    /// The server answered for its projects at least once, so an empty list is
+    /// none rather than not yet known.
+    private(set) var projectsLoaded = false
+    /// Why the last read of the projects failed; nil once one succeeds.
+    private(set) var projectsError: String?
     /// What a new agent can run with; nil until the server lists it.
     private(set) var launchOptions: LaunchOptions?
     /// Pinned projects and chats, kept on this device.
@@ -1729,8 +1734,13 @@ final class AppModel {
     /// The projects a new agent can start in, and what it can run with.
     func refreshProjects() async {
         async let options: Void = refreshLaunchOptions()
-        if case .done(let value) = await request("agents", "projects") {
+        switch await request("agents", "projects") {
+        case .done(let value):
             projects = ProjectSession.list(value)
+            projectsLoaded = true
+            projectsError = nil
+        case .failed(let message), .uncertain(let message):
+            projectsError = message
         }
         await options
     }
