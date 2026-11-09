@@ -1907,8 +1907,8 @@ a.team-tag--member:hover {
 .chat__bottom {
   display: flex;
   flex-direction: column;
-  border-top: var(--rule-hair) solid var(--color-rule);
-  background: var(--color-paper);
+  border-top: var(--rule-hair) solid var(--q-rule);
+  background: var(--q-paper);
 }
 .chat__bottom > * {
   width: 100%;
@@ -3779,7 +3779,7 @@ button.thinking__label {
 .working__toggle {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: 6px;
   flex: 1;
   min-width: 0;
   min-height: 28px;
@@ -3787,25 +3787,44 @@ button.thinking__label {
   border: 0;
   border-radius: var(--radius-tag);
   background: transparent;
-  font: 400 var(--text-xs) / 1 var(--font-body);
+  color: var(--q-muted);
+  font: 400 var(--q-meta) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   text-align: left;
   cursor: pointer;
   margin-left: -6px;
+  transition: background-color var(--q-dur) var(--q-ease);
 }
 .working__toggle:hover:not(:disabled) {
-  background: var(--color-hover);
+  background: var(--q-paper-2);
+}
+/* One mono line, its parts joined by middots: ● Working · Bash(cargo test) · todo 2/4 · the step. */
+.working__toggle > :is(.working__tool, .working__count, .working__step)::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--q-faint);
+  font-weight: 400;
+}
+.working__tool .tool-line__dot {
+  display: none;
 }
 .working__toggle:disabled {
   cursor: default;
 }
 .working__label {
+  font-family: var(--font-body);
   font-weight: 500;
-  color: var(--tone-live);
+  color: var(--q-ink-2);
+}
+.working__count {
+  flex: none;
+  color: var(--q-muted);
 }
 .working__step {
   flex: 1;
   min-width: 0;
-  color: var(--color-muted);
+  font-family: var(--font-body);
+  color: var(--q-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3832,12 +3851,15 @@ button.thinking__label {
   .working__toggle.has-tool :is(.working__label, .working__count) {
     display: none;
   }
+  .working__toggle.has-tool > .working__tool::before {
+    content: none;
+  }
 }
 .working__chevron {
   flex: none;
   margin-left: auto;
-  color: var(--color-muted);
-  transition: transform var(--dur-short) var(--ease-out);
+  color: var(--q-faint);
+  transition: transform var(--q-dur) var(--q-ease);
 }
 .working__chevron.is-open {
   transform: rotate(180deg);
@@ -3845,8 +3867,25 @@ button.thinking__label {
 .working__plan {
   max-height: 280px;
   overflow: auto;
-  padding: var(--space-2xs) 6px var(--space-xs);
-  animation: rise var(--dur-short) var(--ease-out);
+  padding: var(--space-2xs) 0 var(--space-xs);
+  animation: q-open var(--q-dur) var(--q-ease);
+}
+@keyframes q-open {
+  from {
+    opacity: 0;
+  }
+}
+/* At work: the running dot that breathes, the only motion that never stops. */
+.working .dots {
+  gap: 0;
+}
+.working .dots span {
+  width: 7px;
+  height: 7px;
+  animation: q-pulse 1.8s ease-in-out infinite;
+}
+.working .dots span + span {
+  display: none;
 }
 .dots {
   display: inline-flex;
@@ -3876,79 +3915,33 @@ button.thinking__label {
     transform: translateY(-3px);
   }
 }
+/* A todo list: its title and progress, then its steps as a timeline (quiet.css's `.q-steps`). */
 .plan {
   display: grid;
   gap: var(--space-xs);
-  padding: 10px var(--space-sm);
-  border-radius: var(--radius-control);
-  background: var(--color-paper-2);
-  border: var(--rule-hair) solid var(--color-rule);
 }
 .plan__head {
   display: flex;
-  justify-content: space-between;
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-.plan__bar {
-  height: 2px;
-  border-radius: 0;
-  background: var(--color-paper-3);
-  overflow: hidden;
-}
-.plan__bar span {
-  display: block;
-  height: 100%;
-  background: var(--color-live);
-  transform-origin: left;
-  transition: transform var(--dur-long) var(--ease-out);
-}
-.plan__items {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 5px;
-}
-.plan__item {
-  display: flex;
   align-items: baseline;
   gap: var(--space-xs);
-  font-size: var(--text-xs);
+  font-size: var(--q-section);
+  font-weight: 600;
+  color: var(--q-muted);
 }
-.plan__mark {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  border: 1.5px solid var(--color-rule-2);
-  transform: translateY(1px);
+.plan__head .num {
+  font: 600 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-faint);
 }
-.plan__item.is-done {
-  color: var(--color-muted);
-  text-decoration: line-through;
-  text-decoration-color: var(--color-rule-2);
-}
-.plan__item.is-done .plan__mark {
-  border-color: var(--color-live);
-  background: var(--color-live);
-}
-.plan__item.is-active .plan__mark {
-  border-color: var(--tone-live);
-  background: var(--tone-live);
-}
-.plan__item.is-blocked .plan__mark {
-  border-color: var(--color-error);
-}
-.plan__item.is-abandoned {
-  color: var(--color-muted);
-  text-decoration: line-through;
+.plan__items {
+  display: grid;
+  gap: var(--space-2xs);
 }
 .plan__phase {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--color-muted);
   margin-top: var(--space-3xs);
+  font-size: var(--q-meta);
+  font-weight: 500;
+  color: var(--q-muted);
 }
 
 .modes {
@@ -3967,28 +3960,33 @@ button.thinking__label {
   min-height: 30px;
   padding: 0 var(--space-md);
   border: 0;
-  border-bottom: var(--rule-hair) solid var(--color-rule);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
   background: transparent;
-  color: var(--color-muted);
-  font: 400 var(--text-xs) / 1 var(--font-body);
+  color: var(--q-muted);
+  font: 400 var(--q-meta) / 1 var(--font-body);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease);
 }
 .queue-bar:hover {
-  background: var(--color-hover);
+  background: var(--q-paper-2);
 }
 .queue-bar.is-warning {
   color: var(--tone-alarm);
 }
 .queue-bar__summary {
-  color: var(--color-ink);
+  color: var(--q-ink-2);
   white-space: nowrap;
-  font-weight: 500;
+  font: 500 var(--q-meta) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.queue-bar.is-warning .queue-bar__summary {
+  color: inherit;
 }
 .queue-bar__next {
   flex: 1;
   min-width: 0;
-  color: var(--color-muted);
+  color: var(--q-faint);
   font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;

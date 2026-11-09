@@ -10,7 +10,7 @@ import { isReference, linkedReference } from "../kit/references";
 import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { UNCONFIRMED, store, useApp } from "../model/store";
-import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./common";
+import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu, StepTimeline } from "./common";
 import { type LinkHandler, linkified, Markdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid } from "./Media";
 import { MarkedReply } from "./MarkedReply";
@@ -199,28 +199,21 @@ function ProgressContent({ message, active, collapsed, onToggle, onLink }: { mes
   );
 }
 
+/** A todo list as a step timeline: a check disc when done, a turning arc when current, hollow while pending. */
 export function PlanView({ plan }: { plan: Plan }) {
   return (
     <div className="plan">
       <div className="plan__head">
         <span>{plan.title}</span>
-        <span className="num muted">
+        <span className="num" role="img" aria-label={`${plan.done} of ${plan.total} done`}>
           {plan.done}/{plan.total}
         </span>
       </div>
-      <div className="plan__bar" role="progressbar" aria-valuemin={0} aria-valuemax={plan.total} aria-valuenow={plan.done}>
-        <span style={{ transform: `scaleX(${plan.done / Math.max(plan.total, 1)})` }} />
-      </div>
       {plan.phases.map((phase, p) => (
-        <ul className="plan__items" key={p} aria-label={phase.name}>
-          {plan.phases.length > 1 && <li className="plan__phase">{phase.name}</li>}
-          {phase.items.map((item, i) => (
-            <li key={i} className={cx("plan__item", `is-${item.status}`)}>
-              <span className="plan__mark" aria-label={item.status} role="img" />
-              <span>{item.text}</span>
-            </li>
-          ))}
-        </ul>
+        <section className="plan__items" key={p} aria-label={phase.name}>
+          {plan.phases.length > 1 && <h4 className="plan__phase">{phase.name}</h4>}
+          <StepTimeline steps={phase.items.map((item) => ({ text: item.text, status: item.status === "active" ? "current" : item.status }))} />
+        </section>
       ))}
     </div>
   );
