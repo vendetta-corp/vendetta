@@ -2,28 +2,26 @@ import MuxscopeKit
 import SwiftUI
 
 extension AlertSound {
-    /// Calm to urgent: the alarm is red.
+    /// Only the alarm is coloured, in the alarm tone; the calmer sounds are ink.
     var tint: Color {
         switch self {
-        case .ping: .blue
-        case .chime: .teal
-        case .bell: .orange
-        case .alarm: .red
+        case .ping, .chime, .bell: Quiet.ink2
+        case .alarm: Quiet.alarm
         }
     }
 }
 
-/// A bell on its sound's color.
+/// A bell in a neutral circle, as a row's mark; red only for the alarm.
 struct AlertIcon: View {
     let sound: AlertSound
     var size: CGFloat = 34
 
     var body: some View {
-        Image(systemName: "bell.fill")
-            .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(.white)
+        Image(systemName: "bell")
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(sound.tint)
             .frame(width: size, height: size)
-            .background(sound.tint.gradient, in: Circle())
+            .background(Quiet.paper3, in: Circle())
     }
 }
 
@@ -41,17 +39,15 @@ struct AlertBubble: View {
                 .accessibilityLabel("Play the alert's sound")
             VStack(alignment: .leading, spacing: 2) {
                 RichText(Linkify.plain(message.text))
-                    .font(.body.weight(.semibold))
-                Text("Alert · \(sound.label)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Quiet.Fonts.rowTitle)
+                    .foregroundStyle(Quiet.ink)
+                MetaLine("Alert", sound.label)
             }
         }
         .padding(.leading, 10)
         .padding(.trailing, 14)
         .padding(.vertical, 9)
-        .background(sound.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(sound.tint.opacity(0.5), lineWidth: 1))
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Alert: \(message.text)")
         .accessibilityIdentifier("alert-row")
@@ -78,37 +74,37 @@ struct AlertBannerView: View {
                     AlertIcon(sound: sound, size: 38)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(notice.chat)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(Quiet.muted)
                             .lineLimit(1)
                         Text(notice.message.text)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .font(Quiet.Fonts.rowTitle)
+                            .foregroundStyle(Quiet.ink)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(12)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(sound.tint.opacity(0.5), lineWidth: 1))
-                .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+                // Flat and opaque, outlined by a hairline: no glass and no shadow.
+                .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Quiet.rule2, lineWidth: 1))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
             .padding(.top, 6)
             .frame(maxWidth: 560)
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(.opacity)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12).onEnded { value in
-                    if value.translation.height < -16 { withAnimation(.snappy) { model.alertNotice = nil } }
+                    if value.translation.height < -16 { withAnimation(.quietMotion) { model.alertNotice = nil } }
                 }
             )
             .task(id: notice.id) {
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
                 guard !Task.isCancelled, model.alertNotice?.id == notice.id else { return }
-                withAnimation(.snappy) { model.alertNotice = nil }
+                withAnimation(.quietMotion) { model.alertNotice = nil }
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Alert from \(notice.chat): \(notice.message.text)")
