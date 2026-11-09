@@ -940,7 +940,31 @@ fn own_session_file(
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
-    let mut entries = refresh_from(&dir, panes, unplaced, limit, now);
+    named(refresh_from(&dir, panes, unplaced, limit, now))
+}
+
+/// One conversation's entries as `refresh` lists them, from every journal of
+/// the last seven days rather than the newest a listing reads: a quiet
+/// conversation stays resumable after newer agents push it out of a listing.
+pub fn refresh_conversation(panes: &[Pane], unplaced: &[Discovered], key: &str) -> Vec<Entry> {
+    let dir = directory();
+    let now = chrono::Utc::now().timestamp_millis();
+    named(conversation_from(&dir, panes, unplaced, key, now))
+}
+
+fn conversation_from(
+    dir: &Path,
+    panes: &[Pane],
+    unplaced: &[Discovered],
+    key: &str,
+    now: i64,
+) -> Vec<Entry> {
+    let mut entries = refresh_journals(dir, panes, unplaced, usize::MAX, usize::MAX, now);
+    entries.retain(|entry| crate::lifecycle::conversation(entry) == key);
+    entries
+}
+
+fn named(mut entries: Vec<Entry>) -> Vec<Entry> {
     let names = crate::names::current();
     if !names.is_empty() {
         for entry in &mut entries {
@@ -992,10 +1016,21 @@ fn refresh_from(
     limit: usize,
     now: i64,
 ) -> Vec<Entry> {
+    refresh_journals(dir, panes, unplaced, LISTED_JOURNALS, limit, now)
+}
+
+fn refresh_journals(
+    dir: &Path,
+    panes: &[Pane],
+    unplaced: &[Discovered],
+    journals: usize,
+    limit: usize,
+    now: i64,
+) -> Vec<Entry> {
     let mut title_indexes = std::collections::HashMap::new();
     let mut saved: Vec<Entry> = Vec::new();
     let mut positions = std::collections::HashMap::new();
-    for entry in load(dir, now) {
+    for entry in load_newest(dir, now, journals) {
         let position = *positions.entry(entry.agent_key()).or_insert(saved.len());
         if let Some(latest) = saved.get_mut(position) {
             latest.fill_metadata(&entry);
@@ -1798,6 +1833,17 @@ mod tests {
             1
         );
         assert!(recorded_in(dir.path(), "unknown", now).is_empty());
+        // A listing leaves it out; a resume, asking by its key, finds it exited.
+        assert!(
+            !refresh_from(dir.path(), &[], &[], usize::MAX, now)
+                .iter()
+                .any(|entry| crate::lifecycle::conversation(entry) == keys[0])
+        );
+        let resumable = conversation_from(dir.path(), &[], &[], &keys[0], now);
+        assert_eq!(resumable.len(), 1);
+        assert!(resumable[0].exited);
+        assert_eq!(resumable[0].session_id, "thread-0");
+        assert!(conversation_from(dir.path(), &[], &[], "unknown", now).is_empty());
     }
 
     #[test]

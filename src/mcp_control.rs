@@ -769,6 +769,8 @@ struct ScheduleConfig {
 #[serde(deny_unknown_fields)]
 struct ListHistory {
     limit: Option<usize>,
+    /// Only this conversation, from every journal of the history's seven days.
+    conversation_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4808,7 +4810,19 @@ impl Control {
                 let names = crate::names::owner();
                 let mut entries = Vec::new();
                 let master = self.master_project();
-                for mut entry in history::refresh(&panes, &self.unplaced, limit) {
+                let listed = match &args.conversation_key {
+                    Some(key) => {
+                        ensure!(
+                            !key.is_empty() && key.len() <= 8192,
+                            "conversation_key must be 1 to 8192 bytes"
+                        );
+                        let mut listed = history::refresh_conversation(&panes, &self.unplaced, key);
+                        listed.truncate(limit);
+                        listed
+                    }
+                    None => history::refresh(&panes, &self.unplaced, limit),
+                };
+                for mut entry in listed {
                     if master == Some(entry.project.as_str()) {
                         entry.title = MASTER.into();
                     }
@@ -5041,7 +5055,11 @@ impl Control {
                     .context("Unknown history handle; call list_history first")?
                     .clone();
                 let (_, panes) = self.snapshot()?;
-                let current = history::refresh(&panes, &self.unplaced, 256)
+                // Every journal of the conversation's seven days, not only the
+                // newest a listing reads, as its handle may have come from a
+                // `conversation_key` listing.
+                let key = crate::lifecycle::conversation(&entry);
+                let current = history::refresh_conversation(&panes, &self.unplaced, &key)
                     .into_iter()
                     .find(|current| {
                         current.agent_key() == entry.agent_key()

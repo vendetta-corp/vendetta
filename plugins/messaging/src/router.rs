@@ -2253,7 +2253,7 @@ impl Router {
             ),
             "Resume outcome is unresolved; inspect the terminal, then send a new prompt only once the exact conversation is live"
         );
-        let history = self.call("list_history", json!({}))?;
+        let history = self.call("list_history", json!({"conversation_key": key}))?;
         let entries = history["entries"]
             .as_array()
             .context("History is unavailable")?;
@@ -6816,7 +6816,7 @@ impl Router {
                 .iter()
                 .any(|agent| agent.process_key == process_key && !agent.session_id.is_empty())
             {
-                let history = self.call("list_history", json!({}))?;
+                let history = self.call("list_history", json!({"conversation_key": key}))?;
                 ensure!(
                     history["entries"]
                         .as_array()
