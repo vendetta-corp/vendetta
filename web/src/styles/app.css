@@ -2187,14 +2187,15 @@ a.origin__name {
   gap: var(--space-3xs);
   justify-items: start;
   padding: var(--space-3xs) 0 var(--space-3xs) var(--space-sm);
-  border-left: var(--rule-hair) solid var(--q-rule-2);
+  /* Purple, so thinking reads apart from the responses between at a glance. */
+  border-left: 2px solid var(--tone-think);
 }
 .thinking__label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font: 500 var(--q-meta) / 1.4 var(--font-body);
-  color: var(--q-ink-2);
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--tone-think);
 }
 .thinking__text {
   margin: 0;
@@ -2651,8 +2652,9 @@ button.thinking__label {
 .md > .tool-line + .tool-line {
   margin-top: -0.65em;
 }
+/* Each call's dot in the running tone, as the chooser draws it. */
 .md > .tool-line .tool-line__dot {
-  display: none;
+  color: var(--tone-live);
 }
 .md > .tool-line .tool-line__name {
   font: 500 var(--text-sm) / 1.5 var(--font-body);

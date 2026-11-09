@@ -115,6 +115,8 @@
   --tone-ready: oklch(76% 0.11 245);
   --tone-ask: oklch(84% 0.15 88);
   --tone-alarm: oklch(70% 0.19 25);
+  /* Thinking, apart from what the agent says: the board's violet, project colour 8 (COLOR-DECISIONS.md 5c). */
+  --tone-think: #c05ae2;
   --tone-quiet: var(--color-muted);
   --color-accent-2: var(--tone-alarm);
   --color-live: var(--tone-live);
@@ -181,6 +183,7 @@
   --tone-ready: oklch(50% 0.13 250);
   --tone-ask: oklch(55% 0.13 75);
   --tone-alarm: oklch(52% 0.2 27);
+  --tone-think: #8e25b1;
   --color-scrim: oklch(25% 0.006 264 / 0.32);
   --color-code: oklch(97% 0.002 264);
   --tok-keyword: oklch(46% 0.16 310);
@@ -217,6 +220,7 @@
     --tone-ready: oklch(50% 0.13 250);
     --tone-ask: oklch(55% 0.13 75);
     --tone-alarm: oklch(52% 0.2 27);
+    --tone-think: #8e25b1;
     --color-scrim: oklch(25% 0.006 264 / 0.32);
     --color-code: oklch(97% 0.002 264);
     --tok-keyword: oklch(46% 0.16 310);
