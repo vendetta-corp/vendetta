@@ -794,11 +794,14 @@ export function age(at: number, now = Date.now()): string {
   return `${Math.floor(s / 604_800)}w`;
 }
 
-/** A row's leading mark: a monochrome icon (or the chat's own picture) in a neutral circle, the state at its corner. */
-export function RowMark({ state, icon, dim, children, className }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode; className?: string }) {
+/**
+ * A row's leading mark: a monochrome icon (or the chat's own picture) in a neutral circle, the state at its corner.
+ * With `plain` and nothing to hold, no circle: the state's glyph alone, centred in the same width, so titles line up.
+ */
+export function RowMark({ state, icon, dim, children, className, plain = false }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode; className?: string; plain?: boolean }) {
   const inner = children ?? icon;
   return (
-    <span className={cx("q-mark", dim && "is-dim", className)} aria-hidden>
+    <span className={cx("q-mark", dim && "is-dim", plain && !inner && "is-plain", className)} aria-hidden>
       {inner ?? (state && <StateGlyph state={state} size={11} />)}
       {inner && state && (
         <span className="q-mark__state">
@@ -846,7 +849,7 @@ export function ChatMark({ state, master, avatar, dim }: { state?: AgentState; m
   const emoji = avatar && "emoji" in avatar ? avatar.emoji : undefined;
   const inner = emoji ? <span className="avatar__emoji">{emoji}</span> : avatar && "image" in avatar ? <AvatarImage id={avatar.image} fallback={crown} /> : crown;
   return (
-    <RowMark state={state} dim={dim} className={cx("chat-mark", master && "is-master", avatar && "has-picture")}>
+    <RowMark state={state} dim={dim} plain className={cx("chat-mark", master && "is-master", avatar && "has-picture")}>
       {inner}
     </RowMark>
   );
