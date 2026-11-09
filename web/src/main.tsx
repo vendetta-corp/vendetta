@@ -1,5 +1,6 @@
 // Latin, Latin Extended, and Cyrillic cover the languages agents answer in; the
 // build inlines them so the page loads in a handful of requests.
+import "@fontsource/ibm-plex-sans/latin-300.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-ext-400.css";
 import "@fontsource/ibm-plex-sans/cyrillic-400.css";
@@ -21,6 +22,7 @@ import "./styles/media.css";
 import "./styles/home.css";
 import "./styles/marks.css";
 import "./styles/sharing.css";
+import "./styles/quiet.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
