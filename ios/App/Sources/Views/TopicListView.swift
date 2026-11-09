@@ -187,7 +187,9 @@ struct TopicListView: View {
         // Container projects with no agents yet are listed too, after the rest.
         let tree = model.pins.arrange(
             listing.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
-            .withProjects(model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups, filter: titles ? query : "")
+            .withProjects(
+                model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
+                received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: titles ? query : "")
         if searching && scope.findsMessages && !found.hits.isEmpty {
             Section("Messages") {
                 ForEach(found.hits) { hit in
@@ -2294,7 +2296,9 @@ struct ProjectList: View {
 
     var body: some View {
         let tree = model.pins.arrange(model.listing.tree(exited: true, starting: model.resumingTopics))
-            .withProjects(model.containerProjects[""] ?? [], jobs: model.jobs, groups: model.listing.groups)
+            .withProjects(
+                model.containerProjects[""] ?? [], jobs: model.jobs, groups: model.listing.groups,
+                received: Set((model.shares?.received ?? []).compactMap(\.group)))
         let statuses = Dictionary(tree.sections.compactMap { s in s.status.map { (s.title, $0) } }, uniquingKeysWith: { first, _ in first })
         let listing = model.listing
         let starting = model.resumingTopics
