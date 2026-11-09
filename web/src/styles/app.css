@@ -3032,6 +3032,7 @@ button.thinking__label {
   position: absolute;
   inset: 0;
   display: block;
+  pointer-events: none;
 }
 .timer-card__track,
 .timer-card__left {
