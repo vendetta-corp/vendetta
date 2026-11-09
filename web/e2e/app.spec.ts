@@ -4507,7 +4507,7 @@ test("tags managers wherever their names show, and members wherever they are not
   const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Changelog sweep$/ }) });
   await expect(alone).not.toHaveClass(/row--member/);
   const tag = alone.locator(".team-tag--member");
-  await expect(tag).toHaveText("↳ Docs leadManaged by Docs lead");
+  await expect(tag).toHaveText("Docs leadManaged by Docs lead");
   await expect(tag.locator(".visually-hidden")).toHaveText("Managed by Docs lead");
   await expect(tag).toBeVisible();
   await page.getByLabel("Search chats").fill("");
@@ -4516,10 +4516,12 @@ test("tags managers wherever their names show, and members wherever they are not
   const history = (title: string) => page.locator(".sidebar .row--history").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${title}$`) }) });
   await expect(history("Fix the HUD resize").locator(".team-tag--manager")).toHaveText("Manager");
   // A member's manager goes on the metadata line, so its own name keeps the first.
-  await expect(history("Web client parity").locator(".row__subtitle .team-tag--member")).toContainText("↳ Fix the HUD resize");
+  await expect(history("Web client parity").locator(".row__subtitle .team-tag--member")).toContainText("Fix the HUD resize");
   await expect(history("Web client parity").locator(".row__top .team-tag")).toHaveCount(0);
-  await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("muxscopeClaude↳ Fix the HUD resizeManaged by Fix the HUD resize");
-  await expect(history("Changelog sweep").locator(".row__subtitle .team-tag--member")).toContainText("↳ Docs lead");
+  await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("muxscopeFix the HUD resizeManaged by Fix the HUD resize");
+  // Its provider is an icon, named for assistive technology.
+  await expect(history("Web client parity").locator(".row__subtitle").getByRole("img", { name: "Claude" })).toBeVisible();
+  await expect(history("Changelog sweep").locator(".row__subtitle .team-tag--member")).toContainText("Docs lead");
   // A manager's tag leads its second line, so the name keeps the first.
   await expect(history("Fix the HUD resize").locator(".row__subtitle .team-tag--manager")).toHaveText("Manager");
   await expect(history("Fix the HUD resize").locator(".row__top .team-tag")).toHaveCount(0);
@@ -4541,7 +4543,7 @@ test("tags managers wherever their names show, and members wherever they are not
   const overview = page.getByRole("main", { name: "Overview" });
   await expect(overview.getByRole("region", { name: "Needs you" }).locator("li", { hasText: "Fix the HUD resize" }).locator(".team-tag--manager")).toHaveText("Manager");
   await expect(canvasWindow(page, "Fix the HUD resize").locator(".canvas-window__bar .team-tag--manager")).toHaveText("Manager");
-  await expect(canvasWindow(page, "Web client parity").locator(".canvas-window__bar .team-tag--member")).toContainText("↳ Fix the HUD resize");
+  await expect(canvasWindow(page, "Web client parity").locator(".canvas-window__bar .team-tag--member")).toContainText("Fix the HUD resize");
   await expect(canvasWindow(page, "Master").locator(".team-tag")).toHaveCount(0);
 });
 
@@ -4557,7 +4559,7 @@ test("a manager's name keeps its row's first line at 1280 wide, its tag leading 
   // A member listed alone leads its second line with its manager's name.
   await page.getByLabel("Search chats").fill("parity");
   const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Web client parity$/ }) });
-  await expect(alone.locator(".row__bottom .team-tag--member")).toContainText("↳ Review team agents");
+  await expect(alone.locator(".row__bottom .team-tag--member")).toContainText("Review team agents");
   await expect(alone.locator(".row__top .team-tag")).toHaveCount(0);
 });
 
@@ -4576,9 +4578,9 @@ test("a chat header keeps the Manager tag beside a name that fits, and moves it 
 test("a member's tag clips a long manager name, and none shows once its manager is gone", async ({ page }) => {
   await open(page, "#/topic/t12");
   const header = page.getByRole("main", { name: "Changelog sweep" }).locator(".chat__head");
-  await expect(header.locator(".team-tag--member")).toContainText("↳ Docs lead");
+  await expect(header.locator(".team-tag--member")).toContainText("Docs lead");
   await fetch(`${MOCK}/retitle?topic=t11&title=${encodeURIComponent("Review team agents and await requests")}`);
-  await expect(header.locator(".team-tag--member")).toContainText("↳ Review team agents and…");
+  await expect(header.locator(".team-tag--member")).toContainText("Review team agent…");
   await fetch(`${MOCK}/forget?topic=t11`);
   await expect(header.locator(".team-tag")).toHaveCount(0);
 });
@@ -4662,12 +4664,12 @@ test("nests a sub-manager's team beneath it, three levels deep, in the chat list
   await page.getByLabel("Search chats").fill("error codes");
   const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Error codes table$/ }) });
   await expect(alone).not.toHaveClass(/row--member/);
-  await expect(alone.locator(".team-tag--member")).toContainText("↳ API reference lead");
+  await expect(alone.locator(".team-tag--member")).toContainText("API reference lead");
   // The sub-manager alone wears both tags.
   await page.getByLabel("Search chats").fill("API reference");
   const subAlone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^API reference lead$/ }) });
   await expect(subAlone.locator(".team-tag--manager")).toHaveText("Manager");
-  await expect(subAlone.locator(".team-tag--member")).toContainText("↳ Docs lead");
+  await expect(subAlone.locator(".team-tag--member")).toContainText("Docs lead");
   await page.getByLabel("Search chats").fill("");
   // The project's own page nests them the same way, and its search keeps the chain above a match.
   await page.locator(".project__toggle", { hasText: "docs-site" }).click();
@@ -5211,7 +5213,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   const inside = page.getByRole("searchbox", { name: "Search agents in the project" });
   await inside.fill("parity");
   await expect(titles).toHaveText(["Web client parity"]);
-  await expect(agents.locator(".row").filter({ hasText: "Web client parity" }).locator(".team-tag--member")).toContainText("↳ Fix the HUD resize");
+  await expect(agents.locator(".row").filter({ hasText: "Web client parity" }).locator(".team-tag--member")).toContainText("Fix the HUD resize");
   await inside.fill("");
   // Opening an agent keeps the project open; reloading too.
   await titled(agents, "Release notes").locator(".row__link").click();
