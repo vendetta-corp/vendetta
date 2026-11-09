@@ -49,8 +49,8 @@
 }
 
 /*
- * An agent's alert over a screen that hides its chat: a card at the top,
- * tinted by its sound, calm to urgent (the alarm is red).
+ * An agent's alert over a screen that hides its chat: a quiet card at the top, a hairline
+ * and no shadow; only the bell's mark carries its sound's tint, calm to urgent (the alarm is red).
  */
 .alert-banner {
   --alert-tint: var(--tone-ready);
@@ -59,24 +59,24 @@
   z-index: 60;
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--q-mark-gap);
   width: min(560px, calc(100vw - 24px));
   margin: 0 auto;
   padding: 10px 12px;
-  border: var(--rule-hair) solid color-mix(in oklab, var(--alert-tint) 55%, var(--color-rule));
+  border: var(--rule-hair) solid var(--q-rule-2);
   border-radius: var(--radius-card);
-  background: color-mix(in oklab, var(--alert-tint) 8%, var(--color-paper-2));
-  color: var(--color-ink);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.22);
+  background: var(--q-paper-2);
+  color: var(--q-ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
   touch-action: none;
   user-select: none;
-  animation: alert-banner-in var(--dur-short, 160ms) var(--ease-out, ease-out);
+  transition: background-color var(--q-dur) var(--q-ease);
+  animation: alert-banner-in var(--q-dur) var(--q-ease);
 }
 .alert-banner:hover {
-  background: color-mix(in oklab, var(--alert-tint) 13%, var(--color-paper-2));
+  background: var(--q-paper-3);
 }
 .alert-banner--ping {
   --alert-tint: var(--tone-ready);
@@ -94,37 +94,37 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: var(--q-mark);
+  height: var(--q-mark);
   border-radius: 50%;
-  background: color-mix(in oklab, var(--alert-tint) 22%, transparent);
+  background: var(--q-paper);
   color: var(--alert-tint);
 }
 .alert-banner__text {
   display: grid;
-  gap: 1px;
+  gap: var(--q-line-gap);
   min-width: 0;
 }
 .alert-banner__chat {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
-  color: var(--color-muted);
+  font-size: var(--q-meta);
+  font-weight: 500;
+  color: var(--q-muted);
 }
 .alert-banner__body {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: var(--text-sm);
+  font-size: var(--q-row-title);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 @keyframes alert-banner-in {
   from {
     opacity: 0;
-    translate: 0 -12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
