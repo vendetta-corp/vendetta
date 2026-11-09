@@ -90,6 +90,12 @@ export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: ()
   return (
     <div className={cx("job", `is-${job.state}`)} aria-label={`${stepLabel(job.step, job.kind)}: ${job.state}`}>
       <ol className="job__steps">
+        {job.state === "running" && !job.step && (
+          <li className="job__step is-running">
+            <span className="job__glyph">{STEP_GLYPH.running}</span>
+            <span>Starting…</span>
+          </li>
+        )}
         {jobSteps(job).map(({ step, state }) => (
           <li key={step} className={cx("job__step", `is-${state}`)}>
             <span className="job__glyph">{STEP_GLYPH[state]}</span>

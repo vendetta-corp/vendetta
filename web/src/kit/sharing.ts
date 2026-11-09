@@ -113,13 +113,16 @@ export function parseJobs(value: unknown): Job[] {
     const steps = arr(j.steps).filter((s): s is string => typeof s === "string");
     const error = str(j.error);
     const ended = num(j.ended_ms);
+    // No instance: the admin's own machine. No step: starting.
+    const instance = str(j.instance);
+    const step = str(j.step);
     return [
       {
         id,
         kind: (str(j.kind) ?? "project_create") as Wire.JobKind,
-        instance: str(j.instance) ?? "",
+        ...(instance ? { instance } : {}),
         target: str(j.target) ?? "",
-        step: str(j.step) ?? "",
+        ...(step ? { step } : {}),
         steps,
         state,
         ...(error ? { error } : {}),
@@ -132,9 +135,12 @@ export function parseJobs(value: unknown): Job[] {
 
 export type StepState = "done" | "running" | "failed" | "waiting";
 
-/** Each step of a job with how far it got: those before `step` done, `step` itself as the job is, the rest waiting. */
+/**
+ * Each step of a job with how far it got: those before `step` done, `step` itself as the job is, the rest waiting.
+ * A job with no step yet is starting: every step waits.
+ */
 export function jobSteps(job: Job): { step: string; state: StepState }[] {
-  const at = job.steps.indexOf(job.step);
+  const at = job.step ? job.steps.indexOf(job.step) : -1;
   return job.steps.map((step, index) => {
     if (job.state === "done") return { step, state: "done" };
     if (at < 0 || index > at) return { step, state: "waiting" };
@@ -198,8 +204,10 @@ const STEP_LABEL_BY_KIND: Partial<Record<Wire.JobKind, Record<string, string>>> 
   instance_add: { restart: "Restart their Muxscope" },
 };
 
-export const stepLabel = (step: string, kind?: Wire.JobKind): string =>
-  (kind && STEP_LABEL_BY_KIND[kind]?.[step]) ?? STEP_LABEL[step] ?? step.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+export const stepLabel = (step: string | undefined, kind?: Wire.JobKind): string =>
+  step === undefined
+    ? "Starting"
+    : (kind && STEP_LABEL_BY_KIND[kind]?.[step]) ?? STEP_LABEL[step] ?? step.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 export function parseInstances(value: unknown): Instance[] {
   return arr(obj(value).instances).flatMap((item): Instance[] => {

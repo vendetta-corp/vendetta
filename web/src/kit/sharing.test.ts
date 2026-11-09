@@ -140,6 +140,16 @@ describe("events", () => {
     expect(state.jobs?.[0].step).toBe("image");
   });
 
+  test("a job on the admin's own machine before its first step reads as starting, every step waiting", () => {
+    let state = chat.emptyState();
+    [state] = chat.apply(state, { type: "jobs", seq: 1, jobs: [{ id: "j1", kind: "instance_add", instance: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 }] as never });
+    const [job] = state.jobs!;
+    expect(job.instance).toBeUndefined();
+    expect(job.step).toBeUndefined();
+    expect(stepLabel(job.step, job.kind)).toBe("Starting");
+    expect(jobSteps(job).map((s) => s.state)).toEqual(["waiting", "waiting"]);
+  });
+
   test("a shared chat that goes is only a chat going: a share's end is the shares list's to say", () => {
     let state = chat.emptyState();
     [state] = chat.apply(state, { type: "topic", seq: 1, topic: topic({ id: "s", title: "shopper", shared: wireShared() }) });
