@@ -1822,17 +1822,8 @@ struct StateBadge: View {
 }
 
 extension AgentState {
-    @MainActor var color: Color {
-        switch self {
-        case .running: return .blue
-        case .idle: return .green
-        case .question: return .orange
-        case .approval: return .red
-        case .starting: return .app
-        case .unknown: return .gray
-        case .exited: return .secondary
-        }
-    }
+    /// The web client's and the terminal chooser's colour for the state (`Quiet.tone`).
+    @MainActor var color: Color { tone }
 
     var symbol: String {
         switch self {
