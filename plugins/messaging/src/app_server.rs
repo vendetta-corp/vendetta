@@ -38,8 +38,14 @@ const IDLE: Duration = Duration::from_secs(70);
 const REVALIDATE: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const REVALIDATE: Duration = Duration::from_millis(200);
-/// Schedule and task calls running at once, across all connections.
-const MAX_CALLS: usize = 4;
+/// Request calls running at once, across all connections; more wait their turn.
+const MAX_CALLS: usize = 8;
+/// Calls waiting across all connections; past it a request is refused `busy`.
+const MAX_WAITING: usize = 128;
+/// Calls one connection may have waiting, so one device cannot starve others.
+const MAX_WAITING_PER_CONNECTION: usize = 32;
+/// Narrations read at once, across all connections.
+const MAX_NARRATIONS: usize = 2;
 /// Bounds a single scheduler or hub call; the hub adapter itself stops at 15 seconds.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most chats whose screens one `screens` asks for.
@@ -74,7 +80,8 @@ struct Shared {
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     client: Mutex<Option<Arc<muxscope_protocol::Client>>>,
-    calls: AtomicUsize,
+    calls: Mutex<Calls>,
+    narrations: AtomicUsize,
     failures: Mutex<VecDeque<Instant>>,
     /// Every connection thread, app and media.
     active: AtomicUsize,
@@ -173,7 +180,8 @@ pub(crate) fn start(
         personal_hub: options.personal_hub,
         web,
         client: Mutex::new(None),
-        calls: AtomicUsize::new(0),
+        calls: Mutex::new(Calls::default()),
+        narrations: AtomicUsize::new(0),
         failures: Mutex::new(VecDeque::new()),
         active: AtomicUsize::new(0),
         app_active: AtomicUsize::new(0),
@@ -805,6 +813,13 @@ fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
         state.open.remove(&id);
         state.direct.retain(|item| item.connection != id);
     }
+    // Its calls still waiting are dropped unrun.
+    shared
+        .calls
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .waiting
+        .retain(|(connection, _)| *connection != id);
     let _ = socket.close(None);
     let _ = socket.flush();
     result
@@ -1457,9 +1472,10 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
     })();
     match result {
         Ok(reply) => reply,
-        Err(error) => Some(
-            json!({"type":"error","code":"request","request":kind,"id":value["request"],"message":error.to_string()}),
-        ),
+        // Busy ran nothing, so a client may ask again; any other refusal is final.
+        Err(error) => Some(json!({"type":"error",
+            "code": if error.is::<Busy>() { "busy" } else { "request" },
+            "request":kind,"id":value["request"],"message":error.to_string()})),
     }
 }
 
@@ -2096,31 +2112,84 @@ fn explain(payload: &mut Value, error: &anyhow::Error) {
     }
 }
 
-/// Runs `work` off the connection thread, counted among the calls running
-/// at once, and answers that connection alone with what it returns.
+type Call = Box<dyn FnOnce(&Shared) -> Value + Send>;
+
+/// Request calls: those running, at most [`MAX_CALLS`], and those waiting
+/// their turn in order, at most [`MAX_WAITING`].
+#[derive(Default)]
+struct Calls {
+    running: usize,
+    waiting: VecDeque<(u64, Call)>,
+}
+
+/// Refused only when the queue is full: the request ran nothing, and a client
+/// may ask again. Sent as an `error` with `code: "busy"`.
+#[derive(Debug)]
+struct Busy;
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Too many requests at once; try again shortly")
+    }
+}
+
+impl std::error::Error for Busy {}
+
+/// Runs `work` off the connection thread, among at most [`MAX_CALLS`] at
+/// once, else after those queued before it, and answers that connection
+/// alone with what it returns. A closed connection's queued calls never run.
 fn spawn_reply(
     shared: &Arc<Shared>,
     connection: u64,
     work: impl FnOnce(&Shared) -> Value + Send + 'static,
 ) -> Result<()> {
-    if shared.calls.fetch_add(1, Ordering::AcqRel) >= MAX_CALLS {
-        shared.calls.fetch_sub(1, Ordering::AcqRel);
-        bail!("Too many requests at once; try again shortly");
+    let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
+    if calls.running >= MAX_CALLS {
+        let mine = calls
+            .waiting
+            .iter()
+            .filter(|(id, _)| *id == connection)
+            .count();
+        if calls.waiting.len() >= MAX_WAITING || mine >= MAX_WAITING_PER_CONNECTION {
+            return Err(Busy.into());
+        }
+        calls.waiting.push_back((connection, Box::new(work)));
+        return Ok(());
     }
+    calls.running += 1;
+    drop(calls);
     let worker = shared.clone();
+    let first: Call = Box::new(work);
     let spawned = thread::Builder::new()
         .name("app-call".into())
-        .spawn(move || {
-            let payload = work(&worker);
-            worker.hub.lock().reply(connection, payload);
-            worker.hub.changed.notify_all();
-            worker.calls.fetch_sub(1, Ordering::AcqRel);
-        });
+        .spawn(move || run_calls(&worker, connection, first));
     if spawned.is_err() {
-        shared.calls.fetch_sub(1, Ordering::AcqRel);
+        shared
+            .calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .running -= 1;
         bail!("Could not start the request");
     }
     Ok(())
+}
+
+/// Runs a call, then each waiting one in turn, until none waits.
+fn run_calls(shared: &Shared, connection: u64, call: Call) {
+    let mut next = Some((connection, call));
+    while let Some((connection, call)) = next.take() {
+        // A connection that closed while its call waited has nobody to answer.
+        if shared.hub.lock().is_open(connection) {
+            let payload = call(shared);
+            shared.hub.lock().reply(connection, payload);
+            shared.hub.changed.notify_all();
+        }
+        let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
+        next = calls.waiting.pop_front();
+        if next.is_none() {
+            calls.running -= 1;
+        }
+    }
 }
 
 /// The owner cancels a running timer the chat shows: the worker cancels its
@@ -2801,9 +2870,9 @@ fn spawn_narration(
     request: String,
     text: String,
 ) -> Result<()> {
-    if shared.calls.fetch_add(1, Ordering::AcqRel) >= MAX_CALLS {
-        shared.calls.fetch_sub(1, Ordering::AcqRel);
-        bail!("Too many requests at once; try again shortly");
+    if shared.narrations.fetch_add(1, Ordering::AcqRel) >= MAX_NARRATIONS {
+        shared.narrations.fetch_sub(1, Ordering::AcqRel);
+        return Err(Busy.into());
     }
     let worker = shared.clone();
     let spawned = thread::Builder::new()
@@ -2828,10 +2897,10 @@ fn spawn_narration(
             };
             worker.hub.lock().reply(connection, payload);
             worker.hub.changed.notify_all();
-            worker.calls.fetch_sub(1, Ordering::AcqRel);
+            worker.narrations.fetch_sub(1, Ordering::AcqRel);
         });
     if spawned.is_err() {
-        shared.calls.fetch_sub(1, Ordering::AcqRel);
+        shared.narrations.fetch_sub(1, Ordering::AcqRel);
         bail!("Could not start the request");
     }
     Ok(())

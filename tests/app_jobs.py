@@ -8,11 +8,13 @@ plugin. The stand-in's `jobs {}` lists an `instance_add` as the worker gives
 one just started on the admin's own machine: `instance` and `step` null. Pairs
 a device and checks that a `jobs list` request returns it (what a device asks
 on connect), that each `jobs` event carries it through its steps to done, and
-that a job the app cannot read is logged by kind and id. No credentials, tmux,
-or network.
+that a job the app cannot read is logged by kind and id. A connecting
+device's burst of reads, more than run at once against a slow worker, all get
+their replies, `projects` and `jobs` among them. No credentials, tmux, or network.
 """
 import argparse
 import os
+import time
 from pathlib import Path
 import re
 import subprocess
@@ -24,6 +26,13 @@ from app_transport import ROOT, free_port, wait_for  # noqa: E402
 from app_machine import StandIn, connect  # noqa: E402
 
 STEPS = ['user', 'home', 'worker', 'endpoint']
+SLOW = {'people', 'instances', 'shares', 'jobs', 'container_projects', 'list_tmux_sessions', 'launch_options',
+        'list_history', 'scheduler_status', 'project_files'}
+# What the web client and the app ask for as they connect, and the admin's devices more.
+BURST = [('agents', 'history'), ('agents', 'projects'), ('agents', 'options'),
+         ('agents', 'project_files'), ('people', 'list'), ('people', 'instances'),
+         ('shares', 'list'), ('jobs', 'list'), ('projects', 'list'), ('schedule', 'list'),
+         ('agents', 'history'), ('projects', 'list'), ('jobs', 'list'), ('people', 'list')]
 
 
 class Jobs(StandIn):
@@ -37,6 +46,22 @@ class Jobs(StandIn):
         super().__init__(path)
 
     def answer(self, method, params, connection, counter):
+        if method in SLOW:
+            # A worker busy enough that a connect burst overlaps.
+            time.sleep(0.15)
+        if method == 'list_tmux_sessions':
+            return {'sessions': []}
+        if method == 'launch_options':
+            return {'default_provider': 'claude', 'providers': []}
+        if method == 'container_projects':
+            return {'projects': [{'name': 'groceries', 'state': 'running', 'repo': '/home/x/projects/groceries',
+                                  'origin': 'new', 'image_current': True, 'memory': '1g', 'agents': 0}]}
+        if method == 'scheduler_status':
+            return {'running': True, 'schedules': []}
+        if method == 'instances':
+            return {'instances': []}
+        if method == 'project_files':
+            return {'files': []}
         if method == 'people':
             return {'me': {'name': 'georgi', 'display_name': 'Georgi', 'admin': True},
                     'people': []}
@@ -80,6 +105,21 @@ def main():
             client.send({'type': 'pair', 'code': code, 'device_name': 'Jobs smoke'})
             client.until(lambda f: f['type'] == 'paired', 'paired')
             client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+
+            for index, (kind, action) in enumerate(BURST):
+                client.send({'type': kind, 'request': f'burst-{index}', 'action': action})
+            replies = {}
+            while len(replies) < len(BURST):
+                frame = client.until(lambda f: str(f.get('request', '')).startswith('burst-')
+                                     or str(f.get('id', '')).startswith('burst-'),
+                                     f'replies to the connect burst ({len(replies)} so far)', timeout=30)
+                replies[frame.get('request') if frame['type'] != 'error' else frame['id']] = frame
+            refused = {key: frame for key, frame in replies.items()
+                       if frame['type'] == 'error' or frame.get('ok') is not True}
+            assert not refused, refused
+            assert replies[f'burst-{BURST.index(("projects", "list"))}']['value']['projects'][0]['name'] == 'groceries'
+            assert replies[f'burst-{BURST.index(("jobs", "list"))}']['value']['jobs'][0]['id'] == 'job-1'
+            print(f'PASS a connect burst of {len(BURST)} reads all get their replies, projects and jobs among them')
 
             client.send({'type': 'jobs', 'request': 'j', 'action': 'list'})
             listed = client.until(lambda f: f.get('request') == 'j', 'the jobs reply')
