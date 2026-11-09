@@ -53,10 +53,15 @@ struct TopicListView: View {
             switch tab {
             case .chats:
                 List {
-                    HomeTabs(tab: $tab, layout: $layout)
-                    rows
+                    Group {
+                        HomeSummary()
+                        HomeTabs(tab: $tab, layout: $layout)
+                        rows
+                    }
+                    .quietListRows()
                 }
                 .listStyle(.plain)
+                .quietListSurface()
                 // Project headers sit right on their chats, with no gap between projects.
                 .listSectionSpacing(0)
                 .environment(\.defaultMinListHeaderHeight, 0)
@@ -76,10 +81,17 @@ struct TopicListView: View {
             case .history: HistoryList(query: query, tab: $tab)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // The dock floats over the list; choosing agents puts their actions in its place.
+            if !selecting {
+                HomeDock(tab: $tab) { newAgent = .init() }
+                    .transition(.opacity)
+            }
+        }
         .modifier(
             TopicListChrome(
                 query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
-                newAgent: { newAgent = .init() }, editPins: { editingPins = true }))
+                editPins: { editingPins = true }))
         .onChange(of: !searchActive && query.isEmpty) { _, left in
             // Cancelled: the next search starts on titles. Opening a chat keeps it.
             if left { scope = .initial }
@@ -101,12 +113,12 @@ struct TopicListView: View {
         }
         .sheet(item: $newAgent) { target in
             NewAgentSheet(project: target.project, manager: target.manager, members: target.members, here: target.here) {
-                if target.manager && !target.members.isEmpty { withAnimation(.snappy) { selecting = false } }
+                if target.manager && !target.members.isEmpty { withAnimation(.quietMotion) { selecting = false } }
             }
         }
         .sheet(isPresented: $newContainer) { NewContainerProjectSheet().environment(model) }
         .sheet(isPresented: $choosingManager) {
-            ManagerPicker(members: chosen.map(\.id)) { withAnimation(.snappy) { selecting = false } }
+            ManagerPicker(members: chosen.map(\.id)) { withAnimation(.quietMotion) { selecting = false } }
         }
         .confirmationDialog(
             releaseTitle, isPresented: Binding(get: { releasing != nil }, set: { if !$0 { releasing = nil } }),
@@ -115,7 +127,7 @@ struct TopicListView: View {
             if let topics = releasing {
                 Button("Stop Managing", role: .destructive) {
                     Task {
-                        if await model.release(topics) { withAnimation(.snappy) { selecting = false } }
+                        if await model.release(topics) { withAnimation(.quietMotion) { selecting = false } }
                     }
                 }
             }
@@ -174,8 +186,8 @@ struct TopicListView: View {
         }
         if titles {
             if let master = tree.master {
-                RouteLink(route: .topic(master.id), highlight: false) {
-                    TopicRow(topic: master, title: "Master", icon: "crown.fill", colors: Theme.master)
+                RouteLink(route: .topic(master.id), highlight: false, button: true) {
+                    TopicRow(topic: master, title: "Master", icon: "crown.fill")
                 }
                 // Never in a team: while choosing agents it is only shown.
                 .disabled(selecting)
@@ -183,10 +195,6 @@ struct TopicListView: View {
                 .listRowInsets(TopicRow.insets)
                 .accessibilityIdentifier("topic-master")
                 .modifier(ChatActions(topic: master, title: "Master", stop: { stopping = $0 }))
-                .listRowBackground(
-                    LinearGradient(
-                        colors: [Theme.master.0.opacity(0.14), Theme.master.1.opacity(0.05)],
-                        startPoint: .leading, endPoint: .trailing))
             }
             if layout == .projects {
                 ProjectList(query: titles ? query : "", newAgent: { newAgent = .init(project: $0, here: true) })
@@ -213,102 +221,83 @@ struct TopicListView: View {
                         }
                         ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
                         if section.rows.count > limit {
-                            RouteLink(route: .project(section.title)) {
-                                Label("See all \(section.topics.count) agents", systemImage: "rectangle.stack")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.tint)
-                                    .frame(minHeight: 30)
+                            RouteLink(route: .project(section.title), button: true) {
+                                Text("See all \(section.topics.count) agents")
+                                    .font(Quiet.Fonts.rowSecondary.weight(.medium))
+                                    .foregroundStyle(Quiet.muted)
+                                    .frame(minHeight: 36)
+                                    .padding(.leading, Quiet.Metrics.mark + Quiet.Metrics.markGap)
                             }
-                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                            .listRowInsets(TopicRow.insets)
                             .accessibilityIdentifier("project-all-\(section.title)")
                         }
                     }
                 } header: {
-                    HStack(spacing: 4) {
-                        Button {
-                            Haptics.select()
-                            withAnimation(.snappy) { toggle(section.title) }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.secondary)
-                                .rotationEffect(.degrees(folded ? -90 : 0))
-                                .frame(minWidth: 28, minHeight: 32)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(folded ? "Show \(section.title)'s agents" : "Hide \(section.title)'s agents")
-                        Button {
-                            Haptics.select()
-                            model.show(.project(section.title))
-                        } label: {
-                            ProjectHeader(
-                                section: section, summary: summaries[section.title], chevron: false,
-                                pinned: model.pins.pinned(project: section.title),
-                                need: model.projectFiles.need(project: section.title))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Opens the project with all its agents")
-                        let todos = model.tasks?.count(in: section.title) ?? 0
-                        if todos > 0 {
+                    VStack(spacing: Quiet.Metrics.sectionBelow) {
+                        HStack(spacing: 2) {
                             Button {
                                 Haptics.select()
-                                model.show(.projectTasks(section.title))
+                                withAnimation(.quietMotion) { toggle(section.title) }
                             } label: {
-                                Label("\(todos)", systemImage: "checklist")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                                    .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
+                                Image(systemName: "chevron.down")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Quiet.faint)
+                                    .rotationEffect(.degrees(folded ? -90 : 0))
+                                    .frame(minWidth: 22, minHeight: 32, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .textCase(nil)
-                            .accessibilityLabel("\(section.title) tasks, \(todos)")
-                            .accessibilityIdentifier("project-tasks-\(section.title)")
-                        }
-                        let scheduled = model.schedules?.schedules.filter { $0.tmuxSession == section.title }.count ?? 0
-                        if scheduled > 0 {
+                            .accessibilityLabel(folded ? "Show \(section.title)'s agents" : "Hide \(section.title)'s agents")
                             Button {
                                 Haptics.select()
-                                model.show(.projectSchedules(section.title))
+                                model.show(.project(section.title))
                             } label: {
-                                Label("\(scheduled)", systemImage: "calendar.badge.clock")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                                    .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
-                                    .contentShape(Rectangle())
+                                ProjectHeader(
+                                    section: section, summary: summaries[section.title], chevron: false,
+                                    pinned: model.pins.pinned(project: section.title),
+                                    need: model.projectFiles.need(project: section.title))
                             }
                             .buttonStyle(.plain)
-                            .textCase(nil)
-                            .accessibilityLabel("\(section.title) schedules, \(scheduled)")
-                            .accessibilityIdentifier("project-schedules-\(section.title)")
-                        }
-                        if model.startsAgents(in: section.title) {
-                            NewAgentHere(project: section.title) { newAgent = .init(project: section.title, here: true) }
-                        }
-                    }
-                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
-                    .contextMenu {
-                        Button { model.show(.project(section.title)) } label: {
-                            Label("Open Project", systemImage: "folder")
-                        }
-                        Button {
-                            model.updatePins { $0.toggle(project: section.title) }
-                        } label: {
-                            model.pins.pinned(project: section.title)
-                                ? Label("Unpin Project", systemImage: "pin.slash") : Label("Pin Project", systemImage: "pin")
-                        }
-                        if model.startsAgents(in: section.title) {
-                            Button { newAgent = .init(project: section.title, here: true) } label: {
-                                Label("New Agent Here", systemImage: "plus.bubble")
+                            .accessibilityHint("Opens the project with all its agents")
+                            let todos = model.tasks?.count(in: section.title) ?? 0
+                            if todos > 0 {
+                                Button {
+                                    Haptics.select()
+                                    model.show(.projectTasks(section.title))
+                                } label: {
+                                    HeaderCount(count: todos, symbol: "checklist")
+                                }
+                                .buttonStyle(.plain)
+                                .textCase(nil)
+                                .accessibilityLabel("\(section.title) tasks, \(todos)")
+                                .accessibilityIdentifier("project-tasks-\(section.title)")
                             }
-                        }
-                        if listing.personalHub {
-                            Button { model.show(.projectTasks(section.title)) } label: {
-                                Label("Project Tasks", systemImage: "checklist")
+                            let scheduled = model.schedules?.schedules.filter { $0.tmuxSession == section.title }.count ?? 0
+                            if scheduled > 0 {
+                                Button {
+                                    Haptics.select()
+                                    model.show(.projectSchedules(section.title))
+                                } label: {
+                                    HeaderCount(count: scheduled, symbol: "calendar.badge.clock")
+                                }
+                                .buttonStyle(.plain)
+                                .textCase(nil)
+                                .accessibilityLabel("\(section.title) schedules, \(scheduled)")
+                                .accessibilityIdentifier("project-schedules-\(section.title)")
                             }
+                            if model.startsAgents(in: section.title) {
+                                NewAgentHere(project: section.title) { newAgent = .init(project: section.title, here: true) }
+                            }
+                            Menu { projectMenu(section.title) } label: { SectionMenuLabel() }
+                                .accessibilityIdentifier("project-menu-\(section.title)")
                         }
+                        Hairline()
                     }
+                    .padding(.top, Quiet.Metrics.sectionAbove - 8)
+                    .padding(.bottom, 2)
+                    .background(Quiet.paper)
+                    .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter - 4, bottom: 0, trailing: Quiet.Metrics.gutter - 8))
+                    .contextMenu { projectMenu(section.title) }
                 }
             }
             }
@@ -322,16 +311,12 @@ struct TopicListView: View {
                     Section {
                         ForEach(agents) { PendingAgentRow(agent: $0) }
                     } header: {
-                        // As a project header, past the fold chevron's room.
-                        HStack(spacing: 6) {
-                            Text(project).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                            Text("\(agents.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .textCase(nil)
-                        .padding(.leading, 32)
-                        .frame(minHeight: 32)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
+                        // As a project's label, past the fold chevron's room.
+                        SectionLabel(title: project, counts: [StateCount(state: .starting, count: agents.count)])
+                            .padding(.bottom, 2)
+                            .background(Quiet.paper)
+                            .textCase(nil)
+                            .listRowInsets(TopicRow.insets)
                     }
                 }
             }
@@ -342,7 +327,7 @@ struct TopicListView: View {
         if titles && !searching && exitedCount > 0 && layout == .tree {
             Button {
                 Haptics.select()
-                withAnimation(.snappy) { showExited.toggle() }
+                withAnimation(.quietMotion) { showExited.toggle() }
             } label: {
                 Label(
                     showExited ? "Hide exited agents" : "Show \(exitedCount) exited agent\(exitedCount == 1 ? "" : "s")",
@@ -399,6 +384,30 @@ struct TopicListView: View {
         }
     }
 
+    /// A project's actions, from its label's `···` and its long press.
+    @ViewBuilder
+    private func projectMenu(_ project: String) -> some View {
+        Button { model.show(.project(project)) } label: {
+            Label("Open Project", systemImage: "folder")
+        }
+        Button {
+            model.updatePins { $0.toggle(project: project) }
+        } label: {
+            model.pins.pinned(project: project)
+                ? Label("Unpin Project", systemImage: "pin.slash") : Label("Pin Project", systemImage: "pin")
+        }
+        if model.startsAgents(in: project) {
+            Button { newAgent = .init(project: project, here: true) } label: {
+                Label("New Agent Here", systemImage: "plus.bubble")
+            }
+        }
+        if model.listing.personalHub {
+            Button { model.show(.projectTasks(project)) } label: {
+                Label("Project Tasks", systemImage: "checklist")
+            }
+        }
+    }
+
     private func chatRow(_ topic: Topic, depth: Int = 0, team: TeamFold? = nil) -> some View {
         let choice = selecting
             ? ChatListRow.Choice(selected: selected.contains(topic.id)) {
@@ -447,7 +456,7 @@ struct TopicListView: View {
             releasing = topics.map(\.id)
         } else {
             Task {
-                if await model.release(topics.map(\.id)) { withAnimation(.snappy) { selecting = false } }
+                if await model.release(topics.map(\.id)) { withAnimation(.quietMotion) { selecting = false } }
             }
         }
     }
@@ -465,7 +474,7 @@ struct TopicListView: View {
         Haptics.select()
         var folds = FoldedTeams(foldedRaw)
         folds.toggle(manager)
-        withAnimation(.snappy) { foldedRaw = folds.raw }
+        withAnimation(.quietMotion) { foldedRaw = folds.raw }
     }
 
     private func toggle(_ project: String) {
@@ -484,7 +493,6 @@ struct TopicListChrome: ViewModifier {
     @Binding var searchActive: Bool
     @Binding var tab: HomeTab
     @Binding var selecting: Bool
-    var newAgent: () -> Void
     var editPins: () -> Void
 
     func body(content: Content) -> some View {
@@ -502,7 +510,7 @@ struct TopicListChrome: ViewModifier {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") {
                         Haptics.select()
-                        withAnimation(.snappy) { selecting = false }
+                        withAnimation(.quietMotion) { selecting = false }
                     }
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("select-done")
@@ -514,29 +522,31 @@ struct TopicListChrome: ViewModifier {
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .refreshable { model.reconnectNow() }
         // Agents moving animate; typing filters at once.
-        .animation(.snappy, value: listing.tree())
-        .animation(.snappy, value: model.pins)
+        .animation(.quietMotion, value: listing.tree())
+        .animation(.quietMotion, value: model.pins)
     }
 
+    /// Voice and the rest of the home screen's actions, at the top right;
+    /// the dock holds the places and a new agent.
     @ToolbarContentBuilder
     private func items(_ listing: Listing) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            RouteLink(route: .settings) {
-                Image(systemName: "gearshape")
+        if listing.transcription {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                Haptics.select()
+                // Talk to Master without leaving the screen you are on.
+                model.startVoiceMode(topic: listing.tree(filter: "").master?.id)
+            } label: {
+                Image(systemName: "waveform")
             }
-            .accessibilityLabel("Settings")
+            .accessibilityLabel("Talk to Master")
+            .accessibilityIdentifier("voice-master")
         }
-        ToolbarItem(placement: .topBarLeading) {
-            RouteLink(route: .overview) {
-                Image(systemName: "square.grid.2x2")
-            }
-            .accessibilityLabel("Overview")
-            .accessibilityIdentifier("overview")
         }
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button {
-                    withAnimation(.snappy) { selecting = true }
+                    withAnimation(.quietMotion) { selecting = true }
                 } label: {
                     Label("Select Agents", systemImage: "checkmark.circle")
                 }
@@ -551,47 +561,13 @@ struct TopicListChrome: ViewModifier {
                         Label("Calendar", systemImage: "calendar")
                     }
                 }
-                Button { model.show(.schedules) } label: { Label("Schedules", systemImage: "calendar.badge.clock") }
                 Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }
                 Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
             }
             .accessibilityLabel("More")
             .accessibilityIdentifier("home-more")
-        }
-        if listing.transcription {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                Haptics.select()
-                // Talk to Master without leaving the screen you are on.
-                model.startVoiceMode(topic: listing.tree(filter: "").master?.id)
-            } label: {
-                Image(systemName: "waveform")
-            }
-            .accessibilityLabel("Talk to Master")
-            .accessibilityIdentifier("voice-master")
-        }
-        }
-        if listing.personalHub {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Haptics.select()
-                    UserDefaults.standard.set(false, forKey: "tasksCalendar")
-                    model.show(.tasks)
-                } label: {
-                    Image(systemName: "checklist")
-                }
-                .accessibilityLabel("Tasks")
-                .accessibilityIdentifier("tasks")
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button(action: newAgent) {
-                Image(systemName: "square.and.pencil")
-            }
-            .accessibilityLabel("New Agent")
-            .accessibilityIdentifier("new-agent")
         }
     }
 }
@@ -647,8 +623,8 @@ struct DraftPreview: View {
     var text: String
 
     var body: some View {
-        (Text("Draft: ").foregroundStyle(.red) + Text(text).foregroundStyle(.secondary))
-            .font(.subheadline)
+        (Text("Draft: ").foregroundStyle(Quiet.ink).fontWeight(.medium) + Text(text).foregroundStyle(Quiet.faint))
+            .font(Quiet.Fonts.rowSecondary)
             .lineLimit(2)
     }
 }
@@ -697,7 +673,7 @@ struct ChatListRow: View {
             // On wide screens the whole row shows the selection, as a link's does.
             .listRowBackground(
                 model.wide && choice == nil
-                    ? (model.selection == .topic(topic.id) ? Color.app.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground))
+                    ? (model.selection == .topic(topic.id) ? Quiet.paper3 : Color.clear)
                     : nil)
         } else {
             link(row).listRowInsets(TopicRow.insets(depth: depth))
@@ -723,7 +699,8 @@ struct ChatListRow: View {
             .accessibilityAddTraits(choice.selected ? .isSelected : [])
             .accessibilityIdentifier("topic-\(topic.id)")
         } else {
-            RouteLink(route: .topic(topic.id), button: team != nil) { row }
+            // A button rather than a link on the phone too: no disclosure chevron.
+            RouteLink(route: .topic(topic.id), button: true) { row }
                 .accessibilityIdentifier("topic-\(topic.id)")
         }
     }
@@ -1229,21 +1206,36 @@ struct RouteLink<Label: View>: View {
     }
 }
 
+extension View {
+    /// Rows on the quiet page: no separators and no row fill, as Linear's inbox.
+    func quietListRows() -> some View {
+        listRowSeparator(.hidden)
+            .listSectionSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    /// A list on the quiet page.
+    func quietListSurface() -> some View {
+        scrollContentBackground(.hidden).background(Quiet.paper.ignoresSafeArea())
+    }
+}
+
 /// A placeholder row while the first sync is on its way.
 struct SkeletonRow: View {
-    @ScaledMetric(relativeTo: .body) private var avatar: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var mark: CGFloat = Quiet.Metrics.mark
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            Circle().fill(Color(uiColor: .systemFill)).frame(width: avatar, height: avatar)
+        HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
+            Circle().fill(Quiet.paper2).frame(width: mark, height: mark)
             VStack(alignment: .leading, spacing: 8) {
-                Capsule().fill(Color(uiColor: .systemFill)).frame(maxWidth: 160).frame(height: 12)
-                Capsule().fill(Color(uiColor: .secondarySystemFill)).frame(maxWidth: 220).frame(height: 10)
+                RoundedRectangle(cornerRadius: 3).fill(Quiet.paper2).frame(maxWidth: 160).frame(height: 12)
+                RoundedRectangle(cornerRadius: 3).fill(Quiet.paper2).frame(maxWidth: 220).frame(height: 10)
             }
+            .padding(.top, 6)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Quiet.Metrics.rowPad)
         .opacity(dim ? 0.5 : 1)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(), value: dim)
         .onAppear { dim = true }
@@ -1266,17 +1258,17 @@ struct ProjectHeader: View {
         AdaptiveStack(spacing: 6) {
             if chevron {
                 Image(systemName: "chevron.down")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Quiet.faint)
                     .rotationEffect(.degrees(collapsed ? -90 : 0))
             }
             if pinned {
-                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Quiet.faint)
                     .accessibilityLabel("Pinned")
             }
             Text(section.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
+                .font(Quiet.Fonts.section)
+                .foregroundStyle(Quiet.muted)
                 .lineLimit(1)
                 .layoutPriority(1)
                 .textCase(nil)
@@ -1291,13 +1283,31 @@ struct ProjectHeader: View {
                 }
             } else {
                 Text("\(section.topics.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(Quiet.Fonts.count)
+                    .monospacedDigit()
+                    .foregroundStyle(Quiet.muted)
             }
             Spacer()
         }
         .textCase(nil)
         .accessibilityIdentifier("project-\(section.title)")
+    }
+}
+
+/// A count a project's label links to, such as its tasks: a muted symbol and a mono figure.
+struct HeaderCount: View {
+    var count: Int
+    var symbol: String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol).imageScale(.small)
+            Text("\(count)").font(Quiet.Fonts.count).monospacedDigit()
+        }
+        .font(.caption)
+        .foregroundStyle(Quiet.muted)
+        .frame(minWidth: 30, minHeight: 32, alignment: .trailing)
+        .contentShape(Rectangle())
     }
 }
 
@@ -1310,18 +1320,18 @@ struct TopicRow: View {
     var colors: (Color, Color)? = nil
     var pinned = false
     /// How deep beneath a top-level chat: a member is indented under its
-    /// manager, with a smaller avatar, and a sub-manager's members further.
+    /// manager, with a smaller mark, and a sub-manager's members further.
     var depth = 0
     private var nested: Bool { depth > 0 }
     /// A manager's team, whose control beside the row stands for the manager's mark.
     var team: TeamFold? = nil
-    /// Close to Telegram's rows: the avatar nearly fills the row's height.
-    static let insets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+    /// The rows pad themselves (`Quiet.Metrics.rowPad`); the list adds the gutter.
+    static let insets = EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter)
 
     static func insets(depth: Int) -> EdgeInsets {
         var insets = insets
         // Each level deeper by less, up to four, so a phone keeps room for names.
-        if depth > 0 { insets.leading += 34 + 20 * CGFloat(min(depth, 4) - 1) }
+        if depth > 0 { insets.leading += 44 + 20 * CGFloat(min(depth, 4) - 1) }
         return insets
     }
 
@@ -1330,16 +1340,17 @@ struct TopicRow: View {
         let feed = model.feed(topic.id)
         let latest = feed.latest
         let unread = feed.unread
+        let asked = topic.state == .question ? OpenQuestion(feed.messages) : nil
         if typeSize.isAccessibilitySize {
             // Very large text: one item per line instead of truncating side by side.
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: 32)
-                        .opacity(topic.machine?.dimmed == true || !topic.access.reachable ? 0.55 : 1)
-                    UnreadBadge(count: unread, muted: topic.muted)
+                    mark(size: Quiet.Metrics.markNested)
+                    if unread > 0 { UnreadDot(muted: topic.muted) }
+                    UnreadCount(count: unread)
                 }
                 HStack(spacing: 6) {
-                    Text(title).font(.body.weight(unread > 0 ? .semibold : .medium))
+                    titleText(unread: unread)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                     DeclaredMark(declared: topic.declared, state: false)
@@ -1350,35 +1361,30 @@ struct TopicRow: View {
                 HStack(spacing: 6) { TeamTagMark(topic: topic, nested: nested) }
                 DeletesIn(deletesMs: topic.deletesMs)
                 if topic.state.needsAttention {
-                    StateChip(state: topic.state)
+                    TintedStatus(state: topic.state, text: status(asked), lineLimit: 3)
+                    if let body = asked?.body { questionInset(body) }
                 } else if topic.state == .starting {
                     StartingLabel()
                 } else {
-                    Text(subtitle(latest)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                    Text(subtitle(latest)).font(Quiet.Fonts.rowSecondary).foregroundStyle(secondaryInk(unread)).lineLimit(3)
                 }
-                if let latest {
-                    Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                if let latest { age(latest.date) }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, Quiet.Metrics.rowPad)
             .accessibilityElement(children: .combine)
             .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
         } else {
-            compact(latest: latest, unread: unread)
+            compact(latest: latest, unread: unread, asked: asked)
         }
     }
 
-    func compact(latest: Message?, unread: Int) -> some View {
-        HStack(spacing: 12) {
-            AgentAvatar(name: title, state: topic.state, symbol: icon, colors: colors, picture: topic.picture, size: nested ? 42 : 52)
-                .opacity(topic.machine?.dimmed == true || !topic.access.reachable ? 0.55 : 1)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(title)
-                        .font(.body.weight(unread > 0 ? .semibold : .medium))
-                        .lineLimit(1)
+    func compact(latest: Message?, unread: Int, asked: OpenQuestion? = nil) -> some View {
+        HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
+            mark(size: nested ? Quiet.Metrics.markNested : Quiet.Metrics.mark)
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(alignment: .center, spacing: 6) {
+                    if unread > 0 { UnreadDot(muted: topic.muted) }
+                    titleText(unread: unread)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
                     DeclaredMark(declared: topic.declared, state: false)
@@ -1389,57 +1395,119 @@ struct TopicRow: View {
                         : model.muting.contains(topic.id) ? "Muting"
                         : model.keeping.contains(topic.id) ? (topic.kept ? "No longer keeping" : "Keeping") : nil
                     {
-                        Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                        Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 11, height: 11)
                             .accessibilityLabel(busy)
                     }
                     Spacer(minLength: 4)
-                    if let latest {
-                        Text(latest.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                            .font(.caption)
-                            .foregroundStyle(unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    if pinned && unread == 0 {
+                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Quiet.faint)
+                            .accessibilityLabel("Pinned")
                     }
+                    UnreadCount(count: unread)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // The name keeps the first line; its team tag leads the second.
                     TeamTagMark(topic: topic, nested: nested, followed: true)
-                        .font(.subheadline)
+                        .font(Quiet.Fonts.rowSecondary)
                     if topic.state.needsAttention {
-                        StateChip(state: topic.state)
+                        // The mark's corner shows the glyph; the words carry the colour.
+                        TintedStatus(state: topic.state, text: status(asked), lineLimit: 2, glyph: false)
                     } else if topic.state == .starting {
                         StartingLabel()
                     } else if let declared = topic.declared, let label = declared.stateLabel {
                         // Paused or failed: its file waits for the owner to start it.
                         Text(label)
-                            .font(.subheadline)
-                            .foregroundStyle(declared.failed != nil ? Color.red : Color.secondary)
+                            .font(Quiet.Fonts.rowSecondary)
+                            .foregroundStyle(declared.failed != nil ? Quiet.alarm : secondaryInk(unread))
                             .lineLimit(1)
                     } else if let draft = model.drafts[topic.id] {
                         DraftPreview(text: draft)
                     } else {
                         Text(subtitle(latest))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(Quiet.Fonts.rowSecondary)
+                            .foregroundStyle(secondaryInk(unread))
                             .lineLimit(2)
                     }
                     Spacer(minLength: 4)
-                    DeletesIn(deletesMs: topic.deletesMs)
-                    if pinned && unread == 0 {
-                        Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
-                            .accessibilityLabel("Pinned")
-                    }
-                    UnreadBadge(count: unread, muted: topic.muted)
+                    DeletesIn(deletesMs: topic.deletesMs, font: Quiet.Fonts.time)
+                    if let latest { age(latest.date) }
                 }
+                if let body = asked?.body { questionInset(body).padding(.top, 4) }
             }
-            // Separators start under the text, like Telegram's, not under the avatar.
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
+        .padding(.vertical, Quiet.Metrics.rowPad)
+        .frame(minHeight: nested ? Quiet.Metrics.row1 : Quiet.Metrics.row2, alignment: .top)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+    }
+
+    /// A monochrome mark: the chat's picture, the Master's crown, else its state alone.
+    private func mark(size: CGFloat) -> some View {
+        RowMark(
+            state: topic.state, symbol: icon.map { $0.replacingOccurrences(of: ".fill", with: "") },
+            picture: topic.picture, size: size,
+            dimmed: topic.machine?.dimmed == true || !topic.access.reachable, bare: true)
+    }
+
+    /// Bright while unread, dim once read, as Linear's inbox.
+    private func titleText(unread: Int) -> some View {
+        Text(title)
+            .font(unread > 0 ? Quiet.Fonts.rowTitleUnread : Quiet.Fonts.rowTitle)
+            .foregroundStyle(unread > 0 ? Quiet.ink : Quiet.muted)
+            .lineLimit(1)
+    }
+
+    private func secondaryInk(_ unread: Int) -> Color { unread > 0 ? Quiet.ink2 : Quiet.faint }
+
+    /// Linear's bare age (`2m`, `1d`), redrawn each minute.
+    private func age(_ date: Date) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            Text(Quiet.age(date, now: context.date))
+                .font(Quiet.Fonts.time)
+                .foregroundStyle(Quiet.faint)
+                .lineLimit(1)
+                .fixedSize()
+        }
+    }
+
+    /// What waits on the owner, in its tone: the question's first line when the chat has it.
+    private func status(_ asked: OpenQuestion?) -> String {
+        if let head = asked?.head { return "Asks: \(head)" }
+        return topic.state.label
+    }
+
+    /// The rest of the question, set apart; tapping still opens the chat.
+    private func questionInset(_ text: String) -> some View {
+        Text(text)
+            .font(Quiet.Fonts.rowSecondary)
+            .foregroundStyle(Quiet.ink2)
+            .lineLimit(4)
+            .quietInset()
     }
 
     func subtitle(_ latest: Message?) -> String {
         if topic.state.needsAttention { return topic.state.label }
         return latest?.rowPreview(state: topic.state) ?? topic.state.label
+    }
+}
+
+/// The question a chat's agent waits on, from the newest open question card
+/// the chat already holds: its first line, and what follows it.
+struct OpenQuestion: Equatable {
+    var head: String
+    var body: String?
+
+    init?(_ messages: [Message]) {
+        guard let card = messages.last(where: { $0.question != nil })?.question,
+            card.resolved != true, !card.review
+        else { return nil }
+        let lines = card.prompt.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard let first = lines.first else { return nil }
+        head = first
+        let rest = lines.dropFirst().joined(separator: "\n")
+        body = rest.isEmpty ? nil : rest
     }
 }
 
@@ -1485,21 +1553,22 @@ struct TeamFoldButton: View {
     var body: some View {
         let attention = team.hidden?.attention
         Button(action: team.toggle) {
-            HStack(spacing: 3) {
-                Image(systemName: "person.2.fill")
-                Text("\(team.count)").monospacedDigit()
-                if let attention {
-                    Image(systemName: attention.symbol).foregroundStyle(attention.color)
-                }
+            HStack(spacing: 4) {
+                Image(systemName: "person.2").imageScale(.small)
+                Text("\(team.count)").font(Quiet.Fonts.count).monospacedDigit()
+                if let attention { StateGlyph(state: attention, size: 8) }
                 Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.bold))
+                    .font(.caption2.weight(.semibold))
                     .rotationEffect(.degrees(team.folded ? -90 : 0))
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.tint)
+            .font(Quiet.Fonts.chip)
+            .foregroundStyle(Quiet.ink2)
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background((attention?.color ?? Color.accentColor).opacity(team.folded ? 0.16 : 0.1), in: Capsule())
+            .padding(.vertical, 3)
+            .background(team.folded ? Quiet.paper3 : Color.clear, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+                    .strokeBorder(team.folded ? Color.clear : Quiet.rule2, lineWidth: 1))
             .fixedSize()
             .frame(minWidth: 44, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -1549,9 +1618,9 @@ struct TeamTagMark: View {
     var body: some View {
         let tags = topic.map { TeamTag.tags(of: $0, in: model.listing.topics, nested: nested).filter(shows) } ?? []
         if !tags.isEmpty {
-            if separated { Text("·").foregroundStyle(.secondary) }
+            if separated { Text("·").foregroundStyle(Quiet.faint) }
             ForEach(Array(tags.enumerated()), id: \.offset) { TeamTagLabel(tag: $0.element, size: size) }
-            if followed { Text("·").foregroundStyle(.secondary) }
+            if followed { Text("·").foregroundStyle(Quiet.faint) }
         }
     }
 
@@ -1592,32 +1661,32 @@ struct ManagerLink: View {
     }
 }
 
-/// A team tag as drawn: the manager's a tinted capsule, a member's its
-/// manager's name in quieter tint. Each keeps its room before the agent's
-/// own name gives up any.
+/// A team tag as drawn: the manager's a small outlined chip, a member's its
+/// manager's name in muted text. Each keeps its room before the agent's own
+/// name gives up any.
 struct TeamTagLabel: View {
-    @Environment(\.colorScheme) private var scheme
     var tag: TeamTag
     var size: CGFloat? = nil
 
     var body: some View {
         switch tag {
         case .manager:
+            let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
             Text(tag.text)
-                .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption2.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
+                .font(size.map { .system(size: $0, weight: .medium) } ?? Quiet.Fonts.chip)
+                .foregroundStyle(Quiet.ink2)
                 .lineLimit(1)
-                .padding(.horizontal, (size ?? 11) * 0.55)
-                .padding(.vertical, (size ?? 11) * 0.12)
-                .background(Color.accentColor.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
+                .padding(.horizontal, (size ?? 13) * 0.5)
+                .padding(.vertical, (size ?? 13) * 0.12)
+                .overlay(shape.strokeBorder(Quiet.rule2, lineWidth: 1))
                 .fixedSize()
                 .layoutPriority(2)
                 .accessibilityLabel(tag.spoken)
                 .accessibilityIdentifier("tag-manager")
         case .member:
             Text(tag.text)
-                .font(size.map { .system(size: $0, weight: .medium) } ?? .caption.weight(.medium))
-                .foregroundStyle(Color.accentColor.opacity(0.75))
+                .font(size.map { .system(size: $0, weight: .medium) } ?? Quiet.Fonts.meta.weight(.medium))
+                .foregroundStyle(Quiet.muted)
                 .lineLimit(1)
                 // At most 24 characters: the agent's own name gives way first.
                 .fixedSize()
@@ -1629,20 +1698,16 @@ struct TeamTagLabel: View {
 }
 
 /// What a project's muxscope.toml needs from the owner, beside its name:
-/// a tinted capsule, red when the file doesn't check.
+/// tinted words, in the alarm tone when the file doesn't check.
 struct FileNeedTag: View {
-    @Environment(\.colorScheme) private var scheme
     var need: FileNeed
 
     var body: some View {
-        let color = need == .invalid ? Color.red : AgentState.question.color
+        // The colour goes on the words alone: the ask tone, or alarm when the file doesn't check.
         Text(need.tag)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(color)
+            .font(Quiet.Fonts.chip)
+            .foregroundStyle(need == .invalid ? Quiet.alarm : Quiet.ask)
             .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1.5)
-            .background(color.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
             .fixedSize()
             .layoutPriority(2)
             .accessibilityLabel(need.spoken)
@@ -1739,11 +1804,11 @@ struct MutedMark: View {
 struct StartingLabel: View {
     var body: some View {
         HStack(spacing: 6) {
-            Spinner(color: AgentState.starting.color, lineWidth: 1.8).frame(width: 12, height: 12)
+            Spinner(color: AgentState.starting.color, lineWidth: 1.5).frame(width: 11, height: 11)
             Text(AgentState.starting.label)
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
+        .font(Quiet.Fonts.rowSecondary)
+        .foregroundStyle(Quiet.faint)
     }
 }
 
@@ -1753,20 +1818,19 @@ struct PendingAgentRow: View {
 
     var body: some View {
         let name = agent.manager ? "New Manager" : agent.provider.map { "New \($0.capitalized)" } ?? "New Agent"
-        HStack(spacing: 12) {
-            AgentAvatar(name: name, state: .starting, size: 52)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(name).font(.body.weight(.medium)).lineLimit(1)
-                    if agent.manager {
-                        Image(systemName: "person.2.fill").font(.caption).foregroundStyle(.tint)
-                            .accessibilityLabel("Manager")
-                    }
+        HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
+            RowMark(state: .starting, bare: true)
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.muted).lineLimit(1)
+                    if agent.manager { Chip("Manager").accessibilityLabel("Manager") }
                 }
                 StartingLabel()
             }
             Spacer(minLength: 0)
         }
+        .padding(.vertical, Quiet.Metrics.rowPad)
+        .frame(minHeight: Quiet.Metrics.row2, alignment: .top)
         .listRowInsets(TopicRow.insets)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("pending-agent")
@@ -1927,13 +1991,13 @@ struct ChatsLayoutToggle: View {
         let next: ChatsLayout = layout == .tree ? .projects : .tree
         Button {
             Haptics.select()
-            withAnimation(.snappy) { layout = next }
+            withAnimation(.quietMotion) { layout = next }
         } label: {
             Image(systemName: next.symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.tint)
+                .font(.body.weight(.medium))
+                .foregroundStyle(Quiet.ink2)
                 .frame(width: 44, height: 32)
-                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -1951,23 +2015,25 @@ struct ProjectCounts: View {
     var exited = true
 
     var body: some View {
-        HStack(spacing: 7) {
+        // Mono numbers by monochrome glyphs; only the counts that need the owner are tinted.
+        HStack(spacing: 8) {
             ForEach(summary.counts, id: \.state) { count in
-                HStack(spacing: 2) {
-                    Text("\(count.count)").monospacedDigit()
-                    Image(systemName: count.state.symbol).imageScale(.small)
+                HStack(spacing: 3) {
+                    Text("\(count.count)").contentTransition(.numericText())
+                    StateGlyph(state: count.state, size: 8, tinted: false)
                 }
-                .foregroundStyle(count.state.color)
+                .foregroundStyle(count.state.needsAttention ? count.state.tone : Quiet.muted)
             }
             if exited && summary.exited > 0 {
-                HStack(spacing: 2) {
-                    Text("\(summary.exited)").monospacedDigit()
-                    Image(systemName: AgentState.exited.symbol).imageScale(.small)
+                HStack(spacing: 3) {
+                    Text("\(summary.exited)")
+                    StateGlyph(state: .exited, size: 8, tinted: false)
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Quiet.faint)
             }
         }
-        .font(.caption.weight(.semibold))
+        .font(Quiet.Fonts.count)
+        .monospacedDigit()
         .lineLimit(1)
         .fixedSize()
         .accessibilityElement(children: .ignore)
@@ -1988,8 +2054,8 @@ struct NewAgentHere: View {
         } label: {
             Image(systemName: "plus")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tint)
-                .frame(minWidth: 36, minHeight: 32)
+                .foregroundStyle(Quiet.muted)
+                .frame(minWidth: 32, minHeight: 32)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -2040,54 +2106,40 @@ struct ProjectRow: View {
         let attention = summary.attention
         HStack(spacing: 6) {
             RouteLink(route: .project(summary.name), button: true) {
-                HStack(spacing: 12) {
-                    Image(systemName: "folder.fill")
-                        .font(.title3)
-                        .foregroundStyle(summary.live > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-                        .frame(width: 44, height: 44)
-                        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(alignment: .bottomTrailing) {
-                            // What waits on the owner here, as an avatar's state dot.
-                            if let attention {
-                                Image(systemName: attention.dotGlyph ?? attention.symbol)
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 18, height: 18)
-                                    .background(attention.color, in: Circle())
-                                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
-                                    .offset(x: 4, y: 4)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
+                HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
+                    // What waits on the owner here sits at the mark's corner, as on a chat's.
+                    RowMark(state: attention, symbol: "folder", dimmed: summary.live == 0)
+                    VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                        HStack(spacing: 6) {
+                            if unread > 0 { UnreadDot() }
                             if pinned {
-                                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+                                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Quiet.faint)
                                     .accessibilityLabel("Pinned")
                             }
                             Text(summary.name)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(summary.live > 0 ? Color.primary : Color.secondary)
+                                .font(unread > 0 ? Quiet.Fonts.rowTitleUnread : Quiet.Fonts.rowTitle)
+                                .foregroundStyle(summary.live > 0 || unread > 0 ? Quiet.ink : Quiet.muted)
                                 .lineLimit(1)
                             if let need = model.projectFiles.need(project: summary.name) { FileNeedTag(need: need) }
                             GroupMark(project: summary.name)
+                            Spacer(minLength: 4)
+                            UnreadCount(count: unread)
                         }
                         if summary.counts.isEmpty && summary.exited == 0 {
-                            Text("No agents").font(.caption).foregroundStyle(.secondary)
+                            Text("No agents").font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.faint)
                         } else {
                             ProjectCounts(summary: summary)
                         }
                     }
-                    Spacer(minLength: 4)
-                    UnreadBadge(count: unread)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, Quiet.Metrics.rowPad)
+                .frame(minHeight: Quiet.Metrics.row2, alignment: .top)
             }
             if model.startsAgents(in: summary.name) {
                 NewAgentHere(project: summary.name, action: newAgent)
             }
         }
-        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 8))
+        .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter - 8))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("project-row-\(summary.name)")
     }

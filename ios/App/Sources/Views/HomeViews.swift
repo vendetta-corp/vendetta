@@ -23,7 +23,111 @@ struct HomeTabs: View {
             if let layout, tab == .chats { ChatsLayoutToggle(layout: layout) }
         }
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+        .listRowInsets(EdgeInsets(top: 4, leading: Quiet.Metrics.gutter, bottom: 8, trailing: Quiet.Metrics.gutter))
+    }
+}
+
+/// One display-only line under the title: how many agents ask, wait for an
+/// approval, and run, and how many tasks are due, from counts the app already has.
+struct HomeSummary: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let states = model.listing.topics.values.map(\.state)
+        let asking = states.filter { $0 == .question }.count
+        let approvals = states.filter { $0 == .approval }.count
+        let running = states.filter { $0 == .running }.count
+        let due = model.listing.personalHub ? Self.due(model.tasks) : 0
+        if asking + approvals + running + due > 0 {
+            // Narrow, the states that need the owner stay; the others go first.
+            ViewThatFits(in: .horizontal) {
+                line(asking: asking, approvals: approvals, running: running, due: due)
+                line(asking: asking, approvals: approvals, running: running, due: 0)
+                line(asking: asking, approvals: approvals, running: 0, due: 0)
+            }
+            .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 6, trailing: Quiet.Metrics.gutter))
+            .accessibilityIdentifier("home-summary")
+        }
+    }
+
+    private func line(asking: Int, approvals: Int, running: Int, due: Int) -> some View {
+        HStack(spacing: 14) {
+            if asking > 0 { TintedStatus(state: .question, text: "\(asking) asking").fixedSize() }
+            if approvals > 0 {
+                TintedStatus(state: .approval, text: approvals == 1 ? "1 approval" : "\(approvals) approvals").fixedSize()
+            }
+            if running > 0 {
+                HStack(spacing: 6) {
+                    StateGlyph(state: .running, size: 9)
+                    Text("\(running) running")
+                }
+                .font(Quiet.Fonts.rowSecondary)
+                .foregroundStyle(Quiet.muted)
+                .fixedSize()
+                .accessibilityElement(children: .combine)
+            }
+            if due > 0 {
+                Text(due == 1 ? "1 task due" : "\(due) tasks due")
+                    .font(Quiet.Fonts.rowSecondary)
+                    .foregroundStyle(Quiet.muted)
+                    .fixedSize()
+            }
+        }
+        .monospacedDigit()
+        .contentTransition(.numericText())
+    }
+
+    /// Open tasks whose deadline is today or has passed.
+    static func due(_ tasks: TaskList?, now: Date = .now) -> Int {
+        guard let tasks, tasks.available else { return 0 }
+        let calendar = Calendar.current
+        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else { return 0 }
+        return tasks.tasks.filter { task in
+            task.status != .done && task.status != .canceled && (task.deadline?.end.map { $0 < tomorrow } ?? false)
+        }.count
+    }
+}
+
+/// The home screen's floating dock: Chats, Overview, Tasks, Schedules, and
+/// Settings, with a new agent in its own circle beside it.
+struct HomeDock: View {
+    @Environment(AppModel.self) private var model
+    @Binding var tab: HomeTab
+    var newAgent: () -> Void
+
+    var body: some View {
+        var items = [
+            DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats"),
+            DockItem(id: "overview", symbol: "square.grid.2x2", label: "Overview", identifier: "overview"),
+        ]
+        if model.listing.personalHub {
+            items.append(DockItem(id: "tasks", symbol: "checkmark.circle", label: "Tasks", identifier: "tasks"))
+        }
+        items += [
+            DockItem(id: "schedules", symbol: "clock", label: "Schedules"),
+            DockItem(id: "settings", symbol: "gearshape", label: "Settings"),
+        ]
+        return QuietDock(
+            items: items, selected: "chats", select: open,
+            action: DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "new-agent"),
+            perform: newAgent
+        )
+        .padding(.bottom, 6)
+    }
+
+    private func open(_ item: DockItem) {
+        Haptics.select()
+        switch item.id {
+        case "chats": withAnimation(.quietMotion) { tab = .chats }
+        case "overview": model.push(.overview)
+        case "tasks":
+            // Tasks opens in its list, not its calendar.
+            UserDefaults.standard.set(false, forKey: "tasksCalendar")
+            model.show(.tasks)
+        case "schedules": model.show(.schedules)
+        case "settings": model.push(.settings)
+        default: break
+        }
     }
 }
 
@@ -42,6 +146,8 @@ struct HistoryList: View {
         let live = entries.filter { !$0.exited }
         let exited = entries.filter(\.exited)
         List {
+            Group {
+            HomeSummary()
             HomeTabs(tab: $tab)
             if !loaded && model.history.isEmpty {
                 Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }
@@ -60,8 +166,11 @@ struct HistoryList: View {
             if !exited.isEmpty {
                 Section { ForEach(exited) { row($0) } } header: { header("Exited", count: exited.count) }
             }
+            }
+            .quietListRows()
         }
         .listStyle(.plain)
+        .quietListSurface()
         // As dense as the chat list: headers sit right on their rows.
         .listSectionSpacing(0)
         .environment(\.defaultMinListHeaderHeight, 0)
@@ -117,15 +226,15 @@ struct HistoryList: View {
         }
     }
 
-    /// Small, like the chat list's project headers.
+    /// A quiet section label, like the chat list's project headers.
     private func header(_ title: String, count: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-            Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Spacer()
+        SectionLabel(title: title) {
+            Text("\(count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
         }
+        .padding(.bottom, 4)
+        .background(Quiet.paper)
         .textCase(nil)
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowInsets(TopicRow.insets)
     }
 
     private func row(_ entry: HistoryEntry) -> some View {
@@ -187,49 +296,46 @@ struct HistoryRow: View {
         let state = model.shownState(entry)
         let exited = state == .exited
         let entry = model.shown(entry)
-        HStack(spacing: 12) {
-            AgentAvatar(
-                name: entry.title, state: state, picture: entry.topic.flatMap { model.listing.topics[$0]?.picture }, size: 44)
-                .opacity(exited || entry.machine?.dimmed == true ? 0.55 : 1)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
-                        .foregroundStyle(exited ? Color.secondary : Color.primary)
+        let topic = entry.topic.flatMap { model.listing.topics[$0] }
+        HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
+            RowMark(state: state, picture: topic?.picture, dimmed: exited || entry.machine?.dimmed == true, bare: true)
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(entry.title).font(Quiet.Fonts.rowTitle).lineLimit(1)
+                        .foregroundStyle(exited ? Quiet.muted : Quiet.ink)
                     KeptMark(kept: entry.kept)
                     MachineMark(machine: entry.machine)
                     if model.keeping.contains(model.keepKey(entry)) {
-                        Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                        Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 11, height: 11)
                             .accessibilityLabel(entry.kept ? "No longer keeping" : "Keeping")
                     }
                     Spacer(minLength: 4)
                     // An agent still starting has no activity yet.
                     if entry.updated.timeIntervalSince1970 > 0 {
-                        Text(entry.updated, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                            .font(.caption).foregroundStyle(.secondary)
+                        TimelineView(.periodic(from: .now, by: 60)) { context in
+                            Text(Quiet.age(entry.updated, now: context.date))
+                                .font(Quiet.Fonts.time).foregroundStyle(Quiet.faint).fixedSize()
+                        }
                     }
                 }
-                HStack(spacing: 6) {
-                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] }, part: .manager, followed: true)
-                    Text(entry.project).lineLimit(1)
-                    if !entry.provider.isEmpty {
-                        Text("·")
-                        Text(entry.provider.capitalized)
-                    }
-                    TeamTagMark(topic: entry.topic.flatMap { model.listing.topics[$0] }, part: .member, separated: true)
+                HStack(alignment: .center, spacing: 6) {
+                    TeamTagMark(topic: topic, part: .manager, followed: true)
+                    MetaLine(entry.project, entry.provider.isEmpty ? nil : entry.provider.capitalized)
+                    TeamTagMark(topic: topic, part: .member, separated: true)
                     Spacer(minLength: 4)
-                    DeletesIn(deletesMs: entry.deletesMs)
+                    DeletesIn(deletesMs: entry.deletesMs, font: Quiet.Fonts.time)
                     if model.deletingHistory.contains(entry.id) {
-                        Spinner(color: .red, lineWidth: 1.8).frame(width: 14, height: 14)
+                        Spinner(color: Quiet.alarm, lineWidth: 1.5).frame(width: 13, height: 13)
                             .accessibilityLabel("Deleting")
                     } else if exited {
-                        Label("Resume", systemImage: "play.circle").labelStyle(.iconOnly).foregroundStyle(.green)
-                    } else {
-                        StateIcon(state: state)
+                        Label("Resume", systemImage: "play.circle").labelStyle(.iconOnly).foregroundStyle(Quiet.ink2)
                     }
                 }
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
             }
         }
+        .padding(.vertical, Quiet.Metrics.rowPad)
+        .frame(minHeight: Quiet.Metrics.row2, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(state.label)
@@ -242,14 +348,7 @@ struct StateIcon: View {
     let state: AgentState
 
     var body: some View {
-        Group {
-            if state == .starting {
-                Spinner(color: state.color, lineWidth: 1.8).frame(width: 12, height: 12)
-            } else {
-                Circle().fill(state.color).frame(width: 8, height: 8)
-            }
-        }
-        .accessibilityLabel(state.label)
+        StateGlyph(state: state, size: 9)
     }
 }
 

@@ -22,10 +22,11 @@ struct RootView: View {
                 // Chats place it above their composer instead.
                 if let voice = model.voiceMode, !model.showingChat {
                     // Outside any chat, the full panel, the same as in the chat.
+                    let shape = UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
                     VoiceModeBar(voice: voice, showsChat: true)
-                        .background(Color(uiColor: .systemBackground))
-                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous))
-                        .shadow(color: .black.opacity(0.15), radius: 16, y: -2)
+                        .background(Quiet.paper2)
+                        .clipShape(shape)
+                        .overlay(shape.stroke(Quiet.rule2, lineWidth: 1))
                         .ignoresSafeArea(edges: .bottom)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -260,10 +261,12 @@ struct ToastView: View {
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .foregroundStyle(toast.isError ? Color.red : toast.isWarning ? Color.orange : Color.primary)
+                .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
+                        .strokeBorder(Quiet.rule2, lineWidth: 1))
+                .foregroundStyle(toast.isError ? Quiet.alarm : toast.isWarning ? Quiet.ask : Quiet.ink)
                 .padding(.horizontal, 16)
-                .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier("toast")
@@ -360,8 +363,8 @@ struct VoicePill: View {
         .padding(.leading, 8)
         .padding(.trailing, 12)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+        .background(Quiet.paper2, in: Capsule())
+        .overlay(Capsule().strokeBorder(Quiet.rule2, lineWidth: 1))
         .accessibilityIdentifier("voice-pill")
     }
 
