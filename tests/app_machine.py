@@ -212,12 +212,13 @@ def main():
 
             worker.refuse = True
             client.send({'type': 'send', 'client_id': 'refused', 'topic': chat['id'], 'text': 'buy milk'})
-            notice = client.until(
-                lambda f: seen.append(f) or (f['type'] == 'message' and f['message'].get('topic') == chat['id']
-                                             and f['message']['from'] == 'agent'),
-                'the refusal notice')
-            assert notice['message']['text'] == \
-                'Nothing was submitted. The machine groceries cannot be reached.', notice
+            # Refused, the message carries why on itself, not a notice in the chat.
+            refused = client.until(
+                lambda f: seen.append(f) or (f['type'] == 'outcome' and f.get('reason')),
+                'the refusal reason')
+            assert refused['outcome'] == 'rejected', refused
+            assert refused['reason'] == \
+                'Nothing was submitted. The machine groceries cannot be reached.', refused
             worker.refuse = False
             client.send({'type': 'send', 'client_id': 'sent', 'topic': chat['id'], 'text': 'buy bread'})
             wait_for(lambda: any(call['text'] == 'buy bread' for call in worker.called('send_message')),

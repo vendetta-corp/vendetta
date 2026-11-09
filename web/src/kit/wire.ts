@@ -277,6 +277,8 @@ export interface Message {
 	blobs?: BlobRef[];
 	client_id?: string;
 	outcome?: Outcome;
+	/** Why the worker refused this owner message, on a `rejected` outcome. */
+	reason?: string;
 	/**
 	 * Whether the agent has read an accepted owner prompt; absent when
 	 * untracked or unknown.

@@ -406,6 +406,9 @@ pub struct Message {
     pub client_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
+    /// Why the worker refused this owner message, on a `rejected` outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Whether the agent has read an accepted owner prompt; absent when
     /// untracked or unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2076,6 +2079,7 @@ impl Message {
             blobs: Vec::new(),
             client_id: None,
             outcome: None,
+            reason: None,
             receipt: None,
             edited: None,
             transcript: None,

@@ -579,6 +579,7 @@ impl Router {
         let agents = self.discover()?;
         let keys: Vec<_> = self.held_prompts.keys().cloned().collect();
         for key in keys {
+            self.refused = None;
             let held = &self.held_prompts[&key];
             let update = held.updates.front().context("Empty held prompt queue")?;
             // Held prompts wait behind the chat's marked send being transcribed.

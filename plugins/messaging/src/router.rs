@@ -1396,6 +1396,9 @@ pub(crate) struct Router {
     next_topic: usize,
     next_agent: usize,
     questions: HashMap<String, Draft>,
+    /// The owner message this step just refused, where the transport shows
+    /// why on the message itself: notices to its chat become that reason.
+    refused: Option<(Destination, String)>,
     /// Conversations whose native question this router answered, until the
     /// agent's own status stops saying a question is open.
     answered: HashSet<String>,
@@ -1527,6 +1530,7 @@ impl Router {
             next_agent: 0,
             questions: HashMap::new(),
             answered: HashSet::new(),
+            refused: None,
             live_text: HashMap::new(),
             progress_content: muxscope_protocol::ProgressContent::default(),
             media,
@@ -2457,8 +2461,28 @@ impl Router {
     }
 
     fn notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
+        if let Some((refused, message_id)) = &self.refused
+            && refused == destination
+        {
+            let message_id = message_id.clone();
+            self.active()?;
+            // Best effort, as the outcome it explains: never a notice instead.
+            let _ = self
+                .transport
+                .explain_rejection(destination, &message_id, text);
+            return Ok(());
+        }
         let parts = self.transport.render(text, Format::Plain)?;
         self.notice_parts(destination, &parts)
+    }
+
+    /// A notice that only reports the agent's state, left out where the
+    /// client shows that state itself.
+    fn status_notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
+        if !self.transport.shows_status_notices() {
+            return Ok(());
+        }
+        self.notice(destination, text)
     }
 
     fn notice_parts(&mut self, destination: &Destination, parts: &[super::Rendered]) -> Result<()> {
@@ -3056,7 +3080,7 @@ impl Router {
                 if self.questions.contains_key(key) {
                     self.show_question(key, &destination)?;
                 } else {
-                    self.notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
+                    self.status_notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
                 }
             }
         }
@@ -3504,6 +3528,7 @@ impl Router {
         // A bounded batch must not let a still-queued owner prompt lose to expiry.
         let input_backlog = updates.len() >= UPDATES_PER_TICK;
         for update in updates.into_iter().take(UPDATES_PER_TICK) {
+            self.refused = None;
             self.active()?;
             if update.sequence < 0
                 || self
@@ -3593,8 +3618,11 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.refused = None;
         self.finish_albums()?;
+        self.refused = None;
         self.retry_held_prompts()?;
+        self.refused = None;
         // Delivery failures are conversation-local. Only incomplete global input
         // or discovery prevents a sweep; each target retains its own safety guards.
         if !input_backlog && discovery.is_ok() {
@@ -6010,6 +6038,7 @@ impl Router {
             update,
             None,
         );
+        self.refused = None;
         if outcome == InputOutcome::Accepted {
             // Retire interruption metadata in the same durable commit as the new
             // owner's accepted retry, never on rejection or uncertain submission.
@@ -6046,11 +6075,21 @@ impl Router {
             && input
             && let Some(message_id) = update.message_id.as_deref()
             && self.active().is_ok()
-            && let Err(error) =
-                self.transport
-                    .acknowledge_input(&update.destination, message_id, outcome)
         {
-            delivery_event(DeliveryEvent::ReactionFailed, update, Some(&error));
+            match self
+                .transport
+                .acknowledge_input(&update.destination, message_id, outcome)
+            {
+                Err(error) => delivery_event(DeliveryEvent::ReactionFailed, update, Some(&error)),
+                // Shown refused: what this step tells the chat next is why.
+                Ok(())
+                    if outcome == InputOutcome::Rejected
+                        && self.transport.explains_rejections() =>
+                {
+                    self.refused = Some((update.destination.clone(), message_id.to_owned()));
+                }
+                Ok(()) => {}
+            }
         }
         for member in &update.album {
             if let Some(message_id) = member.message_id.as_deref() {
@@ -7435,7 +7474,7 @@ impl Router {
             self.state.topics[index].closed = false;
             self.state.topics[index].closing = false;
             self.save()?;
-            self.notice(&destination, "Agent resumed in this conversation.")?;
+            self.status_notice(&destination, "Agent resumed in this conversation.")?;
         }
         let shown = self.shown_state(index, agent);
         let showing = Agent {
@@ -7521,7 +7560,11 @@ impl Router {
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
             {
-                self.notice(&destination, status(shown))?;
+                if shown == AgentState::Unknown {
+                    self.status_notice(&destination, status(shown))?;
+                } else {
+                    self.notice(&destination, status(shown))?;
+                }
             }
         }
         // An agent no longer running is shown as listed once its chat has
