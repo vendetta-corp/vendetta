@@ -46,9 +46,9 @@ test.describe("people", () => {
   test("adds a person, shows each step, then the code, QR, and address to hand over", async ({ page }) => {
     await open(page, "#/people");
     await page.getByRole("button", { name: "Add person" }).click();
+    // A Linux user name: capitals typed become lower case, as a phone's keyboard starts with one.
     await dialog(page).getByLabel("Name", { exact: true }).fill("Cara");
-    await expect(dialog(page).getByText("A Linux user name")).toBeVisible();
-    await dialog(page).getByLabel("Name", { exact: true }).fill("cara");
+    await expect(dialog(page).getByLabel("Name", { exact: true })).toHaveValue("cara");
     await dialog(page).getByLabel("Display name", { exact: true }).fill("Cara");
     await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
     // As the worker's: no instance (the admin's own machine) and no step until the first.
