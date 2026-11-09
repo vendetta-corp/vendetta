@@ -1209,7 +1209,9 @@ struct ApprovalBanner: View {
 
 /// The agent's working state above the composer, on one line: the call in
 /// flight, the todo's progress, and what is queued, opening to the whole todo
-/// as a timeline. The choice is remembered.
+/// as a timeline. The choice is remembered. The call's argument says the most,
+/// so where room is short the counts give way first: `todo` goes, then `+n`,
+/// then the queue's words, and the argument keeps about 20 characters.
 struct WorkingBar<Accessory: View>: View {
     /// The running turn's status message, with its plan or footer.
     var status: Message?
@@ -1222,53 +1224,27 @@ struct WorkingBar<Accessory: View>: View {
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
+    @State private var queueOpen = false
+    /// The room the line has, beside the accessory.
+    @State private var room: CGFloat = 0
+    /// Text sizes follow the reader's; widths are measured at the default size and scaled.
+    @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
+    @Environment(AppModel.self) private var model
+
+    /// How much of the counts a line keeps, most first.
+    enum Counts { case full, noWord, progress, none }
 
     var body: some View {
         let summary = status?.plan
         let footer = status?.footer
         let plan = summary != nil || footer != nil ? status : nil
-        let items = summary?.phases.flatMap(\.items) ?? []
         let tool = tool()
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Button {
-                    Haptics.select()
-                    withAnimation(.quietMotion) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: 6) {
-                        StateGlyph(state: .running, size: 8)
-                        if let tool {
-                            // The call in flight says what the agent is doing; the plan stays a tap away.
-                            CurrentToolLine(call: tool.call, others: tool.others)
-                        } else {
-                            // The words never break; the current step gives way first.
-                            Text("Working").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
-                                .fixedSize()
-                        }
-                        if let summary, summary.total > 0 {
-                            separator
-                            Text("todo \(summary.done)/\(summary.total)")
-                                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
-                                .fixedSize()
-                            if tool == nil, let current = items.first(where: { $0.status == .active })
-                                ?? items.first(where: { $0.status == .pending })
-                            {
-                                Text(current.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 28)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(plan == nil)
-                .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
-                .accessibilityIdentifier("working-bar")
-                if let queued {
-                    // Its own tap: it opens the queue, as the queue's line does.
-                    QueueBar(topic: queued, inline: true)
-                }
+                let (counts, shortQueue, argument) = fit(tool, summary)
+                line(tool, summary, plan: plan, counts: counts, shortQueue: shortQueue, argument: argument)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
                 accessory
             }
             if expanded, plan != nil {
@@ -1290,6 +1266,105 @@ struct WorkingBar<Accessory: View>: View {
         .padding(.vertical, 8)
         .background(Quiet.paper)
         .overlay(alignment: .top) { Hairline() }
+        .sheet(isPresented: $queueOpen) {
+            if let queued { QueueSheet(topic: queued) }
+        }
+    }
+
+    /// The most of the counts that leaves the call's argument about 20
+    /// characters, measured rather than left to layout priorities, which
+    /// simulators and phones weigh differently.
+    /// Also the argument's width: all the room the rest leaves it, given
+    /// outright, since stacks share leftover room differently on a simulator.
+    private func fit(_ tool: (call: ToolCall, others: Int)?, _ summary: WirePlan?) -> (Counts, Bool, CGFloat?) {
+        guard room > 0, let tool, let detail = tool.call.detail else { return (.full, false, nil) }
+        let mono = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let sans = UIFont.systemFont(ofSize: 15, weight: .medium)
+        func width(_ text: String, _ font: UIFont) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font]).width) * scale
+        }
+        let gap: CGFloat = 6
+        let lead = 8 + gap + width(tool.call.name, sans) + gap
+        // The dot, the tool's name, and about 20 characters of what it was given.
+        let fixed = lead + width(String(detail.prefix(21)) + (detail.count > 21 ? "…" : ""), mono)
+        let progress = summary.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil }
+        let others = tool.others > 0 ? gap + width("+\(tool.others)", mono) : 0
+        func counts(_ level: Counts) -> CGFloat {
+            let plus = level == .full || level == .noWord ? others : 0
+            guard let progress, level != .none else { return plus }
+            let words = level == .full ? "todo \(progress)" : progress
+            return plus + gap + width("·", mono) + gap + width(words, mono)
+        }
+        var queue: (full: CGFloat, short: CGFloat) = (0, 0)
+        if let queued {
+            let chat = model.feed(queued)
+            let text = QueueCount.summary(chat.queue, dropped: chat.dropped?.count ?? 0)
+            let dot = 8 + width("·", mono) + gap
+            queue = (dot + width(text, mono), dot + 16 * scale + gap + width("99", mono))
+        }
+        let levels: [(Counts, Bool)] = [(.full, false), (.noWord, false), (.progress, false), (.progress, true), (.none, true)]
+        let (level, short) = levels.first { level, short in
+            fixed + counts(level) + (short ? queue.short : queue.full) <= room
+        } ?? (.none, true)
+        let left = room - lead - counts(level) - (short ? queue.short : queue.full) - 2
+        return (level, short, max(0, min(left, width(detail, mono) + 2)))
+    }
+
+    /// One way of drawing the line, with as much of the counts as `counts` keeps.
+    private func line(
+        _ tool: (call: ToolCall, others: Int)?, _ summary: WirePlan?, plan: Message?, counts: Counts, shortQueue: Bool,
+        argument: CGFloat?
+    ) -> some View {
+        let items = summary?.phases.flatMap(\.items) ?? []
+        let progress = summary.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil }
+        return HStack(spacing: 8) {
+            Button {
+                Haptics.select()
+                withAnimation(.quietMotion) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    StateGlyph(state: .running, size: 8)
+                    if let tool {
+                        // The call in flight says what the agent is doing; the plan stays a tap away.
+                        CurrentToolLine(
+                            call: tool.call, others: counts == .full || counts == .noWord ? tool.others : 0, argument: argument)
+                    } else {
+                        // The words never break; the current step gives way first.
+                        Text("Working").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
+                            .fixedSize()
+                    }
+                    if let progress, counts != .none {
+                        separator
+                        Text(counts == .full ? "todo \(progress)" : progress)
+                            .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                            .fixedSize()
+                    }
+                    if tool == nil, let current = items.first(where: { $0.status == .active })
+                        ?? items.first(where: { $0.status == .pending })
+                    {
+                        Text(current.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
+                    }
+                }
+                // No spacer to compete with the argument for room.
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(plan == nil)
+            .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
+            .accessibilityIdentifier("working-bar")
+            if let queued {
+                // Its own tap: it opens the queue, as the queue's line does.
+                Button {
+                    Haptics.select()
+                    queueOpen = true
+                } label: {
+                    QueueCount(topic: queued, short: shortQueue)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("queue-bar")
+            }
+        }
     }
 
     private var separator: some View {
@@ -1299,10 +1374,13 @@ struct WorkingBar<Accessory: View>: View {
 
 /// The tool call in flight, on one line: the tool in ink, then what it was
 /// given in mono, then how many other calls are in flight. A done call, the
-/// last the agent made as it thinks before the next, is dimmed.
+/// last the agent made as it thinks before the next, is dimmed. With
+/// `argument`, what it was given takes that width.
 struct CurrentToolLine: View {
     var call: ToolCall
     var others: Int
+    /// The argument's width, where the line measured it.
+    var argument: CGFloat? = nil
 
     var body: some View {
         HStack(spacing: 6) {
@@ -1312,7 +1390,12 @@ struct CurrentToolLine: View {
                 .lineLimit(1)
                 .fixedSize()
             if let detail = call.detail {
-                Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
+                if let argument {
+                    Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
+                        .frame(width: argument, alignment: .leading)
+                } else {
+                    Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
+                }
             }
             if others > 0 {
                 Text("+\(others)").font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted).fixedSize()
@@ -1560,12 +1643,10 @@ struct VoiceModeBar: View {
     }
 }
 
-/// Messages waiting for the end of the agent's turn: one line that opens the
-/// queue, or, `inline`, its count on the working line.
+/// Messages waiting for the end of the agent's turn: one line that opens the queue.
 struct QueueBar: View {
     @Environment(AppModel.self) private var model
     let topic: String
-    var inline = false
     @State private var open = false
 
     var body: some View {
@@ -1577,44 +1658,64 @@ struct QueueBar: View {
             Haptics.select()
             open = true
         } label: {
-            if inline {
-                HStack(spacing: 6) {
-                    Text("·").foregroundStyle(Quiet.faint)
-                    Text(summary(queue, dropped: dropped))
-                        .foregroundStyle(warn ? Quiet.ask : Quiet.muted)
-                        .lineLimit(1)
+            HStack(spacing: 8) {
+                Image(systemName: queue?.paused == true ? "pause.circle" : "clock.arrow.circlepath")
+                    .foregroundStyle(warn ? Quiet.ask : Quiet.muted)
+                Text(QueueCount.summary(queue, dropped: dropped)).font(Quiet.Fonts.time).monospacedDigit()
+                    .foregroundStyle(warn ? Quiet.ask : Quiet.ink2).lineLimit(1).fixedSize()
+                if let next = queue?.items.first {
+                    Text(next.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
                 }
-                .font(Quiet.Fonts.time)
-                .monospacedDigit()
-                .fixedSize()
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            } else {
-                HStack(spacing: 8) {
-                    Image(systemName: queue?.paused == true ? "pause.circle" : "clock.arrow.circlepath")
-                        .foregroundStyle(warn ? Quiet.ask : Quiet.muted)
-                    Text(summary(queue, dropped: dropped)).font(Quiet.Fonts.time).monospacedDigit()
-                        .foregroundStyle(warn ? Quiet.ask : Quiet.ink2).lineLimit(1).fixedSize()
-                    if let next = queue?.items.first {
-                        Text(next.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(Quiet.muted)
-                }
-                .frame(minHeight: 28)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(Quiet.muted)
             }
+            .frame(minHeight: 28)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(inline ? Color.clear : Quiet.paper)
-        .overlay(alignment: .top) { if !inline { Hairline() } }
+        .background(Quiet.paper)
+        .overlay(alignment: .top) { Hairline() }
         .accessibilityIdentifier("queue-bar")
         .sheet(isPresented: $open) { QueueSheet(topic: topic) }
     }
+}
 
-    private func summary(_ queue: MessageQueue?, dropped: Int) -> String {
+/// What is queued, as the working line counts it: `· 2 queued`, or `short`,
+/// the queue's symbol and the number.
+struct QueueCount: View {
+    @Environment(AppModel.self) private var model
+    let topic: String
+    var short = false
+
+    var body: some View {
+        let chat = model.feed(topic)
+        let queue = chat.queue
+        let dropped = chat.dropped?.count ?? 0
+        let warn = queue?.paused == true || dropped > 0
+        let count = (queue?.items.isEmpty ?? true) ? (dropped > 0 ? dropped : 1) : queue?.items.count ?? 0
+        HStack(spacing: 6) {
+            Text("·").foregroundStyle(Quiet.faint)
+            if short {
+                Image(systemName: queue?.paused == true ? "pause.circle" : "clock.arrow.circlepath")
+                    .imageScale(.small)
+                Text("\(count)")
+            } else {
+                Text(Self.summary(queue, dropped: dropped)).lineLimit(1)
+            }
+        }
+        .foregroundStyle(warn ? Quiet.ask : Quiet.muted)
+        .font(Quiet.Fonts.time)
+        .monospacedDigit()
+        .fixedSize()
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.summary(queue, dropped: dropped))
+    }
+
+    static func summary(_ queue: MessageQueue?, dropped: Int) -> String {
         if dropped > 0 && (queue?.items.isEmpty ?? true) { return "\(dropped) queued lost in a restart" }
         let count = queue?.items.count ?? 0
         if queue?.paused == true { return "Queue paused · \(count)" }
