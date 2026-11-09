@@ -6,22 +6,25 @@ import UIKit
 /// The values match the web client's `tokens.css`; `REDESIGN-SPEC.md` says where
 /// each one comes from.
 enum Quiet {
-    // MARK: Surfaces and ink
+    // MARK: Surfaces and ink, dark measured from Linear's inbox
 
-    static let paper = dynamic(0xfbfcfc, 0x0d0e10)
-    /// Inset blocks and the owner's prompts.
-    static let paper2 = dynamic(0xf4f5f6, 0x141517)
-    /// Pressed rows.
-    static let paper3 = dynamic(0xe8e9eb, 0x1e1f22)
-    static let ink = dynamic(0x151619, 0xedeef0)
-    /// A row's second line.
-    static let ink2 = dynamic(0x383b3f, 0xc9cace)
-    /// Meta, labels, and anything that only informs.
-    static let muted = dynamic(0x5d6066, 0x96989d)
+    static let paper = dynamic(0xfbfbfc, 0x171719)
+    /// The dock, top-bar capsules, row marks, inset blocks, and the owner's prompts.
+    static let paper2 = dynamic(0xf0f0f2, 0x242426)
+    /// The selected dock item and pressed rows.
+    static let paper3 = dynamic(0xe2e2e5, 0x363638)
+    /// An unread row's title, headings, values.
+    static let ink = dynamic(0x151619, 0xeeeeef)
+    /// An unread row's second line.
+    static let ink2 = dynamic(0x4a4c51, 0xa4a4a6)
+    /// A read row's title, meta, times, section labels.
+    static let muted = dynamic(0x6e7076, 0x848486)
+    /// A read row's second line.
+    static let faint = dynamic(0x8e9096, 0x666668)
     /// Hairlines.
-    static let rule = dynamic(0xe0e1e3, 0x242528)
+    static let rule = dynamic(0xe4e4e7, 0x262628)
     /// Outlines, leaders, and pending steps.
-    static let rule2 = dynamic(0xc2c4c7, 0x383b3f)
+    static let rule2 = dynamic(0xc8c9cc, 0x3a3a3c)
 
     // MARK: State tones, the terminal chooser's colours
 
@@ -43,16 +46,24 @@ enum Quiet {
     // MARK: Type: text styles, so every one follows Dynamic Type
 
     enum Fonts {
-        static let title = Font.title2.weight(.semibold)
+        static let title = Font.title.weight(.semibold)
         static let heading = Font.headline
         static let section = Font.subheadline.weight(.semibold)
         static let rowTitle = Font.body.weight(.medium)
         static let rowTitleUnread = Font.body.weight(.semibold)
         static let rowSecondary = Font.subheadline
-        static let meta = Font.system(.footnote, design: .monospaced)
-        /// Caps labels and tags; set them with `Quiet.Metrics.microTracking`.
-        static let micro = Font.system(.caption2, design: .monospaced).weight(.medium)
+        /// Names about a thing: project, model, branch.
+        static let meta = Font.footnote
+        /// A key and value table's label and its value.
+        static let label = Font.subheadline
+        static let value = Font.subheadline
+        /// Mono only for figures, times, code, commands, and paths.
+        static let figure = Font.system(.subheadline, design: .monospaced)
+        static let time = Font.system(.footnote, design: .monospaced)
         static let count = Font.system(.caption, design: .monospaced).weight(.semibold)
+        static let chip = Font.footnote.weight(.medium)
+        /// A card's kicker: `Question`, `atlas-api · opus`, in the card's tone.
+        static let kicker = Font.caption.weight(.semibold)
     }
 
     // MARK: Spacing and rows, in points
@@ -61,22 +72,39 @@ enum Quiet {
         static let gutter: CGFloat = 20
         static let rowPad: CGFloat = 10
         static let lineGap: CGFloat = 3
+        /// A row's leading mark: a monochrome circle with the state at its corner.
+        static let mark: CGFloat = 40
+        static let markNested: CGFloat = 32
+        static let markGap: CGFloat = 12
         static let glyphColumn: CGFloat = 18
         static let glyphGap: CGFloat = 10
         static let row1: CGFloat = 48
         static let row2: CGFloat = 68
         static let row3: CGFloat = 76
+        static let dockHeight: CGFloat = 54
+        static let dockItem: CGFloat = 54
         static let taskRow: CGFloat = 44
         static let sectionAbove: CGFloat = 24
         static let sectionBelow: CGFloat = 8
         static let hairline: CGFloat = 1
-        static let ruledRow: CGFloat = 26
+        static let ruledRow: CGFloat = 36
         static let stepPitch: CGFloat = 36
         static let stepMarker: CGFloat = 16
         static let insetPad: CGFloat = 12
         static let insetRadius: CGFloat = 8
-        static let tagRadius: CGFloat = 3
-        static let microTracking: CGFloat = 0.6
+        static let chipRadius: CGFloat = 6
+    }
+
+    /// How long ago, as Linear writes it: `now`, `2m`, `3h`, `1d`, `2w`.
+    static func age(_ date: Date, now: Date = .now) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3600: return "\(Int(seconds / 60))m"
+        case ..<86_400: return "\(Int(seconds / 3600))h"
+        case ..<604_800: return "\(Int(seconds / 86_400))d"
+        default: return "\(Int(seconds / 604_800))w"
+        }
     }
 
     // MARK: Motion
@@ -175,7 +203,7 @@ struct QuietPulse: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(dim ? 0.45 : 1)
+            .opacity(dim ? 0.7 : 1)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
             .onAppear { dim = !reduceMotion }
             .onChange(of: reduceMotion) { _, reduce in dim = !reduce }
@@ -224,7 +252,7 @@ struct SectionLabel<Trailing: View>: View {
             HStack(alignment: .center, spacing: 8) {
                 Text(title)
                     .font(Quiet.Fonts.section)
-                    .foregroundStyle(Quiet.ink)
+                    .foregroundStyle(Quiet.muted)
                     .lineLimit(1)
                     .textCase(nil)
                     .layoutPriority(1)
@@ -265,9 +293,9 @@ struct Hairline: View {
     }
 }
 
-// MARK: - Meta line and tags
+// MARK: - Meta line and chips
 
-/// Data about a thing in one muted mono line: `atlas-api · opus · main`. Empty parts drop out.
+/// Names about a thing in one muted line: `atlas-api · opus · main`. Empty parts drop out.
 struct MetaLine: View {
     var parts: [String?]
 
@@ -281,108 +309,106 @@ struct MetaLine: View {
     var body: some View {
         Text(text)
             .font(Quiet.Fonts.meta)
-            .monospacedDigit()
             .foregroundStyle(Quiet.muted)
             .lineLimit(1)
             .truncationMode(.tail)
     }
 }
 
-/// A small outlined mono tag in caps (`CLAUDE`, `OPUS·MED`); filled only when active.
-struct MonoTag: View {
+/// A small property chip, like Linear's: provider, model, mode. Outlined;
+/// filled only when active (muted, kept).
+struct Chip: View {
     var text: String
+    var symbol: String? = nil
     var active = false
 
-    init(_ text: String, active: Bool = false) {
+    init(_ text: String, symbol: String? = nil, active: Bool = false) {
         self.text = text
+        self.symbol = symbol
         self.active = active
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.tagRadius, style: .continuous)
-        Text(text.uppercased())
-            .font(Quiet.Fonts.micro)
-            .tracking(Quiet.Metrics.microTracking)
-            .lineLimit(1)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .foregroundStyle(active ? Quiet.paper : Quiet.muted)
-            .background(active ? Quiet.ink : Color.clear, in: shape)
-            .overlay(shape.strokeBorder(active ? Quiet.ink : Quiet.rule2, lineWidth: 1))
-            .fixedSize()
-            .accessibilityAddTraits(active ? .isSelected : [])
+        let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol).imageScale(.small) }
+            Text(text).lineLimit(1)
+        }
+        .font(Quiet.Fonts.chip)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .foregroundStyle(active ? Quiet.ink : Quiet.ink2)
+        .background(active ? Quiet.paper3 : Color.clear, in: shape)
+        .overlay(shape.strokeBorder(active ? Color.clear : Quiet.rule2, lineWidth: 1))
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
-// MARK: - Ruled tables
+// MARK: - Key and value tables
 
-/// One key and value: a muted caps label, a dotted leader, and
-/// the value in mono at the trailing edge. Stacked at accessibility text sizes.
+/// One key and value: the label in muted sans at the leading edge, the value
+/// in ink at the trailing edge, a hairline beneath. `mono` sets a figure, code,
+/// or path in mono. Stacked at accessibility text sizes.
 struct RuledRow<Value: View>: View {
     var label: String
+    var mono = false
+    var divider = true
     @ViewBuilder var value: Value
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 2) {
-                    labelText
-                    value.font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink)
-                }
-            } else {
-                HStack(alignment: .center, spacing: 6) {
-                    labelText.layoutPriority(1)
-                    Leader().frame(minWidth: 12)
-                    value
-                        .font(Quiet.Fonts.meta)
-                        .monospacedDigit()
-                        .foregroundStyle(Quiet.ink)
-                        .multilineTextAlignment(.trailing)
-                        .layoutPriority(2)
+        VStack(spacing: 0) {
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        labelText
+                        styled(value)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(alignment: .center, spacing: 12) {
+                        labelText
+                        Spacer(minLength: 8)
+                        styled(value)
+                            .multilineTextAlignment(.trailing)
+                            .layoutPriority(1)
+                    }
                 }
             }
+            .padding(.vertical, 8)
+            .frame(minHeight: Quiet.Metrics.ruledRow)
+            if divider { Hairline() }
         }
-        .frame(minHeight: Quiet.Metrics.ruledRow)
         .accessibilityElement(children: .combine)
     }
 
+    private func styled(_ value: Value) -> some View {
+        value
+            .font(mono ? Quiet.Fonts.figure : Quiet.Fonts.value)
+            .monospacedDigit()
+            .foregroundStyle(Quiet.ink)
+    }
+
     private var labelText: some View {
-        Text(label.uppercased())
-            .font(Quiet.Fonts.micro)
-            .tracking(Quiet.Metrics.microTracking)
+        Text(label)
+            .font(Quiet.Fonts.label)
             .foregroundStyle(Quiet.muted)
             .lineLimit(1)
     }
 }
 
 extension RuledRow where Value == Text {
-    init(_ label: String, _ value: String) {
+    init(_ label: String, _ value: String, mono: Bool = false, divider: Bool = true) {
         self.label = label
+        self.mono = mono
+        self.divider = divider
         self.value = Text(value)
     }
 }
 
-/// The dots between a ruled row's label and value, at the text's middle like `·`.
-private struct Leader: View {
-    var body: some View {
-        DottedLine()
-            .stroke(Quiet.rule2, style: StrokeStyle(lineWidth: 1, dash: [1, 3]))
-            .frame(height: 1)
-            .accessibilityHidden(true)
-    }
-}
-
-private struct DottedLine: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { path in
-            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-        }
-    }
-}
-
-/// Ruled rows stacked with no boxes around or between them.
+/// Key and value rows stacked with no boxes around them.
 struct RuledTable<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -409,7 +435,7 @@ struct LimitBar: View {
                     }
                 }
             if let resets {
-                Text(resets).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                Text(resets).font(Quiet.Fonts.meta).monospacedDigit().foregroundStyle(Quiet.muted)
             }
         }
         .accessibilityElement()
@@ -428,10 +454,12 @@ struct TintedStatus: View {
     var state: AgentState
     var text: String
     var lineLimit = 1
+    /// Off where a mark beside it already shows the state.
+    var glyph = true
 
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
-            StateGlyph(state: state, size: 9)
+            if glyph { StateGlyph(state: state, size: 9) }
             Text(text)
                 .font(Quiet.Fonts.rowSecondary)
                 .foregroundStyle(state.tone)
@@ -441,13 +469,13 @@ struct TintedStatus: View {
     }
 }
 
-/// Unread: a small dot before the title, in the owner's colour, grey for a muted chat.
+/// Unread: a small dot before the title, in ink, grey for a muted chat.
 struct UnreadDot: View {
     var muted = false
 
     var body: some View {
         Circle()
-            .fill(muted ? Quiet.muted : Color.app)
+            .fill(muted ? Quiet.muted : Quiet.ink)
             .frame(width: 7, height: 7)
             .accessibilityHidden(true)
     }
@@ -613,5 +641,190 @@ private struct StepMarker: View {
             .frame(width: size, height: size)
         }
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Rows: Linear's inbox pattern
+
+/// A row's leading mark: a monochrome symbol (provider, Master, project) or
+/// the chat's picture in a neutral circle, with the state's glyph at its corner.
+struct RowMark: View {
+    var state: AgentState?
+    var symbol: String? = nil
+    var picture: ChatPicture? = nil
+    var size: CGFloat = Quiet.Metrics.mark
+    var dimmed = false
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        let size = size * min(scale, 1.6)
+        ZStack(alignment: .bottomTrailing) {
+            Circle()
+                .fill(Quiet.paper2)
+                .overlay {
+                    switch picture {
+                    case .emoji(let emoji):
+                        Text(emoji).font(.system(size: size * 0.5))
+                    case .image(let id):
+                        PictureImage(id: id) { mark(size) }.clipShape(Circle())
+                    case nil:
+                        mark(size)
+                    }
+                }
+                .frame(width: size, height: size)
+                .opacity(dimmed ? 0.55 : 1)
+            if let state, symbol != nil || picture != nil {
+                StateGlyph(state: state, size: size * 0.26)
+                    .padding(size * 0.06)
+                    .background(Circle().fill(Quiet.paper))
+                    .offset(x: size * 0.08, y: size * 0.08)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func mark(_ size: CGFloat) -> some View {
+        if let symbol {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.4, weight: .medium))
+                .foregroundStyle(Quiet.ink2)
+        } else if let state {
+            StateGlyph(state: state, size: size * 0.3)
+        }
+    }
+}
+
+/// A list row on Linear's inbox pattern: the mark, then a title line with the
+/// unread dot, a grey second line (or a tinted status) with the time at its
+/// end, and an optional mono meta line. Unread rows are bright; read ones dim.
+/// Callers keep their own identifiers, menus, and links around it.
+struct QuietRow<Mark: View, Trailing: View>: View {
+    var title: String
+    /// What the agent is doing or said; ignored when `status` is set.
+    var secondary: String? = nil
+    /// A question or approval shown as its glyph and tinted words instead.
+    var status: (state: AgentState, text: String)? = nil
+    var meta: [String?] = []
+    var time: Date? = nil
+    var unread = 0
+    var muted = false
+    @ViewBuilder var mark: Mark
+    /// Small marks after the title: muted, kept, machine.
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        let fresh = unread > 0
+        HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
+            mark
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(alignment: .center, spacing: 6) {
+                    if fresh { UnreadDot(muted: muted) }
+                    Text(title)
+                        .font(fresh ? Quiet.Fonts.rowTitleUnread : Quiet.Fonts.rowTitle)
+                        .foregroundStyle(fresh ? Quiet.ink : Quiet.muted)
+                        .lineLimit(1)
+                    trailing
+                    Spacer(minLength: 4)
+                    UnreadCount(count: unread)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let status {
+                        // The mark's corner already carries the glyph; the words take the colour.
+                        TintedStatus(state: status.state, text: status.text, lineLimit: 2, glyph: false)
+                    } else if let secondary {
+                        Text(secondary)
+                            .font(Quiet.Fonts.rowSecondary)
+                            .foregroundStyle(fresh ? Quiet.ink2 : Quiet.faint)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    if let time {
+                        // Linear's bare age (`2m`, `1d`), redrawn each minute.
+                        TimelineView(.periodic(from: .now, by: 60)) { context in
+                            Text(Quiet.age(time, now: context.date))
+                                .font(Quiet.Fonts.time)
+                                .foregroundStyle(Quiet.faint)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                }
+                if !meta.isEmpty { MetaLine(meta) }
+            }
+        }
+        .padding(.vertical, Quiet.Metrics.rowPad)
+        .frame(minHeight: Quiet.Metrics.row2, alignment: .top)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension QuietRow where Trailing == EmptyView {
+    init(title: String, secondary: String? = nil, status: (state: AgentState, text: String)? = nil,
+         meta: [String?] = [], time: Date? = nil, unread: Int = 0, muted: Bool = false,
+         @ViewBuilder mark: () -> Mark) {
+        self.init(title: title, secondary: secondary, status: status, meta: meta, time: time,
+                  unread: unread, muted: muted, mark: mark) { EmptyView() }
+    }
+}
+
+// MARK: - Dock
+
+/// One place the dock goes.
+struct DockItem: Identifiable, Hashable {
+    var id: String
+    var symbol: String
+    var label: String
+}
+
+/// The floating bottom dock: one flat capsule of icons, the current one on a
+/// lighter pill, and an action in its own circle beside it. No glass, no shadow.
+struct QuietDock: View {
+    var items: [DockItem]
+    var selected: String?
+    var select: (DockItem) -> Void
+    var action: DockItem? = nil
+    var perform: () -> Void = {}
+    @ScaledMetric(relativeTo: .body) private var height = Quiet.Metrics.dockHeight
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 0) {
+                ForEach(items) { item in
+                    Button { select(item) } label: {
+                        icon(item.symbol)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: height - 8)
+                            .background(item.id == selected ? Quiet.paper3 : Color.clear, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.label)
+                    .accessibilityIdentifier("dock-\(item.id)")
+                    .accessibilityAddTraits(item.id == selected ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .frame(height: height)
+            .background(Quiet.paper2, in: Capsule())
+            if let action {
+                Button(action: perform) {
+                    icon(action.symbol)
+                        .frame(width: height, height: height)
+                        .background(Quiet.paper2, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(action.label)
+                .accessibilityIdentifier("dock-\(action.id)")
+            }
+        }
+        .padding(.horizontal, Quiet.Metrics.gutter)
+    }
+
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 19, weight: .medium))
+            .foregroundStyle(Quiet.ink)
     }
 }
