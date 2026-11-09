@@ -17,13 +17,14 @@ struct PairingView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "rectangle.connected.to.line.below")
                             .font(.system(size: 48, weight: .light))
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(Quiet.ink2)
                             .symbolEffect(.pulse, isActive: connecting)
                         Text("Pair with Muxscope")
-                            .font(.title2.bold())
+                            .font(Quiet.Fonts.title)
+                            .foregroundStyle(Quiet.ink)
                         Text("On your workstation run `muxscope-messaging app pair`, then scan the code.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .font(Quiet.Fonts.rowSecondary)
+                            .foregroundStyle(Quiet.muted)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
@@ -57,8 +58,8 @@ struct PairingView: View {
                 }
                 if let error = model.pairingError {
                     Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(Quiet.alarm)
                     }
                 }
             }
