@@ -16,7 +16,9 @@ enum Quiet {
     /// An unread row's title, headings, values.
     static let ink = dynamic(0x151619, 0xeeeeef)
     /// An unread row's second line.
-    static let ink2 = dynamic(0x4a4c51, 0xa4a4a6)
+    static let ink2 = Color(uiColor: ink2UI)
+    /// `ink2` for UIKit text, such as a message's runs.
+    static let ink2UI = dynamicUI(0x4a4c51, 0xa4a4a6)
     /// A read row's title, meta, times, section labels.
     static let muted = dynamic(0x6e7076, 0x848486)
     /// A read row's second line.
@@ -115,7 +117,11 @@ enum Quiet {
     }
 
     private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
-        Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: dark) : UIColor(rgb: light) })
+        Color(dynamicUI(light, dark))
+    }
+
+    private static func dynamicUI(_ light: UInt32, _ dark: UInt32) -> UIColor {
+        UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: dark) : UIColor(rgb: light) }
     }
 }
 

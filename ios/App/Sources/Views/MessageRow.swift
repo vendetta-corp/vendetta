@@ -754,7 +754,7 @@ extension View {
         padding(.leading, 12)
             .padding(.vertical, 2)
             .overlay(alignment: .leading) { Rectangle().fill(Quiet.rule2).frame(width: 1) }
-            .environment(\.messageInk, MessageInk(text: UIColor(Quiet.ink2)))
+            .environment(\.messageInk, MessageInk(text: Quiet.ink2UI))
             .foregroundStyle(Quiet.ink2)
             .frame(maxWidth: 680, alignment: .leading)
     }

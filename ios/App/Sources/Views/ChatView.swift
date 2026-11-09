@@ -93,31 +93,38 @@ struct ChatView: View {
                 // A sub-manager's two tags may leave no room for the state's
                 // name; its dot stays, and VoiceOver reads it.
                 ViewThatFits(in: .horizontal) {
-                    stateLine(info, managerInline: managerInline, label: true)
-                    stateLine(info, managerInline: managerInline, label: false)
+                    stateLine(info, managerInline: managerInline, label: true, meta: true)
+                    stateLine(info, managerInline: managerInline, label: true, meta: false)
+                    stateLine(info, managerInline: managerInline, label: false, meta: false)
                 }
             }
         }
     }
 
-    /// Below the chat's name: its state, team tags, machine, and when
-    /// auto-delete removes it; the state's name only with `label`.
-    private func stateLine(_ info: Topic, managerInline: Bool, label: Bool) -> some View {
+    /// Where a chat's agent runs: its project and provider, those the app knows.
+    private func runsIn(_ info: Topic) -> [String?] {
+        let provider = model.history.first { $0.topic == info.id }?.provider
+        return [info.group == nil ? nil : model.state.projectName(info), provider.map(NewAgentSheet.providerName)]
+    }
+
+    /// Below the chat's name: its state, where it runs, team tags, machine,
+    /// and when auto-delete removes it; the state's name only with `label`.
+    private func stateLine(_ info: Topic, managerInline: Bool, label: Bool, meta: Bool) -> some View {
         let state = model.shownState(info)
+        let line = meta ? MetaLine(runsIn(info)).text : ""
         return HStack(spacing: 4) {
             // A manager whose name needs the whole line: its tag leads this one.
             if info.manager && !managerInline {
                 ManagerLink(topic: info, part: .manager)
                 Text("·")
             }
-            if state == .starting {
-                Spinner(color: state.color, lineWidth: 1.5).frame(width: 9, height: 9)
-            } else {
-                Circle().fill(state.color).frame(width: 7, height: 7)
-                    .accessibilityLabel(state.label)
-                    .accessibilityHidden(label)
-            }
+            StateGlyph(state: state, size: 8)
+                .accessibilityHidden(label)
             if label { Text(info.declared?.stateLabel ?? state.label) }
+            if !line.isEmpty {
+                Text("·")
+                Text(line)
+            }
             // A sub-manager names its own manager here too.
             if info.managedBy != nil { ManagerLink(topic: info, separated: true, part: .member) }
             if let machine = info.machine, machine.dimmed {
@@ -140,7 +147,7 @@ struct ChatView: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Quiet.muted)
         .lineLimit(1)
         .contentTransition(.opacity)
     }
@@ -250,6 +257,7 @@ struct ChatView: View {
                 .padding(.vertical, 8)
             }
             .chatAnchor()
+            .background { Quiet.paper.ignoresSafeArea() }
             .environment(\.chatScroll, puller)
             .onAppear {
                 if growing { puller.growingAbove = true }
@@ -304,7 +312,7 @@ struct ChatView: View {
                             pinsOpen = false
                             openPage = PageRef(pin)
                         },
-                        close: { withAnimation(.snappy) { pinsOpen = false } }
+                        close: { withAnimation(.quietMotion) { pinsOpen = false } }
                     )
                     .transition(.opacity)
                 }
@@ -324,7 +332,7 @@ struct ChatView: View {
                             done: { finding = nil })
                     }
                     ConnectionBanner()
-                    if let info, info.state == .approval { ApprovalBanner() }
+                    if let info, info.state == .approval { ApprovalBanner(kicker: runsIn(info)) }
                     if let topic, let pins = info?.pins, !pins.isEmpty {
                         PinnedPagesBar(
                             pins: pins, expanded: pinsOpen && pins.count > 1,
@@ -332,7 +340,7 @@ struct ChatView: View {
                                 if pins.count == 1 {
                                     openPage = PageRef(pins[0])
                                 } else {
-                                    withAnimation(.snappy) { pinsOpen.toggle() }
+                                    withAnimation(.quietMotion) { pinsOpen.toggle() }
                                 }
                             },
                             unpin: { pin in Task { await model.unpin(pin, topic: topic) } })
@@ -346,24 +354,28 @@ struct ChatView: View {
                     }
                     if let current = model.speaker.current, current.topic == topic, model.voiceMode == nil {
                         ListenBar(text: current.text)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(.opacity)
                     }
-                    if let topic, feed.queued {
+                    // While the agent works, the working line counts what is queued.
+                    if let topic, feed.queued, !running {
                         QueueBar(topic: topic)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(.opacity)
                     }
                     if running {
                         // The bar reads the tool calls itself: they change all through a turn.
-                        WorkingBar(status: status, tool: { showTools ? feed.currentTool : nil }) {
+                        WorkingBar(
+                            status: status, tool: { showTools ? feed.currentTool : nil },
+                            queued: feed.queued ? topic : nil
+                        ) {
                             if model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, queueMode: $queueMode, compact: true)
                             }
                         }
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(.opacity)
                     }
                     if let voice = model.voiceMode, voice.topic == topic {
                         VoiceModeBar(voice: voice)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(.opacity)
                     } else if let note = info?.access.composerNote {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)
@@ -371,9 +383,9 @@ struct ChatView: View {
                         Composer(topic: topic, replyTo: $replyTo, queueMode: $queueMode, showsModes: !running)
                     }
                 }
-                .animation(.snappy, value: running)
-                .animation(.snappy, value: model.speaker.current?.id)
-                .animation(.snappy, value: model.voiceMode?.topic)
+                .animation(.quietMotion, value: running)
+                .animation(.quietMotion, value: model.speaker.current?.id)
+                .animation(.quietMotion, value: model.voiceMode?.topic)
                 // The bars and message box growing must not cover the newest message.
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
                     if atBottom || puller.following { follow(proxy, animated: false) }
@@ -1142,11 +1154,22 @@ struct JumpButton: View {
             Image(systemName: "chevron.down")
                 .font(.body.weight(.semibold))
                 .frame(width: 44, height: 44)
-                .background(.regularMaterial, in: Circle())
+                .foregroundStyle(Quiet.ink)
+                .background(Quiet.paper2, in: Circle())
+                .overlay(Circle().strokeBorder(Quiet.rule2, lineWidth: 1))
                 .overlay(alignment: .topTrailing) {
-                    if unread > 0 { UnreadBadge(count: unread).offset(x: 6, y: -6) }
+                    if unread > 0 {
+                        Text(unread > 99 ? "99+" : "\(unread)")
+                            .font(Quiet.Fonts.count)
+                            .monospacedDigit()
+                            .foregroundStyle(Quiet.paper)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Quiet.ink, in: Capsule())
+                            .offset(x: 6, y: -6)
+                            .accessibilityLabel("\(unread) unread")
+                    }
                 }
-                .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Jump to latest")
@@ -1155,40 +1178,47 @@ struct JumpButton: View {
 
 /// Approvals are human-only and happen in the provider terminal.
 struct ApprovalBanner: View {
+    /// Where the agent runs, as `project · provider`, when known.
+    var kicker: [String?] = []
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "hand.raised.fill")
-                .font(.title3)
-                .foregroundStyle(.red)
-                .symbolEffect(.pulse, options: .repeating)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Approval required").font(.subheadline.bold())
-                Text("Review it in the agent's terminal. The app never approves provider dialogs.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                StateGlyph(state: .approval, size: 9)
+                Text(MetaLine(["Approval"] + kicker).text)
+                    .font(Quiet.Fonts.kicker)
+                    .foregroundStyle(Quiet.alarm)
+                    .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            Text("Approval required").font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
+            Text("Review it in the agent's terminal. The app never approves provider dialogs.")
+                .font(.footnote)
+                .foregroundStyle(Quiet.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
-        .background(Color.red.opacity(0.1))
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.horizontal, Quiet.Metrics.gutter)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Quiet.paper)
+        .overlay(alignment: .bottom) { Hairline() }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("approval-banner")
         .onAppear { Haptics.attention() }
     }
 }
 
-/// The agent's working state above the composer: one line with the plan's
-/// progress or the current tool call, expanding to the whole plan. The choice
-/// is remembered.
+/// The agent's working state above the composer, on one line: the call in
+/// flight, the todo's progress, and what is queued, opening to the whole todo
+/// as a timeline. The choice is remembered.
 struct WorkingBar<Accessory: View>: View {
     /// The running turn's status message, with its plan or footer.
     var status: Message?
     /// The newest tool call in flight, and how many others are, or with none
-    /// open the turn's last, done. It takes the place of the word and the
-    /// plan's progress, so the line keeps its height. Read as the bar is
-    /// drawn, so a new call redraws the bar, not the view around it.
+    /// open the turn's last, done. Read as the bar is drawn, so a new call
+    /// redraws the bar, not the view around it.
     var tool: () -> (call: ToolCall, others: Int)?
+    /// The chat whose queue the line counts, when anything is queued.
+    var queued: String? = nil
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
@@ -1201,94 +1231,93 @@ struct WorkingBar<Accessory: View>: View {
         let tool = tool()
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-            Button {
-                Haptics.select()
-                withAnimation(.snappy) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    WorkingDots()
-                    if let tool {
-                        // The call in flight says what the agent is doing; the plan stays a tap away.
-                        CurrentToolLine(call: tool.call, others: tool.others)
-                    } else {
-                        // The words never break; the current step gives way first.
-                        Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
-                            .fixedSize()
-                        if let summary, summary.total > 0 {
-                            Text("\(summary.done)/\(summary.total)")
-                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                Button {
+                    Haptics.select()
+                    withAnimation(.quietMotion) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        StateGlyph(state: .running, size: 8)
+                        if let tool {
+                            // The call in flight says what the agent is doing; the plan stays a tap away.
+                            CurrentToolLine(call: tool.call, others: tool.others)
+                        } else {
+                            // The words never break; the current step gives way first.
+                            Text("Working").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
                                 .fixedSize()
-                            if let current = items.first(where: { $0.status == .active })
+                        }
+                        if let summary, summary.total > 0 {
+                            separator
+                            Text("todo \(summary.done)/\(summary.total)")
+                                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                                .fixedSize()
+                            if tool == nil, let current = items.first(where: { $0.status == .active })
                                 ?? items.first(where: { $0.status == .pending })
                             {
-                                Text(current.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                Text(current.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
                             }
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
-                    if plan != nil {
-                        Image(systemName: "chevron.up")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(expanded ? 180 : 0))
-                    }
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
                 }
-                .frame(minHeight: 28)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(plan == nil)
-            .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
-            .accessibilityIdentifier("working-bar")
-            accessory
+                .buttonStyle(.plain)
+                .disabled(plan == nil)
+                .accessibilityHint(plan == nil ? "" : expanded ? "Hides the plan" : "Shows the plan")
+                .accessibilityIdentifier("working-bar")
+                if let queued {
+                    // Its own tap: it opens the queue, as the queue's line does.
+                    QueueBar(topic: queued, inline: true)
+                }
+                accessory
             }
             if expanded, plan != nil {
                 ScrollView {
                     if let summary {
-                        PlanView(plan: summary)
+                        StepTimeline(plan: summary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     } else if let footer {
-                        Text(styled(footer.text, bold: footer.bold)).font(.callout)
+                        Text(styled(footer.text, bold: footer.bold)).font(.callout).foregroundStyle(Quiet.ink2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .frame(maxHeight: 260)
                 .fixedSize(horizontal: false, vertical: true)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .background(Quiet.paper)
+        .overlay(alignment: .top) { Hairline() }
+    }
+
+    private var separator: some View {
+        Text("·").font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
     }
 }
 
-/// The tool call in flight, on one line as Claude Code shows it: the tool,
-/// then what it was given, then how many other calls are in flight. A done
-/// call, the last the agent made as it thinks before the next, is dimmed.
+/// The tool call in flight, on one line: the tool in ink, then what it was
+/// given in mono, then how many other calls are in flight. A done call, the
+/// last the agent made as it thinks before the next, is dimmed.
 struct CurrentToolLine: View {
     var call: ToolCall
     var others: Int
 
     var body: some View {
         HStack(spacing: 6) {
-            Group {
-                if call.done {
-                    Text(call.name).foregroundStyle(.secondary)
-                } else {
-                    Text(call.name).fontWeight(.semibold).foregroundStyle(.tint)
-                }
-            }
-            .lineLimit(1)
-            .layoutPriority(1)
+            Text(call.name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)
+                .lineLimit(1)
+                .fixedSize()
             if let detail = call.detail {
-                Text(detail).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
             }
             if others > 0 {
-                Text("+\(others)").monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                Text("+\(others)").font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted).fixedSize()
             }
         }
-        .font(.subheadline)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             [call.name, call.detail, call.done ? "done" : nil, others > 0 ? "and \(others) more" : nil].compactMap { $0 }
@@ -1531,38 +1560,56 @@ struct VoiceModeBar: View {
     }
 }
 
-/// Messages waiting for the end of the agent's turn: one line that opens the queue.
+/// Messages waiting for the end of the agent's turn: one line that opens the
+/// queue, or, `inline`, its count on the working line.
 struct QueueBar: View {
     @Environment(AppModel.self) private var model
     let topic: String
+    var inline = false
     @State private var open = false
 
     var body: some View {
         let chat = model.feed(topic)
         let queue = chat.queue
         let dropped = chat.dropped?.count ?? 0
+        let warn = queue?.paused == true || dropped > 0
         Button {
             Haptics.select()
             open = true
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: queue?.paused == true ? "pause.circle.fill" : "clock.arrow.circlepath")
-                    .foregroundStyle(queue?.paused == true || dropped > 0 ? Color.orange : Color.app)
-                Text(summary(queue, dropped: dropped)).font(.subheadline.weight(.medium)).lineLimit(1)
-                if let next = queue?.items.first {
-                    Text(next.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            if inline {
+                HStack(spacing: 6) {
+                    Text("·").foregroundStyle(Quiet.faint)
+                    Text(summary(queue, dropped: dropped))
+                        .foregroundStyle(warn ? Quiet.ask : Quiet.muted)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .font(Quiet.Fonts.time)
+                .monospacedDigit()
+                .fixedSize()
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: queue?.paused == true ? "pause.circle" : "clock.arrow.circlepath")
+                        .foregroundStyle(warn ? Quiet.ask : Quiet.muted)
+                    Text(summary(queue, dropped: dropped)).font(Quiet.Fonts.time).monospacedDigit()
+                        .foregroundStyle(warn ? Quiet.ask : Quiet.ink2).lineLimit(1).fixedSize()
+                    if let next = queue?.items.first {
+                        Text(next.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(Quiet.muted)
+                }
+                .frame(minHeight: 28)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .frame(minHeight: 28)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .background(inline ? Color.clear : Quiet.paper)
+        .overlay(alignment: .top) { if !inline { Hairline() } }
         .accessibilityIdentifier("queue-bar")
         .sheet(isPresented: $open) { QueueSheet(topic: topic) }
     }
@@ -1738,16 +1785,22 @@ struct AgentInfoSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let info {
-                    content(info)
-                } else if let failure {
-                    ContentUnavailableView(
-                        "Couldn't Read Usage", systemImage: "exclamationmark.triangle", description: Text(failure))
-                } else {
-                    ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let info {
+                        content(info)
+                    } else if let failure {
+                        ContentUnavailableView(
+                            "Couldn't Read Usage", systemImage: "exclamationmark.triangle", description: Text(failure))
+                            .padding(.top, 40)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    }
                 }
+                .padding(.horizontal, Quiet.Metrics.gutter)
+                .padding(.bottom, 24)
             }
+            .background { Quiet.paper.ignoresSafeArea() }
             // Below the bar, clear of its buttons; the app's own toasts are under this sheet.
             .overlay(alignment: .top) { ToastView() }
             .navigationTitle(model.state.displayName(topic))
@@ -1850,36 +1903,38 @@ struct AgentInfoSheet: View {
 
     @ViewBuilder private func content(_ info: AgentInfo) -> some View {
         if info.supported == false {
-            Section {
-                Text("Muxscope can't read usage for \(info.providerName) agents yet.").foregroundStyle(.secondary)
-            }
+            Text("Muxscope can't read usage for \(info.providerName) agents yet.")
+                .foregroundStyle(Quiet.muted)
+                .padding(.top, Quiet.Metrics.sectionAbove)
         } else {
-            Section("Model") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(info.model?.name ?? info.model?.id ?? "Not recorded").font(.title3.weight(.semibold))
-                    HStack(spacing: 6) {
-                        chip(info.providerName, tint: .secondary)
-                        if let effort = info.model?.effort { chip("\(effort) effort", tint: .app) }
-                    }
-                    if let detail = info.model?.detail {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
-                    }
+            SectionLabel(title: "Model")
+            VStack(alignment: .leading, spacing: 8) {
+                Text(info.model?.name ?? info.model?.id ?? "Not recorded")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Quiet.ink)
+                HStack(spacing: 6) {
+                    Chip(info.providerName)
+                    if let effort = info.model?.effort { Chip("\(effort) effort") }
                 }
-                .padding(.vertical, 2)
+                if let detail = info.model?.detail {
+                    Text(detail).font(.caption).foregroundStyle(Quiet.muted)
+                }
             }
-            Section("Context") { context(info.context) }
-            if let session = info.session { Section("This Session") { self.session(session) } }
+            .padding(.top, 10)
+            SectionLabel(title: "Context")
+            context(info.context).padding(.top, 4)
+            if let session = info.session {
+                SectionLabel(title: "This Session")
+                rows(self.session(session))
+            }
             let limits = info.limits ?? []
-            if !limits.isEmpty || info.plan != nil || info.credits != nil {
-                Section("Limits") {
-                    ForEach(limits) { limit($0) }
-                    if let plan = info.plan { LabeledContent("Plan", value: AgentInfo.planName(plan)) }
-                    if let credits = info.credits, credits.unlimited == true || credits.balance != nil {
-                        LabeledContent("Credits", value: credits.unlimited == true ? "Unlimited" : credits.balance ?? "")
-                    }
-                }
+            let more = self.more(info)
+            if !limits.isEmpty || !more.isEmpty {
+                SectionLabel(title: "Limits")
+                ForEach(limits) { limit($0) }
+                rows(more)
             }
-            Section {
+            Group {
                 if let asOf = info.asOfMs {
                     Text("From the agent's own records, as of \(Date(timeIntervalSince1970: TimeInterval(asOf) / 1000), format: .relative(presentation: .named)).")
                 } else {
@@ -1887,87 +1942,80 @@ struct AgentInfoSheet: View {
                 }
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
-            .listRowBackground(Color.clear)
+            .foregroundStyle(Quiet.muted)
+            .padding(.top, Quiet.Metrics.sectionAbove)
         }
     }
 
-    private func chip(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.12), in: Capsule())
-    }
-
-    /// Green while there is room, amber as it fills, red near the end.
-    private func fill(_ fraction: Double) -> Color {
-        fraction < 0.6 ? .green : fraction < 0.85 ? .orange : .red
+    /// Key and value rows, a hairline under each but the last.
+    private func rows(_ rows: [(label: String, value: String)]) -> some View {
+        RuledTable {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                RuledRow(row.label, row.value, mono: true, divider: index < rows.count - 1)
+            }
+        }
     }
 
     @ViewBuilder private func context(_ context: AgentInfo.Context?) -> some View {
         if let used = context?.used {
             if let fraction = context?.fraction, let window = context?.window {
-                VStack(alignment: .leading, spacing: 8) {
-                    ProgressView(value: fraction).tint(fill(fraction))
-                    HStack {
-                        Text("\(AgentInfo.tokens(used)) of \(AgentInfo.tokens(window)) tokens")
-                        Spacer()
-                        Text("\(Int((fraction * 100).rounded()))%").monospacedDigit().foregroundStyle(fill(fraction))
-                    }
-                    .font(.subheadline)
-                }
-                .padding(.vertical, 4)
+                RuledRow(
+                    "In use", "\(AgentInfo.tokens(used)) of \(AgentInfo.tokens(window)) · \(Int((fraction * 100).rounded()))%",
+                    mono: true, divider: false)
+                LimitBar(fraction: fraction)
             } else {
-                Text("\(AgentInfo.tokens(used)) tokens in context")
+                RuledRow("In use", "\(AgentInfo.tokens(used)) tokens", mono: true, divider: false)
             }
         } else {
-            Text("Not recorded").foregroundStyle(.secondary)
+            Text("Not recorded").foregroundStyle(Quiet.muted).padding(.vertical, 8)
         }
     }
 
-    @ViewBuilder private func session(_ session: AgentInfo.Session) -> some View {
-        if let input = session.input { LabeledContent("Input", value: AgentInfo.tokens(input)) }
+    private func session(_ session: AgentInfo.Session) -> [(label: String, value: String)] {
+        var rows: [(label: String, value: String)] = []
+        if let input = session.input { rows.append(("Input", AgentInfo.tokens(input))) }
         if let output = session.output {
-            LabeledContent {
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(AgentInfo.tokens(output))
-                    if let reasoning = session.reasoning, reasoning > 0 {
-                        Text("\(AgentInfo.tokens(reasoning)) thinking").font(.caption)
-                    }
-                }
-            } label: {
-                Text("Output")
-            }
+            let thinking = session.reasoning.flatMap { $0 > 0 ? " · \(AgentInfo.tokens($0)) thinking" : nil } ?? ""
+            rows.append(("Output", AgentInfo.tokens(output) + thinking))
         }
-        if let read = session.cacheRead { LabeledContent("Cache read", value: AgentInfo.tokens(read)) }
-        if let write = session.cacheWrite { LabeledContent("Cache write", value: AgentInfo.tokens(write)) }
-        if let responses = session.responses { LabeledContent("Responses", value: "\(responses)") }
-        if let cost = session.costUSD { LabeledContent("Cost", value: cost.formatted(.currency(code: "USD"))) }
+        if let read = session.cacheRead { rows.append(("Cache read", AgentInfo.tokens(read))) }
+        if let write = session.cacheWrite { rows.append(("Cache write", AgentInfo.tokens(write))) }
+        if let responses = session.responses { rows.append(("Responses", "\(responses)")) }
+        if let cost = session.costUSD { rows.append(("Cost", cost.formatted(.currency(code: "USD")))) }
+        return rows
+    }
+
+    /// The plan and credits, under the limits.
+    private func more(_ info: AgentInfo) -> [(label: String, value: String)] {
+        var rows: [(label: String, value: String)] = []
+        if let plan = info.plan { rows.append(("Plan", AgentInfo.planName(plan))) }
+        if let credits = info.credits, credits.unlimited == true || credits.balance != nil {
+            rows.append(("Credits", credits.unlimited == true ? "Unlimited" : credits.balance ?? ""))
+        }
+        return rows
     }
 
     private func limit(_ limit: AgentInfo.Limit) -> some View {
-        let used = (limit.usedPercent ?? 0) / 100
-        return VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text([limit.name, limit.scope].compactMap { $0 }.joined(separator: " · ")).font(.subheadline.weight(.medium))
+                Text([limit.name, limit.scope].compactMap { $0 }.joined(separator: " · "))
+                    .font(Quiet.Fonts.label)
+                    .foregroundStyle(Quiet.muted)
                 Spacer()
                 if let percent = limit.usedPercent {
-                    Text("\(Int(percent.rounded()))%").monospacedDigit().foregroundStyle(fill(used))
+                    Text("\(Int(percent.rounded()))%").font(Quiet.Fonts.figure).monospacedDigit().foregroundStyle(Quiet.ink)
                 }
             }
-            ProgressView(value: min(max(used, 0), 1)).tint(fill(used))
-            HStack {
-                if let resets = limit.resetsAtMs { Text("Resets in \(AgentInfo.countdown(to: resets))") }
-                Spacer()
-                if let asOf = limit.asOfMs {
-                    Text("as of \(Date(timeIntervalSince1970: TimeInterval(asOf) / 1000), format: .relative(presentation: .named))")
-                }
+            LimitBar(
+                fraction: (limit.usedPercent ?? 0) / 100,
+                resets: limit.resetsAtMs.map { "resets in \(AgentInfo.countdown(to: $0))" })
+            if let asOf = limit.asOfMs {
+                Text("as of \(Date(timeIntervalSince1970: TimeInterval(asOf) / 1000), format: .relative(presentation: .named))")
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(Quiet.faint)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
     }
 }
