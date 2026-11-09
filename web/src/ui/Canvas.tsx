@@ -807,8 +807,9 @@ const Labels = memo(function Labels({
               }}
               onDoubleClick={() => f.project && store.show({ kind: "project", project: f.project })}
             >
-              <span className={cx("canvas-label__dot", `is-${f.state}`)} />
+              <span className="canvas-label__glyph" />
               {f.project || "No project"}
+              <span className={cx("canvas-label__dot", `is-${f.state}`)} />
             </div>
           </div>
         );
