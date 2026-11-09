@@ -220,6 +220,8 @@ timeout_seconds = 120
 - `/delete` (after **Yes, delete** on Telegram and in the app) or `x`/`X` in the
   chooser (after you confirm) SIGTERMs the exact agent once. After it has exited, its topic is deleted. The
   chooser's confirmation lists every affected conversation and topic.
+- A deleted conversation you resume later, from a terminal or the history, gets a
+  new topic and app chat; the deleted ones never come back.
 - With `[auto_delete]` on, a conversation stopped longer than its `after` is
   deleted the same way, topic and app chat included, unless it is kept (`/keep`,
   `muxscope agent keep`, the chooser, or the apps' Keep). Its files stay.

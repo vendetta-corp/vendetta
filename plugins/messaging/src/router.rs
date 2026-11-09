@@ -6942,18 +6942,48 @@ impl Router {
         }
         if self.state.topics.iter().any(|topic| {
             topic.deleted
-                && (topic.conversation_key == agent.conversation_key
-                    || (!topic.session_known
-                        && !topic.superseded
-                        && topic.process_key == agent.process_key))
+                && topic.conversation_key != agent.conversation_key
+                && !topic.session_known
+                && !topic.superseded
+                && topic.process_key == agent.process_key
         }) {
             return Ok(());
         }
-        let exact = self
-            .state
-            .topics
-            .iter()
-            .position(|topic| topic.conversation_key == agent.conversation_key);
+        // A conversation whose topic was deleted gets a new one only once it is
+        // resumed: its deleted process exited and another, live process of the
+        // same provider holds it. The deleted topic itself is never recreated.
+        let revived =
+            self.state.topics.iter().position(|topic| {
+                topic.deleted && topic.conversation_key == agent.conversation_key
+            });
+        if let Some(index) = revived {
+            let topic = &self.state.topics[index];
+            if !topic.session_known
+                || agent.session_id.is_empty()
+                || topic.pending.is_some()
+                || topic.provider != agent.provider
+                || topic.process_key == agent.process_key
+                || self.state.topics.iter().enumerate().any(|(other, topic)| {
+                    other != index
+                        && (topic.conversation_key == agent.conversation_key
+                            || (!topic.session_known && topic.process_key == agent.process_key))
+                })
+                || !self
+                    .control
+                    .process_replaced(&topic.process_key, &agent.process_key)
+            {
+                return Ok(());
+            }
+        }
+        let exact = revived
+            .is_none()
+            .then(|| {
+                self.state
+                    .topics
+                    .iter()
+                    .position(|topic| topic.conversation_key == agent.conversation_key)
+            })
+            .flatten();
         let provisional = (!agent.session_id.is_empty())
             .then(|| {
                 self.state.topics.iter().position(|topic| {
@@ -7050,7 +7080,7 @@ impl Router {
             return Ok(());
         }
         ensure!(
-            self.state.topics.len() < MAX_TOPICS,
+            revived.is_some() || self.state.topics.len() < MAX_TOPICS,
             "Messaging topic limit reached"
         );
         let cursor = if self
@@ -7092,7 +7122,7 @@ impl Router {
         );
         let group = self.project_group(&agent.project)?;
         self.active()?;
-        self.state.topics.push(Topic {
+        let mut topic = Topic {
             provider: agent.provider.clone(),
             conversation_key: agent.conversation_key.clone(),
             process_key: agent.process_key.clone(),
@@ -7134,9 +7164,18 @@ impl Router {
             project: String::new(),
             title: String::new(),
             replies: Vec::new(),
-        });
+        };
+        let index = if let Some(index) = revived {
+            // The deleted topic's no-replay watermarks stay with the conversation.
+            topic.retired_operations =
+                std::mem::take(&mut self.state.topics[index].retired_operations);
+            self.state.topics[index] = topic;
+            index
+        } else {
+            self.state.topics.push(topic);
+            self.state.topics.len() - 1
+        };
         self.save()?;
-        let index = self.state.topics.len() - 1;
         if self.state.topics[index].destination.is_none() {
             self.active()?;
             let destination = self
@@ -11620,7 +11659,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_terminates_before_removing_topic_and_stays_deleted_after_restart() {
+    fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
         let (directory, harness, mut router) = fixture("running");
         router.tick().unwrap();
         let destination = router.state.topics[0].destination.clone().unwrap();
@@ -11631,7 +11670,10 @@ mod tests {
         router.handle(&click).unwrap();
         router.handle(&click).unwrap();
         assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
-        assert_eq!(harness.lock().deleted_topics, [destination]);
+        assert_eq!(
+            harness.lock().deleted_topics,
+            std::slice::from_ref(&destination)
+        );
         assert!(harness.lock().agents.is_empty());
         drop(router);
         // Even rediscovery of this conversation must not recreate the topic.
@@ -11649,6 +11691,27 @@ mod tests {
         assert_eq!(harness.lock().creates, 1);
         assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
         assert_eq!(harness.lock().send_attempts, sent);
+        // Another process of the conversation, not proven a replacement of
+        // the deleted one, gets nothing either.
+        harness.lock().agents[0]["process_key"] = json!("process-resumed");
+        harness.lock().agents[0]["id"] = json!("live-resumed");
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 1);
+        assert!(router.state.topics[0].deleted);
+        // Once the core proves the deleted process exited and this one holds the
+        // conversation, the resumed conversation gets a new topic in its place.
+        harness
+            .lock()
+            .replaced
+            .push(("process-a".into(), "process-resumed".into()));
+        router.tick().unwrap();
+        assert_eq!(harness.lock().creates, 2);
+        assert_eq!(router.state.topics.len(), 1);
+        let topic = &router.state.topics[0];
+        assert!(!topic.deleted && !topic.closed && topic.pending.is_none());
+        assert_eq!(topic.process_key, "process-resumed");
+        assert_ne!(topic.destination.as_ref(), Some(&destination));
+        assert_eq!(harness.lock().deleted_topics, [destination]);
     }
 
     #[test]
