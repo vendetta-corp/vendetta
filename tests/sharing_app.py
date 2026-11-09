@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_machine_live import PAGES, Device, connect, listening  # noqa: E402
 from app_transport import free_port  # noqa: E402
-from machines import BINARY, KEY, MODEL, RELAY, Owner, run, tiny_png, wait  # noqa: E402
+from machines import BINARY, RELAY, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
 from web_push import PushService, bun  # noqa: E402
 
 PEOPLE = ('georgi', 'ana')
@@ -101,21 +101,20 @@ def main():
 listen = "127.0.0.1:{ports[person]}"
 public_url = "wss://{person}.example.invalid:{ports[person]}/v1"
 ''' for person in PEOPLE}
-    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + f'''
+    model, proxy_table = proxy_fixture(scratch)
+    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
 prefix = "{prefix}"
 memory = "1g"
 
-[machines.projects.{name}]
-repo = "{repo}"
-
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''' + app['georgi'])
     configs['ana'].write_text(owned_worker.tmux_table(tmux['ana']) + app['ana'])
+    owned_worker.container_projects(envs['georgi'], {name: repo})
     cli = [str(BINARY), '--config', str(configs['georgi']), 'machine']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
@@ -129,26 +128,13 @@ listen = "{relay_socket}"
         tag = json.loads((scratch / 'georgi/state/muxscope/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=envs['georgi'])
         clone = scratch / 'georgi/state/muxscope/machines' / name / name
-        inbox = clone.parent / 'inbox'
-        shutil.copy(MODEL, inbox / 'model.py')
         inside = [runtime, 'exec', container]
         wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the machine\'s tmux session')
-        run([*inside, 'sh', '-c', f'nohup python3 {inbox}/model.py 127.0.0.1 8765 >/tmp/model.log 2>&1 &'])
-        for variable, value in (('ANTHROPIC_API_KEY', KEY), ('ANTHROPIC_BASE_URL', 'http://127.0.0.1:8765'),
-                                ('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1')):
-            run([*inside, 'tmux', '-L', 'muxscope', 'set-environment', '-g', variable, value])
-        run([*inside, 'python3', '-c', f'''
-import json, os
-path = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json")
-data = json.load(open(path))
-data["customApiKeyResponses"] = {{"approved": ["{KEY[-20:]}"], "rejected": []}}
-json.dump(data, open(path, "w"))
-'''])
         png = tiny_png()
         run([*inside, 'python3', '-c', f'open("{clone}/plot.png", "wb").write(bytes.fromhex("{png.hex()}"))'])
         run([*inside, 'sh', '-c', f'mkdir -p {PAGES} && echo "<p>shared plan</p>" > {PAGES}/plan.html'])
-        print('PASS image build, machine create, and the model inside')
+        print('PASS image build and machine create, its Claude through the proxy')
 
         for person in PEOPLE:
             run(['tmux', '-S', str(tmux[person]), '-f', '/dev/null', 'new-session', '-d', '-s',
@@ -233,6 +219,17 @@ json.dump(data, open(path, "w"))
             received
         topic = theirs['id']
         print('PASS a project share from the app: ana\'s chat in a group of its own, georgi\'s lists her')
+
+        # The admin's real worker methods: the container project with its share, and the proxy's status.
+        listed = request(georgi, 'projects', 'list')
+        assert listed['ok'], listed
+        project = next(p for p in listed['value']['projects'] if p['name'] == name)
+        assert project['shares'] == [{'id': share_id, 'name': 'Ana'}], project
+        login = request(georgi, 'claude_login')
+        assert login['ok'] and login['value']['plugin'] == 'running', login
+        assert any(t['id'] == f'machine:{name}' for t in login['value']['targets']), login
+        assert 'token' not in json.dumps(login['value']).lower(), login
+        print('PASS the admin\'s device lists its container project with the share, and the Claude login\'s status')
 
         assert not request(georgi, 'shares', 'set_role', {'id': share_id, 'role': 'viewer'})['ok']
         # The sharer alone stops, renames, and deletes.
@@ -335,6 +332,7 @@ json.dump(data, open(path, "w"))
         raise
     finally:
         workers.close()
+        model.terminate()
         run([runtime, 'rm', '--force', container], check=False)
         for volume in (f'{container}-claude', f'{container}-state'):
             run([runtime, 'volume', 'rm', volume], check=False)

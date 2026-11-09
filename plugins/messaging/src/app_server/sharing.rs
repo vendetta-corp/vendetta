@@ -83,7 +83,7 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             Ok(match action {
                 "list" => ("people", json!({})),
                 "instances" => ("instances", json!({})),
-                "add" => ("instance_add", picked(&["name", "display_name"])),
+                "add" => ("instance_add", picked(&["name", "display_name", "port"])),
                 "pair" => ("instance_pair", json!({"name": text("name")?})),
                 "update" => ("instance_update", picked(&["name"])),
                 "remove_plan" => ("instance_remove_plan", json!({"name": text("name")?})),
@@ -108,7 +108,7 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 )),
                 "start" => machine("machine_start"),
                 "stop" => machine("machine_stop"),
-                "recreate" => machine("machine_recreate"),
+                "recreate" => Ok(("machine_recreate", picked(&["instance", "name", "stop"]))),
                 "fetch" => machine("machine_fetch"),
                 "update" => machine("machine_update"),
                 "remove_plan" => Ok((
@@ -149,8 +149,46 @@ fn result(shared: &Shared, kind: &str, action: &str, value: Value) -> Value {
         ("people", "list") => people(&value),
         (_, "remove_plan") => json!({"plan": value["plan"].to_string(), "lines": value["lines"]}),
         ("shares", "list") => shares(shared, &value),
+        ("projects", "list") => projects(shared, value),
         _ => value,
     }
+}
+
+/// `container_projects` as the app lists it: each share by its person's
+/// display name, as the share sheet shows it.
+fn projects(shared: &Shared, mut value: Value) -> Value {
+    let names: std::collections::HashMap<String, String> = client(shared)
+        .and_then(|client| client.call_timeout("people", json!({}), CALL_TIMEOUT))
+        .ok()
+        .and_then(|people| people["people"].as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|person| {
+            Some((
+                person["name"].as_str()?.to_owned(),
+                person["display_name"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    for project in value["projects"].as_array_mut().into_iter().flatten() {
+        let shares: Vec<wire::ShareTo> = project["shares"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|share| {
+                let person = share["person"].as_str()?;
+                Some(wire::ShareTo {
+                    id: share["id"].as_str()?.to_owned(),
+                    name: names
+                        .get(person)
+                        .cloned()
+                        .unwrap_or_else(|| person.to_owned()),
+                })
+            })
+            .collect();
+        project["shares"] = json!(shares);
+    }
+    value
 }
 
 /// `people {}` as the app lists it: this person first, marked `me`.
