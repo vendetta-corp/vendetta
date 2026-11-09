@@ -14,102 +14,102 @@ struct SettingsView: View {
     @AppStorage(AlertPlayer.soundsKey) private var alertSounds = true
 
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 14) {
-                    AgentAvatar(
-                        name: "Muxscope", state: nil, symbol: "server.rack",
-                        colors: (Color.app.opacity(0.8), Color.app), size: 48)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(model.server?.host() ?? "Not paired").font(.headline).lineLimit(1)
-                        connection.font(.subheadline)
-                    }
-                }
-                .padding(.vertical, 4)
-                if let device = model.state.device {
-                    LabeledContent { Text(device).font(.footnote.monospaced()) } label: {
-                        SettingsLabel("This device", symbol: "iphone", color: .gray)
-                    }
-                }
-                Button {
-                    Haptics.select()
-                    model.reconnectNow()
-                } label: {
-                    SettingsLabel("Reconnect", symbol: "arrow.triangle.2.circlepath", color: .blue)
+        List {
+            HStack(spacing: Quiet.Metrics.markGap) {
+                RowMark(state: nil, symbol: "server.rack", size: 48)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.server?.host() ?? "Not paired")
+                        .font(Quiet.Fonts.heading)
+                        .foregroundStyle(Quiet.ink)
+                        .lineLimit(1)
+                    connection.font(Quiet.Fonts.rowSecondary)
                 }
             }
-            Section {
-                NavigationLink(value: Route.sharing) {
-                    SettingsLabel("Sharing", symbol: "person.2.fill", color: .teal)
-                }
-                .accessibilityIdentifier("settings-sharing")
-                if model.state.admin {
-                    NavigationLink(value: Route.people) {
-                        SettingsLabel("People", symbol: "person.3.fill", color: .blue)
-                    }
-                    .accessibilityIdentifier("settings-people")
-                    NavigationLink(value: Route.claudeLogin) {
-                        SettingsLabel("Claude Login", symbol: "key.fill", color: .orange)
-                    }
-                    .accessibilityIdentifier("settings-claude-login")
-                }
-            } footer: {
-                if model.state.admin {
-                    Text("People and the Claude login are yours to manage as this computer's admin.")
-                }
+            .padding(.vertical, 12)
+            .quietSettingsRow(separator: false)
+            if let device = model.state.device {
+                RuledRow("This device", device, mono: true, divider: false).quietSettingsRow()
             }
-            Section {
-                Picker(selection: $appearance) {
-                    ForEach(Appearance.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    SettingsLabel("Appearance", symbol: "circle.lefthalf.filled", color: .indigo)
-                }
-                .accessibilityIdentifier("appearance")
+            Button {
+                Haptics.select()
+                model.reconnectNow()
+            } label: {
+                SettingsLabel("Reconnect", symbol: "arrow.triangle.2.circlepath", color: .blue)
             }
-            Section {
-                AccentPicker()
-            } header: {
-                Text("Color")
-            } footer: {
-                Text("Buttons, links, your message bubbles, and highlights.")
+            .quietSettingsRow()
+
+            SectionLabel(title: "Sharing").quietSettingsRow(separator: false)
+            NavigationLink(value: Route.sharing) {
+                SettingsLabel("Sharing", symbol: "person.2", color: .teal)
             }
-            Section {
-                Picker(selection: $projectLimit) {
-                    ForEach(TopicListView.projectLimits, id: \.self) { limit in
-                        Text(limit == 0 ? "All" : "\(limit)").tag(limit)
-                    }
-                } label: {
-                    SettingsLabel("Agents per Project", symbol: "rectangle.stack", color: .orange)
+            .accessibilityIdentifier("settings-sharing")
+            .quietSettingsRow()
+            if model.state.admin {
+                NavigationLink(value: Route.people) {
+                    SettingsLabel("People", symbol: "person.3", color: .blue)
                 }
-                .accessibilityIdentifier("project-limit")
-                Toggle(isOn: $foldResponses) {
-                    SettingsLabel("Collapse In-Between Responses", symbol: "rectangle.compress.vertical", color: .teal)
+                .accessibilityIdentifier("settings-people")
+                .quietSettingsRow()
+                NavigationLink(value: Route.claudeLogin) {
+                    SettingsLabel("Claude Login", symbol: "key", color: .orange)
                 }
-                .accessibilityIdentifier("fold-responses")
-                Toggle(isOn: $showThinking) {
-                    SettingsLabel("Show Thinking", symbol: "brain", color: .purple)
-                }
-                .accessibilityIdentifier("show-thinking")
-                Toggle(isOn: $showTools) {
-                    SettingsLabel("Show Current Tools", symbol: "wrench.and.screwdriver", color: .gray)
-                }
-                .accessibilityIdentifier("show-tools")
-            } header: {
-                Text("Chats")
-            } footer: {
-                Text("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label, and a working agent's current tool call in the bar above the message box; these two settings are this device's alone.")
+                .accessibilityIdentifier("settings-claude-login")
+                .quietSettingsRow()
+                note("People and the Claude login are yours to manage as this computer's admin.")
             }
-            Section {
+
+            SectionLabel(title: "Look").quietSettingsRow(separator: false)
+            Picker(selection: $appearance) {
+                ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+            } label: {
+                SettingsLabel("Appearance", symbol: "circle.lefthalf.filled", color: .indigo)
+            }
+            .accessibilityIdentifier("appearance")
+            .quietSettingsRow()
+            AccentPicker().quietSettingsRow()
+            note("Color: buttons, links, your message bubbles, and highlights.")
+
+            SectionLabel(title: "Chats").quietSettingsRow(separator: false)
+            Picker(selection: $projectLimit) {
+                ForEach(TopicListView.projectLimits, id: \.self) { limit in
+                    Text(limit == 0 ? "All" : "\(limit)").tag(limit)
+                }
+            } label: {
+                SettingsLabel("Agents per Project", symbol: "rectangle.stack", color: .orange)
+            }
+            .accessibilityIdentifier("project-limit")
+            .quietSettingsRow()
+            Toggle(isOn: $foldResponses) {
+                SettingsLabel("Collapse In-Between Responses", symbol: "rectangle.compress.vertical", color: .teal)
+            }
+            .accessibilityIdentifier("fold-responses")
+            .quietSettingsRow()
+            Toggle(isOn: $showThinking) {
+                SettingsLabel("Show Thinking", symbol: "brain", color: .purple)
+            }
+            .accessibilityIdentifier("show-thinking")
+            .quietSettingsRow()
+            Toggle(isOn: $showTools) {
+                SettingsLabel("Show Current Tools", symbol: "wrench.and.screwdriver", color: .gray)
+            }
+            .accessibilityIdentifier("show-tools")
+            .quietSettingsRow()
+            note("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label, and a working agent's current tool call in the bar above the message box; these two settings are this device's alone.")
+
+            SectionLabel(title: "Notifications").quietSettingsRow(separator: false)
+            Group {
                 switch notifications {
                 case .authorized, .provisional, .ephemeral:
-                    LabeledContent { Text("On") } label: {
-                        SettingsLabel("Notifications", symbol: "bell.badge.fill", color: .red)
+                    LabeledContent {
+                        Text("On").font(Quiet.Fonts.value).foregroundStyle(Quiet.ink)
+                    } label: {
+                        SettingsLabel("Notifications", symbol: "bell.badge", color: .red)
                     }
                 case .denied:
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     } label: {
-                        SettingsLabel("Enable in Settings", symbol: "bell.slash.fill", color: .red)
+                        SettingsLabel("Enable in Settings", symbol: "bell.slash", color: .red)
                     }
                 default:
                     Button {
@@ -118,31 +118,46 @@ struct SettingsView: View {
                             await refresh()
                         }
                     } label: {
-                        SettingsLabel("Enable Notifications", symbol: "bell.fill", color: .red)
+                        SettingsLabel("Enable Notifications", symbol: "bell", color: .red)
                     }
                 }
-                Toggle(isOn: $alertSounds) {
-                    SettingsLabel("Alert Sounds", symbol: "speaker.wave.3.fill", color: .orange)
-                }
-                .accessibilityIdentifier("alert-sounds")
-            } footer: {
-                Text("An agent's alert, such as the start of your next set, plays aloud while the app is open, even with the ring switch on silent.")
             }
-            Section {
-                Button("Unpair this device", role: .destructive) { confirmUnpair = true }
-            } footer: {
-                Text("Removes the device token and local history. Revoke it on the server with `muxscope-messaging app revoke`.")
+            .quietSettingsRow()
+            Toggle(isOn: $alertSounds) {
+                SettingsLabel("Alert Sounds", symbol: "speaker.wave.3", color: .orange)
             }
-            Section {
-                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
-                LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
-            }
+            .accessibilityIdentifier("alert-sounds")
+            .quietSettingsRow()
+            note("An agent's alert, such as the start of your next set, plays aloud while the app is open, even with the ring switch on silent.")
+
+            SectionLabel(title: "This app").quietSettingsRow(separator: false)
+            RuledRow("Version", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—", mono: true, divider: false)
+                .quietSettingsRow()
+            RuledRow("Build", Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—", mono: true, divider: false)
+                .quietSettingsRow()
+            Button("Unpair this device", role: .destructive) { confirmUnpair = true }
+                .tint(Quiet.alarm)
+                .padding(.vertical, 6)
+                .quietSettingsRow()
+            note("Removes the device token and local history. Revoke it on the server with `muxscope-messaging app revoke`.")
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Quiet.paper)
         .navigationTitle("Settings")
         .task { await refresh() }
         .confirmationDialog("Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { model.unpair() }
         }
+    }
+
+    private func note(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(Quiet.Fonts.meta)
+            .foregroundStyle(Quiet.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 6)
+            .quietSettingsRow(separator: false)
     }
 
     func refresh() async {
@@ -151,22 +166,24 @@ struct SettingsView: View {
 
     @ViewBuilder
     var connection: some View {
+        // The link's state in words, tinted only when it is live or needs you.
         switch model.link {
-        case .online: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        case .connecting: Label("Connecting…", systemImage: "ellipsis.circle").foregroundStyle(.secondary)
-        case .waiting: Label("Reconnecting…", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
-        case .refused(_, let message): Label(message, systemImage: "lock.slash").foregroundStyle(.red)
-        case .idle: Label("Idle", systemImage: "pause.circle").foregroundStyle(.secondary)
+        case .online: Label("Connected", systemImage: "checkmark.circle").foregroundStyle(Quiet.live)
+        case .connecting: Label("Connecting…", systemImage: "ellipsis.circle").foregroundStyle(Quiet.muted)
+        case .waiting: Label("Reconnecting…", systemImage: "wifi.exclamationmark").foregroundStyle(Quiet.ask)
+        case .refused(_, let message): Label(message, systemImage: "lock.slash").foregroundStyle(Quiet.alarm)
+        case .idle: Label("Idle", systemImage: "pause.circle").foregroundStyle(Quiet.muted)
         }
     }
 }
 
-/// A Settings-style row label: a symbol on a rounded colored tile.
+/// A settings row's label: a monochrome symbol in a fixed column, then the title.
+/// `color` is kept for callers; the quiet look draws every symbol in ink.
 struct SettingsLabel: View {
     var title: String
     var symbol: String
     var color: Color
-    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var column: CGFloat = 24
 
     init(_ title: String, symbol: String, color: Color) {
         self.title = title
@@ -176,14 +193,23 @@ struct SettingsLabel: View {
 
     var body: some View {
         Label {
-            Text(title).foregroundStyle(.primary)
+            Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
         } icon: {
             Image(systemName: symbol)
-                .font(.system(size: tile * 0.5, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: tile, height: tile)
-                .background(color, in: RoundedRectangle(cornerRadius: tile / 4, style: .continuous))
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(Quiet.ink2)
+                .frame(width: column)
         }
+    }
+}
+
+extension View {
+    /// A row of the quiet settings list: the gutter, the page's paper, a hairline under it.
+    func quietSettingsRow(separator: Bool = true) -> some View {
+        listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter))
+            .listRowBackground(Quiet.paper)
+            .listRowSeparator(separator ? .visible : .hidden)
+            .listRowSeparatorTint(Quiet.rule)
     }
 }
 

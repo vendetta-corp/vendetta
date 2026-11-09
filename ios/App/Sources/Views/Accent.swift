@@ -104,7 +104,7 @@ struct AccentPicker: View {
 
     private func swatch(_ color: Color, selected: Bool) -> some View {
         Circle()
-            .fill(color.gradient)
+            .fill(color)
             .frame(width: 36, height: 36)
             .overlay {
                 if selected {
