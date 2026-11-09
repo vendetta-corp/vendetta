@@ -66,6 +66,8 @@ struct TopicListView: View {
                 }
                 .listStyle(.plain)
                 .quietListSurface()
+                // The board gives each project its colour; read it when one shown has none.
+                .task(id: "\(model.link == .online)|\(colorProjects)") { await model.readColors(for: colorProjects) }
                 // Project headers sit right on their chats, with no gap between projects.
                 .listSectionSpacing(0)
                 .environment(\.defaultMinListHeaderHeight, 0)
@@ -171,6 +173,11 @@ struct TopicListView: View {
         }
     }
 
+    /// The projects the list shows, which want their colours.
+    private var colorProjects: [String] {
+        Array(Set(model.listing.topics.values.filter { !$0.master }.map(model.listing.projectName))).sorted()
+    }
+
     @ViewBuilder
     private var rows: some View {
         // The listing, not the state: the list redraws only when it would look different.
@@ -266,7 +273,8 @@ struct TopicListView: View {
                             } label: {
                                 ProjectHeader(
                                     section: section, summary: summaries[section.title], chevron: false,
-                                    pinned: pinnedProject, need: need, fit: fit)
+                                    pinned: pinnedProject, need: need, fit: fit,
+                                    color: model.projectColor(section.title))
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens the project with all its agents")
@@ -679,14 +687,14 @@ struct ChatListRow: View {
                 link(row)
                 TeamFoldButton(team: team)
             }
-            .listRowInsets(TopicRow.insets(depth: depth))
+            .modifier(TeamIndent(topic: topic, depth: depth, team: team))
             // On wide screens the whole row shows the selection, as a link's does.
             .listRowBackground(
                 model.wide && choice == nil
                     ? (model.selection == .topic(topic.id) ? Quiet.paper3 : Color.clear)
                     : nil)
         } else {
-            link(row).listRowInsets(TopicRow.insets(depth: depth))
+            link(row).modifier(TeamIndent(topic: topic, depth: depth, team: team))
         }
     }
 
@@ -713,6 +721,77 @@ struct ChatListRow: View {
             RouteLink(route: .topic(topic.id), button: true) { row }
                 .accessibilityIdentifier("topic-\(topic.id)")
         }
+    }
+}
+
+/// A row's place in a team: indented by its depth inside the list's own
+/// insets, with its team's rails behind it. The indent is padding rather than
+/// per-row insets so the rails are drawn from a known origin.
+struct TeamIndent: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    var depth: Int
+    var team: TeamFold?
+
+    func body(content: Content) -> some View {
+        let base = TopicRow.insets
+        content
+            .padding(.leading, TopicRow.insets(depth: depth).leading - base.leading)
+            .background { TeamRails(rails: rails, leading: base.leading) }
+            .listRowInsets(base)
+    }
+
+    /// One rail for each manager above the row, in that manager's colour,
+    /// under its mark; and its own, from beneath its mark, while its team
+    /// shows below it.
+    private var rails: [TeamRails.Rail] {
+        var rails: [TeamRails.Rail] = []
+        var above = topic.managedBy
+        var level = depth - 1
+        while level >= 0, let id = above, let manager = model.listing.topics[id] {
+            rails.append(.init(level: level, color: model.managerColor(manager), fromMark: false))
+            above = manager.managedBy
+            level -= 1
+        }
+        if let team, !team.folded {
+            rails.append(.init(level: depth, color: model.managerColor(topic), fromMark: true))
+        }
+        return rails
+    }
+}
+
+/// A team's rails down the left of its rows, drawn behind the row and out
+/// through its leading inset: 2 pt, centred under each manager's mark, in
+/// that manager's colour (grey while it has none).
+struct TeamRails: View {
+    struct Rail: Hashable {
+        /// The manager's depth: where its mark sits.
+        var level: Int
+        var color: UInt32?
+        /// The manager's own row: from beneath its mark down.
+        var fromMark: Bool
+    }
+
+    var rails: [Rail]
+    /// The row's leading inset, which the rails reach back through.
+    var leading: CGFloat
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(rails, id: \.self) { rail in
+                let mark = rail.level > 0 ? Quiet.Metrics.markNested : Quiet.Metrics.mark
+                let x = TopicRow.insets(depth: rail.level).leading + mark * min(scale, 1.6) / 2 - 1
+                Rectangle()
+                    .fill(rail.color.map(Quiet.project) ?? Quiet.rule2)
+                    .frame(width: 2)
+                    .padding(.top, rail.fromMark ? Quiet.Metrics.rowPad + mark * min(scale, 1.6) + 4 : 0)
+                    .offset(x: x - leading)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1265,6 +1344,8 @@ struct ProjectHeader: View {
     var need: FileNeed? = nil
     /// How much of the label the measured room keeps; without it, layout decides.
     var fit: ProjectLabelFit? = nil
+    /// The project's board colour, for the bar before its name.
+    var color: UInt32? = nil
 
     var body: some View {
         AdaptiveStack(spacing: 6) {
@@ -1278,6 +1359,7 @@ struct ProjectHeader: View {
                 Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Quiet.faint)
                     .accessibilityLabel("Pinned")
             }
+            ProjectBar(color: color)
             title
             if let need { FileNeedTag(need: need) }
             GroupMark(project: section.title)
@@ -1349,7 +1431,8 @@ struct ProjectLabelFit: Equatable {
         }
         let gap: CGFloat = 6
         // The fold chevron, `+`, and `···` with the stack's spacing, then what sits beside the name.
-        var fixed: CGFloat = 22 + 2 + (plus ? 32 + 2 : 0) + 44 + 2 + 4
+        // The project's bar before its name, too.
+        var fixed: CGFloat = 22 + 2 + (plus ? 32 + 2 : 0) + 44 + 2 + 4 + 3 + 6
         if pinned { fixed += 10 * scale + gap }
         if let need { fixed += gap + width(need.tag, chip) }
         func itemsWidth(_ items: [(Int, Bool)]) -> CGFloat {
@@ -1432,7 +1515,7 @@ struct TopicRow: View {
                 HStack(spacing: 10) {
                     mark(size: Quiet.Metrics.markNested)
                     if unread > 0 { UnreadDot(muted: topic.muted) }
-                    UnreadCount(count: unread)
+                    UnreadCount(count: unread, muted: topic.muted)
                 }
                 HStack(spacing: 6) {
                     titleText(unread: unread)
@@ -1451,7 +1534,9 @@ struct TopicRow: View {
                 } else if topic.state == .starting {
                     StartingLabel()
                 } else {
-                    Text(subtitle(latest)).font(Quiet.Fonts.rowSecondary).foregroundStyle(secondaryInk(unread)).lineLimit(3)
+                    let words = subtitle(latest)
+                    Text(words).font(Quiet.Fonts.rowSecondary)
+                        .foregroundStyle(stateWords(words) ? topic.state.tone : secondaryInk(unread)).lineLimit(3)
                 }
                 if let latest { age(latest.date) }
             }
@@ -1488,7 +1573,7 @@ struct TopicRow: View {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Quiet.faint)
                             .accessibilityLabel("Pinned")
                     }
-                    UnreadCount(count: unread)
+                    UnreadCount(count: unread, muted: topic.muted)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // The name keeps the first line; its team tag leads the second.
@@ -1508,9 +1593,10 @@ struct TopicRow: View {
                     } else if let draft = model.drafts[topic.id] {
                         DraftPreview(text: draft)
                     } else {
-                        Text(subtitle(latest))
+                        let words = subtitle(latest)
+                        Text(words)
                             .font(Quiet.Fonts.rowSecondary)
-                            .foregroundStyle(secondaryInk(unread))
+                            .foregroundStyle(stateWords(words) ? topic.state.tone : secondaryInk(unread))
                             .lineLimit(2)
                     }
                     Spacer(minLength: 4)
@@ -1527,12 +1613,17 @@ struct TopicRow: View {
         .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
     }
 
-    /// A monochrome mark: the chat's picture, the Master's crown, else its state alone.
+    /// The chat's picture, the Master's crown, a manager's team glyph on its
+    /// own colour's tile, else its state alone.
     private func mark(size: CGFloat) -> some View {
-        RowMark(
-            state: topic.state, symbol: icon.map { $0.replacingOccurrences(of: ".fill", with: "") },
+        let manager = topic.manager && topic.picture == nil && icon == nil
+        let color = manager ? model.managerColor(topic) : nil
+        return RowMark(
+            state: topic.state,
+            symbol: manager ? "person.2.fill" : icon.map { $0.replacingOccurrences(of: ".fill", with: "") },
             picture: topic.picture, size: size,
-            dimmed: topic.machine?.dimmed == true || !topic.access.reachable, bare: true)
+            dimmed: topic.machine?.dimmed == true || !topic.access.reachable, bare: true,
+            tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
     }
 
     /// Bright while unread, dim once read, as Linear's inbox.
@@ -1544,6 +1635,11 @@ struct TopicRow: View {
     }
 
     private func secondaryInk(_ unread: Int) -> Color { unread > 0 ? Quiet.ink2 : Quiet.faint }
+
+    /// The second line is the state itself ("Running", "Ready"), not the agent's words: it takes the state's tone.
+    private func stateWords(_ words: String) -> Bool {
+        (topic.state == .running || topic.state == .idle) && words == topic.state.label
+    }
 
     /// Linear's bare age (`2m`, `1d`), redrawn each minute.
     private func age(_ date: Date) -> some View {
@@ -1702,9 +1798,13 @@ struct TeamTagMark: View {
 
     var body: some View {
         let tags = topic.map { TeamTag.tags(of: $0, in: model.listing.topics, nested: nested).filter(shows) } ?? []
-        if !tags.isEmpty {
+        if !tags.isEmpty, let topic {
             if separated { Text("·").foregroundStyle(Quiet.faint) }
-            ForEach(Array(tags.enumerated()), id: \.offset) { TeamTagLabel(tag: $0.element, size: size) }
+            ForEach(Array(tags.enumerated()), id: \.offset) { item in
+                // A manager's chip in its own colour; a member's reference in its manager's.
+                let color = item.element == .manager ? model.managerColor(topic) : model.managerColor(id: topic.managedBy)
+                TeamTagLabel(tag: item.element, size: size, color: color)
+            }
             if followed { Text("·").foregroundStyle(Quiet.faint) }
         }
     }
@@ -1752,26 +1852,33 @@ struct ManagerLink: View {
 struct TeamTagLabel: View {
     var tag: TeamTag
     var size: CGFloat? = nil
+    /// The manager's colour: the chip's outline and glyph, the reference's glyph. Text stays grey.
+    var color: UInt32? = nil
 
     var body: some View {
+        let tint = color.map(Quiet.project)
         switch tag {
         case .manager:
             let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
-            Text(tag.text)
+            HStack(spacing: 3) {
+                Image(systemName: "person.2.fill").imageScale(.small).foregroundStyle(tint ?? Quiet.muted)
+                Text(tag.text).foregroundStyle(Quiet.ink2)
+            }
                 .font(size.map { .system(size: $0, weight: .medium) } ?? Quiet.Fonts.chip)
-                .foregroundStyle(Quiet.ink2)
                 .lineLimit(1)
                 .padding(.horizontal, (size ?? 13) * 0.5)
                 .padding(.vertical, (size ?? 13) * 0.12)
-                .overlay(shape.strokeBorder(Quiet.rule2, lineWidth: 1))
+                .overlay(shape.strokeBorder(tint ?? Quiet.rule2, lineWidth: 1))
                 .fixedSize()
                 .layoutPriority(2)
                 .accessibilityLabel(tag.spoken)
                 .accessibilityIdentifier("tag-manager")
-        case .member:
-            Text(tag.text)
+        case .member(let name):
+            HStack(spacing: 3) {
+                Image(systemName: "person.2.fill").imageScale(.small).foregroundStyle(tint ?? Quiet.faint)
+                Text(TeamTag.shortened(name, limit: 18)).foregroundStyle(Quiet.muted)
+            }
                 .font(size.map { .system(size: $0, weight: .medium) } ?? Quiet.Fonts.meta.weight(.medium))
-                .foregroundStyle(Quiet.muted)
                 .lineLimit(1)
                 // At most 24 characters: the agent's own name gives way first.
                 .fixedSize()
@@ -2100,19 +2207,19 @@ struct ProjectCounts: View {
     var exited = true
 
     var body: some View {
-        // Mono numbers by monochrome glyphs; only the counts that need the owner are tinted.
+        // Mono numbers by their glyphs, both in the state's tone; exited ones grey.
         HStack(spacing: 8) {
             ForEach(summary.counts, id: \.state) { count in
                 HStack(spacing: 3) {
                     Text("\(count.count)").contentTransition(.numericText())
-                    StateGlyph(state: count.state, size: 8, tinted: false)
+                    StateGlyph(state: count.state, size: 9)
                 }
-                .foregroundStyle(count.state.needsAttention ? count.state.tone : Quiet.muted)
+                .foregroundStyle(count.state.tone)
             }
             if exited && summary.exited > 0 {
                 HStack(spacing: 3) {
                     Text("\(summary.exited)")
-                    StateGlyph(state: .exited, size: 8, tinted: false)
+                    StateGlyph(state: .exited, size: 9, tinted: false)
                 }
                 .foregroundStyle(Quiet.faint)
             }
@@ -2193,7 +2300,10 @@ struct ProjectRow: View {
             RouteLink(route: .project(summary.name), button: true) {
                 HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
                     // What waits on the owner here sits at the mark's corner, as on a chat's.
-                    RowMark(state: attention, symbol: "folder", dimmed: summary.live == 0)
+                    let color = model.projectColor(summary.name)
+                    RowMark(
+                        state: attention, symbol: color == nil ? "folder" : "folder.fill", dimmed: summary.live == 0,
+                        tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
                     VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                         HStack(spacing: 6) {
                             if unread > 0 { UnreadDot() }

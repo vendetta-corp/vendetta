@@ -111,6 +111,8 @@ struct ProjectView: View {
         .environment(\.defaultMinListHeaderHeight, 0)
         .quietListSurface()
         .navigationTitle(project)
+        // The board gives the project and its managers their colours.
+        .task(id: model.link == .online) { await model.readColors(for: [project]) }
         .searchable(text: $query, prompt: "Search \(project)")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -341,7 +343,7 @@ struct DeclaredAgentRow: View {
         .padding(.vertical, Quiet.Metrics.rowPad)
         .frame(minHeight: Quiet.Metrics.row2)
         .accessibilityElement(children: .contain)
-        .listRowInsets(TopicRow.insets(depth: depth))
+        .modifier(TeamIndent(topic: topic, depth: depth, team: team))
         .accessibilityIdentifier("declared-\(agent?.id ?? topic.id)")
     }
 }
