@@ -149,7 +149,7 @@ test.describe("container projects", () => {
     await page.getByRole("menuitem", { name: "New container project" }).click();
     await dialog(page).getByRole("radio", { name: "Clone URL" }).click();
     await dialog(page).getByLabel("Repository URL").fill("https://git.example.com/me/shop.git");
-    await expect(dialog(page).getByText("In ~/projects/shop")).toBeVisible();
+    await expect(dialog(page).getByText("Makes ~/projects/shop")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Create" }).click();
     await expect(dialog(page).locator(".job__step.is-failed")).toContainText("Build the machine image", { timeout: 15_000 });
     await expect(dialog(page).locator(".job__error")).toContainText("no space left");

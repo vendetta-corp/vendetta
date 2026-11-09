@@ -24,7 +24,8 @@ import {
   until,
   validDisplayName,
   validPersonName,
-  validProjectName,
+  folderName,
+  machineName,
   targetName,
   tokens,
   type LoginTarget,
@@ -664,8 +665,11 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const others = admin ? (instances ?? []).map((i) => ({ name: i.name, display: i.display_name })) : [];
   const me = people.find((p) => p.me);
   const cloneAs = name.trim() || cloneName(url);
-  const target = from === "new" ? name.trim() : from === "clone" ? cloneAs : path.trim();
-  const ready = from === "existing" ? !!path.trim() : from === "new" ? validProjectName(name.trim()) : !!url.trim() && validProjectName(cloneAs);
+  const typed = from === "new" ? name.trim() : from === "clone" ? cloneAs : folderName(path);
+  // What the worker makes of it: it folds the name the same way and is the one rule.
+  const folded = machineName(typed);
+  const target = from === "existing" ? path.trim() : (folded ?? typed);
+  const ready = from === "existing" ? !!path.trim() : from === "new" ? !!folded : !!url.trim() && !!folded;
   const request = (makeGit = false) => ({
     ...(instance ? { instance } : {}),
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
@@ -754,7 +758,11 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
             <label className="field">
               <span className="field__label">Folder</span>
               <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/projects/notes" aria-label="Folder" spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" autoFocus={!existing && finePointer()} className="mono" />
-              <span className="field__help">A git repository. Its host conversations stay on the computer; new agents start in the machine.</span>
+              <span className={cx("field__help", typed && !folded && "is-error")}>
+                {typed && !folded
+                  ? "Its folder name has no letters or digits a project name can use."
+                  : `A git repository. Its host conversations stay on the computer; new agents start in the machine${folded && folded !== typed ? `, ${folded}` : ""}.`}
+              </span>
             </label>
           )}
           {from === "clone" && (
@@ -767,9 +775,9 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
           {from !== "existing" && (
             <label className="field">
               <span className="field__label">Name</span>
-              <input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} aria-label="Project name" autoCapitalize="none" autoCorrect="off" placeholder={from === "clone" ? cloneName(url) || "shop" : "groceries"} spellCheck={false} autoComplete="off" autoFocus={from === "new" && finePointer()} className="mono" />
-              <span className={cx("field__help", name.trim() && !validProjectName(name.trim()) && "is-error")}>
-                {name.trim() && !validProjectName(name.trim()) ? "Lowercase letters, digits, dots, dashes, and underscores." : `In ~/projects/${target || "NAME"}, which must not exist yet.`}
+              <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" autoCapitalize="none" autoCorrect="off" placeholder={from === "clone" ? cloneName(url) || "shop" : "groceries"} spellCheck={false} autoComplete="off" autoFocus={from === "new" && finePointer()} className="mono" />
+              <span className={cx("field__help", typed && !folded && "is-error")} aria-live="polite">
+                {typed && !folded ? "Use some letters or digits." : folded ? `Makes ~/projects/${folded}` : "In ~/projects, under the name you type."}
               </span>
             </label>
           )}
