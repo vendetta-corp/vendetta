@@ -230,6 +230,10 @@ mod tests {
         wake.sleep(started, started + Duration::from_secs(20));
         writer.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(10));
+        // The write's own later events (modify, close) may come after the
+        // first woke it: they are drained before the quiet check.
+        let drain = Instant::now();
+        wake.sleep(drain, drain + Duration::from_millis(100));
         // Nothing else changed: the next sleep lasts to its deadline.
         let quiet = Instant::now();
         wake.sleep(quiet, quiet + Duration::from_millis(100));
