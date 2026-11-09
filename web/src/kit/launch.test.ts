@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceArgs, defaultLabel, keepChoice, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
+import { choiceArgs, defaultLabel, keepChoice, launchProjects, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
 
 const options = parseLaunchOptions({
   default_provider: "claude",
@@ -116,5 +116,17 @@ describe("finding a project", () => {
     expect(shortPath("/Users/me")).toBe("~");
     expect(shortPath("/srv/cobalt")).toBe("/srv/cobalt");
     expect(shortPath("/home/me2x")).toBe("~");
+  });
+});
+
+describe("launchProjects", () => {
+  const container = (name: string, state = "running", repo = `/home/nora/projects/${name}`) => ({ name, state, repo, origin: "new", image_current: true, memory: "4g", agents: 0 }) as Parameters<typeof launchProjects>[1][number];
+  it("adds the person's container projects the server does not list yet, after its own", () => {
+    const listed = [{ name: "shop", cwd: "/home/nora/projects/shop" }];
+    expect(launchProjects(listed, [container("shop"), container("groceries"), container("garden", "stopped")]).map((p) => p.name)).toEqual(["shop", "groceries", "garden"]);
+    expect(launchProjects([], [container("groceries")])).toEqual([{ name: "groceries", cwd: "/home/nora/projects/groceries" }]);
+  });
+  it("leaves out one still being made", () => {
+    expect(launchProjects([], [container("soup", "absent")])).toEqual([]);
   });
 });

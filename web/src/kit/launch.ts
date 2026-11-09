@@ -131,3 +131,14 @@ export function rankProjects(projects: readonly ProjectSession[], query: string)
   }
   return tiers.flat();
 }
+
+/**
+ * The projects a new agent can start in: the server's, then the person's own
+ * container projects it does not list yet, as a fresh Muxscope has none of
+ * the first until an agent starts in one. One being made is not ready to.
+ */
+export function launchProjects(projects: readonly ProjectSession[], containers: readonly Wire.ContainerProject[]): ProjectSession[] {
+  const listed = new Set(projects.map((p) => p.name));
+  const ready = containers.filter((c) => c.state !== "absent" && c.repo && !listed.has(c.name));
+  return [...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo }))];
+}
