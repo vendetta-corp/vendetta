@@ -289,6 +289,7 @@ impl Router {
             self.notice(&destination, "An album collection or its deferred follow-up was interrupted by restart. Unsubmitted private contents were discarded and will not be replayed. Inspect the conversation before retrying.")?;
         }
         loop {
+            self.refused = None;
             self.release_deferred_inputs()?;
             let Some(index) = self.albums.iter().position(|album| {
                 let receipt = &self.state.albums[album.receipt];

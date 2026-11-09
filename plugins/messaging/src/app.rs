@@ -39,6 +39,8 @@ const PLAIN_EVENTS: usize = 128;
 const SNAPSHOT_MESSAGES: usize = 200;
 const MAX_TOPIC_MESSAGES: usize = 400;
 const MAX_BLOB_BYTES: usize = 192 * 1024 * 1024;
+/// A refused message's reason is at most this many characters.
+const MAX_REASON_CHARS: usize = 2000;
 /// A message chunk; Markdown fences stay whole within it.
 const MAX_CHUNK_UNITS: usize = 32_000;
 const PROGRESS_UNITS: usize = 8000;
@@ -2779,6 +2781,7 @@ impl Transport for App {
             .message_mut(&topic, message_id)
             .context("Unknown app input message")?;
         message.outcome = Some(outcome);
+        message.reason = None;
         state
             .emit(json!({"type": "outcome", "topic": topic, "id": message_id, "outcome": outcome}));
         if outcome == wire::Outcome::Rejected
@@ -2796,6 +2799,42 @@ impl Transport for App {
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
+    }
+
+    fn explains_rejections(&self) -> bool {
+        true
+    }
+
+    fn explain_rejection(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        reason: &str,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let message = state
+            .message_mut(&topic, message_id)
+            .context("Unknown app input message")?;
+        ensure!(
+            message.outcome == Some(wire::Outcome::Rejected),
+            "Only a refused message carries a reason"
+        );
+        let reason = match message.reason.take() {
+            Some(earlier) => format!("{earlier}\n{reason}"),
+            None => reason.to_owned(),
+        };
+        let reason: String = reason.chars().take(MAX_REASON_CHARS).collect();
+        message.reason = Some(reason.clone());
+        state.emit(json!({"type": "outcome", "topic": topic, "id": message_id,
+            "outcome": wire::Outcome::Rejected, "reason": reason}));
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    fn shows_status_notices(&self) -> bool {
+        false
     }
 
     fn created_cursor(&self, _destination: &Destination) -> Option<HistoryCursor> {

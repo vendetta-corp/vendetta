@@ -543,11 +543,27 @@ fn app_root_commands_reply_in_the_root_chat() {
         .filter(|message| message["topic"].is_null() && message["from"] == "agent")
         .map(|message| message["text"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(replies.len(), 4, "{replies:?}");
+    // Commands answer in the chat, a mistyped one too; a refused message
+    // carries why on itself.
+    assert_eq!(replies.len(), 3, "{replies:?}");
     assert_eq!(replies[0], "Use /help. Nothing was sent.");
     assert!(replies[1].starts_with("Agent messaging commands:"));
     assert!(replies[2].starts_with("Live agents") && replies[2].contains("project / Worker"));
-    assert!(replies[3].starts_with("No unique Master is configured and live."));
+    let refused = |text: &str| {
+        app_messages(&hub)
+            .into_iter()
+            .find(|message| message["from"] == "owner" && message["text"] == text)
+            .unwrap()
+    };
+    let master = refused("hello master");
+    assert_eq!(master["outcome"], "rejected");
+    assert!(
+        master["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("No unique Master is configured and live.")
+    );
+    assert!(refused("/help")["reason"].is_null());
     assert!(
         !harness
             .lock()
@@ -2191,9 +2207,9 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     assert_eq!(owner_message(&spoken.hub, &id)["outcome"], "rejected");
     assert!(sent_to(&spoken.harness, "live-a").is_empty());
     assert!(
-        app_messages(&spoken.hub).iter().any(|message| message["text"]
+        owner_message(&spoken.hub, &id)["reason"]
             .as_str()
-            .is_some_and(|text| text.starts_with("Transcribing the spoken note of mark 2 failed"))),
+            .is_some_and(|text| text.starts_with("Transcribing the spoken note of mark 2 failed")),
         "{:?}",
         app_messages(&spoken.hub)
     );
@@ -2209,9 +2225,11 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     }
     assert_eq!(owner_message(&spoken.hub, &id)["outcome"], "rejected");
     assert!(sent_to(&spoken.harness, "live-a").is_empty());
-    assert!(app_messages(&spoken.hub).iter().any(|message| message["text"]
-        .as_str()
-        .is_some_and(|text| text.contains("longer than Muxscope transcribes"))));
+    assert!(
+        owner_message(&spoken.hub, &id)["reason"]
+            .as_str()
+            .is_some_and(|text| text.contains("longer than Muxscope transcribes"))
+    );
 
     // Past the send's one deadline, the slow clip fails it.
     let mut spoken = spoken_fixture(&[(1, Some("slow"))], &[1]);
@@ -2225,9 +2243,11 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     }
     assert_eq!(owner_message(&spoken.hub, &id)["outcome"], "rejected");
     assert!(sent_to(&spoken.harness, "live-a").is_empty());
-    assert!(app_messages(&spoken.hub).iter().any(|message| message["text"]
-        .as_str()
-        .is_some_and(|text| text.contains("took longer than"))));
+    assert!(
+        owner_message(&spoken.hub, &id)["reason"]
+            .as_str()
+            .is_some_and(|text| text.contains("took longer than"))
+    );
 
     // The agent changed while its clips were heard.
     let mut spoken = spoken_fixture(&[(1, Some("fine"))], &[1]);
@@ -2483,4 +2503,30 @@ fn app_reply_tracks_go_with_their_video_on_its_blob() {
     assert_eq!(video["blobs"][0]["subtitles"].as_array().unwrap().len(), 6);
     assert!(all.iter().any(|message| message["text"]
         == "Subtitles intro.ag.srt were not attached: intro.mp4 already has 6 subtitle tracks."));
+}
+
+#[test]
+fn app_chat_leaves_out_notices_that_only_report_state() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let before = app_messages(&hub).len();
+    // Resumed: the chat's state already shows it live again.
+    router.state.topics[0].closed = true;
+    router.tick().unwrap();
+    assert!(!router.state.topics[0].closed);
+    // A question only its terminal can answer: the state shows it.
+    harness.lock().agents[0]["state"] = json!("input");
+    harness.lock().agents[0]["question_pending"] = json!(true);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].question_pending);
+    // Unknown, once past its grace.
+    harness.lock().agents = vec![agent("unknown")];
+    let _ = router.tick();
+    let key = router.unknown_since.keys().next().unwrap().clone();
+    router
+        .unknown_since
+        .insert(key, Instant::now() - UNKNOWN_GRACE);
+    let _ = router.tick();
+    let messages = app_messages(&hub);
+    assert_eq!(messages.len(), before, "{:?}", &messages[before..]);
 }

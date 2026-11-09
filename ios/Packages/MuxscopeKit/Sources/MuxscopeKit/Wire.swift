@@ -490,6 +490,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let blobs: [WireBlobRef]?
 	public let client_id: String?
 	public let outcome: WireOutcome?
+	/// Why the worker refused this owner message, on a `rejected` outcome.
+	public let reason: String?
 	/// Whether the agent has read an accepted owner prompt; absent when
 	/// untracked or unknown.
 	public let receipt: WireReceipt?
@@ -533,7 +535,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// without `mark` for the message's own text.
 	public let spoken: [WireSpoken]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -554,6 +556,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.blobs = blobs
 		self.client_id = client_id
 		self.outcome = outcome
+		self.reason = reason
 		self.receipt = receipt
 		self.edited = edited
 		self.transcript = transcript

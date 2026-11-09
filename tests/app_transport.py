@@ -468,8 +468,8 @@ def page_api(client, seen, env, chat, binary):
     assert message['message']['page'] == 'Smoke tracker v2', message
     assert message['message']['text'] == PAGE_SENTINEL and message['message']['from'] == 'owner', message
     assert message['message'].get('topic') is None, message
-    answered = lambda f: (f['type'] == 'message' and f['message']['from'] == 'agent'
-                          and f['message'].get('topic') is None and 'No unique Master' in f['message']['text'])
+    answered = lambda f: (f['type'] == 'outcome' and f['id'] == sent['id']
+                          and 'No unique Master' in f.get('reason', ''))
     if not any(answered(f) for f in seen):
         client.until(lambda f: seen.append(f) or answered(f), 'the router did not take the page text')
     print('PASS text a page sends reaches the router and shows with the page title')
@@ -731,9 +731,11 @@ def main():
             assert reply['message']['text'].startswith('Live agents'), reply
             sentinel = 'app smoke private sentinel'
             client.send({'type': 'send', 'client_id': 'smoke-2', 'topic': None, 'text': sentinel})
-            reply = client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent',
-                                 'master notice')
-            assert 'No unique Master' in reply['message']['text'], reply
+            # Refused, it says why on the message itself, not in the chat.
+            refused = client.until(lambda f: f['type'] == 'outcome' and f.get('reason'),
+                                   'master refusal reason')
+            assert refused['outcome'] == 'rejected', refused
+            assert 'No unique Master' in refused['reason'], refused
             client.send({'type': 'ping'})
             client.until(lambda f: f['type'] == 'pong', 'pong')
 

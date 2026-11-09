@@ -124,7 +124,8 @@ Events (`type`):
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, plan_unchanged?,
   plan?, footer?, links?, refs?, edited}`: a running turn's change at its end (see below).
 - `messages` `{messages}`: a conversation's transcript history, added at once.
-- `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome}` (`accepted`/`rejected`),
+- `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
+  a refused message's `reason` follows in a second `outcome`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
 
 A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`),
@@ -133,7 +134,7 @@ A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`)
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?,frame_rate?}]` (`duration` a voice note's or
-spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `receipt`, `edited`,
+spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `reason`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
@@ -148,6 +149,10 @@ Escape in its terminal, or the agent exited first): clients mark a dropped one
 not delivered and offer to send its text again, as a new message. Each change
 comes as an `edit`; one without `receipt` is untracked or no longer known.
 Photos, albums, and slash commands carry none, nor do history copies.
+`reason`, on a `rejected` owner message, says why the worker refused it; clients show
+it from the message's failure mark. The chat gets no notice for it, nor for a
+change that only reports the agent's state (resumed, unknown, a question only its
+terminal can answer), which the topic state shows.
 `page` is the title of the page an owner message was sent from. `timer`
 `{id,ends_ms,state}` is an agent's countdown: clients count down to `ends_ms`
 while `state` is `running`; `done` and `cancelled` end it. `anchor`, on the
@@ -265,7 +270,7 @@ its length is what the message's blob `duration` shows, whatever the client
 declared. A voice note is never refused for its length: past
 `features.voice_max_seconds` only its first part is transcribed and sent, and a
 notice in the chat says how much. A voice note that fails before it reached the
-agent is `rejected` with a notice saying why; clients keep its recording until
+agent is `rejected` with a `reason` saying why; clients keep its recording until
 it is `accepted` and offer to send it again. Several attachments form one album, which goes at
 once: the server has all of it. A `press` is
 accepted only for a button currently on that exact message. `reply_to` names a
@@ -498,7 +503,7 @@ chat's later messages wait and go after it, in order. A restart meanwhile reject
 the send with a notice, and reports the messages waiting behind it as unsent. Each clip keeps the transcriber's own deadline,
 and the whole send has 600 s from the first clip's start. Once every transcript is
 in, the agent is checked again, as after a voice note. Any failure, a changed agent,
-or the deadline fails the send whole, with `outcome: rejected` and a notice naming
+or the deadline fails the send whole, with `outcome: rejected` and a `reason` naming
 the clip; nothing reaches the agent. Clients keep the draft, recordings included,
 until the message is `accepted`.
 
@@ -583,7 +588,7 @@ the conversation, which starts it), `machine_unreachable`, `machine_unavailable`
 or `machine_unsupported` (what machines do not do, such as the Master or terminal
 placement). Nothing reached the machine, so it is never `uncertain`. `message` is
 the sentence to show. A prompt sent in a chat that the worker refuses this way is
-`rejected`, with a notice in the chat saying why.
+`rejected`, with a `reason` saying why.
 
 Sharing adds these `reason`s: `share_none`, `sharer_only` (only the sharer stops, deletes,
 or runs that command), `share_revoked`, `machine_busy`,

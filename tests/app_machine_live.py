@@ -268,12 +268,18 @@ public_url = "wss://example.invalid:{port}/v1"
                     print('history entry:', json.dumps({k: entry.get(k) for k in (
                         'id', 'provider', 'exited', 'resumed', 'session_id', 'cwd', 'process_key',
                         'conversation_key', 'machine')}))
-            refused = reply('buy milk', 'the refusal notice', lambda m: 'Nothing was submitted' in m['text'])
+            frames = len(device.frames)
+            device.send(topic, 'buy milk')
+            # Refused, the message carries why on itself, not a notice in the chat.
+            refused = device.until(lambda: next((f['reason'] for f in device.frames[frames:]
+                                                 if f['type'] == 'outcome' and f['outcome'] == 'rejected'
+                                                 and 'Nothing was submitted' in f.get('reason', '')), None),
+                                   'the refusal reason', timeout=180)
             # The worker's sentence, without its code: the resume was refused before
             # anything started, and the chat stays open.
-            assert 'machine_unavailable' not in refused['text'] and 'permission denied' in refused['text'] \
-                and 'metadata' not in refused['text'], refused['text']
-            print(f'PASS a prompt to the stopped machine is refused with the worker\'s sentence: {refused["text"]!r}')
+            assert 'machine_unavailable' not in refused and 'permission denied' in refused \
+                and 'metadata' not in refused, refused
+            print(f'PASS a prompt to the stopped machine is refused with the worker\'s sentence: {refused!r}')
 
             write_config()
             wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped',

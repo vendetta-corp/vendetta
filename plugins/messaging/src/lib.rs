@@ -679,6 +679,27 @@ pub(crate) trait Transport: Send {
     ) -> Result<()> {
         anyhow::bail!("Input acknowledgement is not supported by this transport")
     }
+    /// Whether a refused owner message carries why on itself
+    /// (`explain_rejection`), rather than in a notice beside it.
+    fn explains_rejections(&self) -> bool {
+        false
+    }
+    /// Adds why the owner's message was refused to its rejected outcome.
+    /// Best effort, never replayed.
+    fn explain_rejection(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _reason: &str,
+    ) -> Result<()> {
+        anyhow::bail!("Rejection reasons are not supported by this transport")
+    }
+    /// Whether the chat shows notices that only report an agent's state
+    /// (resumed, unknown, a question only its terminal can answer), which a
+    /// client showing that state elsewhere leaves out.
+    fn shows_status_notices(&self) -> bool {
+        true
+    }
     /// Shows an accepted prompt's delivery on the owner's message, or clears
     /// it with `None`; false when the transport shows none. Best effort, never replayed.
     fn input_delivery(
