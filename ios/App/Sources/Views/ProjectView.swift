@@ -116,10 +116,9 @@ struct ProjectView: View {
                             Button("Machine…", systemImage: "shippingbox") { machinePanel = true }
                                 .accessibilityIdentifier("project-machine")
                         } else {
+                            // Only container projects can be shared: this one first runs in one.
                             Button("Run in a Container…", systemImage: "shippingbox") { containing = true }
                                 .accessibilityIdentifier("project-run-in-container")
-                            Button("Share…", systemImage: "person.badge.plus") { sharing = true }
-                                .accessibilityIdentifier("project-share")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -130,13 +129,13 @@ struct ProjectView: View {
             }
         }
         .sheet(isPresented: $newAgent) { NewAgentSheet(project: project, here: true) }
-        .sheet(isPresented: $sharing) { ShareSheet(target: .project(project)).environment(model) }
+        .sheet(isPresented: $sharing) { ShareSheet(project: project).environment(model) }
         .sheet(isPresented: $machinePanel) { MachinePanel(project: project).environment(model) }
         .sheet(isPresented: $containing) {
             NewContainerProjectSheet(folder: model.projects.first { $0.name == project }?.shortPath ?? "~/projects/\(project)")
                 .environment(model)
         }
-        .modifier(LeaveShareDialog(share: receivedProjectShare, name: project, isPresented: $leaving))
+        .modifier(LeaveShareDialog(share: receivedProjectShare, isPresented: $leaving))
         .task { if group?.machine == nil { await model.refreshProjects() } }
         .confirmationDialog(
             "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
@@ -186,13 +185,12 @@ struct ProjectView: View {
     private var group: ProjectGroup? { model.listing.groups.values.first { $0.name == project } }
     private var isMaster: Bool { model.listing.topics.values.contains { $0.master && model.listing.projectName($0) == project } }
     private var receivedProjectShare: WireReceivedShare? {
-        group.flatMap { group in model.state.shares?.received.first { $0.kind == .project && $0.group == group.id } }
+        model.shares?.received(group: group?.id)
     }
-    /// Agents start here for the owner, and for a Collaborator of a project share while its sharer answers.
+    /// Agents start here for the owner, and for anyone it is shared with while its sharer answers.
     private var creates: Bool {
         guard group?.sharedBy != nil else { return true }
-        guard let share = receivedProjectShare else { return false }
-        return share.role == .collaborator && share.state == .linked
+        return receivedProjectShare?.state != .unreachable
     }
 
     /// Who shares this project with this person, or whom this person shares it with.
@@ -200,12 +198,11 @@ struct ProjectView: View {
         if let by = group?.sharedBy {
             let share = receivedProjectShare
             var line = "Shared by \(by)"
-            if let share { line += " · \(share.role.label)" }
             if share?.state == .unreachable { line += " · \(by)'s Muxscope is not reachable" }
             return line
         }
-        let shares = model.state.shares?.given(project: project).filter { $0.kind == .project } ?? []
-        return sharedWith(shares.map { WireShareTo(id: $0.id, name: $0.name, role: $0.role, kind: $0.kind) })
+        let shares = model.shares?.given(project: project) ?? []
+        return sharedWith(shares.map { WireShareTo(id: $0.id, name: $0.name) })
     }
 
     /// Tasks, schedules, and a new agent for this project, one tap away.

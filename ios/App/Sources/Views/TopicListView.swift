@@ -812,8 +812,6 @@ extension ChatAction {
         case .stopManaging: "Stop Managing…"
         case .start: "Start"
         case .pause: "Pause Agent"
-        case .share: "Share…"
-        case .leave: "Leave…"
         case .stop: "Stop Agent"
         case .delete: "Delete Agent…"
         }
@@ -839,8 +837,6 @@ extension ChatAction {
         case .stopManaging: "person.2.slash"
         case .start: "play.circle"
         case .pause: "pause.circle"
-        case .share: "person.badge.plus"
-        case .leave: "rectangle.portrait.and.arrow.right"
         case .stop: "stop.circle"
         case .delete: "trash"
         }
@@ -896,9 +892,6 @@ struct ChatActions: ViewModifier {
     @State private var dissolving = false
     /// A manager's team model and effort, open.
     @State private var choosingTeam = false
-    /// Sharing this chat, or leaving one another person shares.
-    @State private var sharing = false
-    @State private var leaving = false
 
     func body(content: Content) -> some View {
         Group {
@@ -940,10 +933,6 @@ struct ChatActions: ViewModifier {
         .sheet(isPresented: $choosingTeam) {
             TeamChoicesSheet(topic: topic.id).environment(model)
         }
-        .sheet(isPresented: $sharing) {
-            ShareSheet(target: .chat(topic: topic.id, project: model.listing.projectName(topic))).environment(model)
-        }
-        .modifier(LeaveShareDialog(share: model.receivedShare(topic: topic), name: "“\(title)”", isPresented: $leaving))
     }
 
     private func row(_ content: Content) -> some View {
@@ -960,10 +949,6 @@ struct ChatActions: ViewModifier {
                 }
             }
             .swipeActions(edge: .trailing) {
-                if topic.shared != nil {
-                    Button { leaving = true } label: { Label("Leave", systemImage: "rectangle.portrait.and.arrow.right") }
-                        .tint(.red)
-                }
                 if !topic.master && topic.access.manages {
                     Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
                         .tint(.red)
@@ -1034,8 +1019,6 @@ struct ChatActions: ViewModifier {
         case .start:
             if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
         case .stop, .pause: stop(topic)
-        case .share: sharing = true
-        case .leave: leaving = true
         case .delete: deleting = true
         }
     }
@@ -1357,7 +1340,7 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
-                    SharedMark(shared: topic.shared, role: true)
+                    SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
                 }
                 HStack(spacing: 6) { TeamTagMark(topic: topic, nested: nested) }

@@ -2,9 +2,9 @@ import Foundation
 import MuxscopeKit
 
 /// The mock's sharing world, as web/mock/sharing.ts has it: this device's person
-/// is the admin, Georgi; Ana shares a container project (recipes) as
-/// Collaborator and Boris a chat (Trip notes) as Viewer, his Muxscope out of
-/// reach; Georgi shares groceries with Ana and the garden chat with Boris.
+/// is the admin, Georgi; Ana shares her container project recipes and Boris
+/// his trip, his Muxscope out of reach; Georgi shares groceries with Ana and
+/// garden with Boris. Shares are whole projects, in full.
 /// Off unless `-UITestSharing` (or MUX_SHARING) is given, so the other fixtures
 /// stay as they are. More launch arguments (or MUX_NOT_ADMIN, MUX_PEER,
 /// MUX_JOB_FAIL, MUX_REVOKE_AFTER, MUX_PROMPT_AFTER), for screens:
@@ -68,24 +68,12 @@ final class MockSharing: @unchecked Sendable {
             setLink(String(parts[0]), String(parts[1]))
         }
         given = [
-            [
-                "id": "s-groceries", "kind": "project", "project": "groceries", "person": "ana", "name": "Ana",
-                "role": "collaborator", "created_ms": .number(base - 50 * minute),
-            ],
-            [
-                "id": "s-garden", "kind": "chat", "project": "garden", "topic": "t-garden", "conversation_key": "k-t-garden",
-                "person": "boris", "name": "Boris", "role": "viewer", "created_ms": .number(base - 40 * minute),
-            ],
+            ["id": "s-groceries", "project": "groceries", "person": "ana", "name": "Ana", "created_ms": .number(base - 50 * minute)],
+            ["id": "s-garden", "project": "garden", "person": "boris", "name": "Boris", "created_ms": .number(base - 40 * minute)],
         ]
         received = [
-            [
-                "id": "r-ana-recipes", "kind": "project", "project": "recipes", "group": "g-peer-ana-recipes", "person": "ana",
-                "by": "Ana", "role": "collaborator",
-            ],
-            [
-                "id": "r-boris-trip", "kind": "chat", "project": "trip", "topic": "ts3", "group": "g-peer-boris-trip",
-                "person": "boris", "by": "Boris", "role": "viewer",
-            ],
+            ["id": "r-ana-recipes", "project": "recipes", "group": "g-peer-ana-recipes", "person": "ana", "by": "Ana"],
+            ["id": "r-boris-trip", "project": "trip", "group": "g-peer-boris-trip", "person": "boris", "by": "Boris"],
         ]
         instances = [
             [
@@ -104,11 +92,12 @@ final class MockSharing: @unchecked Sendable {
                 [
                     "name": "groceries", "state": "running", "repo": "/home/georgi/projects/groceries", "origin": "existing",
                     "image_current": true, "memory": "4g", "agents": 1,
-                    "shares": [["id": "s-groceries", "name": "Ana", "role": "collaborator", "kind": "project"]],
+                    "shares": [["id": "s-groceries", "name": "Ana"]],
                 ],
                 [
                     "name": "garden", "state": "stopped", "repo": "/home/georgi/projects/garden", "origin": "new",
                     "image_current": false, "memory": "4g", "agents": 0, "unfetched": ["watering-v2"],
+                    "shares": [["id": "s-garden", "name": "Boris"]],
                 ],
             ],
             "ana": [
@@ -177,24 +166,13 @@ final class MockSharing: @unchecked Sendable {
         guard Self.on else { return [:] }
         if let share = receivedShare(topic: id), let person = share["person"]?.string {
             let machine = receivedGroups.first { $0["id"].string == group }?["machine"] ?? nil
-            return [
-                "shared": [
-                    "by": share["by"] ?? "", "role": share["role"] ?? "", "kind": share["kind"] ?? "",
-                    "state": .string(stateOf(person)),
-                ],
-                "machine": machine,
-            ]
+            return ["shared": ["by": share["by"] ?? "", "state": .string(stateOf(person))], "machine": machine]
         }
         var fields: [String: JSON] = [:]
         if id == "t-garden" { fields["machine"] = ["name": "garden", "state": "stopped"] }
         let project = id == "t-garden" ? "garden" : group == "g-groceries" ? "groceries" : nil
         guard let project else { return fields }
-        let to = given.filter { share in
-            share["kind"]?.string == "chat" ? share["topic"]?.string == id : share["project"]?.string == project
-        }
-        .map { share -> JSON in
-            ["id": share["id"] ?? "", "name": share["name"] ?? "", "role": share["role"] ?? "", "kind": share["kind"] ?? ""]
-        }
+        let to = given.filter { $0["project"]?.string == project }.map { share -> JSON in ["id": share["id"] ?? "", "name": share["name"] ?? ""] }
         if !to.isEmpty { fields["shares"] = .array(to) }
         return fields
     }
@@ -231,15 +209,13 @@ final class MockSharing: @unchecked Sendable {
 
     // MARK: Refusals
 
-    /// Why the worker refuses this in a received chat; `need` is the role it takes, or nil for never.
-    func refusal(_ topic: String?, need: WireShareRole?) -> (reason: String, message: String)? {
+    /// Why the worker refuses this in a received chat: its sharer is out of
+    /// reach, or `sharerOnly`, an action that stays the sharer's.
+    func refusal(_ topic: String?, sharerOnly: Bool = false) -> (reason: String, message: String)? {
         guard Self.on, let topic, let share = receivedShare(topic: topic), let person = share["person"]?.string else { return nil }
         let by = share["by"]?.string ?? ""
         if stateOf(person) != "linked" { return ("peer_unreachable", "\(by)'s Muxscope is not reachable; nothing was sent.") }
-        guard let need else { return ("share_role", "Only the person who shares this chat can do that.") }
-        if need == .collaborator && share["role"]?.string != "collaborator" {
-            return ("share_role", "\(by) shares this chat with you to view, not to prompt.")
-        }
+        if sharerOnly { return ("sharer_only", "Only \(by), who shares this project, can do that.") }
         return nil
     }
 
@@ -247,19 +223,15 @@ final class MockSharing: @unchecked Sendable {
         let args = frame["args"]
         let topic = args["topic"].string ?? args["id"].string
         if frame["action"] == "create", Self.on, let group = args["group"].string,
-            let share = received.first(where: { $0["group"]?.string == group })
+            let share = received.first(where: { $0["group"]?.string == group }), stateOf(share["person"]?.string ?? "") != "linked"
         {
-            let by = share["by"]?.string ?? ""
-            if share["kind"]?.string != "project" { return ("share_role", "Only a shared project lets you start agents in it.") }
-            if share["role"]?.string != "collaborator" { return ("share_role", "\(by) shares this project with you to view, not to start agents.") }
+            return ("peer_unreachable", "\(share["by"]?.string ?? "")'s Muxscope is not reachable; nothing was started.")
         }
-        let viewer: Set<String> = ["info", "mute"]
-        let collaborator: Set<String> = ["commands", "interrupt", "resume"]
-        let never: Set<String> = ["stop", "delete", "delete_plan", "rename", "keep", "avatar", "assign", "release"]
+        let shared: Set<String> = ["info", "commands", "interrupt", "resume", "mute"]
+        let sharerOnly: Set<String> = ["stop", "delete", "delete_plan", "rename", "keep", "avatar", "assign", "release"]
         let action = frame["action"].string ?? ""
-        if viewer.contains(action) { return refusal(topic, need: .viewer) }
-        if collaborator.contains(action) { return refusal(topic, need: .collaborator) }
-        if never.contains(action) { return refusal(topic, need: nil) }
+        if shared.contains(action) { return refusal(topic) }
+        if sharerOnly.contains(action) { return refusal(topic, sharerOnly: true) }
         return nil
     }
 
@@ -319,8 +291,7 @@ final class MockSharing: @unchecked Sendable {
     func syncProjectShares() {
         for index in projects["georgi", default: []].indices {
             let name = projects["georgi"]![index]["name"]?.string
-            let to = given.filter { $0["kind"]?.string == "project" && $0["project"]?.string == name }
-                .map { share -> JSON in ["id": share["id"] ?? "", "name": share["name"] ?? "", "role": share["role"] ?? "", "kind": "project"] }
+            let to = given.filter { $0["project"]?.string == name }.map { share -> JSON in ["id": share["id"] ?? "", "name": share["name"] ?? ""] }
             projects["georgi"]![index]["shares"] = to.isEmpty ? nil : .array(to)
         }
     }
@@ -396,6 +367,8 @@ final class MockSharing: @unchecked Sendable {
             var out: [String: JSON] = ["type": .string("\(type)_result"), "request": frame["request"]]
             if let action { out["action"] = .string(action) }
             for (key, value) in body { out[key] = value }
+            // Off, at once, as a worker without sharing; on, after a moment, so spinners show.
+            guard Self.on else { return socket.push(.object(out)) }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 socket.push(.object(out))
@@ -644,46 +617,20 @@ final class MockSharing: @unchecked Sendable {
         case "share":
             guard let person = person(args["person"].string ?? "") else { return fail("unknown", "No such person.") }
             if person["me"] == true { return fail("invalid", "You cannot share with yourself.") }
-            let role = args["role"].string ?? ""
-            guard role == "viewer" || role == "collaborator" else { return fail("invalid", "A role is viewer or collaborator.") }
-            var entry: [String: JSON]
-            if args["kind"] == "project" {
-                guard let project = args["project"].string, projects["georgi", default: []].contains(where: { $0["name"]?.string == project })
-                else { return fail("not_container", "Only container projects can be shared.") }
-                entry = ["kind": "project", "project": .string(project)]
-            } else if args["kind"] == "chat" {
-                let topic = args["topic"].string ?? ""
-                if sharedTopics[topic] != nil { return fail("share_none", "No such chat of yours.") }
-                let project = topic == "t-garden" ? "garden" : ["t-grocery", "t-pantry"].contains(topic) ? "groceries" : nil
-                guard let project else { return fail("not_container", "Only chats in container projects can be shared.") }
-                entry = ["kind": "chat", "project": .string(project), "topic": .string(topic), "conversation_key": .string("k-\(topic)")]
-            } else {
-                return fail("invalid", "A share is of a chat or a project.")
-            }
+            guard let project = args["project"].string, projects["georgi", default: []].contains(where: { $0["name"]?.string == project })
+            else { return fail("not_container", "Only container projects can be shared.") }
             let name = person["name"]?.string
-            if let same = given.firstIndex(where: {
-                $0["person"]?.string == name && $0["kind"] == entry["kind"] && $0["project"] == entry["project"] && $0["topic"] == entry["topic"]
-            }) {
-                given[same]["role"] = .string(role)
-                changed()
-                return ok(["share": .object(given[same])])
+            if let same = given.first(where: { $0["person"]?.string == name && $0["project"]?.string == project }) {
+                return ok(["share": .object(same)])
             }
-            entry["id"] = .string("s-\(nextShare)")
+            let entry: [String: JSON] = [
+                "id": .string("s-\(nextShare)"), "project": .string(project), "person": person["name"] ?? "",
+                "name": person["display_name"] ?? "", "created_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
+            ]
             nextShare += 1
-            entry["person"] = person["name"]
-            entry["name"] = person["display_name"]
-            entry["role"] = .string(role)
-            entry["created_ms"] = .number((Date().timeIntervalSince1970 * 1000).rounded())
             given.append(entry)
             changed()
             ok(["share": .object(entry)])
-        case "set_role":
-            let role = args["role"].string ?? ""
-            guard let at = given.firstIndex(where: { $0["id"] == args["id"] }) else { return fail("share_none", "No such share.") }
-            guard role == "viewer" || role == "collaborator" else { return fail("invalid", "A role is viewer or collaborator.") }
-            given[at]["role"] = .string(role)
-            changed()
-            ok(["share": .object(given[at])])
         case "unshare":
             guard given.contains(where: { $0["id"] == args["id"] }) else { return fail("share_none", "No such share.") }
             given.removeAll { $0["id"] == args["id"] }

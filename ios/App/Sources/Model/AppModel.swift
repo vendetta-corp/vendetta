@@ -234,6 +234,11 @@ final class AppModel {
     private(set) var projectFiles = ProjectFiles()
     /// Project files and declared agents with a trust, approval, or start on its way.
     private(set) var projectBusy: Set<String> = []
+    /// The people on this computer, the shares, and the jobs, as last read or
+    /// pushed: apart from `state`, so a change redraws only what shows them.
+    private(set) var people: People?
+    private(set) var shares: WireShares?
+    private(set) var jobs = Jobs()
     /// Every person's instance, as the admin's People screen last read them.
     var instances: [WireInstance]?
     var instancesError: String?
@@ -400,10 +405,8 @@ final class AppModel {
 
     /// Keeps what a `people` or `shares` reply said, as their events would.
     func adoptSharing(people: People? = nil, shares: WireShares? = nil) {
-        var next = state
-        if let people { next.people = people }
-        if let shares { next.shares = shares }
-        if next != state { state = next }
+        if let people, people != self.people { self.people = people }
+        if let shares, shares != self.shares { self.shares = shares }
     }
 
     // MARK: Projections
@@ -706,13 +709,14 @@ final class AppModel {
                 // Changes made while away are not replayed: a new connection,
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
-                Task { await refreshSharing() }
+                Task { [weak self] in await self?.refreshSharing() }
                 // The server's config may have changed: options read before are read again.
                 if launchOptions != nil { Task { await refreshLaunchOptions() } }
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
                 prerenderRecent()
+                Task { [weak self] in await self?.refreshSharing() }
             case .unshared(let topic, let project, let by):
                 // Its chat is gone: never left open with a composer that would send elsewhere.
                 if wide, selection == .topic(topic) { selection = nil }
@@ -721,6 +725,9 @@ final class AppModel {
                 // One notice for a project's chats going together.
                 let text = "\(by) no longer shares \(project) with you"
                 if leftShares.isEmpty && toast?.text != text { toast = Toast(text: text, isWarning: true) }
+            case .people(let people): adoptSharing(people: people)
+            case .shares(let shares): adoptSharing(shares: shares)
+            case .jobs(let jobs): self.jobs = jobs
             case .claudeLoginChanged:
                 if claudeLogin != nil { Task { await refreshClaudeLogin() } }
             case .pushRegistered:

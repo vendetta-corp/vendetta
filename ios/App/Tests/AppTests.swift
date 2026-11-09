@@ -45,7 +45,7 @@ final class AppModelTests: XCTestCase {
         let paths = FakePaths()
         let model = model(paths: paths)
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let wifi = NetworkPath(satisfied: true, interfaces: ["en0", "utun3"])
         paths.changed?(wifi)
         let first = try XCTUnwrap(MockSocket.live)
@@ -91,7 +91,7 @@ final class AppModelTests: XCTestCase {
     func testASendRefusedForAStoppedMachineSaysWhyAndIsNotSentAgain() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         model.send(text: "Restock coffee", topic: "t-pantry")
         let refused = await wait {
             model.state.messages["t-pantry"]?.contains { $0.text == "Restock coffee" && $0.delivery == .failed } == true
@@ -108,7 +108,7 @@ final class AppModelTests: XCTestCase {
     func testSendingConfirmsDeliveryAndShowsTheReply() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         model.send(text: "hello", topic: "t-running")
         let accepted = await wait {
             model.state.messages["t-running"]?.contains { $0.from == .owner && $0.text == "hello" && $0.delivery == .accepted } == true
@@ -125,7 +125,7 @@ final class AppModelTests: XCTestCase {
     func testAnEditChangesOnlyItsChatsFeed() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         model.send(text: "hello", topic: "t-running")
         let replied = await wait { model.state.messages["t-running"]?.contains { $0.text == "Got it: **hello**" } == true }
         XCTAssertTrue(replied)
@@ -194,7 +194,7 @@ final class AppModelTests: XCTestCase {
     func testAStreamingTurnRedrawsOnlyItsOwnChat() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let running = model.feed("t-running"), master = model.feed("t-master")
         let state = Redraws { _ = model.state }
         let list = Redraws {
@@ -259,7 +259,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.kept = seeded }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // The stopped chat counts down; the live ones and the Master do not.
         let docs = try XCTUnwrap(model.state.topics["t-docs"])
         XCTAssertFalse(docs.kept)
@@ -308,7 +308,7 @@ final class AppModelTests: XCTestCase {
     func testPromptsSomeoneElseSentCarryTheirSender() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let update = try XCTUnwrap(model.state.messages["t-lead"]?.first { $0.origin != nil })
         XCTAssertEqual(update.origin?.title, "Team update")
         XCTAssertEqual(update.format, .markdown)
@@ -336,7 +336,7 @@ final class AppModelTests: XCTestCase {
         MockSocket.copyRequests = []
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let master = Redraws {
             _ = model.feed("t-master").messages
             _ = model.feed("t-master").latest
@@ -367,7 +367,7 @@ final class AppModelTests: XCTestCase {
         let failed = await wait { model.state.messages["t-running"]?.last?.delivery == .failed }
         XCTAssertTrue(failed)
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "while offline" }.count, 1)
         XCTAssertEqual(model.state.messages["t-running"]?.first { $0.text == "while offline" }?.delivery, .failed)
@@ -376,7 +376,7 @@ final class AppModelTests: XCTestCase {
     func testMutingGoesThroughTheWorkerAndLeavesTheBadge() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // Release lead started Fix flaky tests, so it started muted: its unread
         // stays in the list but not on the badge.
         XCTAssertEqual(model.state.topics["t-running"]?.muted, true)
@@ -398,7 +398,7 @@ final class AppModelTests: XCTestCase {
     func testAReferenceOpensItsChatAndTheReplyItNames() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let lead = try XCTUnwrap(model.state.messages["t-lead"]?.first { $0.refs != nil && $0.from == .agent })
         let refs = try XCTUnwrap(lead.refs)
         XCTAssertEqual(refs.count, 3)
@@ -550,7 +550,7 @@ final class AppModelTests: XCTestCase {
     func testASchedulePromptsTheSameAgentOnDemandAndOpensIt() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         model.refreshSchedules()
         _ = await wait { model.schedules != nil }
         // The mock's own: a webhook run replaced a deleted agent with Fix flaky tests.
@@ -585,7 +585,7 @@ final class AppModelTests: XCTestCase {
     func testAPromptsReceiptGoesFromWaitingToReadAndADroppedOneResendsAsNew() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // The mock's Cart totals: one read, one dropped, one waiting behind the running turn.
         let cart = model.state.messages["t-thinking"]?.filter { $0.from == .owner } ?? []
         XCTAssertEqual(cart.map(\.receipt), [.read, .dropped, .waiting])
@@ -620,7 +620,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let message = try XCTUnwrap(model.state.messages["t-question"]?.first { $0.format == .question })
         let card = try XCTUnwrap(QuestionCard(message: message))
         model.press(card.options[0].button, on: message)
@@ -640,7 +640,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         func current() throws -> (Message, QuestionCard) {
             let menu = try XCTUnwrap(menus(model).last)
             return (menu, try XCTUnwrap(QuestionCard(message: menu)))
@@ -688,7 +688,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let menu = try XCTUnwrap(menus(model).last)
         let card = try XCTUnwrap(QuestionCard(message: menu))
         model.press(try XCTUnwrap(card.actions.first { $0.text == "Cancel" }), on: menu)
@@ -706,7 +706,7 @@ final class AppModelTests: XCTestCase {
         }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
         model.path = [.project("shop")]
         let started = await model.startAgent(in: project, provider: nil)
@@ -739,7 +739,7 @@ final class AppModelTests: XCTestCase {
         }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshProjects()
         XCTAssertEqual(model.projects.map(\.name), MockSocket.sessions.map(\.name), "most recently used first, as the server sends them")
         let options = try XCTUnwrap(model.launchOptions)
@@ -779,7 +779,7 @@ final class AppModelTests: XCTestCase {
     func testPhotosDownloadThroughTheBlobCache() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let url = await model.blobURL("b-chart")
         XCTAssertNotNil(url.flatMap { UIImage(contentsOfFile: $0.path) })
         XCTAssertNotNil(model.blobs.url("b-chart"))
@@ -788,7 +788,7 @@ final class AppModelTests: XCTestCase {
     func testTasksLoad() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         model.refreshTasks()
         let loaded = await wait { model.tasks != nil }
         XCTAssertTrue(loaded)
@@ -799,7 +799,7 @@ final class AppModelTests: XCTestCase {
     func testUnpairClearsCredentialsAndHistory() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         model.unpair()
         XCTAssertFalse(model.hasCredentials)
         XCTAssertTrue(model.state.topics.isEmpty)
@@ -810,7 +810,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.pins = saved }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         XCTAssertEqual(model.state.topics["t-coach"]?.pins.map(\.title), ["Training log", "Rest timer"])
         XCTAssertEqual(model.state.topics["t-running"]?.pins.map(\.title), ["Retry race"])
         let retry = PageRef(blob: "page-retry", title: "Retry race", page: nil)
@@ -834,7 +834,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.pageState = saved }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let bridge = PageBridge(
             model: model, topic: "t-coach", page: PageRef(blob: "page-training", title: "Training log", page: "2026-10-31-training-log"))
         let stored = await bridge.receive(["muxscope": "save", "id": "1", "value": #"{"sets":[{"kg":62.5,"reps":8}]}"#])
@@ -857,7 +857,7 @@ final class AppModelTests: XCTestCase {
         defer { UserDefaults.standard.set(sounds, forKey: AlertPlayer.soundsKey) }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // Alerts in a snapshot are history: no notice, no sound.
         XCTAssertNotNil(model.state.messages["t-coach"]?.first { $0.alert == .alarm })
         XCTAssertNil(model.alertNotice)
@@ -925,7 +925,7 @@ final class AppModelTests: XCTestCase {
         defer { restore() }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         XCTAssertEqual(model.state.messages["t-coach"]?.compactMap(\.timer).map(\.state), [.cancelled, .done, .running])
         // The one that rang before is history.
         XCTAssertNil(model.alertNotice)
@@ -940,7 +940,7 @@ final class AppModelTests: XCTestCase {
         defer { restore() }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let timer = try XCTUnwrap(model.state.messages["t-coach"]?.last { $0.timer?.state == .running }?.timer)
         await model.cancelTimer(timer.id)
         let cancelled = await wait {
@@ -958,7 +958,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.interrupted = [] }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.interrupt(topic: "t-master")
         XCTAssertEqual(model.toast?.text, "The agent isn't working on a turn. Nothing was interrupted.")
         model.toast = nil
@@ -986,7 +986,7 @@ final class AppModelTests: XCTestCase {
         }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // Release lead in muxscope leads Fix flaky tests there and Deploy in shop.
         let lead = try XCTUnwrap(model.state.tree().sections.flatMap(\.rows).first { $0.id == "t-lead" })
         XCTAssertTrue(lead.topic.manager)
@@ -1033,7 +1033,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.teams = seeded }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // Storefront lead > Checkout lead > Payment retries and Tax rules.
         let shop = try XCTUnwrap(model.state.tree().sections.first { $0.title == "shop" })
         let store = try XCTUnwrap(shop.rows.first { $0.id == "t-store" })
@@ -1142,7 +1142,7 @@ final class AppModelTests: XCTestCase {
         }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshProjects()
         let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
         // The default provider's team: only the part chosen goes.
@@ -1170,7 +1170,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.teamChoices = seeded }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshLaunchOptions()
         // Release lead runs Claude agents on opus; the rest are the config's.
         let loaded = try await model.teamChoices(topic: "t-lead").get()
@@ -1206,7 +1206,7 @@ final class AppModelTests: XCTestCase {
         MockSocket.placed = [:]
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshCanvas()
         let canvas = try XCTUnwrap(model.canvas)
         // Every live agent, the Master's frame first, a launched agent's line, one outside tmux with its peek, and one without a chat.
@@ -1251,7 +1251,7 @@ final class AppModelTests: XCTestCase {
         MockSocket.placed = [:]
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshCanvas()
         let canvas = try XCTUnwrap(model.canvas)
         let note = try XCTUnwrap(canvas.notes.first)
@@ -1284,7 +1284,7 @@ final class AppModelTests: XCTestCase {
     func testAnEndedAgentThatStartedALiveOneStaysOnTheBoardWithItsChatAndResume() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshCanvas()
         let canvas = try XCTUnwrap(model.canvas)
         let docs = try XCTUnwrap(canvas.windows.first { $0.key == "conv-docs" })
@@ -1319,7 +1319,7 @@ final class AppModelTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: AppModel.canvasExitedKey)
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // Off at first: only the ended agents that started live ones.
         XCTAssertFalse(model.canvasExited)
         await model.refreshCanvas()
@@ -1356,7 +1356,7 @@ final class AppModelTests: XCTestCase {
     func testScreensKeepTheirLinesWhileUnchangedAndSayWhyWhenThereIsNone() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.readScreens(["t-master", "t-coach"])
         let master = model.screens.slot("t-master")
         let first = try XCTUnwrap(master.screen)
@@ -1451,7 +1451,7 @@ final class AppModelTests: XCTestCase {
     func testAWindowsChatShowsTheOwnersAndTheAgentsNewestAndScreensAreReadOnlyForTerminals() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let messages = { (topic: String) in model.state.messages[topic] ?? [] }
         // The owner's voice note, then the question it led to.
         let refactor = ChatGlance(messages: messages("t-question"), showThinking: true, running: false)
@@ -1487,7 +1487,7 @@ final class AppModelTests: XCTestCase {
         }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshCanvas()
         XCTAssertTrue(MockSocket.sizesSent.isEmpty)
         let reads = MockSocket.canvasReads
@@ -1530,7 +1530,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.projectColors = [:] }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshCanvas()
         let shop = try XCTUnwrap(model.canvas?.frames.first { $0.project == "shop" })
         let other: UInt32 = shop.color == 7 ? 8 : 7
@@ -1548,7 +1548,7 @@ final class AppModelTests: XCTestCase {
     func testAChatWindowMeasuresItsWholeExchangeInRows() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         func rows(_ topic: String) -> Int {
             let content = GlanceContent.offscreen(topic: topic, model: model, playback: AudioPlayback(), typeSize: .large)
             return CanvasLayout.rows(content: RasterCache.height(of: content, width: CanvasLayout.readingWidth))
@@ -1620,7 +1620,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.heights = [:] }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let opened = model.canvasReads
         let rows = ["conv-t-master": 40]
         func load(measuring: Bool = false) -> BoardLoad {
@@ -1648,7 +1648,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.heights = [:] }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         // A canvas read before the board opened, every window a terminal's height.
         await model.refreshCanvas()
         XCTAssertEqual(model.canvasLaidOut, [])
@@ -1673,7 +1673,7 @@ final class AppModelTests: XCTestCase {
         defer { MockSocket.heights = [:] }
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshCanvas()
         // Opened a while ago, and no read it waits for ever comes back: it shows once the wait is over.
         let opened = ProcessInfo.processInfo.systemUptime - (BoardLoad.mostWait - 1.5)
@@ -1688,7 +1688,7 @@ final class AppModelTests: XCTestCase {
     func testEveryTouchOnTheBoardIsTheBoardsWhateverAWindowShows() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         await model.refreshCanvas()
         let (window, touches) = try await board(model)
         defer { window.isHidden = true }
@@ -2028,7 +2028,7 @@ final class MarkSendFlowTests: XCTestCase {
     func testAcceptedSendLetsGoOfItsDraftPicturesAndRecordings() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         let (send, clip, client) = prepare(model)
         XCTAssertTrue(model.postMarks(send, pictures: [(picture, [1])], clientId: client))
         XCTAssertNotNil(model.markSends[client])
@@ -2050,7 +2050,7 @@ final class MarkSendFlowTests: XCTestCase {
     func testARejectedSendKeepsEverythingAndGoesAgainWhole() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         MockSocket.rejectsMarks = true
         let (send, clip, client) = prepare(model)
         model.postMarks(send, pictures: [(picture, [1])], clientId: client)
@@ -2079,7 +2079,7 @@ final class MarkSendFlowTests: XCTestCase {
     func testAFailedTranscriptionKeepsTheDraftAndResendsIt() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         MockSocket.failsMarks = true
         let (send, clip, client) = prepare(model)
         model.postMarks(send, pictures: [(picture, [1])], clientId: client)
@@ -2100,7 +2100,7 @@ final class MarkSendFlowTests: XCTestCase {
     func testAFailedSendWithAnAudioMarkResendsItsPictures() async throws {
         let model = model()
         model.start()
-        _ = await wait { model.isOnline }
+        _ = await wait { model.isOnline && model.synced }
         MockSocket.failsMarks = true
         MockSocket.markedSends = []
         let clip = model.keepClip(
