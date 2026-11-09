@@ -125,6 +125,12 @@ pub(crate) fn sections(home: &Path, port: u16, public_url: &str) -> Vec<Section>
             table: &["plugins", "host-tmux"],
             text: "[plugins.host-tmux]\n".to_owned(),
         },
+        // Their machines are rootless Podman's: they are never in `docker`.
+        Section {
+            id: "machines",
+            table: &["machines"],
+            text: "[machines]\nruntime = \"podman\"\n".to_owned(),
+        },
     ]
 }
 
@@ -506,7 +512,7 @@ mod tests {
         let home = Path::new("/home/ana");
         let all = sections(home, 8744, "wss://h.ts.net:8744/v1");
         let (fresh, added) = config_with(None, &all, &[]).unwrap();
-        assert_eq!(added, ["master", "app", "host-tmux"]);
+        assert_eq!(added, ["master", "app", "host-tmux", "machines"]);
         let parsed: toml::Table = toml::from_str(&fresh).unwrap();
         assert_eq!(
             parsed["plugins"]["messaging"]["app"]["listen"].as_str(),
@@ -516,6 +522,7 @@ mod tests {
             parsed["master"]["start"]["command"][0].as_str(),
             Some("/home/ana/.local/bin/claude-master")
         );
+        assert_eq!(parsed["machines"]["runtime"].as_str(), Some("podman"));
         // Written once: an edit, even removing a section, stays.
         let edited = "# mine\n[plugins.host-tmux]\nsocket = \"/tmp/x\"\n";
         let (same, none) = config_with(Some(edited), &all, &added).unwrap();
@@ -524,21 +531,18 @@ mod tests {
         // A later section is appended without touching the rest.
         let mut later = sections(home, 8744, "wss://h.ts.net:8744/v1");
         later.push(Section {
-            id: "machines",
-            table: &["machines"],
-            text: "[machines]\nruntime = \"podman\"\n".into(),
+            id: "later",
+            table: &["later"],
+            text: "[later]\n".into(),
         });
         let (grown, new) = config_with(Some(edited), &later, &added).unwrap();
-        assert_eq!(new, ["machines"]);
-        assert_eq!(
-            grown,
-            format!("{edited}\n[machines]\nruntime = \"podman\"\n")
-        );
+        assert_eq!(new, ["later"]);
+        assert_eq!(grown, format!("{edited}\n[later]\n"));
         // A hand-written config's present tables count as written.
         let (kept, ids) = config_with(Some(edited), &all, &[]).unwrap();
         assert!(kept.starts_with(edited) && kept.contains("[plugins.messaging.app]"));
         assert_eq!(kept.matches("[plugins.host-tmux]").count(), 1);
-        assert_eq!(ids, ["master", "app", "host-tmux"]);
+        assert_eq!(ids, ["master", "app", "host-tmux", "machines"]);
     }
 
     #[test]
@@ -600,7 +604,7 @@ mod tests {
         );
         assert_eq!(
             Stamp::read(home).unwrap().sections,
-            ["master", "app", "host-tmux"]
+            ["master", "app", "host-tmux", "machines"]
         );
     }
 

@@ -195,6 +195,7 @@ def scenario(fixture):
     config = (home / '.config/muxscope/config.toml').read_text()
     check(f'listen = "127.0.0.1:{port}"' in config, config)
     check(f'public_url = "wss://test.ts.net:{port}/v1"' in config, config)
+    check('[machines]\nruntime = "podman"\n' in config, config)
     unit = (home / '.config/systemd/user/muxscope-schedule.service').read_text()
     check('KillMode=process' in unit, unit)
     notify = (home / '.config/systemd/user/muxscope-notify.service').read_text()
