@@ -345,13 +345,45 @@ public enum ProjectSource: Equatable, Sendable {
         }
     }
 
-    /// The project's name, as its job will name it.
-    public var name: String {
+    /// The project's name as typed, or its folder's or URL's.
+    public var typed: String {
         switch self {
         case .existing(let folder): URL(fileURLWithPath: folder).lastPathComponent
         case .new(let name): name
         case .clone(let url, let name): name ?? Self.cloneName(url)
         }
+    }
+
+    /// The project's name, as its job will name it: what was typed, folded as
+    /// the worker folds it; nil when nothing usable is left.
+    public var name: String? { Self.machineName(typed) }
+
+    /// The machine name a typed project name becomes, as the worker folds it
+    /// (`muxscope_protocol::machine_name`): lowercase ASCII letters, digits,
+    /// `_`, `.`, and `-` kept; every run of anything else, spaces included, one
+    /// `-`; trimmed of separators at either end; at most 63. Nil when nothing
+    /// usable is left. `fixtures/machine-names.json` holds the shared cases.
+    public static func machineName(_ typed: String) -> String? {
+        let kept = Set("abcdefghijklmnopqrstuvwxyz0123456789_.-".unicodeScalars)
+        let separators = Set("_.-".unicodeScalars)
+        var folded: [Unicode.Scalar] = []
+        // By scalar, as the worker reads chars: "é" decomposed is "e" and a mark.
+        for scalar in typed.unicodeScalars {
+            let lower = ("A"..."Z").contains(scalar) ? Unicode.Scalar(scalar.value + 32)! : scalar
+            if kept.contains(lower) {
+                folded.append(lower)
+            } else if folded.last != "-" {
+                folded.append("-")
+            }
+        }
+        while let first = folded.first, separators.contains(first) { folded.removeFirst() }
+        while let last = folded.last, separators.contains(last) { folded.removeLast() }
+        folded = Array(folded.prefix(63))
+        while let last = folded.last, separators.contains(last) { folded.removeLast() }
+        guard let first = folded.first, !separators.contains(first) else { return nil }
+        var name = ""
+        name.unicodeScalars.append(contentsOf: folded)
+        return name
     }
 
     /// `https://host/me/groceries.git` is `groceries`.

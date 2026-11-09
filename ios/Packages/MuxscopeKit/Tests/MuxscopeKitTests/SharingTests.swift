@@ -355,7 +355,13 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(ProjectSource.cloneName("git@github.com:me/garden.git/"), "garden")
         XCTAssertEqual(ProjectSource.cloneName("file:///srv/repos/notes"), "notes")
         XCTAssertEqual(ProjectSource.existing("/home/me/projects/shop").name, "shop")
+        XCTAssertEqual(ProjectSource.existing("/home/me/projects/MyApp").name, "myapp")
+        XCTAssertEqual(ProjectSource.clone("https://x/y/Shop-List.git", name: nil).name, "shop-list")
         XCTAssertEqual(ProjectSource.clone("https://x/y/z.git", name: "zed").name, "zed")
+        XCTAssertEqual(ProjectSource.new("Test626").name, "test626")
+        XCTAssertNil(ProjectSource.new("!!!").name)
+        // Sent as typed: the worker folds it.
+        XCTAssertEqual(ProjectSource.new("Test626").json, ["new": "Test626"])
         XCTAssertEqual(ProjectSource.new("pantry").json, ["new": "pantry"])
         XCTAssertEqual(ProjectSource.clone("u", name: nil).json, ["clone": "u"])
     }
@@ -427,4 +433,20 @@ final class SharingTests: XCTestCase {
         let out = try XCTUnwrap(ClaudeLogin(["source": ["present": false], "targets": []]))
         XCTAssertEqual(out.sourceLine(now: now), "Not logged in. Run /login in your own Claude.")
     }
+
+    /// The worker's own cases (crates/protocol), which the web kit runs too.
+    func testTypedProjectNamesFoldAsTheWorkerFoldsThem() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().appendingPathComponent("../../../../../fixtures/machine-names.json").standardized
+        let cases = try JSONDecoder().decode([NameCase].self, from: Data(contentsOf: url))
+        XCTAssertGreaterThan(cases.count, 10)
+        for item in cases {
+            XCTAssertEqual(ProjectSource.machineName(item.typed), item.name, item.typed)
+        }
+    }
+}
+
+private struct NameCase: Decodable {
+    let typed: String
+    let name: String?
 }
