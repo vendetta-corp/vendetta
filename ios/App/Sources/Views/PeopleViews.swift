@@ -35,7 +35,7 @@ struct PeopleView: View {
 
     var body: some View {
         let instances = model.instances
-        let jobs = model.state.jobs.all.filter { [.instanceAdd, .instanceUpdate, .instanceRemove].contains($0.kind) }
+        let jobs = model.jobs.all.filter { [.instanceAdd, .instanceUpdate, .instanceRemove].contains($0.kind) }
         List {
             if !jobs.filter({ $0.running || $0.state == .failed }).isEmpty {
                 Section("In Progress") {
@@ -110,7 +110,8 @@ struct PeopleView: View {
         }
         .refreshable { await model.refreshInstances() }
         .task { await model.refreshInstances() }
-        .onChange(of: model.state.jobs) { Task { await model.refreshInstances() } }
+        // A finished job changed someone: read them again.
+        .onChange(of: model.jobs.all.filter { !$0.running }.count) { Task { await model.refreshInstances() } }
         .sheet(isPresented: $adding) { AddPersonSheet().environment(model) }
         .sheet(item: $pairing) { PairingSheet(name: $0.name, displayName: $0.displayName).environment(model) }
         .sheet(item: $machine) { MachinePanel(instance: $0.instance, project: $0.project).environment(model) }
@@ -220,7 +221,7 @@ struct AddPersonSheet: View {
     @State private var starting = false
 
     var body: some View {
-        let added = job.flatMap { model.state.jobs[$0] }
+        let added = job.flatMap { model.jobs[$0] }
         NavigationStack {
             Form {
                 if let added {
@@ -419,7 +420,7 @@ struct ClaudeLoginView: View {
                             HStack {
                                 Image(systemName: target.kind == "instance" ? "person" : "shippingbox")
                                     .foregroundStyle(.secondary).frame(width: 22)
-                                Text(target.title(model.state.people ?? People())).font(.body.weight(.medium))
+                                Text(target.title(model.people ?? People())).font(.body.weight(.medium))
                                 Spacer()
                                 Text(target.stateLabel).font(.subheadline)
                                     .foregroundStyle(target.trouble ? Color.red : Color.secondary)

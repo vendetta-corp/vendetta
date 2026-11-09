@@ -4,10 +4,9 @@ import SwiftUI
 // MARK: Marks
 
 /// Another person shares this chat or project: two people and their name,
-/// with the role when `role`; dimmed while their Muxscope is not reachable.
+/// dimmed while their Muxscope is not reachable.
 struct SharedMark: View {
     var shared: WireSharedFrom?
-    var role = false
     /// Without the name, where a row's project header already says it.
     var name = true
 
@@ -16,7 +15,6 @@ struct SharedMark: View {
             HStack(spacing: 3) {
                 Image(systemName: "person.2.fill").imageScale(.small)
                 if name { Text(shared.by).lineLimit(1) }
-                if role { Text("· \(shared.role.label)").lineLimit(1).fixedSize() }
             }
             .font(.caption2.weight(.medium))
             .foregroundStyle(.secondary)
@@ -74,34 +72,19 @@ struct SharedComposerNote: View {
 
 // MARK: Share sheet
 
-/// What is being shared: a container project, or one of its chats.
-enum ShareTarget: Identifiable, Hashable {
-    case project(String)
-    case chat(topic: String, project: String?)
-
-    var id: String {
-        switch self {
-        case .project(let name): "project:\(name)"
-        case .chat(let topic, _): "topic:\(topic)"
-        }
-    }
-}
-
-/// Shares a container project or chat with a person in a role, and lists the
-/// shares it has, each with its role to change and Remove. Host projects and
-/// chats say only container projects can be shared.
+/// Shares a container project, in full, with a person, and lists whom it is
+/// shared with, each with Remove. A host project says only container projects
+/// can be shared.
 struct ShareSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    var target: ShareTarget
+    var project: String
     @State private var person = ""
-    @State private var role = WireShareRole.viewer
     @State private var removing: WireShare?
 
     var body: some View {
-        let people = model.state.people?.others ?? []
-        let shareable = shareable
-        let shares = current
+        let shared = Set(current.map(\.person))
+        let people = (model.people?.others ?? []).filter { !shared.contains($0.name) }
         NavigationStack {
             Form {
                 if !shareable {
@@ -112,8 +95,10 @@ struct ShareSheet: View {
                     }
                 } else {
                     Section {
-                        if people.isEmpty {
-                            Text(model.state.people == nil ? "Loading people…" : "Nobody else uses Muxscope on this computer.")
+                        if model.people == nil {
+                            Text("Loading people…").foregroundStyle(.secondary)
+                        } else if people.isEmpty {
+                            Text(shared.isEmpty ? "Nobody else uses Muxscope on this computer." : "Everyone here has it already.")
                                 .foregroundStyle(.secondary)
                         } else {
                             Picker("Person", selection: $person) {
@@ -124,35 +109,29 @@ struct ShareSheet: View {
                                 }
                             }
                             .accessibilityIdentifier("share-person")
-                            Picker("Role", selection: $role) {
-                                Text(WireShareRole.viewer.label).tag(WireShareRole.viewer)
-                                Text(WireShareRole.collaborator.label).tag(WireShareRole.collaborator)
-                            }
-                            .pickerStyle(.segmented)
-                            .accessibilityIdentifier("share-role")
                             Button {
                                 guard let chosen = people.first(where: { $0.name == person }) else { return }
                                 Task {
-                                    if await share(chosen) { person = "" }
+                                    if await model.share(project: project, with: chosen) { person = "" }
                                 }
                             } label: {
                                 HStack {
                                     Text("Share")
-                                    if model.sharingBusy.contains(target.id) { Spacer(); ProgressView() }
+                                    if model.sharingBusy.contains("project:\(project)") { Spacer(); ProgressView() }
                                 }
                             }
-                            .disabled(person.isEmpty || model.sharingBusy.contains(target.id))
+                            .disabled(person.isEmpty || model.sharingBusy.contains("project:\(project)"))
                             .accessibilityIdentifier("share-button")
                         }
                     } header: {
-                        Text(title)
+                        Text("Share \(project)")
                     } footer: {
-                        Text(role.summary + footer)
+                        Text(shareSummary)
                     }
-                    if !shares.isEmpty {
+                    if !current.isEmpty {
                         Section("Shared With") {
-                            ForEach(shares, id: \.id) { share in
-                                ShareRow(share: share, covers: covers(share)) { removing = share }
+                            ForEach(current, id: \.id) { share in
+                                ShareRow(share: share, detail: nil) { removing = share }
                             }
                         }
                     }
@@ -165,69 +144,22 @@ struct ShareSheet: View {
                 await model.refreshPeople()
                 await model.refreshShares()
             }
-            .confirmationDialog(
-                "Stop sharing with \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let share = removing {
-                    Button("Remove", role: .destructive) { Task { await model.unshare(share) } }
-                }
-            } message: {
-                Text("Its chats go from their devices at once. A turn they started runs on.")
-            }
+            .modifier(UnshareDialog(share: $removing))
         }
     }
 
-    private var title: String {
-        switch target {
-        case .project(let name): "Share \(name)"
-        case .chat(let topic, _): "Share “\(model.state.displayName(topic))”"
-        }
-    }
-
-    private var footer: String {
-        switch target {
-        case .project: " They see every chat of this project, now and later."
-        case .chat: " They see this chat only."
-        }
-    }
-
-    private var shareable: Bool {
-        switch target {
-        case .project(let name): model.listing.groups.values.contains { $0.name == name && $0.machine != nil && $0.sharedBy == nil }
-        case .chat(let topic, _): model.state.topics[topic]?.shareable ?? false
-        }
-    }
+    private var shareable: Bool { model.listing.groups.values.contains { $0.name == project && $0.shareable } }
 
     private var current: [WireShare] {
-        guard let shares = model.state.shares else { return [] }
-        switch target {
-        case .project(let name): return shares.given(project: name).sorted { ($0.kind == .project ? 0 : 1, $0.name) < ($1.kind == .project ? 0 : 1, $1.name) }
-        case .chat(let topic, let project): return shares.given(topic: topic, project: project)
-        }
-    }
-
-    /// A chat's sheet lists its project's shares too, which this chat cannot change alone.
-    private func covers(_ share: WireShare) -> String? {
-        switch target {
-        case .project: share.kind == .chat ? "Chat: \(share.topic.map { model.state.displayName($0) } ?? share.conversation_key ?? "")" : nil
-        case .chat: share.kind == .project ? "Shares all of \(share.project)" : nil
-        }
-    }
-
-    private func share(_ person: WirePerson) async -> Bool {
-        switch target {
-        case .project(let name): await model.share(project: name, with: person, role: role)
-        case .chat(let topic, _): await model.share(topic: topic, with: person, role: role)
-        }
+        (model.shares?.given(project: project) ?? []).sorted { $0.name < $1.name }
     }
 }
 
-/// One share: who, what it covers, its role to change, and Remove.
+/// One share: who, what, and Remove.
 struct ShareRow: View {
     @Environment(AppModel.self) private var model
     var share: WireShare
-    var covers: String?
+    var detail: String?
     var remove: () -> Void
 
     var body: some View {
@@ -235,64 +167,65 @@ struct ShareRow: View {
             AgentAvatar(name: share.name, state: nil, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(share.name).font(.body.weight(.medium))
-                if let covers { Text(covers).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 4)
-            if model.sharingBusy.contains(share.id) { ProgressView() }
-            Menu {
-                Picker("Role", selection: Binding(get: { share.role }, set: { role in Task { await model.setRole(share, role) } })) {
-                    Text(WireShareRole.viewer.label).tag(WireShareRole.viewer)
-                    Text(WireShareRole.collaborator.label).tag(WireShareRole.collaborator)
-                }
-                Button("Remove", systemImage: "person.badge.minus", role: .destructive, action: remove)
-            } label: {
-                HStack(spacing: 3) {
-                    Text(share.role.label)
-                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
-                }
-                .font(.subheadline)
+            if model.sharingBusy.contains(share.id) {
+                ProgressView()
+            } else {
+                Button("Remove", role: .destructive, action: remove)
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("unshare-\(share.person)")
             }
-            .disabled(model.sharingBusy.contains(share.id))
-            .accessibilityIdentifier("share-role-\(share.person)")
         }
         .swipeActions { Button("Remove", role: .destructive, action: remove) }
         .accessibilityIdentifier("share-\(share.id)")
     }
 }
 
+/// Asks before a share ends.
+struct UnshareDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var share: WireShare?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Stop sharing \(share?.project ?? "") with \(share?.name ?? "")?",
+            isPresented: Binding(get: { share != nil }, set: { if !$0 { share = nil } }), titleVisibility: .visible
+        ) {
+            if let share { Button("Remove", role: .destructive) { Task { await model.unshare(share) } } }
+        } message: {
+            Text("Its chats go from their devices at once. A turn they started runs on.")
+        }
+    }
+}
+
 // MARK: Shares in Settings
 
-/// Every share: what this person shares and with whom, and what others share
-/// with them, with Leave.
+/// Every share: the projects this person shares and with whom, and those
+/// others share with them, with Leave.
 struct SharesView: View {
     @Environment(AppModel.self) private var model
     @State private var leaving: WireReceivedShare?
     @State private var removing: WireShare?
 
     var body: some View {
-        let shares = model.state.shares ?? .none
+        let shares = model.shares ?? .none
         List {
             Section {
                 if shares.received.isEmpty {
-                    Text("Nobody shares anything with you yet.").foregroundStyle(.secondary)
+                    Text("Nobody shares a project with you yet.").foregroundStyle(.secondary)
                 }
                 ForEach(shares.received, id: \.id) { share in
                     Button {
-                        if let topic = share.topic, model.state.topics[topic] != nil {
-                            model.push(.topic(topic))
-                        } else if let group = share.group, let name = model.listing.groups[group]?.name {
-                            model.push(.project(name))
-                        }
+                        if let group = share.group, let name = model.listing.groups[group]?.name { model.push(.project(name)) }
                     } label: {
                         HStack(spacing: 12) {
                             AgentAvatar(name: share.by, state: nil, size: 34)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(receivedTitle(share)).font(.body.weight(.medium)).foregroundStyle(.primary)
-                                Text(
-                                    "Shared by \(share.by) · \(share.role.label)"
-                                        + (share.state == .linked ? "" : " · not reachable")
-                                )
-                                .font(.caption).foregroundStyle(.secondary)
+                                Text(share.project).font(.body.weight(.medium)).foregroundStyle(.primary)
+                                Text("Shared by \(share.by)" + (share.state == .linked ? "" : " · not reachable"))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                         }
@@ -306,10 +239,10 @@ struct SharesView: View {
             }
             Section {
                 if shares.given.isEmpty {
-                    Text("Share a container project or one of its chats from its menu.").foregroundStyle(.secondary)
+                    Text("Share a container project from its menu.").foregroundStyle(.secondary)
                 }
                 ForEach(shares.given, id: \.id) { share in
-                    ShareRow(share: share, covers: givenTitle(share)) { removing = share }
+                    ShareRow(share: share, detail: share.project) { removing = share }
                 }
             } header: {
                 Text("Shared by Me")
@@ -318,46 +251,23 @@ struct SharesView: View {
         .navigationTitle("Sharing")
         .refreshable { await model.refreshShares() }
         .task { await model.refreshSharing() }
-        .confirmationDialog(
-            "Leave \(leaving.map(receivedTitle) ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let share = leaving { Button("Leave", role: .destructive) { Task { await model.leave(share) } } }
-        } message: {
-            Text("Its chats go from your devices. \(leaving?.by ?? "They") can share it again.")
-        }
-        .confirmationDialog(
-            "Stop sharing with \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let share = removing { Button("Remove", role: .destructive) { Task { await model.unshare(share) } } }
-        }
+        .modifier(LeaveShareDialog(share: leaving, isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } })))
+        .modifier(UnshareDialog(share: $removing))
         .accessibilityIdentifier("shares-view")
-    }
-
-    private func receivedTitle(_ share: WireReceivedShare) -> String {
-        if share.kind == .chat, let topic = share.topic { return model.state.displayName(topic) }
-        return share.project
-    }
-
-    private func givenTitle(_ share: WireShare) -> String {
-        if share.kind == .chat { return "Chat: \(share.topic.map { model.state.displayName($0) } ?? share.project)" }
-        return "Project: \(share.project)"
     }
 }
 
-/// Leaves a chat or project another person shares, after asking.
+/// Leaves a project another person shares, after asking.
 struct LeaveShareDialog: ViewModifier {
     @Environment(AppModel.self) private var model
     var share: WireReceivedShare?
-    var name: String
     @Binding var isPresented: Bool
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Leave \(name)?", isPresented: $isPresented, titleVisibility: .visible) {
+        content.confirmationDialog("Leave \(share?.project ?? "")?", isPresented: $isPresented, titleVisibility: .visible) {
             if let share { Button("Leave", role: .destructive) { Task { await model.leave(share) } } }
         } message: {
-            Text("It goes from your devices. \(share?.by ?? "They") can share it again.")
+            Text("Its chats go from your devices. \(share?.by ?? "They") can share it again.")
         }
     }
 }
@@ -457,7 +367,7 @@ struct MachinePanel: View {
                             Text(error).font(.footnote).foregroundStyle(.red)
                         }
                     } header: {
-                        Text(instance.map { "\(model.state.people?.displayName($0) ?? $0)'s \(project)" } ?? project)
+                        Text(instance.map { "\(model.people?.displayName($0) ?? $0)'s \(project)" } ?? project)
                     }
                     if let unfetched = machine.unfetched, !unfetched.isEmpty {
                         Section {
@@ -478,10 +388,10 @@ struct MachinePanel: View {
                     } footer: {
                         Text("Recreating makes a new container from the current image; the volumes and clone stay.")
                     }
-                    if let id = recreateJob, let job = model.state.jobs[id] {
+                    if let id = recreateJob, let job = model.jobs[id] {
                         Section("Recreating") { JobProgressView(job: job) { recreate() } }
                     }
-                    if let id = removeJob, let job = model.state.jobs[id] {
+                    if let id = removeJob, let job = model.jobs[id] {
                         Section("Removing") { JobProgressView(job: job) { if let plan { remove(plan) } } }
                     } else {
                         Section {
@@ -508,7 +418,7 @@ struct MachinePanel: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .refreshable { await model.refreshContainerProjects(instance: instance) }
             .task { await model.refreshContainerProjects(instance: instance) }
-            .onChange(of: model.state.jobs) {
+            .onChange(of: model.jobs.all.filter { !$0.running }.count) {
                 // A finished job changed the machine: read it again.
                 Task { await model.refreshContainerProjects(instance: instance) }
             }
@@ -686,7 +596,7 @@ struct NewContainerProjectSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let id = job, let job = model.state.jobs[id] {
+                if let id = job, let job = model.jobs[id] {
                     Section {
                         JobProgressView(job: job) { if let sent { create(sent, makeGit: false) } }
                     } header: {
@@ -729,7 +639,7 @@ struct NewContainerProjectSheet: View {
     }
 
     @ViewBuilder private var form: some View {
-        if model.state.admin, let people = model.state.people, !people.others.isEmpty {
+        if model.state.admin, let people = model.people, !people.others.isEmpty {
             Section {
                 Picker("For", selection: $instance) {
                     Text(people.me?.display_name ?? "Me").tag("")
@@ -820,14 +730,11 @@ struct GroupMark: View {
         if let group = model.listing.groups.values.first(where: { $0.name == project }) {
             HStack(spacing: 5) {
                 if let by = group.sharedBy {
-                    let received = model.state.shares?.received(topic: nil, group: group.id)
-                    SharedMark(
-                        shared: WireSharedFrom(
-                            by: by, role: received?.role ?? .viewer, kind: .project, state: received?.state ?? .linked),
-                        role: received != nil)
+                    let received = model.shares?.received(group: group.id)
+                    SharedMark(shared: WireSharedFrom(by: by, state: received?.state ?? .linked))
                 } else if group.machine != nil {
-                    let shares = model.state.shares?.given(project: project).filter { $0.kind == .project } ?? []
-                    SharesMark(shares: shares.map { WireShareTo(id: $0.id, name: $0.name, role: $0.role, kind: $0.kind) })
+                    let shares = model.shares?.given(project: project) ?? []
+                    SharesMark(shares: shares.map { WireShareTo(id: $0.id, name: $0.name) })
                 }
             }
         }

@@ -32,6 +32,11 @@ public enum Effect: Equatable, Sendable {
     case unshared(topic: String, project: String, by: String)
     /// The Claude login's status changed; ask for it again.
     case claudeLoginChanged
+    /// The people on this computer, the shares, or the jobs, each pushed whole:
+    /// kept by the app apart from the chats, so they redraw only what shows them.
+    case people(People)
+    case shares(WireShares)
+    case jobs(Jobs)
 }
 
 /// The reply to a schedule or task request.
@@ -166,13 +171,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var projectFiles = ProjectFiles()
     /// This device's person is the admin, whose devices manage people.
     public var admin = false
-    /// The people on this computer, as the server last pushed them; never saved.
-    public var people: People?
-    /// The shares this person gave and received, as last pushed; never saved.
-    public var shares: WireShares?
-    /// Slow steps' progress: instances and container projects being made,
-    /// updated, or removed; never saved.
-    public var jobs = Jobs()
+
     /// Messages whose copy was asked for with `get_message`, by `awaitingKey`,
     /// with the `progress` events held back meanwhile. Only for this connection.
     var awaiting: [String: Awaiting] = [:]
@@ -502,13 +501,12 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// The sharing events: pushed whole, each replacing what was held.
     mutating func applySharing(_ frame: JSON) -> [Effect] {
         switch frame["type"].string {
-        case "jobs": jobs = Jobs(json: frame)
-        case "shares": shares = WireShares(json: frame)
-        case "people": people = People(json: frame)
-        case "claude_login": return [.claudeLoginChanged]
-        default: break
+        case "jobs": [.jobs(Jobs(json: frame))]
+        case "shares": [.shares(WireShares(json: frame))]
+        case "people": [.people(People(json: frame))]
+        case "claude_login": [.claudeLoginChanged]
+        default: []
         }
-        return []
     }
 
     // MARK: Messages

@@ -99,37 +99,26 @@ extension AppModel {
 
     // MARK: Shares
 
-    /// Shares a container project, or one of its chats, with a person.
+    /// Shares a container project, in full, with a person.
     @discardableResult
-    func share(project: String? = nil, topic: String? = nil, with person: WirePerson, role: WireShareRole) async -> Bool {
-        let key = topic.map { "topic:\($0)" } ?? "project:\(project ?? "")"
+    func share(project: String, with person: WirePerson) async -> Bool {
+        let key = "project:\(project)"
         sharingBusy.insert(key)
         defer { sharingBusy.remove(key) }
-        let request: SharingRequest =
-            if let topic { .shareChat(topic: topic, person: person.name, role: role) } else {
-                .shareProject(project: project ?? "", person: person.name, role: role)
-            }
-        let outcome = await change(request, success: "Shared with \(person.display_name) as \(role.label)")
+        let outcome = await change(.share(project: project, person: person.name), success: "Shared \(project) with \(person.display_name)")
         await refreshShares()
         if case .done = outcome { return true }
         return false
     }
 
-    func setRole(_ share: WireShare, _ role: WireShareRole) async {
-        sharingBusy.insert(share.id)
-        defer { sharingBusy.remove(share.id) }
-        await change(.setRole(id: share.id, role: role), success: "\(share.name) is now a \(role.label)")
-        await refreshShares()
-    }
-
     func unshare(_ share: WireShare) async {
         sharingBusy.insert(share.id)
         defer { sharingBusy.remove(share.id) }
-        await change(.unshare(id: share.id), success: "No longer shared with \(share.name)")
+        await change(.unshare(id: share.id), success: "\(share.project) is no longer shared with \(share.name)")
         await refreshShares()
     }
 
-    /// Leaves a share another person gave: its chats go from this person's devices.
+    /// Leaves a project another person shares: its chats go from this person's devices.
     @discardableResult
     func leave(_ share: WireReceivedShare) async -> Bool {
         sharingBusy.insert(share.id)
@@ -142,18 +131,10 @@ extension AppModel {
                 self?.leftShares.remove(share.id)
             }
         }
-        let outcome = await change(.leave(id: share.id), success: "Left \(share.by)'s \(share.kind == .chat ? "chat" : share.project)")
+        let outcome = await change(.leave(id: share.id), success: "Left \(share.by)'s \(share.project)")
         await refreshShares()
-        if case .done = outcome {
-            if let topic = share.topic, case .topic(topic) = current { path.removeAll() }
-            return true
-        }
+        if case .done = outcome { return true }
         return false
-    }
-
-    /// The received share behind a chat, for its Leave.
-    func receivedShare(topic: Topic) -> WireReceivedShare? {
-        state.shares?.received(topic: topic.id, group: topic.group)
     }
 
     // MARK: Jobs

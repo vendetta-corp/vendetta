@@ -245,7 +245,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "send_failed", "client_id": client, "reason": "machine_stopped", "message": .string(Self.machineStopped)])
                 return
             }
-            if let refused = MockSharing.shared.refusal(topic.string, need: .collaborator) {
+            if let refused = MockSharing.shared.refusal(topic.string) {
                 // The sharer's worker refused it: nothing reached the agent.
                 push(["type": "send_failed", "client_id": client, "reason": .string(refused.reason), "message": .string(refused.message)])
                 return

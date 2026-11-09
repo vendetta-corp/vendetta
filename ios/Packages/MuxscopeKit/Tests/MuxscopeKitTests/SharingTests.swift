@@ -128,21 +128,23 @@ final class SharingTests: XCTestCase {
         XCTAssertFalse(state.admin, "an older server has no admin")
     }
 
-    func testSharingEventsReplaceWhatIsHeldAndAreNeverReplayed() {
+    func testSharingEventsComeOutWholeAndAreNeverReplayed() throws {
         var state = ChatState()
-        _ = state.apply([
+        let effects = state.apply([
             "type": "shares", "seq": 5,
             "given": [["id": "s1", "project": "groceries", "person": "ana", "name": "Ana", "created_ms": 1]],
             "received": [["id": "s2", "project": "garden", "group": "g9", "by": "Ana", "state": "linked"]],
         ])
-        XCTAssertEqual(state.shares?.given.map(\.id), ["s1"])
-        XCTAssertEqual(state.shares?.received(group: "g9")?.id, "s2")
-        XCTAssertNil(state.shares?.received(group: nil))
-        XCTAssertEqual(state.shares?.given(project: "groceries").map(\.id), ["s1"])
-        // A replayed copy changes nothing.
-        _ = state.apply(["type": "shares", "seq": 5, "given": [], "received": []])
-        XCTAssertEqual(state.shares?.given.count, 1)
-        _ = state.apply([
+        guard case .shares(let shares) = try XCTUnwrap(effects.first) else { return XCTFail("no shares") }
+        XCTAssertEqual(shares.given.map(\.id), ["s1"])
+        XCTAssertEqual(shares.received(group: "g9")?.id, "s2")
+        XCTAssertNil(shares.received(group: nil))
+        XCTAssertEqual(shares.given(project: "groceries").map(\.id), ["s1"])
+        // Kept apart from the chats: applying it changes nothing they show.
+        XCTAssertEqual(state, { var fresh = ChatState(); fresh.seq = 5; return fresh }())
+        // A replayed copy brings nothing.
+        XCTAssertEqual(state.apply(["type": "shares", "seq": 5, "given": [], "received": []]), [])
+        let batch = state.apply([
             "type": "events", "seq": 7,
             "events": [
                 ["type": "shares", "seq": 6, "given": [], "received": []],
@@ -156,10 +158,11 @@ final class SharingTests: XCTestCase {
                 ],
             ],
         ])
-        XCTAssertEqual(state.shares, WireShares.none)
-        XCTAssertEqual(state.people?.me?.name, "georgi")
-        XCTAssertEqual(state.people?.others.map(\.name), ["ana"], "nobody shares with themselves or a squatted name")
-        XCTAssertEqual(state.people?.displayName("ana"), "Ana")
+        XCTAssertEqual(batch.first, .shares(.none))
+        guard case .people(let people) = try XCTUnwrap(batch.last) else { return XCTFail("no people") }
+        XCTAssertEqual(people.me?.name, "georgi")
+        XCTAssertEqual(people.others.map(\.name), ["ana"], "nobody shares with themselves or a squatted name")
+        XCTAssertEqual(people.displayName("ana"), "Ana")
         XCTAssertEqual(state.apply(["type": "claude_login", "seq": 8]), [.claudeLoginChanged])
     }
 
@@ -212,11 +215,12 @@ final class SharingTests: XCTestCase {
             object["started_ms"] = 1
             older = .object(object)
         }
-        _ = state.apply(["type": "jobs", "seq": 1, "jobs": [older, job("image", "running")]])
-        XCTAssertEqual(state.jobs.all.map(\.id), ["j1", "j0"])
-        XCTAssertEqual(state.jobs.latest(.projectCreate, target: "groceries")?.id, "j1")
-        XCTAssertEqual(state.jobs.running.map(\.id), ["j1"])
-        XCTAssertEqual(state.jobs["j0"]?.state, .done)
+        guard case .jobs(let jobs) = state.apply(["type": "jobs", "seq": 1, "jobs": [older, job("image", "running")]]).first
+        else { return XCTFail("no jobs") }
+        XCTAssertEqual(jobs.all.map(\.id), ["j1", "j0"])
+        XCTAssertEqual(jobs.latest(.projectCreate, target: "groceries")?.id, "j1")
+        XCTAssertEqual(jobs.running.map(\.id), ["j1"])
+        XCTAssertEqual(jobs["j0"]?.state, .done)
     }
 
     // MARK: People and instances
