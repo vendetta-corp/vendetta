@@ -1204,7 +1204,7 @@ input[type="range"] {
 .row.is-selected {
   --row-ground: var(--q-paper-2);
 }
-.row.is-selected .q-mark {
+.row.is-selected .q-mark:not(.is-plain) {
   background: var(--q-paper-3);
 }
 
@@ -7469,4 +7469,8 @@ li.file-info__pending .file-info__detail {
 }
 .project-group > p {
   padding: 0 var(--space-xs);
+}
+/* In a row, a glyph alone sits on the title's line. */
+.row .q-mark.is-plain {
+  height: calc(var(--q-row-title) * 1.35);
 }

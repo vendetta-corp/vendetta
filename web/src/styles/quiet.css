@@ -375,6 +375,10 @@
   background: var(--q-paper-2);
   color: var(--q-ink-2);
 }
+/* Nothing to hold: the glyph alone, in the same width. */
+.q-mark.is-plain {
+  background: transparent;
+}
 .q-mark.is-dim {
   opacity: 0.55;
 }
