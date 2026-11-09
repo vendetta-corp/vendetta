@@ -239,9 +239,7 @@ struct HistoryList: View {
             Text("\(count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
         }
         .padding(.bottom, 4)
-        .background(Quiet.paper)
-        .textCase(nil)
-        .listRowInsets(TopicRow.insets)
+        .quietHeaderSurface()
     }
 
     private func row(_ entry: HistoryEntry) -> some View {

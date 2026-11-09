@@ -703,8 +703,6 @@ struct QuietHeader: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(.bottom, 2)
-            .background(Quiet.paper)
-            .textCase(nil)
-            .listRowInsets(TopicRow.insets)
+            .quietHeaderSurface()
     }
 }
