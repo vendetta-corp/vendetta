@@ -194,8 +194,14 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
 }
 
 /// Checks a file's text, as found in `folder` (canonical). `master` is the
-/// Master's project, whose folder may declare nothing.
-pub(crate) fn check(folder: &Path, text: &str, master: Option<&str>) -> Result<Checked> {
+/// Master's project, whose folder may declare nothing. `found` is the project
+/// the folder is known as, its name when the file names none.
+pub(crate) fn check(
+    folder: &Path,
+    text: &str,
+    master: Option<&str>,
+    found: Option<&str>,
+) -> Result<Checked> {
     let raw: Raw = toml::from_str(text).map_err(|error| anyhow::anyhow!("{}", error.message()))?;
     let folder_text = folder
         .to_str()
@@ -212,12 +218,22 @@ pub(crate) fn check(folder: &Path, text: &str, master: Option<&str>) -> Result<C
             );
             project
         }
-        None => folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty() && !name.contains(':') && !name.starts_with('-'))
-            .context("Name the project with project = \"...\"; the folder's name will not do")?
-            .to_owned(),
+        None => found
+            .map(str::to_owned)
+            .or_else(|| {
+                folder
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+            })
+            .filter(|name| {
+                !name.is_empty()
+                    && name.len() <= 256
+                    && !name.contains(':')
+                    && !name.starts_with('-')
+                    && !name.chars().any(char::is_control)
+            })
+            .context("Name the project with project = \"...\"; the folder's name will not do")?,
     };
     ensure!(
         master.is_none_or(|master| master != project),
@@ -610,7 +626,12 @@ fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<St
         "changed: {folder}'s muxscope.toml changed since it was shown; look at it again"
     );
     if let Some(text) = text.as_deref().filter(|text| !text.trim().is_empty()) {
-        check(Path::new(folder), text, master).map_err(|error| {
+        // As the worker checked it: by the project the folder is known as.
+        let known_as = files()
+            .into_iter()
+            .find(|file| file.folder == folder)
+            .map(|file| file.project);
+        check(Path::new(folder), text, master, known_as.as_deref()).map_err(|error| {
             anyhow::anyhow!(
                 "{folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: {error:#}"
             )
@@ -1424,6 +1445,28 @@ mod tests {
     }
 
     #[test]
+    fn a_file_without_a_project_takes_the_one_its_folder_is_known_as() {
+        let (_temp, folder) = folder();
+        let text = "[schedules.daily]\ncron = \"0 9 * * *\"\nprompt = \"Go\"\n";
+        let known = check(&folder, text, None, Some("Shop Company")).unwrap();
+        assert_eq!(known.project, "Shop Company");
+        let unknown = check(&folder, text, None, None).unwrap();
+        assert_eq!(
+            unknown.project,
+            folder.file_name().unwrap().to_str().unwrap()
+        );
+        let named = check(
+            &folder,
+            &format!("project = \"shop\"\n{text}"),
+            None,
+            Some("Shop Company"),
+        );
+        assert_eq!(named.unwrap().project, "shop");
+        // Known as the Master's project, it declares nothing.
+        assert!(check(&folder, text, Some("Shop Company"), Some("Shop Company")).is_err());
+    }
+
+    #[test]
     fn a_file_checks_its_agents_teams_and_schedules() {
         let (_temp, folder) = folder();
         let checked = check(
@@ -1449,6 +1492,7 @@ provider = "codex"
 reuse = true
 prompt = "Deps"
 "#,
+            None,
             None,
         )
         .unwrap();
@@ -1499,10 +1543,13 @@ prompt = "Deps"
                 "schedules.s",
             ),
         ] {
-            let error = format!("{:#}", check(&folder, text, None).err().unwrap());
+            let error = format!("{:#}", check(&folder, text, None, None).err().unwrap());
             assert!(error.contains(why), "{text}: {error}");
         }
-        let error = format!("{:#}", check(&folder, "", Some("shop")).err().unwrap());
+        let error = format!(
+            "{:#}",
+            check(&folder, "", Some("shop"), None).err().unwrap()
+        );
         assert!(error.contains("Master's project"), "{error}");
     }
 
