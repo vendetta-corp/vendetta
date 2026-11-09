@@ -27,7 +27,7 @@ import {
 } from "../kit/projectFiles";
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, type Confirmation, Dialog, cx } from "./common";
+import { Avatar, Button, Chip, type Confirmation, Dialog, RuledRow, RuledTable, SectionLabel, cx } from "./common";
 
 /** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {
@@ -127,7 +127,7 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
                 {where}
               </span>
             )}
-            <span className={cx("project-file__state", file.error && "is-alarm")}>{fileState(file)}</span>
+            <Chip className={cx("project-file__state", file.error && "is-alarm")}>{fileState(file)}</Chip>
             {pending && <span className="project-file__count">· {pending}</span>}
           </button>
         </h2>
@@ -175,27 +175,24 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
   const byId = new Map(file.agents.map((a) => [a.id, a]));
   return (
     <Dialog title={`muxscope.toml in ${shortPath(file.folder)}`} onClose={onClose} wide className="file-info" footer={<TrustActions file={file} onConfirm={onConfirm} />}>
-      <dl className="file-info__facts">
-        <dt>Project</dt>
-        <dd>{file.project}</dd>
-        <dt>Folder</dt>
-        <dd className="mono">{file.folder}</dd>
-        <dt>State</dt>
-        <dd>
+      <RuledTable className="file-info__facts">
+        <RuledRow label="Project">{file.project}</RuledRow>
+        <RuledRow label="Folder" mono>
+          {file.folder}
+        </RuledRow>
+        <RuledRow label="State">
           <span className={cx(file.error && "is-alarm")}>{fileStateLine(file)}</span>
-          {(note ?? STATE_MEANING[file.state]) && <span className="file-info__note muted">{note ?? STATE_MEANING[file.state]}</span>}
-        </dd>
-      </dl>
+        </RuledRow>
+      </RuledTable>
+      {(note ?? STATE_MEANING[file.state]) && <p className="file-info__note muted small">{note ?? STATE_MEANING[file.state]}</p>}
       {file.error && (
         <section className="file-info__section" aria-label="Error">
-          <h3>Error</h3>
+          <SectionLabel as="h3" title="Error" />
           <pre className="project-file__error mono small">{file.error}</pre>
         </section>
       )}
       <section className="file-info__section" aria-label="Agents">
-        <h3>
-          Agents <span className="num muted">{file.agents.length}</span>
-        </h3>
+        <SectionLabel as="h3" title={<>Agents <span className="num">{file.agents.length}</span></>} />
         {file.agents.length ? (
           <ul className="file-info__list">
             {declaredTree(file.agents).map(({ agent }) => {
@@ -225,9 +222,7 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
         )}
       </section>
       <section className="file-info__section" aria-label="Schedules">
-        <h3>
-          Schedules <span className="num muted">{file.schedules.length}</span>
-        </h3>
+        <SectionLabel as="h3" title={<>Schedules <span className="num">{file.schedules.length}</span></>} />
         {file.schedules.length ? (
           <ul className="file-info__list">
             {file.schedules.map((schedule) => (
@@ -247,9 +242,7 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
       </section>
       {file.pending.length > 0 && (
         <section className="file-info__section" aria-label="Awaiting approval">
-          <h3>
-            Awaiting approval <span className="num muted">{file.pending.length}</span>
-          </h3>
+          <SectionLabel as="h3" title={<>Awaiting approval <span className="num">{file.pending.length}</span></>} />
           <ul className="file-info__list">
             {file.pending.map((item) => (
               <li key={`${item.kind}:${item.id}`} className="file-info__pending">
