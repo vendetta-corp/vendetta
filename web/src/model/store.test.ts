@@ -678,3 +678,28 @@ describe("a received share that ends", () => {
     expect(store.state.shares?.received.map((r) => r.id)).toEqual(["r-ana"]);
   });
 });
+
+describe("jobs after a reconnect", () => {
+  // As the worker gives an instance_add just started on the admin's own machine.
+  const adding = { id: "j1", kind: "instance_add", instance: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 };
+
+  it("a jobs list brings back a job whose events were missed, with no instance or step", async () => {
+    const { store, sent, receive } = connected();
+    const listed = store.refreshJobs();
+    const asked = sent.at(-1)!;
+    expect(asked).toMatchObject({ type: "jobs", action: "list" });
+    receive({ type: "jobs_result", request: asked.request, action: "list", ok: true, value: { jobs: [adding] } });
+    await listed;
+    expect(store.state.jobs).toEqual([{ id: "j1", kind: "instance_add", target: "mira", steps: ["user", "home"], state: "running", started_ms: 1 }]);
+  });
+
+  it("a list reply asked for before a jobs event never replaces what the event said", async () => {
+    const { store, sent, receive } = connected();
+    const listed = store.refreshJobs();
+    const request = sent.at(-1)!.request;
+    receive({ type: "jobs", seq: 1, jobs: [{ ...adding, step: "home" }] });
+    receive({ type: "jobs_result", request, action: "list", ok: true, value: { jobs: [adding] } });
+    await listed;
+    expect(store.state.jobs?.[0].step).toBe("home");
+  });
+});

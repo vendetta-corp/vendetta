@@ -225,9 +225,12 @@ export function createSharing(d: SharingDeps) {
     return true;
   }
 
-  /** Starts a job whose steps each take STEP_MS; `/sharing/job-fail` fails the next at a step. */
-  function startJob(kind: string, instance: string, target: string, steps: string[], done?: () => void): J {
-    const job: J = { id: `job-${nextJob++}`, kind, instance, target, step: steps[0], steps, state: "running", started_ms: Date.now() };
+  /**
+   * Starts a job whose steps each take STEP_MS; `/sharing/job-fail` fails the next at a step.
+   * As the worker's: no `instance` on the admin's own machine, no `step` before the first.
+   */
+  function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: () => void): J {
+    const job: J = { id: `job-${nextJob++}`, kind, ...(instance && instance !== ME.name ? { instance } : {}), target, steps, state: "running", started_ms: Date.now() };
     const failAt = failStep;
     failStep = undefined;
     jobs.unshift(job);
@@ -253,9 +256,9 @@ export function createSharing(d: SharingDeps) {
     return job;
   }
 
-  /** Answers `people`, `projects`, `shares`, and `claude_login`; false for any other frame. */
+  /** Answers `people`, `projects`, `shares`, `jobs`, and `claude_login`; false for any other frame. */
   function handle(ws: any, frame: J): boolean {
-    if (!["people", "projects", "shares", "claude_login"].includes(frame.type)) return false;
+    if (!["people", "projects", "shares", "jobs", "claude_login"].includes(frame.type)) return false;
     const args: J = frame.args ?? {};
     const reply = (body: J) => setTimeout(() => d.out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, ...(frame.action ? { action: frame.action } : {}), ...body })), 300);
     const ok = (value: J = {}) => reply({ ok: true, value });
@@ -264,12 +267,16 @@ export function createSharing(d: SharingDeps) {
       // A worker without sharing: nobody else on this computer.
       if (frame.type === "people" && frame.action === "list") return ok({ people: [{ ...ME, admin: false, state: "linked" }] }), true;
       if (frame.type === "shares" && frame.action === "list") return ok({ given: [], received: [] }), true;
+      if (frame.type === "jobs" && frame.action === "list") return ok({ jobs: [] }), true;
       if (frame.type === "claude_login") return reply({ ok: true, value: { source: null, targets: [], plugin: "unavailable" } }), true;
       return fail("admin_only", "Only the admin's devices can do this."), true;
     }
     const admin = d.features.admin === true;
     const instanceOf = (name: string) => instances.find((i) => i.name === name);
     switch (frame.type) {
+      case "jobs":
+        if (frame.action === "list") return ok({ jobs: jobs.map((j) => ({ ...j, steps: [...j.steps] })) }), true;
+        return fail("invalid", "Unsupported jobs action"), true;
       case "people": {
         if (frame.action === "list") return ok({ people: people.map((p) => ({ ...p })) }), true;
         if (!admin) return fail("admin_only", "Only the admin's devices can do this."), true;
@@ -282,7 +289,7 @@ export function createSharing(d: SharingDeps) {
             if (instanceOf(name) || name === ME.name) return fail("exists", `${name} already exists.`), true;
             if (name === "nosudo") return fail("sudo_password", "Run `muxscope instance add nosudo` in a terminal once: sudo asks for a password."), true;
             const display = String(args.display_name ?? "") || name[0].toUpperCase() + name.slice(1);
-            const job = startJob("instance_add", name, name, INSTANCE_STEPS, () => {
+            const job = startJob("instance_add", undefined, name, INSTANCE_STEPS, () => {
               instances.push({ name, display_name: display, uid: 1003 + instances.length, port: 8800 + instances.length, web_url: `https://host.tailnet.ts.net:${8800 + instances.length}`, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [] });
               people.push({ name, display_name: display, admin: false, me: false, state: "linked" });
               projects[name] = [];
@@ -300,7 +307,7 @@ export function createSharing(d: SharingDeps) {
           case "update": {
             const target = args.name ? String(args.name) : "all";
             if (args.name && !instanceOf(target)) return fail("unknown", "No such person."), true;
-            const job = startJob("instance_update", target, target, UPDATE_STEPS, () => {
+            const job = startJob("instance_update", undefined, target, UPDATE_STEPS, () => {
               for (const i of instances) if (!args.name || i.name === target) i.current = true;
             });
             return ok({ job: job.id }), true;
@@ -328,7 +335,7 @@ export function createSharing(d: SharingDeps) {
             }
             const instance = instanceOf(plan.name);
             if (!instance || instance.projects.length !== plan.projects) return fail("changed", "What removing them takes changed; review it again."), true;
-            const job = startJob("instance_remove", instance.name, instance.name, REMOVE_STEPS, () => {
+            const job = startJob("instance_remove", undefined, instance.name, REMOVE_STEPS, () => {
               instances = instances.filter((i) => i.name !== instance.name);
               people = people.filter((p) => p.name !== instance.name);
               given = given.filter((s) => s.person !== instance.name);

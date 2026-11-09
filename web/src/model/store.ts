@@ -782,6 +782,7 @@ export class AppStore {
       if (this.launchOptions) void this.refreshLaunchOptions();
       void this.refreshPeople();
       void this.refreshShares();
+      void this.refreshJobs();
       if (this.state.admin && this.instances) void this.refreshInstances();
       this.boardColorsAt = 0;
       this.readBoardColors();
@@ -1865,6 +1866,16 @@ export class AppStore {
     const outcome = await this.call("people", "list", undefined, 20);
     if (outcome.kind !== "done") return;
     this.state = { ...this.state, people: parsePeople(outcome.value) };
+    this.changed();
+  }
+
+  /** Jobs as they are now: `jobs` events missed while away are not replayed. */
+  async refreshJobs(): Promise<void> {
+    const before = this.state.jobs;
+    const outcome = await this.call("jobs", "list", undefined, 20);
+    // A jobs event or a started job since it was asked for is newer than this reply.
+    if (outcome.kind !== "done" || this.state.jobs !== before) return;
+    this.state = { ...this.state, jobs: parseJobs(outcome.value) };
     this.changed();
   }
 

@@ -217,6 +217,7 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
     case "people_result":
     case "projects_result":
     case "shares_result":
+    case "jobs_result":
     case "claude_login_result": {
       const request = str(f.request);
       if (!request) return [state, []];

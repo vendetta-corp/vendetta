@@ -51,6 +51,8 @@ test.describe("people", () => {
     await dialog(page).getByLabel("Name", { exact: true }).fill("cara");
     await dialog(page).getByLabel("Display name", { exact: true }).fill("Cara");
     await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
+    // As the worker's: no instance (the admin's own machine) and no step until the first.
+    await expect(dialog(page).getByLabel("Starting: running")).toBeVisible();
     await expect(dialog(page).locator(".job__step").first()).toBeVisible();
     await expect(dialog(page).getByText("Pairing code for Cara")).toBeVisible({ timeout: 15_000 });
     await expect(dialog(page).getByRole("img", { name: "Pairing QR code" })).toBeVisible();
