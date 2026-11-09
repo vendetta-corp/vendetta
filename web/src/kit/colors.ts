@@ -1,7 +1,6 @@
 // Colour that means something in the lists: each project's board colour, and
 // each manager's own, the same on every device (COLOR-DECISIONS.md).
 import { PROJECT_COLORS, type Canvas } from "./canvas";
-import type { HistoryEntry } from "./support";
 
 /** FNV-1a 32-bit of the text's UTF-8 bytes. */
 export function fnv1a32(text: string): number {
@@ -19,20 +18,15 @@ export function managerIndex(hash: number, project?: number): number {
   return project === i ? (i + 1) % PROJECT_COLORS : i;
 }
 
-/** A manager's colour index, from its conversation key, apart from its project's colour when that is known. */
-export function managerColor(conversationKey: string, project?: number): number {
-  return managerIndex(fnv1a32(conversationKey), project);
+/**
+ * A manager's colour index, from its chat id (the server assigns it once, every device gets the
+ * same, and a resume keeps it), apart from its project's colour when that is known.
+ */
+export function managerColor(chat: string, project?: number): number {
+  return managerIndex(fnv1a32(chat), project);
 }
 
 /** Each project's board colour, by the name the lists give it; only projects with a frame on the board. */
 export function boardColors(canvas?: Canvas): Map<string, number> {
   return new Map((canvas?.frames ?? []).map((f) => [f.project, f.color]));
-}
-
-/** Each chat's conversation key, from what the client already holds: the board's windows, then history. */
-export function conversationKeys(canvas?: Canvas, history?: HistoryEntry[]): Map<string, string> {
-  const keys = new Map<string, string>();
-  for (const w of canvas?.windows ?? []) if (w.topic && w.conversation_key) keys.set(w.topic, w.conversation_key);
-  for (const e of history ?? []) if (e.topic && e.conversationKey && !keys.has(e.topic)) keys.set(e.topic, e.conversationKey);
-  return keys;
 }

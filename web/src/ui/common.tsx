@@ -9,7 +9,7 @@ import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
 import { clip, isManager, memberTag, teamSize } from "../kit/teams";
-import { boardColors, conversationKeys, managerColor } from "../kit/colors";
+import { boardColors, managerColor } from "../kit/colors";
 import { projectColor } from "../kit/canvas";
 import { groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
@@ -628,9 +628,7 @@ export const mod = isMac ? "⌘" : "Ctrl";
 // MARK: Colour: projects' board colours and managers' own (COLOR-DECISIONS.md)
 
 const noColors = new Map<string, number>();
-const noKeys = new Map<string, string>();
 const colorsOf = new WeakMap<object, Map<string, number>>();
-const keysOf = new WeakMap<object, WeakMap<object, Map<string, string>> | Map<string, string>>();
 
 /** Each project's board colour index, by the name the lists give it. */
 function useBoardColors(): Map<string, number> {
@@ -642,36 +640,20 @@ function useBoardColors(): Map<string, number> {
   });
 }
 
-/** Each chat's conversation key the client holds: the board's windows, then history. */
-function useConversationKeys(): Map<string, string> {
-  return useApp((s) => {
-    if (!s.canvas && !s.history) return noKeys;
-    const outer = s.canvas ?? noKeys;
-    const inner = s.history ?? noKeys;
-    let byHistory = keysOf.get(outer) as WeakMap<object, Map<string, string>> | undefined;
-    if (!byHistory) keysOf.set(outer, (byHistory = new WeakMap()));
-    let map = byHistory.get(inner);
-    if (!map) byHistory.set(inner, (map = conversationKeys(s.canvas, s.history)));
-    return map;
-  });
-}
-
 /** A project's board colour index; none until the board has given it one. */
 export function useProjectColor(project?: string): number | undefined {
   const colors = useBoardColors();
   return project === undefined ? undefined : colors.get(project);
 }
 
-/** A manager's own colour index, from its conversation key, apart from its project's; none while its key is unknown. */
+/** A manager's own colour index, from its chat id, apart from its project's; always there for a chat. */
 export function useManagerColor(topic?: string): number | undefined {
-  const keys = useConversationKeys();
   const colors = useBoardColors();
   const project = useApp((s) => {
     const group = topic ? s.state.topics[topic]?.group : undefined;
     return group && s.state.groups[group] ? groupTitle(s.state.groups[group]) : undefined;
   });
-  const key = topic ? keys.get(topic) : undefined;
-  return key === undefined ? undefined : managerColor(key, project === undefined ? undefined : colors.get(project));
+  return topic ? managerColor(topic, project === undefined ? undefined : colors.get(project)) : undefined;
 }
 
 /** The class that draws an element in a palette colour, through `--pc`, in either theme. */
