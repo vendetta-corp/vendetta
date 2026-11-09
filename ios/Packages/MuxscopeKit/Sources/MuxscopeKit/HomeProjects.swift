@@ -22,8 +22,11 @@ extension Tree {
     /// Home with every project of this person's that has no agents yet: their
     /// own container projects, with how each machine is, and projects shared
     /// with them. They follow the projects with agents, which keep their place.
+    /// `received` names the groups of shares this person still receives: a
+    /// share that ended leaves its group behind.
     public func withProjects(
-        _ containers: [WireContainerProject], jobs: Jobs, groups: [String: ProjectGroup], filter: String = ""
+        _ containers: [WireContainerProject], jobs: Jobs, groups: [String: ProjectGroup], received: Set<String> = [],
+        filter: String = ""
     ) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces)
         var shown = Set(sections.map(\.title))
@@ -35,7 +38,7 @@ extension Tree {
             shown.insert(section.title)
             extra.append(section)
         }
-        for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy != nil {
+        for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy != nil && received.contains(group.id) {
             add(TreeSection(id: group.id, title: group.name, rows: []))
         }
         for project in containers {

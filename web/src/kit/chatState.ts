@@ -746,8 +746,10 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
     shown.add(section.title);
     extra.push(section);
   };
+  // A shared project while its share lasts: a share that ended leaves its group behind.
+  const received = new Set((state.shares?.received ?? []).map((r) => r.group).filter(Boolean));
   for (const group of Object.values(state.groups)) {
-    if (group.sharedBy) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
+    if (group.sharedBy && received.has(group.id)) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
   }
   for (const project of containers) {
     const job = state.jobs?.find((j) => j.kind === "project_create" && !j.instance && j.target === project.name);

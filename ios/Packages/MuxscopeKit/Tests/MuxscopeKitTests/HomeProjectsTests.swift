@@ -27,7 +27,9 @@ final class HomeProjectsTests: XCTestCase {
     func testASharedProjectWithoutChatsIsListedAndASearchFilters() {
         let groups = ["g-ana-recipes": ProjectGroup(id: "g-ana-recipes", name: "recipes", sharedBy: "Ana")]
         let tree = Tree(master: nil, sections: [])
-        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups).sections.map(\.id), ["g-ana-recipes"])
+        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups, received: ["g-ana-recipes"]).sections.map(\.id), ["g-ana-recipes"])
+        // Once the share ends, its group left behind is not listed.
+        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups).sections, [])
         XCTAssertEqual(tree.withProjects([container("garden")], jobs: Jobs(), groups: groups, filter: "GAR").sections.map(\.title), ["garden"])
     }
 
