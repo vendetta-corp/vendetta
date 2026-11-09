@@ -204,7 +204,7 @@ function ProjectCounts({ project }: { project: OverviewProject }) {
       {items.map(({ state, count }) => (
         <span key={state} data-state={state} className={cx("state-count q-counts__item", `tone-${stateTone[state]}`)} aria-hidden>
           {count}
-          <StateGlyph state={state} size={8} mono />
+          <StateGlyph state={state} size={9} />
         </span>
       ))}
     </span>

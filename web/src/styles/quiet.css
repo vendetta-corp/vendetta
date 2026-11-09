@@ -67,9 +67,11 @@
   align-items: center;
   gap: 3px;
 }
-.q-counts__item.tone-ask,
-.q-counts__item.tone-alarm {
+.q-counts__item {
   color: var(--tone);
+}
+.q-counts__item.tone-quiet {
+  color: var(--q-faint);
 }
 
 /* MARK: Meta line and chips */
@@ -204,9 +206,12 @@
   background: var(--q-muted);
 }
 .q-unread-count {
-  font: 600 var(--q-count) / 1 var(--font-mono);
+  padding: 1px 6px;
+  border-radius: var(--q-chip-radius);
+  background: var(--q-paper-3);
+  font: 600 var(--q-count) / 1.3 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  color: var(--q-muted);
+  color: var(--q-ink);
 }
 .q-inset {
   padding: var(--q-inset-pad);

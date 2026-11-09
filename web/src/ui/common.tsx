@@ -618,7 +618,7 @@ export function StateGlyph({ state, size = 10, mono = false }: { state: AgentSta
   return (
     <span
       className={cx("state-dot", `tone-${stateTone[state]}`, state === "starting" && "is-starting", mono && "is-mono")}
-      style={{ width: size, height: size }}
+      style={{ width: size, height: size, "--glyph": `${size}px` } as React.CSSProperties}
       role="img"
       aria-label={stateLabel[state]}
       title={stateLabel[state]}
@@ -631,7 +631,7 @@ export interface StateCount {
   count: number;
 }
 
-/** Mono numbers beside monochrome glyphs; only the question and approval counts are tinted. */
+/** Mono numbers beside their glyphs, both in the state's tone; exited stays grey. */
 export function GlyphCounts({ counts, label }: { counts: StateCount[]; label?: string }) {
   const shown = counts.filter((c) => c.count > 0);
   if (!shown.length) return null;
@@ -640,7 +640,7 @@ export function GlyphCounts({ counts, label }: { counts: StateCount[]; label?: s
       {shown.map((c) => (
         <span key={c.state} className={cx("q-counts__item", `tone-${stateTone[c.state]}`)} aria-hidden>
           {c.count}
-          <StateGlyph state={c.state} size={8} mono />
+          <StateGlyph state={c.state} size={9} />
         </span>
       ))}
     </span>
@@ -802,10 +802,10 @@ export function RowMark({ state, icon, dim, children, className, plain = false }
   const inner = children ?? icon;
   return (
     <span className={cx("q-mark", dim && "is-dim", plain && !inner && "is-plain", className)} aria-hidden>
-      {inner ?? (state && <StateGlyph state={state} size={11} />)}
+      {inner ?? (state && <StateGlyph state={state} size={13} />)}
       {inner && state && (
         <span className="q-mark__state">
-          <StateGlyph state={state} size={9} />
+          <StateGlyph state={state} size={12} />
         </span>
       )}
     </span>

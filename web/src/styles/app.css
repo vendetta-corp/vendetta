@@ -473,10 +473,11 @@ input[type="range"] {
 }
 .state-dot.tone-ready::before {
   background: transparent;
-  border: 1.5px solid var(--tone);
+  border: max(2px, calc(var(--glyph, 10px) * 0.2)) solid var(--tone);
 }
+/* A square of 0.72 × the glyph, turned. */
 .state-dot.tone-ask::before {
-  inset: 12%;
+  inset: 14%;
   border-radius: 1.5px;
   transform: rotate(45deg);
 }
@@ -1095,7 +1096,7 @@ input[type="range"] {
   flex: none;
 }
 
-/* A project's agents by state: each count, then its state's glyph in grey; only what needs the owner keeps its tone. */
+/* A project's agents by state: each count and its glyph in the state's tone; exited stays grey. */
 .state-counts {
   display: inline-flex;
   align-items: center;
@@ -1105,6 +1106,12 @@ input[type="range"] {
   font: 600 var(--q-count) / 1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--q-muted);
+}
+.state-count.is-running {
+  color: var(--tone-live);
+}
+.state-count.is-idle {
+  color: var(--tone-ready);
 }
 .state-count.is-question {
   color: var(--tone-ask);
@@ -1270,15 +1277,20 @@ input[type="range"] {
 .row .q-unread-dot {
   align-self: center;
 }
+/* Unread messages, past one: a small filled count. */
 .row .badge {
   min-width: 0;
   height: auto;
   margin-left: auto;
-  padding: 0;
-  background: none;
+  padding: 1px 6px;
+  border-radius: var(--q-chip-radius);
+  background: var(--q-paper-3);
   box-shadow: none;
+  color: var(--q-ink);
+  font: 600 var(--q-count) / 1.3 var(--font-mono);
+}
+.row .badge.is-muted {
   color: var(--q-muted);
-  font: 600 var(--q-count) / 1 var(--font-mono);
 }
 .row .badge[data-count="1"] {
   position: absolute;
