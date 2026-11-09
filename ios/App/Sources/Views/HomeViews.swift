@@ -403,6 +403,8 @@ struct NewAgentSheet: View {
     @State private var otherProjects: Bool
     private let here: Bool
     @State private var starting: String?
+    /// The container project sheet, opened from an empty list.
+    @State private var makingProject = false
 
     /// Without the server's options, the providers a launch takes.
     static let providers = ["claude", "codex", "omp", "opencode"]
@@ -490,7 +492,7 @@ struct NewAgentSheet: View {
                 // A manager always waits for Start; an agent does when its project was named.
                 if managing || project != nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        let session = model.projects.first { $0.name == chosen }
+                        let session = launchProjects.first { $0.name == chosen }
                         Button {
                             guard let session else { return }
                             if managing { startManager(session) } else { start(session) }
@@ -525,9 +527,26 @@ struct NewAgentSheet: View {
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
                 chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
+                async let containers: Void = model.refreshContainerProjects()
                 await model.refreshProjects()
+                await containers
+            }
+            .sheet(isPresented: $makingProject, onDismiss: {
+                Task {
+                    async let containers: Void = model.refreshContainerProjects()
+                    await model.refreshProjects()
+                    await containers
+                }
+            }) {
+                NewContainerProjectSheet()
             }
         }
+    }
+
+    /// The server's projects, then this person's own container projects it
+    /// does not list yet, so one just made can be picked.
+    private var launchProjects: [ProjectSession] {
+        ProjectSession.launchable(model.projects, containers: model.containerProjects[""] ?? [])
     }
 
     /// The provider the choices are for: the chosen one, or the default.
@@ -609,7 +628,7 @@ struct NewAgentSheet: View {
         let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
             .mapValues(\.count)
         let found: [ProjectSession] = {
-            let found = ProjectSession.search(model.projects, query)
+            let found = ProjectSession.search(launchProjects, query)
             // From a project: that one alone, unless the owner looks further.
             if !otherProjects, query.isEmpty, let project, let named = found.first(where: { $0.name == project }) {
                 return [named]
@@ -628,8 +647,28 @@ struct NewAgentSheet: View {
             return first
         }()
         Section {
-            if model.projects.isEmpty {
-                ProgressView().frame(maxWidth: .infinity)
+            if launchProjects.isEmpty && query.trimmingCharacters(in: .whitespaces).isEmpty {
+                if let error = model.projectsError, !model.projectsLoaded {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(error).foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await model.refreshProjects() } }
+                    }
+                    .accessibilityIdentifier("new-agent-projects-error")
+                    newProjectButton
+                } else if !model.projectsLoaded {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else {
+                    ContentUnavailableView {
+                        Label("No projects yet", systemImage: "folder")
+                    } description: {
+                        Text("An agent starts in a project. Make one: empty, cloned from a URL, or one of your folders.")
+                    } actions: {
+                        Button("New Project") { makingProject = true }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("new-agent-new-project")
+                    }
+                    .listRowBackground(Color.clear)
+                }
             } else if found.isEmpty {
                 Text("No project matches “\(query.trimmingCharacters(in: .whitespaces))”.")
                     .foregroundStyle(.secondary)
@@ -695,8 +734,10 @@ struct NewAgentSheet: View {
                 .accessibilityIdentifier("new-agent-all-projects")
             }
         } header: {
-            let named = model.projects.first { $0.name == chosen }?.name
-            if managing {
+            let named = launchProjects.first { $0.name == chosen }?.name
+            if launchProjects.isEmpty {
+                Text("Project")
+            } else if managing {
                 Text("Project · \(named ?? "choose one")")
             } else if !otherProjects && query.isEmpty {
                 Text("Project")
@@ -706,6 +747,15 @@ struct NewAgentSheet: View {
                 Text(query.isEmpty ? "Project · tap to start" : "Project")
             }
         }
+    }
+
+    private var newProjectButton: some View {
+        Button {
+            makingProject = true
+        } label: {
+            Label("New Project…", systemImage: "plus").font(.subheadline.weight(.medium))
+        }
+        .accessibilityIdentifier("new-agent-new-project")
     }
 
     private func member(_ id: String) -> some View {

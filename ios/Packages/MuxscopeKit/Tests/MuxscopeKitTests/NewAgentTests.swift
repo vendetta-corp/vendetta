@@ -154,4 +154,35 @@ final class NewAgentTests: XCTestCase {
         editor.answered("claude", TeamChoices())
         XCTAssertEqual(editor.shown("claude"), LaunchPick())
     }
+
+    // MARK: A fresh Muxscope
+
+    func container(_ name: String, _ state: WireContainerState = .running, repo: String? = nil) -> WireContainerProject {
+        WireContainerProject(
+            name: name, state: state, repo: repo ?? "/home/nora/projects/\(name)", origin: .new, image_current: true,
+            memory: "4g", agents: 0, unfetched: nil, shares: nil, error: nil)
+    }
+
+    func testTheServersProjectsComeFirstThenThePersonsOwnContainerProjects() {
+        let listed = [ProjectSession(name: "shop", cwd: "/home/nora/projects/shop")]
+        XCTAssertEqual(
+            ProjectSession.launchable(listed, containers: [container("shop"), container("groceries"), container("garden", .stopped)])
+                .map(\.name),
+            ["shop", "groceries", "garden"])
+        // No tmux at all: the server lists none, and a container project is still offered.
+        XCTAssertEqual(
+            ProjectSession.launchable([], containers: [container("groceries")]),
+            [ProjectSession(name: "groceries", cwd: "/home/nora/projects/groceries")])
+        XCTAssertEqual(ProjectSession.launchable([], containers: []), [])
+    }
+
+    func testAContainerProjectStillBeingMadeIsNotOffered() {
+        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", .absent)]), [])
+        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", repo: "")]), [])
+    }
+
+    /// The worker answers `list_tmux_sessions` with no sessions when no tmux runs.
+    func testNoSessionsIsAnEmptyList() {
+        XCTAssertEqual(ProjectSession.list(["sessions": []]), [])
+    }
 }
