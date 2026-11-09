@@ -13,10 +13,11 @@ export function fnv1a32(text: string): number {
 }
 
 /**
- * The board colours a manager may take: green round to magenta. Amber, lime, rose and orange
- * would read as the states that need the owner, so managers never wear them.
+ * The board colours a manager may take: teal round to magenta. Amber, lime, rose and orange
+ * would read as the states that need the owner, and green and emerald as running, so managers
+ * never wear them.
  */
-export const MANAGER_COLORS = [2, 3, 4, 5, 6, 7, 8, 9] as const;
+export const MANAGER_COLORS = [4, 5, 6, 7, 8, 9] as const;
 
 /** The manager colour a hash picks, moved on to the next allowed one when it is the project's own colour. */
 export function managerIndex(hash: number, project?: number): number {
