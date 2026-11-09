@@ -8,7 +8,7 @@ import { groupTitle } from "../kit/sharing";
 import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
+import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -117,7 +117,7 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   );
   const body = (
     <>
-      <Avatar name={agent.title} state={state} avatar={avatar} size={28} dim={state === "exited" || machineDown(machine) || (!!shared && shared.state !== "linked")} />
+      <ChatMark state={state} avatar={avatar} dim={state === "exited" || machineDown(machine) || (!!shared && shared.state !== "linked")} />
       <span className="overview__text">
         <strong>
           {agent.title}

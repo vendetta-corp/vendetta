@@ -5213,7 +5213,7 @@ a.overview__item:hover {
   display: grid;
   flex-basis: 100%;
   gap: var(--space-2xs);
-  padding: 0 0 2px calc(28px + var(--space-sm));
+  padding: 0 0 2px calc(var(--q-mark) + var(--space-sm));
   font-size: var(--text-xs);
 }
 .overview__said {
@@ -5852,7 +5852,7 @@ html.on-canvas body,
   line-clamp: 2;
 }
 .canvas__panel .overview__peek {
-  padding-left: calc(28px + var(--space-sm));
+  padding-left: calc(var(--q-mark) + var(--space-sm));
   font-size: var(--text-xs);
 }
 
