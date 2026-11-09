@@ -1,6 +1,6 @@
 // The Master's personal tasks: a list, a week calendar, and the editor. Every
 // change goes through the hub's own mutation, so Telegram shows the same thing.
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Circle, Flag, Folder, User, Hand, Inbox, List, Moon, MoreHorizontal, PlayCircle, Plus, RotateCw } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Circle, Flag, Folder, User, Inbox, List, Moon, MoreHorizontal, Plus, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type AgendaEntry,
@@ -74,38 +74,36 @@ function TaskRow({ task, zone, busy, complete, edit, apply }: { task: PersonalTa
           trailing: [{ label: "Tomorrow", icon: <Moon size={18} />, onSelect: () => apply(changeSnooze(task, snoozeDate("tomorrow", zone))) }],
         },
   );
+  const resting = !!task.snoozedUntil && task.snoozedUntil > now;
   return (
-    <li className={cx("task", swipe.className)} ref={swipe.ref} style={swipe.style} onPointerDown={swipe.onPointerDown} onContextMenu={menu.fromContext}>
+    <li className={cx("task", resting && "is-snoozed", swipe.className)} ref={swipe.ref} style={swipe.style} onPointerDown={swipe.onPointerDown} onContextMenu={menu.fromContext}>
       {swipe.layer}
       <button type="button" className={cx("task__check", priorityRank(task.priority) >= 2 && "is-high")} onClick={complete} disabled={busy} aria-label={`Mark ${task.title} done`}>
         {busy ? <Spinner size={14} /> : <Check size={13} className="task__tick" aria-hidden />}
       </button>
       <button type="button" className="task__body" onClick={edit}>
-        <span className="task__title">{task.title}</span>
-        {task.details && <span className="task__notes">{task.details}</span>}
-        <span className="task__details">
-          {task.deadline && (
-            <span className={cx("detail", late && "is-late")}>
-              <Flag size={12} aria-hidden /> Due {describe(task.deadline)}
-            </span>
-          )}
-          {task.scheduled && (
-            <span className="detail">
-              <CalendarDays size={12} aria-hidden /> {describe(task.scheduled)}
-            </span>
-          )}
-          {task.snoozedUntil && task.snoozedUntil > now && (
-            <span className="detail is-snoozed">
-              <Moon size={12} aria-hidden /> Until {formatMoment(task.snoozedUntil, task.deadline?.zone ?? task.scheduled?.zone ?? zone)}
-            </span>
-          )}
-          {(task.status === "in_progress" || task.status === "blocked") && (
-            <span className={cx("detail", task.status === "blocked" ? "is-blocked" : "is-active")}>
-              {task.status === "blocked" ? <Hand size={12} aria-hidden /> : <PlayCircle size={12} aria-hidden />} {statusLabel[task.status]}
-            </span>
-          )}
-          {priorityRank(task.priority) >= 2 && <span className="detail is-high">{capital(task.priority)}</span>}
+        <span className="task__line">
+          <span className="task__title">{task.title}</span>
+          {/* Due, priority, and status as tinted words after the title, as Things writes them. */}
+          <span className="task__details">
+            {task.deadline && <span className={cx("detail", late && "is-late")}>Due {describe(task.deadline)}</span>}
+            {priorityRank(task.priority) >= 2 && <span className="detail is-high">{capital(task.priority)}</span>}
+            {(task.status === "in_progress" || task.status === "blocked") && (
+              <span className={cx("detail", task.status === "blocked" ? "is-blocked" : "is-active")}>{statusLabel[task.status]}</span>
+            )}
+            {task.scheduled && (
+              <span className="detail">
+                <CalendarDays size={12} aria-hidden /> {describe(task.scheduled)}
+              </span>
+            )}
+            {resting && (
+              <span className="detail is-snoozed">
+                <Moon size={12} aria-hidden /> Until {formatMoment(task.snoozedUntil!, task.deadline?.zone ?? task.scheduled?.zone ?? zone)}
+              </span>
+            )}
+          </span>
         </span>
+        {task.details && <span className="task__notes">{task.details}</span>}
       </button>
       <Button variant="ghost" size="sm" label={`Actions for ${task.title}`} icon={<MoreHorizontal size={16} />} onClick={menu.fromButton} className="task__more" />
       {menu.at && <Menu at={menu.at} onClose={menu.close} items={taskMenu(task, zone, apply, edit)} />}
@@ -406,6 +404,14 @@ function TaskCalendar({ tasks, edit }: { tasks: TaskList; edit: (t: PersonalTask
             <button type="button" key={i} className={cx("calendar__head", sameDay(d, now, zone) && "is-today")} onClick={() => setDay(d)}>
               <span>{new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: zone }).format(d)}</span>
               <span className="num calendar__date">{zonedParts(d, zone).day}</span>
+              {/* The week strip's dots: how full each day is, up to three. */}
+              {wide && (
+                <span className="week-strip__load calendar__load" aria-hidden>
+                  {Array.from({ length: Math.min(weekLoad[i], 3) }, (_, j) => (
+                    <span key={j} />
+                  ))}
+                </span>
+              )}
             </button>
           ))}
         </div>
