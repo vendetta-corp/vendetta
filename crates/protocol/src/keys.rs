@@ -64,6 +64,28 @@ pub fn conversation_key(
     }
 }
 
+/// The machine name what a person typed becomes: lowercase ASCII letters,
+/// digits, '_', '.', and '-' kept; every run of anything else, spaces
+/// included, one '-'; trimmed of separators at either end; at most 63 bytes.
+/// `None` when nothing usable is left. Clients preview it with the same
+/// folding (`fixtures/machine-names.json`).
+pub fn machine_name(typed: &str) -> Option<String> {
+    let mut folded = String::new();
+    for c in typed.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-') {
+            folded.push(c);
+        } else if !folded.ends_with('-') {
+            folded.push('-');
+        }
+    }
+    let separator = |c: char| matches!(c, '_' | '.' | '-');
+    let mut name = folded.trim_matches(separator).to_owned();
+    name.truncate(63);
+    let name = name.trim_end_matches(separator).to_owned();
+    valid_machine_name(&name).then_some(name)
+}
+
 /// Whether `name` can name a project machine: what a container name allows,
 /// lowercase, at most 63 bytes.
 pub fn valid_machine_name(name: &str) -> bool {
@@ -134,6 +156,21 @@ pub fn key_provider(key: &str) -> Option<crate::Provider> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn typed_names_fold_as_the_clients_preview_them() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../fixtures/machine-names.json")).unwrap();
+        assert!(cases.len() > 10);
+        for case in cases {
+            let typed = case["typed"].as_str().unwrap();
+            assert_eq!(
+                super::machine_name(typed).as_deref(),
+                case["name"].as_str(),
+                "{typed:?}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -34,8 +34,8 @@ pub use config::{CONFIG_ENV, config_path};
 pub use dictation::{Dictation, MAX_DICTATION_TEXT};
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
-    conversation_key, key_provider, machine_identity, machine_key, peer_identity, peer_key,
-    process_identity, process_key, serialized_key, valid_machine_name, valid_person_name,
+    conversation_key, key_provider, machine_identity, machine_key, machine_name, peer_identity,
+    peer_key, process_identity, process_key, serialized_key, valid_machine_name, valid_person_name,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{
