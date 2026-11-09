@@ -176,10 +176,10 @@ struct StateGlyph: View {
         case .running:
             Circle().fill(color).modifier(QuietPulse())
         case .idle:
-            Circle().strokeBorder(color, lineWidth: max(1.5, size * 0.15))
+            Circle().strokeBorder(color, lineWidth: max(2, size * 0.2))
         case .question:
             Rectangle().fill(color)
-                .frame(width: size * 0.68, height: size * 0.68)
+                .frame(width: size * 0.72, height: size * 0.72)
                 .rotationEffect(.degrees(45))
         case .approval:
             GlyphTriangle().fill(color)
@@ -224,7 +224,7 @@ struct StateCount: Hashable {
     var count: Int
 }
 
-/// Mono numbers beside monochrome glyphs; only the question and approval counts are tinted.
+/// Mono numbers beside their glyphs, both in the state's tone; exited and unknown stay grey.
 struct GlyphCounts: View {
     var counts: [StateCount]
 
@@ -234,9 +234,9 @@ struct GlyphCounts: View {
                 HStack(spacing: 3) {
                     Text("\(item.count)")
                         .contentTransition(.numericText())
-                    StateGlyph(state: item.state, size: 8, tinted: false)
+                    StateGlyph(state: item.state, size: 9)
                 }
-                .foregroundStyle(item.state.needsAttention ? item.state.tone : Quiet.muted)
+                .foregroundStyle(item.state.tone)
             }
         }
         .font(Quiet.Fonts.count)
@@ -487,17 +487,24 @@ struct UnreadDot: View {
     }
 }
 
-/// How many are unread, in grey mono, only when more than one.
+/// How many are unread, only when more than one: a small filled count in
+/// ink mono, so it reads as unread messages rather than a total.
 struct UnreadCount: View {
     var count: Int
+    /// A muted chat's messages wait unannounced: grey figures.
+    var muted = false
 
     var body: some View {
         if count > 1 {
             Text(count > 99 ? "99+" : "\(count)")
                 .font(Quiet.Fonts.count)
                 .monospacedDigit()
-                .foregroundStyle(Quiet.muted)
+                .foregroundStyle(muted ? Quiet.muted : Quiet.ink)
                 .contentTransition(.numericText())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Quiet.paper3, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+                .fixedSize()
                 .accessibilityLabel("\(count) unread")
         }
     }
@@ -663,13 +670,17 @@ struct RowMark: View {
     /// With no symbol or picture, the state's glyph alone, centred in the
     /// mark's column, with no circle behind it.
     var bare = false
+    /// A project's or manager's colour: the circle takes its tile tint and
+    /// the symbol its full colour. Nil keeps the neutral circle.
+    var tint: Color? = nil
+    var tile: Color? = nil
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
         let size = size * min(scale, 1.6)
         if bare && symbol == nil && picture == nil {
             Group {
-                if let state { StateGlyph(state: state, size: size * 0.3) }
+                if let state { StateGlyph(state: state, size: size * 0.35) }
             }
             .frame(width: size, height: size)
             .opacity(dimmed ? 0.55 : 1)
@@ -682,7 +693,7 @@ struct RowMark: View {
     private func circled(_ size: CGFloat) -> some View {
         ZStack(alignment: .bottomTrailing) {
             Circle()
-                .fill(Quiet.paper2)
+                .fill(tile ?? Quiet.paper2)
                 .overlay {
                     switch picture {
                     case .emoji(let emoji):
@@ -696,8 +707,8 @@ struct RowMark: View {
                 .frame(width: size, height: size)
                 .opacity(dimmed ? 0.55 : 1)
             if let state, symbol != nil || picture != nil {
-                StateGlyph(state: state, size: size * 0.26)
-                    .padding(size * 0.06)
+                StateGlyph(state: state, size: size * 0.32)
+                    .padding(size * 0.05)
                     .background(Circle().fill(Quiet.paper))
                     .offset(x: size * 0.08, y: size * 0.08)
             }
@@ -709,9 +720,9 @@ struct RowMark: View {
         if let symbol {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.4, weight: .medium))
-                .foregroundStyle(Quiet.ink2)
+                .foregroundStyle(tint ?? Quiet.ink2)
         } else if let state {
-            StateGlyph(state: state, size: size * 0.3)
+            StateGlyph(state: state, size: size * 0.35)
         }
     }
 }
@@ -850,5 +861,126 @@ struct QuietDock: View {
         Image(systemName: symbol)
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(Quiet.ink)
+    }
+}
+
+// MARK: - Colour that means a project or a manager
+
+extension Quiet {
+    /// A board colour index (0 to 11) as the board draws it, in either mode.
+    static func project(_ index: UInt32) -> Color {
+        Color(UIColor { trait in
+            let rgb = ProjectColor.rgb(index, dark: trait.userInterfaceStyle == .dark)
+            return UIColor(rgb: UInt32(rgb.r) << 16 | UInt32(rgb.g) << 8 | UInt32(rgb.b))
+        })
+    }
+
+    /// The ground of a project's or manager's tile: its colour at 8% over the
+    /// page by day and 16% at night, the most that keeps every one of the 12
+    /// glyphs at 3:1 on it (`COLOR-DECISIONS.md`).
+    static func tile(_ index: UInt32) -> Color {
+        Color(UIColor { trait in
+            let dark = trait.userInterfaceStyle == .dark
+            let rgb = ProjectColor.rgb(index, dark: dark)
+            return UIColor(
+                red: CGFloat(rgb.r) / 255, green: CGFloat(rgb.g) / 255, blue: CGFloat(rgb.b) / 255,
+                alpha: dark ? 0.16 : 0.08)
+        })
+    }
+}
+
+/// A manager's own colour, the same on every device and on the web: FNV-1a
+/// 32-bit of its conversation key's UTF-8 bytes, modulo the board's 12
+/// colours, moved one on where it would match its project's.
+enum ManagerColor {
+    static func fnv1a(_ key: String) -> UInt32 {
+        var hash: UInt32 = 2_166_136_261
+        for byte in key.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16_777_619
+        }
+        return hash
+    }
+
+    static func index(hash: UInt32, projectColor: UInt32?) -> UInt32 {
+        let index = hash % 12
+        return index == projectColor ? (index + 1) % 12 : index
+    }
+
+    static func index(key: String, projectColor: UInt32?) -> UInt32 {
+        index(hash: fnv1a(key), projectColor: projectColor)
+    }
+}
+
+/// A project's mark beside its name: a short bar in its colour, grey while
+/// the board has not given it one.
+struct ProjectBar: View {
+    var color: UInt32?
+    var height: CGFloat = 14
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .fill(color.map(Quiet.project) ?? Quiet.rule2)
+            .frame(width: 3, height: height * min(scale, 1.6))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The provider as its icon, in the surrounding text's colour; its name is
+/// what VoiceOver reads.
+struct ProviderIcon: View {
+    var provider: String
+
+    static func symbol(_ provider: String) -> String {
+        switch provider.lowercased() {
+        case "claude": "asterisk"
+        case "codex": "chevron.left.forwardslash.chevron.right"
+        case "omp": "terminal"
+        case "opencode": "curlybraces"
+        case "gemini": "sparkle"
+        case "aider": "wand.and.stars"
+        default: "cpu"
+        }
+    }
+
+    static func name(_ provider: String) -> String {
+        switch provider.lowercased() {
+        case "omp": "OMP"
+        case "opencode": "OpenCode"
+        default: provider.capitalized
+        }
+    }
+
+    var body: some View {
+        if !provider.isEmpty {
+            Image(systemName: Self.symbol(provider))
+                .imageScale(.small)
+                .accessibilityLabel(Self.name(provider))
+        }
+    }
+}
+
+/// A row's project and provider where rows from several projects mix: the
+/// project's bar, its name, and the provider's icon, then any other parts.
+struct ProjectMeta: View {
+    var project: String
+    var color: UInt32?
+    var provider: String = ""
+    var extra: [String] = []
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 5) {
+            if !project.isEmpty {
+                ProjectBar(color: color, height: 12)
+                Text(project).lineLimit(1)
+            }
+            ProviderIcon(provider: provider)
+            let rest = extra.filter { !$0.isEmpty }.joined(separator: " · ")
+            if !rest.isEmpty { Text("· " + rest).lineLimit(1) }
+        }
+        .font(Quiet.Fonts.meta)
+        .foregroundStyle(Quiet.muted)
+        .accessibilityElement(children: .combine)
     }
 }

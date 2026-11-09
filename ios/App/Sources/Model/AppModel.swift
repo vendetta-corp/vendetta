@@ -263,6 +263,8 @@ final class AppModel {
     /// Windows dropped on this device, shown where they went until the reread that follows their move.
     private var heldMoves: [String: (cell: CanvasCell, drop: UUID)] = [:]
     @ObservationIgnored private var canvasRead: Task<Void, Never>?
+    /// When the home list last read the board for its project colours.
+    @ObservationIgnored private var colorsRead: Date?
     @ObservationIgnored private var canvasStale = false
     /// The terminal screens the canvas shows, each window watching its own.
     @ObservationIgnored let screens = ScreenFeed()
@@ -2483,5 +2485,52 @@ final class SystemPathSource: PathSource {
         }
         monitor.start(queue: DispatchQueue(label: "dev.gngeorgiev.muxscope.path"))
         self.monitor = monitor
+    }
+}
+
+// MARK: Colour that means a project or a manager
+
+extension AppModel {
+    /// Each project's board colour, 0 to 11, from the board's last read, by
+    /// project name; a project shared with the owner by `project@person`.
+    var projectColors: [String: UInt32] {
+        var colors: [String: UInt32] = [:]
+        for frame in canvas?.frames ?? [] {
+            colors[frame.person.map { "\(frame.project)@\($0)" } ?? frame.project] = frame.color
+        }
+        return colors
+    }
+
+    /// The project's colour, or nil while the board has given it none.
+    func projectColor(_ project: String) -> UInt32? { projectColors[project] }
+
+    /// A chat's conversation key, which chats do not carry: from the board's
+    /// windows, else the history.
+    func conversationKey(chat: String) -> String? {
+        if let key = canvas?.windows.first(where: { $0.topic == chat })?.conversation_key, !key.isEmpty { return key }
+        if let key = history.first(where: { $0.topic == chat })?.conversationKey, !key.isEmpty { return key }
+        return nil
+    }
+
+    /// A manager's own colour, the same on every device; nil while its key is unknown.
+    func managerColor(_ topic: Topic) -> UInt32? {
+        guard topic.manager, let key = conversationKey(chat: topic.id) else { return nil }
+        return ManagerColor.index(key: key, projectColor: projectColor(listing.projectName(topic)))
+    }
+
+    /// The colour of the manager `id`, for a member's reference and the team rail.
+    func managerColor(id: String?) -> UInt32? {
+        id.flatMap { listing.topics[$0] }.flatMap(managerColor)
+    }
+
+    /// Reads the board for the home list's colours when one of `projects` has
+    /// none yet, at most once a minute; the board keeps its own rereads.
+    func readColors(for projects: [String]) async {
+        guard link == .online else { return }
+        let colors = projectColors
+        guard canvas == nil || projects.contains(where: { colors[$0] == nil }) else { return }
+        if let read = colorsRead, Date.now.timeIntervalSince(read) < 60 { return }
+        colorsRead = .now
+        await refreshCanvas()
     }
 }

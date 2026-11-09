@@ -3518,3 +3518,24 @@ final class NTSCFrameTests: XCTestCase {
         XCTAssertEqual(wrong, [], "frames read one early")
     }
 }
+
+/// A manager's colour, against the vectors both clients test (`COLOR-DECISIONS.md`).
+final class ManagerColorTests: XCTestCase {
+    func testFNV1aAndIndexMatchTheSharedVectors() {
+        let vectors: [(key: String, hash: UInt32, project: UInt32?, index: UInt32)] = [
+            ("", 0x811c_9dc5, nil, 1),
+            ("a", 0xe40c_292c, nil, 4),
+            ("claude:4b1d0c2e-7f3a-4e55-9c1b-2d8e6f0a9b13", 0x53d9_5b02, nil, 6),
+            ("codex:019a2f4e-8c1d-7b20-a3f4-5e6d7c8b9a01", 0xe0c1_95e0, 4, 5),
+            ("codex:019a2f4e-8c1d-7b20-a3f4-5e6d7c8b9a01", 0xe0c1_95e0, 3, 4),
+            ("conv-t-manager", 0xf6b8_9588, nil, 4),
+            ("omp:session-Ωβ", 0x1edd_8e95, nil, 5),
+        ]
+        for vector in vectors {
+            XCTAssertEqual(ManagerColor.fnv1a(vector.key), vector.hash, vector.key)
+            XCTAssertEqual(ManagerColor.index(key: vector.key, projectColor: vector.project), vector.index, vector.key)
+        }
+        // Moving off its project's colour wraps from the last colour to the first.
+        XCTAssertEqual(ManagerColor.index(hash: 0x0000_000b, projectColor: 11), 0)
+    }
+}
