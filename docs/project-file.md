@@ -6,7 +6,7 @@ schedules for that project. Nothing in it runs until you trust the folder.
 ```toml
 # muxscope.toml
 project = "shop"              # optional: the project (tmux session) its agents open in;
-                              # default: the folder's name
+                              # default: the one the folder shows under
 
 [agents.lead]
 name = "Lead"
@@ -64,7 +64,10 @@ screen, which offers pause and run now but not edit or delete. (These are the te
 glyphs; Nerd Font icons replace them when installed.)
 
 Muxscope finds `muxscope.toml` at the root of every project it knows: the git root
-of a folder an agent runs or ran in, or a tmux session's folder. An untrusted file
+of a folder an agent runs or ran in, or a tmux session's folder. A file that names no
+`project` belongs to the project its folder shows under: a tmux session's there, else a
+running agent's, else a recorded one's, else the folder's name; once its agents run,
+theirs while the folder still shows under it. An untrusted file
 shows as waiting for trust in the chooser, the apps, and `status`; nothing in it runs.
 
 Trust belongs to the folder. Trusting it approves every agent and schedule its file

@@ -116,6 +116,8 @@ struct Seen {
     checked: Option<Checked>,
     error: Option<String>,
     project: String,
+    /// The project the folder was known as when the file was last checked.
+    known_as: Option<String>,
     /// The schedules last synced, so an unchanged file syncs nothing.
     synced: Option<Vec<crate::scheduling::Schedule>>,
     /// The file is gone or empty, as a branch switch or an editor writing in
@@ -143,6 +145,8 @@ struct Reconciler {
     control: Option<(Control, Arc<crate::host::Hosts>)>,
     live: Option<crate::control_server::Listing>,
     roots: BTreeSet<String>,
+    /// The project each root is known as, for a file that names none.
+    known_as: HashMap<String, String>,
     roots_at: Option<Instant>,
     read_at: Option<Instant>,
     last_trust: Option<project_file::Trust>,
@@ -165,6 +169,7 @@ impl Reconciler {
             control: None,
             live: None,
             roots: BTreeSet::new(),
+            known_as: HashMap::new(),
             roots_at: None,
             read_at: None,
             last_trust: None,
@@ -265,46 +270,88 @@ impl Reconciler {
     }
 
     /// The roots of the projects the worker knows: of agents running and
-    /// recorded, of tmux sessions, and every trusted folder.
+    /// recorded, of tmux sessions, and every trusted folder; and the project
+    /// each is known as.
     fn find_roots(&mut self) {
-        let mut cwds: Vec<String> = Vec::new();
+        // Each folder with the project it shows under, best evidence first:
+        // a tmux session there, an agent running there, one recorded.
+        let mut found: Vec<(String, String, u8)> = Vec::new();
+        let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
         if let Some(live) = &self.live {
-            cwds.extend(
+            found.extend(
                 live.iter()
-                    .filter_map(|agent| agent["cwd"].as_str().map(str::to_owned)),
+                    .map(|agent| (text(agent, "cwd"), text(agent, "project"), 1)),
             );
         }
         if let Ok((control, host)) = self.control() {
             if let Ok(history) = control.call("list_history", json!({"limit": 2000})) {
-                cwds.extend(
+                found.extend(
                     history["entries"]
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(|entry| entry["cwd"].as_str().map(str::to_owned)),
+                        .map(|entry| (text(entry, "cwd"), text(entry, "project"), 2)),
                 );
             }
             if let Ok((_, sessions)) = host.sessions() {
-                cwds.extend(sessions.into_iter().map(|session| session.cwd));
+                found.extend(
+                    sessions
+                        .into_iter()
+                        .map(|session| (session.cwd, session.name, 0)),
+                );
             }
         }
         let mut roots: BTreeSet<String> = project_file::trust()
             .map(|trust| trust.folders.into_keys().collect())
             .unwrap_or_default();
-        let mut seen = HashSet::new();
-        for cwd in cwds {
-            if cwd.is_empty() || !seen.insert(cwd.clone()) || roots.len() >= MAX_ROOTS {
+        let store = project_file::store().unwrap_or_default();
+        let mut root_of: HashMap<String, Option<String>> = HashMap::new();
+        let mut names: HashMap<String, Vec<(u8, String)>> = HashMap::new();
+        for (cwd, project, tier) in found {
+            if cwd.is_empty() {
                 continue;
             }
-            if let Some(root) = project_file::root_of(Path::new(&cwd))
-                .and_then(|root| root.to_str().map(str::to_owned))
-            {
-                roots.insert(root);
+            if !root_of.contains_key(&cwd) && roots.len() >= MAX_ROOTS {
+                continue;
+            }
+            let root = root_of
+                .entry(cwd.clone())
+                .or_insert_with(|| {
+                    project_file::root_of(Path::new(&cwd))
+                        .and_then(|root| root.to_str().map(str::to_owned))
+                })
+                .clone();
+            let Some(root) = root else { continue };
+            roots.insert(root.clone());
+            if !project.is_empty() {
+                names.entry(root).or_default().push((tier, project));
             }
         }
-        if let Ok(store) = project_file::store() {
-            roots.extend(store.agents.into_iter().map(|agent| agent.folder));
-        }
+        roots.extend(store.agents.iter().map(|agent| agent.folder.clone()));
+        self.known_as = roots
+            .iter()
+            .filter_map(|root| {
+                // Where the folder's declared agents already run, while that is
+                // still a name it shows under; else the best evidence.
+                let names = names.get(root);
+                let declared = store
+                    .agents
+                    .iter()
+                    .filter(|agent| agent.folder == *root && !agent.superseded)
+                    .find_map(|agent| agent.spec.project.clone());
+                let shown =
+                    |name: &String| names.is_some_and(|names| names.iter().any(|(_, n)| n == name));
+                declared
+                    .filter(|name| names.is_none() || shown(name))
+                    .or_else(|| {
+                        names?
+                            .iter()
+                            .min_by_key(|(tier, _)| *tier)
+                            .map(|(_, name)| name.clone())
+                    })
+                    .map(|name| (root.clone(), name))
+            })
+            .collect();
         self.roots = roots;
     }
 
@@ -329,7 +376,9 @@ impl Reconciler {
             };
             let seen = self.files.entry(root.clone()).or_default();
             seen.missing = false;
+            let known_as = self.known_as.get(&root).cloned();
             if seen.text.as_deref() == Some(text.as_str())
+                && seen.known_as == known_as
                 && seen.error.is_none()
                 && seen.checked.is_some()
             {
@@ -337,7 +386,13 @@ impl Reconciler {
             }
             // Checking resolves folders; do it only for a trusted file, or to
             // show an untrusted one's error.
-            match project_file::check(Path::new(&root), &text, master.as_deref()) {
+            seen.known_as = known_as;
+            match project_file::check(
+                Path::new(&root),
+                &text,
+                master.as_deref(),
+                seen.known_as.as_deref(),
+            ) {
                 Ok(checked) => {
                     seen.project = checked.project.clone();
                     seen.checked = Some(checked);
@@ -345,7 +400,10 @@ impl Reconciler {
                 }
                 Err(error) => {
                     if seen.project.is_empty() {
-                        seen.project = crate::codex::project(&root);
+                        seen.project = seen
+                            .known_as
+                            .clone()
+                            .unwrap_or_else(|| crate::codex::project(&root));
                     }
                     seen.error = Some(format!("{error:#}"));
                 }

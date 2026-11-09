@@ -156,6 +156,41 @@ muxscope schedule add --id deploy-check-nov-1 \
   than yourself, use `muxscope alert` or `muxscope timer` (the
   `muxscope-alerts` skill).
 
+## Project files
+
+When the owner wants agents that always run, or schedules that belong to a
+project and live in its repository, write a `muxscope.toml` at the project's
+root (its git root):
+
+```toml
+[agents.lead]
+name = "Lead"
+provider = "claude"
+manager = true
+brief = "You lead ... Read AGENTS.md, then ..."
+
+[agents.writer]
+name = "Writer"
+manager = "lead"              # in lead's team
+brief = "You write ..."
+
+[schedules.weekly-review]
+cron = "0 9 * * 1"
+timezone = "Europe/Athens"
+agent = "lead"                # prompt this agent; or provider and reuse = true
+prompt = "Review last week's work."
+```
+
+- Leave out `project`: the file belongs to the project its folder shows under,
+  the one the owner sees it in.
+- Nothing runs until the owner trusts the folder in the Muxscope app or the
+  chooser; only they can. Tell them to open the project and trust its
+  `muxscope.toml` there. An id added later waits for their approval too.
+- `muxscope project status` shows each file, its project, and whether it waits
+  for trust or has an error; check it after writing one.
+- Commit the file. To change a schedule or agent, edit the file: Muxscope
+  applies it.
+
 ## Other agents
 
 `muxscope agent` starts, reads, prompts, and answers other agents, as the owner

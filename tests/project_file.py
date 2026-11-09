@@ -174,6 +174,10 @@ exec '{fixture}' "$@"
         (shop / 'muxscope.toml').write_text(FILE)
         other = temp / 'other'
         other.mkdir()
+        # A folder shown under a project of another name, its file naming none.
+        studio = temp / 'studio'
+        (studio / '.git').mkdir(parents=True)
+        (studio / 'muxscope.toml').write_text('[schedules.weekly]\ncron = "0 9 * * 1"\nprompt = "Go"\n')
         relay_socket = temp / 'relay.sock'
         (temp / 'relay.py').write_text(RELAY)
         config = config_home / 'muxscope/config.toml'
@@ -194,6 +198,8 @@ listen = "{relay_socket}"
         tmux = ['tmux', '-S', str(socket)]
         subprocess.check_call([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'shop',
                                '-x', '160', '-y', '40', '-c', str(shop), 'sleep', '100000'], env=env)
+        subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'Studio Company', '-c', str(studio),
+                               'sleep', '100000'], env=env)
         # A bystander agent elsewhere, which tries to trust the folder.
         subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'other', '-c', str(other),
                                str(fake)], env=env)
@@ -256,6 +262,10 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert not [s for s in starts() if s['pid'] != bystander_pid(temp)], 'An untrusted file started agents'
     assert not file_schedules(), 'An untrusted file synced schedules'
     print('PASS an untrusted file shows waiting for trust and runs nothing')
+    studio = wait_for(lambda: files().get(str(temp / 'studio')),
+                      lambda: f'The studio file was not found: {files()}')
+    assert studio['project'] == 'Studio Company' and studio['state'] == 'untrusted', studio
+    print('PASS a file naming no project takes the one its folder shows under')
     managers = {id: agent.get('manager') for id, agent in agent_states().items()}
     assert managers == {'lead': None, 'helper': 'lead', 'deep': 'helper'}, managers
     detail = {id: (a['provider'], a['manages']) for id, a in agent_states().items()}
