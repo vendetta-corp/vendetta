@@ -1,23 +1,23 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
 import { GripVertical } from "lucide-react";
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, ChevronRight, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
-import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, startable, stateLabel } from "../kit/models";
-import { groupingQuestions } from "../kit/question";
+import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, startable, stateLabel, toolText } from "../kit/models";
+import { groupingQuestions, isResolvedMenu } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, matchingProjects, projectSummaries } from "../kit/projects";
-import { countIn } from "../kit/tasks";
+import { countIn, overdue } from "../kit/tasks";
 import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, teamSize } from "../kit/teams";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu, ChatMark, RowMark, StateGlyph, TintedStatus, UnreadDot, age } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -309,6 +309,26 @@ function FoldedTeam({ team, urgent, attention }: { team: number; urgent?: AgentS
   );
 }
 
+/**
+ * What a chat that needs the owner is waiting on, when this client already has
+ * it: an open question's prompt, or the tool call an approval holds.
+ */
+function useAsking(topic: Topic): string | undefined {
+  return useApp((s) => {
+    if (topic.state === "question") {
+      const list = s.state.messages[topic.id] ?? [];
+      for (let i = list.length - 1; i >= Math.max(0, list.length - 8); i--) {
+        const m = list[i];
+        if (m.question && !isResolvedMenu(m)) return m.question.prompt.trim() || undefined;
+      }
+      return undefined;
+    }
+    if (topic.state !== "approval") return undefined;
+    const call = (topic.tools ?? []).filter((t) => !t.done).at(-1);
+    return call ? toolText(call) : undefined;
+  });
+}
+
 export const TopicRow = memo(function TopicRow({
   topic,
   title,
@@ -344,6 +364,7 @@ export const TopicRow = memo(function TopicRow({
   const actions = useChatActions(topic, title, onConfirm);
   const swipe = useSwipeActions(selecting ? {} : actions.swipes);
   const subtitle = needsAttention(topic.state) || draft ? undefined : rowPreview(latest, topic.state);
+  const asking = useAsking(topic);
   const body = (
     <>
       {selecting && (
@@ -351,9 +372,10 @@ export const TopicRow = memo(function TopicRow({
           {checked && <Check size={12} strokeWidth={2.5} />}
         </span>
       )}
-      <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={32} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+      <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
       <span className="row__body">
         <span className="row__top">
+          {unreadCount > 0 && <UnreadDot muted={topic.muted} />}
           <span className="row__title">{highlight(title, query)}</span>
           <MachineMark machine={topic.machine} className="row__machine" />
           <SharedMark shared={topic.shared} className="row__shared" />
@@ -363,16 +385,16 @@ export const TopicRow = memo(function TopicRow({
           <DeclaredMark declared={topic.declared} />
           {busy && <Spinner size={12} label={busy} className="row__busy" />}
           {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
-          {latest && <span className="row__time num">{relative(latest.ts)}</span>}
+          <UnreadBadge count={unreadCount} muted={topic.muted} />
         </span>
         <span className="row__bottom">
           {/* The name keeps the first line: its team tag leads the second. */}
           <TeamTags topic={topic.id} nested={depth > 0} className="line-tag" />
           {needsAttention(topic.state) ? (
-            <span className={cx("chip", topic.state === "approval" ? "chip--alarm" : "chip--ask")}>
-              <StateDot state={topic.state} size={7} />
+            // The mark's corner carries the glyph; the words take the colour.
+            <TintedStatus state={topic.state} glyph={false} className="row__status">
               {stateLabel[topic.state]}
-            </span>
+            </TintedStatus>
           ) : draft ? (
             <span className="row__subtitle">
               <span className="row__draft">Draft:</span> {draft}
@@ -382,8 +404,9 @@ export const TopicRow = memo(function TopicRow({
           )}
           {folded && team !== undefined && <FoldedTeam team={team} urgent={urgent} attention={attention} />}
           <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
-          <UnreadBadge count={unreadCount} muted={topic.muted} />
+          {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
+        {asking && <span className={cx("row__ask", "q-inset", topic.state === "approval" && "is-call")}>{asking}</span>}
       </span>
     </>
   );
@@ -446,7 +469,7 @@ export function LaunchRow({ launch }: { launch: Launch }) {
   return (
     <div className="row row--launch" aria-busy="true">
       <span className="row__link">
-        <Avatar name={title} state="starting" size={32} />
+        <ChatMark state="starting" />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{title}</span>
@@ -507,9 +530,9 @@ function StateCounts({ summary, className, fit = false }: { summary?: ProjectSum
   return (
     <span ref={ref} className={cx("state-counts", fit && "is-fitted", className)} role="img" aria-label={label} title={label}>
       {items.map(({ state, count }) => (
-        <span key={state} data-state={state} className={cx("state-count", "num", state === "exited" && "state-count--exited", !keep(state) && "is-dropped")} aria-hidden>
+        <span key={state} data-state={state} className={cx("state-count", "num", `is-${state}`, state === "exited" && "state-count--exited", !keep(state) && "is-dropped")} aria-hidden>
           {count}
-          <StateDot state={state} size={7} />
+          <StateGlyph state={state} size={8} mono />
         </span>
       ))}
     </span>
@@ -625,11 +648,10 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
   return (
     <div className={cx("row", "project-row", summary.attention > 0 && "needs-you", summary.unread > 0 && "is-unread")} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
       <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}${summary.fileNeed ? `. ${FILE_NEED_TITLE[summary.fileNeed]}` : ""}`}>
-        <span className="project-row__icon" aria-hidden>
-          <Folder size={18} />
-        </span>
+        <RowMark icon={<Folder size={16} />} className="project-row__icon" />
         <span className="row__body">
           <span className="row__top">
+            {summary.unread > 0 && <UnreadDot />}
             <span className="row__title">{summary.name}</span>
             {machine && <MachineMark machine={machine} named={false} className="row__machine" />}
             {summary.fileNeed && <FileNeedTag need={summary.fileNeed} />}
@@ -640,7 +662,6 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
             <UnreadBadge count={summary.unread} />
           </span>
         </span>
-        <ChevronRight size={16} className="project-row__enter" aria-hidden />
       </button>
       <NewHere project={summary.name} group={group} onNewAgent={onNewAgent} className="project-row__new" />
       {layer}
@@ -705,7 +726,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
     >
       {swipe.layer}
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
-        <Avatar name={entry.title} state={entry.state} avatar={avatar} size={32} dim={entry.exited || machineDown(entry.machine)} />
+        <ChatMark state={entry.state} avatar={avatar} dim={entry.exited || machineDown(entry.machine)} />
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
@@ -713,7 +734,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
             {muted && <MutedMark className="row__muted" />}
             {entry.kept && <KeptMark className="row__kept" />}
             {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
-            {entry.state === "starting" ? <span className="row__state">{stateLabel.starting}</span> : entry.updatedMs > 0 && <span className="row__time num">{relative(entry.updatedMs)}</span>}
+            {entry.state === "starting" && <span className="row__state">{stateLabel.starting}</span>}
           </span>
           <span className="row__bottom">
             <span className="row__subtitle row__meta">
@@ -725,7 +746,8 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
               <TeamTags topic={live ? entry.topic : undefined} part="member" className="row__lead" />
             </span>
             {entry.exited && <DeletesIn deletesMs={entry.deletesMs} className="row__deletes" />}
-            {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <StateDot state={entry.state} size={8} />}
+            {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <span className="visually-hidden">{stateLabel[entry.state]}</span>}
+            {entry.state !== "starting" && entry.updatedMs > 0 && <span className="row__time num">{age(entry.updatedMs)}</span>}
           </span>
         </span>
       </button>
@@ -1488,6 +1510,27 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
 }
 
 /** One of the screens beside the chats, named as well as drawn. */
+/** What needs the owner and what is at work, in one line under the name: display only, never a filter. */
+function StatusSummary() {
+  const key = useApp((s) => {
+    const n = { question: 0, approval: 0, running: 0 };
+    for (const t of Object.values(s.view.topics)) if (t.state === "question" || t.state === "approval" || t.state === "running") n[t.state]++;
+    const now = new Date();
+    const late = s.tasks?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled" && overdue(t, now)).length ?? 0;
+    return `${n.question} ${n.approval} ${n.running} ${late}`;
+  });
+  const [question, approval, running, late] = key.split(" ").map(Number);
+  if (!question && !approval && !running && !late) return null;
+  return (
+    <p className="sidebar__summary" aria-label="Summary">
+      {question > 0 && <TintedStatus state="question">{question} asking</TintedStatus>}
+      {approval > 0 && <TintedStatus state="approval">{approval} {approval === 1 ? "approval" : "approvals"}</TintedStatus>}
+      {running > 0 && <TintedStatus state="running">{running} running</TintedStatus>}
+      {late > 0 && <span className="sidebar__late">{late} overdue</span>}
+    </p>
+  );
+}
+
 function NavItem({ label, icon, count, current, onClick }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void }) {
   return (
     <button type="button" className="nav-item" aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
@@ -1614,6 +1657,7 @@ export function Sidebar() {
           />
         )}
       </header>
+      <StatusSummary />
       <div className="sidebar__nav">
         <NavItem label="Overview" icon={<LayoutGrid size={15} />} current={route.kind === "overview" || (route.kind === "home" && !narrow)} onClick={() => store.show({ kind: "overview" })} />
         {personalHub && (

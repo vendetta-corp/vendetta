@@ -411,9 +411,6 @@ input[type="range"] {
   gap: var(--space-xs);
 }
 
-.row__bottom .badge {
-  margin-left: auto;
-}
 .badge {
   display: inline-grid;
   place-items: center;
@@ -976,7 +973,7 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-paper);
+  background: var(--q-paper);
 }
 .sidebar__head {
   display: flex;
@@ -1019,6 +1016,23 @@ input[type="range"] {
   width: var(--control-sm);
   min-height: var(--control-sm);
 }
+/* What needs the owner, in one line under the name: tinted words, no fills. */
+.sidebar__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: -6px 0 0;
+  padding: 0 var(--space-md) var(--space-xs);
+  font-size: var(--q-row-secondary);
+}
+.sidebar__summary .q-status {
+  flex: none;
+}
+.sidebar__late {
+  color: var(--q-muted);
+}
+/* The screens, as quiet as the dock: grey icons, the current one on a raised ground. */
 .sidebar__nav {
   display: grid;
   gap: 1px;
@@ -1027,41 +1041,46 @@ input[type="range"] {
 .nav-item {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: 10px;
   width: 100%;
   min-height: var(--control-sm);
   padding: 0 var(--space-xs);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
-  color: var(--color-ink-2);
-  font: 400 var(--text-sm) / 1 var(--font-body);
+  color: var(--q-muted);
+  font: 500 var(--text-sm) / 1 var(--font-body);
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease), color var(--q-dur) var(--q-ease);
 }
 .nav-item svg {
   flex: none;
-  color: var(--color-muted);
+  color: var(--q-faint);
 }
 .nav-item:hover {
-  background: var(--color-hover);
-  color: var(--color-ink);
+  background: color-mix(in oklab, var(--q-paper-2) 55%, var(--q-paper));
+  color: var(--q-ink);
 }
 .nav-item[aria-current="page"] {
-  background: var(--color-selected);
-  color: var(--color-ink);
+  background: var(--q-paper-2);
+  color: var(--q-ink);
+}
+.nav-item[aria-current="page"] svg {
+  color: var(--q-ink-2);
 }
 .nav-item__count {
   margin-left: auto;
-  color: var(--color-muted);
-  font: 400 var(--text-xs) / 1 var(--font-mono);
+  color: var(--q-faint);
+  font: 400 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .sidebar__search {
   display: grid;
   gap: var(--space-xs);
   padding: var(--space-xs) var(--space-xs);
-  border-top: var(--rule-hair) solid var(--color-rule);
+  border-top: var(--rule-hair) solid var(--q-rule);
 }
 .sidebar__search .segmented {
   width: 100%;
@@ -1076,15 +1095,22 @@ input[type="range"] {
   flex: none;
 }
 
-/* A project's agents by state: each count, then its state's icon. */
+/* A project's agents by state: each count, then its state's glyph in grey; only what needs the owner keeps its tone. */
 .state-counts {
   display: inline-flex;
   align-items: center;
   column-gap: 8px;
   flex: none;
   position: relative;
-  font: 400 var(--text-2xs) / 1 var(--font-mono);
-  color: var(--color-ink-2);
+  font: 600 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-muted);
+}
+.state-count.is-question {
+  color: var(--tone-ask);
+}
+.state-count.is-approval {
+  color: var(--tone-alarm);
 }
 /* A count a narrow place gives up: out of the way, still measured. */
 .state-count.is-dropped {
@@ -1098,7 +1124,7 @@ input[type="range"] {
   gap: 3px;
 }
 .state-count--exited {
-  color: var(--color-muted);
+  color: var(--q-faint);
 }
 /* The name keeps its room: the counts give up whole counts, exited first, then all but what needs the owner. */
 .project__counts {
@@ -1110,26 +1136,14 @@ input[type="range"] {
 }
 /* The projects view: a project per row, opening to its agents. */
 .project-row__icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-control);
-  background: var(--color-paper-2);
-  color: var(--color-muted);
+  color: var(--q-muted);
 }
 .project-row.needs-you .project-row__icon {
-  color: var(--color-ink-2);
+  color: var(--q-ink-2);
 }
 .project-row__counts {
   flex: 1;
   min-width: 0;
-}
-.project-row__enter {
-  flex: none;
-  color: var(--color-muted);
-  align-self: center;
 }
 .project-row__new {
   align-self: center;
@@ -1158,13 +1172,25 @@ input[type="range"] {
   font-weight: 600;
 }
 
+/*
+ * A chat row on Linear's inbox pattern: the mark, then the title line and a grey
+ * second line ending in its age. Unread rows are bright, read ones dim.
+ * `--row-ground` is what the mark's state ring sits on.
+ */
 .row {
+  --row-ground: var(--q-paper);
   position: relative;
   display: flex;
   align-items: center;
   margin: 0 var(--space-2xs);
   border-radius: var(--radius-control);
-  transition: background-color var(--dur-micro) var(--ease-out);
+  background: var(--row-ground);
+  color: var(--q-muted);
+  transition: background-color var(--q-dur) var(--q-ease);
+}
+.row .q-mark__state {
+  background: var(--row-ground);
+  transition: background-color var(--q-dur) var(--q-ease);
 }
 /* A held press opens a chat's actions, so it is not also the browser's link preview. */
 .row,
@@ -1173,19 +1199,23 @@ input[type="range"] {
   -webkit-touch-callout: none;
 }
 .row:hover {
-  background: var(--color-hover);
+  --row-ground: color-mix(in oklab, var(--q-paper-2) 55%, var(--q-paper));
 }
 .row.is-selected {
-  background: var(--color-selected);
+  --row-ground: var(--q-paper-2);
+}
+.row.is-selected .q-mark {
+  background: var(--q-paper-3);
 }
 
 .row__link {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: var(--q-mark-gap);
   flex: 1;
   min-width: 0;
-  padding: 7px var(--space-xs);
+  min-height: var(--q-row-2);
+  padding: var(--q-row-pad) var(--space-xs);
   border: 0;
   background: transparent;
   color: inherit;
@@ -1199,7 +1229,7 @@ input[type="range"] {
 }
 .row__body {
   display: grid;
-  gap: 0;
+  gap: var(--q-line-gap);
   flex: 1;
   min-width: 0;
 }
@@ -1217,21 +1247,45 @@ input[type="range"] {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
-  font-size: var(--text-sm);
+  font-size: var(--q-row-title);
   line-height: 1.35;
+  color: var(--q-muted);
+}
+.row.is-unread .row__title,
+.row.is-selected .row__title,
+.row--master .row__title {
+  color: var(--q-ink);
 }
 .row.is-unread .row__title {
   font-weight: 600;
 }
 .row__time {
-  font-size: var(--text-xs);
-  color: var(--color-muted);
   flex: none;
   margin-left: auto;
-  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-faint);
 }
-.row.is-unread .row__time {
-  color: var(--color-ink);
+/* Unread: the dot before the title says it; a count follows only past one. */
+.row .q-unread-dot {
+  align-self: center;
+}
+.row .badge {
+  min-width: 0;
+  height: auto;
+  margin-left: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--q-muted);
+  font: 600 var(--q-count) / 1 var(--font-mono);
+}
+.row .badge[data-count="1"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .row__pin,
 .row__busy {
@@ -1302,19 +1356,47 @@ input[type="range"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--color-muted);
+  font-size: var(--q-row-secondary);
+  color: var(--q-faint);
   line-height: 1.4;
+}
+.row.is-unread .row__subtitle,
+.row.is-selected .row__subtitle {
+  color: var(--q-ink-2);
+}
+.row__bottom {
+  align-items: baseline;
+}
+.row__bottom > .row__status {
+  flex: 1;
+  line-height: 1.4;
+}
+/* What a row needing the owner waits on, when the client has it: the question, or the call to approve. */
+.row__ask {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 4px 0 2px;
+  font-size: var(--q-row-secondary);
+  line-height: 1.45;
+  color: var(--q-ink-2);
+  overflow-wrap: anywhere;
+}
+.row__ask.is-call {
+  font: 400 var(--q-meta) / 1.5 var(--font-mono);
+}
+.row.is-selected .row__ask {
+  background: var(--q-paper-3);
 }
 .row__draft {
   color: var(--color-accent-2);
 }
-.row__provider {
-  margin-left: var(--space-xs);
-  padding-left: var(--space-xs);
-  border-left: var(--rule-hair) solid var(--color-rule-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
+.row__provider::before,
+.row__subtitle .row__lead::before {
+  content: "·";
+  margin: 0 6px;
+  color: var(--q-faint);
 }
 /* A row's metadata line: the project gives way first, then a member's manager; the provider stays. */
 .row__meta {
@@ -1334,9 +1416,6 @@ input[type="range"] {
 .row__subtitle .row__lead {
   flex: 0 1 auto;
   max-width: none;
-  margin-left: var(--space-xs);
-  padding-left: var(--space-xs);
-  border-left: var(--rule-hair) solid var(--color-rule-2);
 }
 .row__resume {
   color: var(--color-muted);
@@ -1407,7 +1486,7 @@ span.row__delete {
   font-weight: 600;
 }
 .row.is-exited .row__title {
-  color: var(--color-muted);
+  color: var(--q-muted);
 }
 .row--launch .row__link {
   cursor: default;
@@ -1587,18 +1666,22 @@ a.team-tag--member:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
+/* A project as a quiet section label: room above, a small semibold name, counts, and a hairline beneath. */
 .project {
   position: relative;
   display: flex;
   align-items: center;
-  margin: var(--space-sm) var(--space-2xs) 0;
+  margin: var(--q-section-above) var(--space-xs) var(--space-2xs);
+  padding-bottom: 2px;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
 }
 .project__fold {
   flex: none;
-  width: 22px;
+  width: 20px;
   height: 26px;
-  color: var(--color-muted);
+  margin-left: -6px;
   margin-right: -4px;
+  color: var(--q-faint);
 }
 .project__toggle {
   display: flex;
@@ -1611,18 +1694,17 @@ a.team-tag--member:hover {
   border: 0;
   border-radius: var(--radius-tag);
   background: transparent;
-  color: var(--color-muted);
-  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--q-muted);
+  font: 600 var(--q-section) / 1 var(--font-body);
   text-align: left;
   text-decoration: none;
   cursor: pointer;
 }
 .project__toggle:hover {
-  background: var(--color-hover);
+  color: var(--q-ink);
 }
 .project__chevron {
-  color: var(--color-muted);
-  transition: transform var(--dur-short) var(--ease-out);
+  transition: transform var(--q-dur) var(--q-ease);
 }
 .project__chevron.is-folded {
   transform: rotate(-90deg);
@@ -1641,7 +1723,7 @@ a.team-tag--member:hover {
   flex: none;
   width: 24px;
   height: 24px;
-  color: var(--color-muted);
+  color: var(--q-faint);
 }
 .project__back {
   margin-right: 2px;
@@ -1656,11 +1738,10 @@ a.team-tag--member:hover {
   min-height: 24px;
   padding: 0 5px;
   border-radius: var(--radius-tag);
-  color: var(--color-muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
+  color: var(--q-faint);
   text-decoration: none;
-  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  font: 400 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .project__link:hover {
   background: var(--color-hover);
@@ -7264,4 +7345,30 @@ li.file-info__pending .file-info__detail {
 .file-need.is-alarm {
   color: var(--tone-alarm);
   box-shadow: inset 0 0 0 var(--rule-hair) color-mix(in oklab, var(--tone-alarm) 45%, transparent);
+}
+
+/* Team tags in the chat list, a chat's header, and its details: sans chips, as Linear's properties. */
+:is(.row, .chat__head, .inspector) .team-tag {
+  font-family: var(--font-body);
+  font-size: var(--q-chip);
+}
+:is(.row, .chat__head, .inspector) .team-tag--manager {
+  padding: 1px 6px;
+  border-radius: var(--q-chip-radius);
+  color: var(--q-ink-2);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--q-rule-2);
+}
+
+/* A chat's own picture inside its mark. */
+.chat-mark .avatar__emoji {
+  font-size: 18px;
+}
+.chat-mark.has-picture {
+  background: var(--q-paper-2);
+}
+.chat__head .q-mark {
+  --q-mark: 32px;
+}
+.chat__head .q-mark__state {
+  background: var(--q-paper);
 }

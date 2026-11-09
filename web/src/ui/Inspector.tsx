@@ -7,7 +7,7 @@ import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, StateDot, TeamTags, cx, useBlobUrl } from "./common";
+import { Avatar, Button, ChatMark, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, StateDot, TeamTags, cx, useBlobUrl } from "./common";
 import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
@@ -130,7 +130,7 @@ export function Inspector({ topic }: { topic?: string }) {
   return (
     <aside className="inspector" aria-label={`About ${name}`}>
       <div className="inspector__card">
-        <Avatar name={name} master={info.master} state={info.state} avatar={info.avatar} size={36} dim={machineDown(info.machine)} />
+        <ChatMark master={info.master} state={info.state} avatar={info.avatar} dim={machineDown(info.machine)} />
         <div className="inspector__who">
           <h2>
             {name}
