@@ -1,18 +1,27 @@
 /*
  * The quiet look's primitives (REDESIGN-SPEC.md), named as iOS's Quiet.swift names them.
- * Tokens are the `--q-*` values in tokens.css. Colour only for meaning: state tones,
- * and the accent for unread alone.
+ * Tokens are the `--q-*` values in tokens.css. Sans for every word; mono only for
+ * figures, times, code, commands, and paths. Colour only for state.
  */
 
 /* A count's glyph, monochrome: only the states that need the owner keep their tone. */
 .state-dot.is-mono {
-  --tone: var(--color-muted);
+  --tone: var(--q-muted);
 }
 .state-dot.is-mono.tone-ask {
   --tone: var(--tone-ask);
 }
 .state-dot.is-mono.tone-alarm {
   --tone: var(--tone-alarm);
+}
+/* The running dot breathes, never fading far enough to read as another colour. */
+.state-dot.tone-live::before {
+  animation-name: q-pulse;
+}
+@keyframes q-pulse {
+  50% {
+    opacity: 0.7;
+  }
 }
 .state-dot::before {
   transition: background-color var(--q-dur) var(--q-ease), border-color var(--q-dur) var(--q-ease);
@@ -23,7 +32,7 @@
 .q-section {
   margin-top: var(--q-section-above);
   padding-bottom: var(--q-section-below);
-  border-bottom: var(--rule-hair) solid var(--color-rule);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
   display: flex;
   align-items: baseline;
   gap: var(--space-xs);
@@ -36,7 +45,7 @@
   white-space: nowrap;
   font-size: var(--q-section);
   font-weight: 600;
-  color: var(--color-ink);
+  color: var(--q-muted);
 }
 .q-section__end {
   margin-left: auto;
@@ -50,7 +59,7 @@
   gap: var(--space-xs);
   font: 600 var(--q-count) / 1 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  color: var(--color-muted);
+  color: var(--q-muted);
   white-space: nowrap;
 }
 .q-counts__item {
@@ -63,7 +72,7 @@
   color: var(--tone);
 }
 
-/* MARK: Meta line and tags */
+/* MARK: Meta line and chips */
 
 .q-meta {
   display: block;
@@ -71,29 +80,31 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 400 var(--q-meta) / 1.4 var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-muted);
+  font-size: var(--q-meta);
+  line-height: 1.4;
+  color: var(--q-muted);
 }
-.q-tag {
-  display: inline-block;
+.q-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
-  padding: 1px 5px;
-  border: var(--rule-hair) solid var(--color-rule-2);
-  border-radius: var(--q-tag-radius);
-  font: 500 var(--q-micro) / 1.35 var(--font-mono);
-  letter-spacing: var(--q-micro-tracking);
-  text-transform: uppercase;
-  color: var(--color-muted);
+  padding: 2px 8px;
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--q-chip-radius);
+  font-size: var(--q-chip);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--q-ink-2);
   white-space: nowrap;
 }
-.q-tag.is-active {
-  border-color: var(--color-ink);
-  background: var(--color-ink);
-  color: var(--color-paper);
+.q-chip.is-active {
+  border-color: transparent;
+  background: var(--q-paper-3);
+  color: var(--q-ink);
 }
 
-/* MARK: Ruled tables */
+/* MARK: Key and value tables: label left, value right, a hairline beneath */
 
 .q-ruled {
   display: grid;
@@ -102,35 +113,34 @@
 .q-ruled__row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: var(--space-sm);
   min-height: var(--q-ruled-row);
   min-width: 0;
+  padding: 6px 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.q-ruled__row:last-child,
+.q-ruled__row.is-last {
+  border-bottom: 0;
 }
 .q-ruled__label {
   flex: none;
-  font: 500 var(--q-micro) / 1.4 var(--font-mono);
-  letter-spacing: var(--q-micro-tracking);
-  text-transform: uppercase;
-  color: var(--color-muted);
-}
-/* The leader: dots at the text's middle between the label and the value. */
-.q-ruled__row::after {
-  content: "";
-  order: 1;
-  flex: 1 1 12px;
-  min-width: 12px;
-  height: 1px;
-  background: radial-gradient(circle, var(--color-rule-2) 0.5px, transparent 0.75px) 0 0 / 4px 1px repeat-x;
+  font-size: var(--q-label);
+  color: var(--q-muted);
 }
 .q-ruled__value {
-  order: 2;
   min-width: 0;
   margin: 0;
   text-align: right;
   overflow-wrap: anywhere;
-  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-size: var(--q-label);
   font-variant-numeric: tabular-nums;
-  color: var(--color-ink);
+  color: var(--q-ink);
+}
+.q-ruled__value.is-mono {
+  font-family: var(--font-mono);
+  font-size: var(--q-meta);
 }
 .q-limit {
   display: grid;
@@ -142,13 +152,13 @@
   width: 100%;
   height: 3px;
   border-radius: 2px;
-  background: var(--color-rule);
+  background: var(--q-rule);
   overflow: hidden;
 }
 .q-limit__bar > span {
   display: block;
   height: 100%;
-  background: var(--color-ink);
+  background: var(--q-ink);
 }
 .q-limit__bar.is-mid > span {
   background: var(--tone-ask);
@@ -157,8 +167,10 @@
   background: var(--tone-alarm);
 }
 .q-limit__resets {
-  font: 400 var(--q-meta) / 1.3 var(--font-mono);
-  color: var(--color-muted);
+  font-size: var(--q-meta);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--q-muted);
 }
 
 /* MARK: Status, unread, inset, numerals */
@@ -186,20 +198,20 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--color-accent);
+  background: var(--q-ink);
 }
 .q-unread-dot.is-muted {
-  background: var(--color-muted);
+  background: var(--q-muted);
 }
 .q-unread-count {
   font: 600 var(--q-count) / 1 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  color: var(--color-muted);
+  color: var(--q-muted);
 }
 .q-inset {
   padding: var(--q-inset-pad);
   border-radius: var(--q-inset-radius);
-  background: var(--color-paper-2);
+  background: var(--q-paper-2);
 }
 .q-numerals {
   display: grid;
@@ -209,15 +221,15 @@
   font: 300 var(--q-numeral) / 1.05 var(--font-body);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
-  color: var(--color-ink);
+  color: var(--q-ink);
 }
 .q-numerals__label {
   font-size: var(--q-row-secondary);
-  color: var(--color-ink-2);
+  color: var(--q-ink-2);
 }
 .q-numerals.is-finished .q-numerals__value,
 .q-numerals.is-finished .q-numerals__label {
-  color: var(--color-muted);
+  color: var(--q-muted);
 }
 
 /* MARK: Step timeline */
@@ -236,7 +248,7 @@
   min-height: var(--q-step-pitch);
   padding-bottom: 6px;
   font-size: var(--q-row-secondary);
-  color: var(--color-ink-2);
+  color: var(--q-ink-2);
 }
 .q-step:not(:last-child)::after {
   content: "";
@@ -245,7 +257,7 @@
   top: calc(var(--q-step-marker) + 5px);
   bottom: 2px;
   width: 1px;
-  background: var(--color-rule-2);
+  background: var(--q-rule-2);
 }
 .q-step__marker {
   position: relative;
@@ -255,19 +267,19 @@
   height: var(--q-step-marker);
   margin-top: 2px;
   border-radius: 50%;
-  border: 1.5px solid var(--color-rule-2);
-  color: var(--color-paper);
+  border: 1.5px solid var(--q-rule-2);
+  color: var(--q-paper);
   font: 700 9px / 1 var(--font-body);
 }
 .q-step.is-done {
-  color: var(--color-muted);
+  color: var(--q-muted);
 }
 .q-step.is-done .q-step__marker {
-  border-color: var(--color-ink-2);
-  background: var(--color-ink-2);
+  border-color: var(--q-ink-2);
+  background: var(--q-ink-2);
 }
 .q-step.is-current {
-  color: var(--color-ink);
+  color: var(--q-ink);
 }
 .q-step.is-current .q-step__marker {
   border-color: var(--tone-live);
@@ -279,10 +291,100 @@
   color: var(--tone-alarm);
 }
 .q-step.is-abandoned {
-  color: var(--color-muted);
+  color: var(--q-muted);
   text-decoration: line-through;
 }
 .q-step.is-abandoned .q-step__marker {
-  border-color: var(--color-muted);
-  color: var(--color-muted);
+  border-color: var(--q-muted);
+  color: var(--q-muted);
+}
+
+/* MARK: Rows, on Linear's inbox pattern: bright when unread, dim when read */
+
+.q-row {
+  display: grid;
+  grid-template-columns: var(--q-mark) 1fr;
+  gap: var(--q-mark-gap);
+  align-items: start;
+  min-height: var(--q-row-2);
+  padding: var(--q-row-pad) 0;
+  color: var(--q-muted);
+}
+.q-row__body {
+  display: grid;
+  gap: var(--q-line-gap);
+  min-width: 0;
+}
+.q-row__top,
+.q-row__second {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.q-row__second {
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+.q-row__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--q-row-title);
+  font-weight: 500;
+}
+.q-row__top .q-unread-count {
+  margin-left: auto;
+}
+.q-row__text {
+  min-width: 0;
+  flex: 1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--q-row-secondary);
+  color: var(--q-faint);
+}
+.q-row__second .q-status {
+  flex: 1;
+}
+.q-row__time {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--q-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-faint);
+}
+.q-row.is-unread .q-row__title {
+  color: var(--q-ink);
+  font-weight: 600;
+}
+.q-row.is-unread .q-row__text {
+  color: var(--q-ink-2);
+}
+.q-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--q-mark);
+  height: var(--q-mark);
+  border-radius: 50%;
+  background: var(--q-paper-2);
+  color: var(--q-ink-2);
+}
+.q-mark.is-dim {
+  opacity: 0.55;
+}
+.q-mark__state {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--q-paper);
 }

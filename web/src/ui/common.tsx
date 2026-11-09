@@ -658,7 +658,7 @@ export function SectionLabel({ title, counts, children, className, as: Tag = "h2
   );
 }
 
-/** Data about a thing in one muted mono line: `atlas-api · opus · main`. Empty parts drop out. */
+/** Names about a thing in one muted line: `atlas-api · opus · main`. Empty parts drop out. */
 export function MetaLine({ parts, className }: { parts: (string | undefined | null | false)[]; className?: string }) {
   const text = parts
     .filter((p): p is string => typeof p === "string")
@@ -673,16 +673,17 @@ export function MetaLine({ parts, className }: { parts: (string | undefined | nu
   );
 }
 
-/** A small outlined mono tag in caps (`CLAUDE`, `OPUS·MED`); filled only when active. */
-export function MonoTag({ children, active = false, title, className }: { children: ReactNode; active?: boolean; title?: string; className?: string }) {
+/** A small property chip, like Linear's: provider, model, mode. Outlined; filled only when active (muted, kept). */
+export function Chip({ children, icon, active = false, title, className }: { children: ReactNode; icon?: ReactNode; active?: boolean; title?: string; className?: string }) {
   return (
-    <span className={cx("q-tag", active && "is-active", className)} title={title}>
+    <span className={cx("q-chip", active && "is-active", className)} title={title}>
+      {icon}
       {children}
     </span>
   );
 }
 
-/** Key and value pairs: muted caps labels, dotted leaders, mono values at the end; no boxes. */
+/** Key and value rows: the label in muted sans at the left, the value at the right, a hairline beneath; no boxes. */
 export function RuledTable({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
   return (
     <dl className={cx("q-ruled", className)} aria-label={label}>
@@ -691,11 +692,12 @@ export function RuledTable({ children, className, label }: { children: ReactNode
   );
 }
 
-export function RuledRow({ label, children, className }: { label: ReactNode; children: ReactNode; className?: string }) {
+/** `mono` sets a figure, code, or path in mono. */
+export function RuledRow({ label, children, mono = false, className }: { label: ReactNode; children: ReactNode; mono?: boolean; className?: string }) {
   return (
     <div className={cx("q-ruled__row", className)}>
       <dt className="q-ruled__label">{label}</dt>
-      <dd className="q-ruled__value">{children}</dd>
+      <dd className={cx("q-ruled__value", mono && "is-mono")}>{children}</dd>
     </div>
   );
 }
@@ -724,7 +726,7 @@ export function TintedStatus({ state, children, className }: { state: AgentState
   );
 }
 
-/** Unread: a small dot before the title, in the owner's colour, grey for a muted chat. */
+/** Unread: a small dot before the title, in ink, grey for a muted chat. */
 export function UnreadDot({ muted = false }: { muted?: boolean }) {
   return <span className={cx("q-unread-dot", muted && "is-muted")} aria-hidden />;
 }
@@ -779,5 +781,46 @@ export function StepTimeline({ steps, className }: { steps: QuietStep[]; classNa
         </li>
       ))}
     </ol>
+  );
+}
+
+/** A row's leading mark: a monochrome icon (or the chat's own picture) in a neutral circle, the state at its corner. */
+export function RowMark({ state, icon, dim, children }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode }) {
+  const inner = children ?? icon;
+  return (
+    <span className={cx("q-mark", dim && "is-dim")} aria-hidden>
+      {inner ?? (state && <StateGlyph state={state} size={11} />)}
+      {inner && state && (
+        <span className="q-mark__state">
+          <StateGlyph state={state} size={9} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A list row on Linear's inbox pattern: the mark, a title line with the unread dot,
+ * a grey second line (or a tinted status) ending in the time, and an optional mono meta line.
+ * Unread rows are bright, read ones dim. Callers keep their own links, menus, and selectors around it.
+ */
+export function QuietRow({ title, secondary, status, meta, time, unread = 0, muted = false, mark, after, className }: { title: ReactNode; secondary?: ReactNode; status?: { state: AgentState; text: ReactNode }; meta?: (string | undefined | null | false)[]; time?: ReactNode; unread?: number; muted?: boolean; mark?: ReactNode; after?: ReactNode; className?: string }) {
+  return (
+    <div className={cx("q-row", unread > 0 && "is-unread", className)}>
+      {mark ?? <span />}
+      <span className="q-row__body">
+        <span className="q-row__top">
+          {unread > 0 && <UnreadDot muted={muted} />}
+          <span className="q-row__title">{title}</span>
+          {after}
+          <UnreadCount count={unread} />
+        </span>
+        <span className="q-row__second">
+          {status ? <TintedStatus state={status.state}>{status.text}</TintedStatus> : secondary && <span className="q-row__text">{secondary}</span>}
+          {time && <span className="q-row__time">{time}</span>}
+        </span>
+        {meta && <MetaLine parts={meta} />}
+      </span>
+    </div>
   );
 }
