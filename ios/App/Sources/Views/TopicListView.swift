@@ -35,6 +35,10 @@ struct TopicListView: View {
     static let showExitedKey = "showExited"
     /// Chats a project shows here before "See all"; 0 shows them all.
     @AppStorage(TopicListView.projectLimitKey) private var projectLimit = 5
+    /// The width a project's label has, the same for every project, measured.
+    @State private var labelRoom: CGFloat = 0
+    /// Label widths are measured at the default text size and scaled.
+    @ScaledMetric(relativeTo: .subheadline) private var labelScale: CGFloat = 1
     static let projectLimitKey = "projectLimit"
     static let projectLimits = [1, 2, 3, 5, 8, 10, 15, 20, 0]
 
@@ -233,6 +237,14 @@ struct TopicListView: View {
                         }
                     }
                 } header: {
+                    let todos = model.tasks?.count(in: section.title) ?? 0
+                    let scheduled = model.schedules?.schedules.filter { $0.tmuxSession == section.title }.count ?? 0
+                    let pinnedProject = model.pins.pinned(project: section.title)
+                    let need = model.projectFiles.need(project: section.title)
+                    let fit = ProjectLabelFit(
+                        room: labelRoom, scale: labelScale, title: section.title, pinned: pinnedProject, need: need,
+                        summary: summaries[section.title], tasks: todos, schedules: scheduled,
+                        plus: model.startsAgents(in: section.title))
                     VStack(spacing: Quiet.Metrics.sectionBelow) {
                         HStack(spacing: 2) {
                             Button {
@@ -254,13 +266,11 @@ struct TopicListView: View {
                             } label: {
                                 ProjectHeader(
                                     section: section, summary: summaries[section.title], chevron: false,
-                                    pinned: model.pins.pinned(project: section.title),
-                                    need: model.projectFiles.need(project: section.title))
+                                    pinned: pinnedProject, need: need, fit: fit)
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens the project with all its agents")
-                            let todos = model.tasks?.count(in: section.title) ?? 0
-                            if todos > 0 {
+                            if todos > 0 && fit.extras {
                                 Button {
                                     Haptics.select()
                                     model.show(.projectTasks(section.title))
@@ -272,8 +282,7 @@ struct TopicListView: View {
                                 .accessibilityLabel("\(section.title) tasks, \(todos)")
                                 .accessibilityIdentifier("project-tasks-\(section.title)")
                             }
-                            let scheduled = model.schedules?.schedules.filter { $0.tmuxSession == section.title }.count ?? 0
-                            if scheduled > 0 {
+                            if scheduled > 0 && fit.extras {
                                 Button {
                                     Haptics.select()
                                     model.show(.projectSchedules(section.title))
@@ -291,6 +300,7 @@ struct TopicListView: View {
                             Menu { projectMenu(section.title) } label: { SectionMenuLabel() }
                                 .accessibilityIdentifier("project-menu-\(section.title)")
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelRoom = $0 }
                         Hairline()
                     }
                     .padding(.top, Quiet.Metrics.sectionAbove - 8)
@@ -1253,6 +1263,8 @@ struct ProjectHeader: View {
     var pinned = false
     /// What its muxscope.toml needs from the owner.
     var need: FileNeed? = nil
+    /// How much of the label the measured room keeps; without it, layout decides.
+    var fit: ProjectLabelFit? = nil
 
     var body: some View {
         AdaptiveStack(spacing: 6) {
@@ -1266,15 +1278,16 @@ struct ProjectHeader: View {
                 Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Quiet.faint)
                     .accessibilityLabel("Pinned")
             }
-            Text(section.title)
-                .font(Quiet.Fonts.section)
-                .foregroundStyle(Quiet.muted)
-                .lineLimit(1)
-                .layoutPriority(1)
-                .textCase(nil)
+            title
             if let need { FileNeedTag(need: need) }
             GroupMark(project: section.title)
-            if let summary {
+            if let summary, let fit {
+                switch fit.counts {
+                case .full: ProjectCounts(summary: summary)
+                case .live: ProjectCounts(summary: summary, exited: false)
+                case .waiting: ProjectCounts(summary: summary.waiting, exited: false)
+                }
+            } else if let summary {
                 // Narrow, the states that need the owner stay; the others go first.
                 ViewThatFits(in: .horizontal) {
                     ProjectCounts(summary: summary)
@@ -1291,6 +1304,78 @@ struct ProjectHeader: View {
         }
         .textCase(nil)
         .accessibilityIdentifier("project-\(section.title)")
+    }
+
+    @ViewBuilder private var title: some View {
+        let text = Text(section.title)
+            .font(Quiet.Fonts.section)
+            .foregroundStyle(Quiet.muted)
+            .lineLimit(1)
+            .layoutPriority(1)
+            .textCase(nil)
+        if let fit, let width = fit.titleWidth {
+            text.frame(width: width, alignment: .leading)
+        } else if fit != nil {
+            text.fixedSize()
+        } else {
+            text
+        }
+    }
+}
+
+/// How much of a project's label fits its room. The name says the most, so
+/// where room is short the task and schedule counts go first, then the exited
+/// count, then all but the counts that need the owner; only then is the name
+/// cut, and never below about 14 characters. Measured rather than left to
+/// layout priorities, which simulators and phones weigh differently.
+struct ProjectLabelFit: Equatable {
+    enum Counts { case full, live, waiting }
+    /// The task and schedule counts show.
+    var extras = true
+    var counts = Counts.full
+    /// The name's width when cut; nil when it shows whole.
+    var titleWidth: CGFloat?
+
+    init(
+        room: CGFloat, scale: CGFloat, title: String, pinned: Bool, need: FileNeed?, summary: ProjectSummary?,
+        tasks: Int, schedules: Int, plus: Bool
+    ) {
+        guard room > 0 else { return }
+        let section = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        let figure = UIFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+        let chip = UIFont.systemFont(ofSize: 13, weight: .medium)
+        func width(_ text: String, _ font: UIFont) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font]).width) * scale
+        }
+        let gap: CGFloat = 6
+        // The fold chevron, `+`, and `···` with the stack's spacing, then what sits beside the name.
+        var fixed: CGFloat = 22 + 2 + (plus ? 32 + 2 : 0) + 44 + 2 + 4
+        if pinned { fixed += 10 * scale + gap }
+        if let need { fixed += gap + width(need.tag, chip) }
+        func itemsWidth(_ items: [(Int, Bool)]) -> CGFloat {
+            let shown = items.filter { $0.1 && $0.0 > 0 }
+            guard !shown.isEmpty else { return 0 }
+            return gap + shown.map { width("\($0.0)", figure) + 3 + 8 * scale }.reduce(0, +) + CGFloat(shown.count - 1) * 8
+        }
+        func countsWidth(_ level: Counts) -> CGFloat {
+            guard let summary else { return gap + width("99", figure) }
+            switch level {
+            case .full: return itemsWidth(summary.counts.map { ($0.count, true) } + [(summary.exited, true)])
+            case .live: return itemsWidth(summary.counts.map { ($0.count, true) })
+            case .waiting: return itemsWidth(summary.waiting.counts.map { ($0.count, true) })
+            }
+        }
+        func extra(_ count: Int) -> CGFloat { count > 0 ? 2 + max(30, 12 * scale + 3 + width("\(count)", figure)) : 0 }
+        let extrasWidth = extra(tasks) + extra(schedules)
+        let whole = width(title, section)
+        let levels: [(Bool, Counts)] = [(true, .full), (false, .full), (false, .live), (false, .waiting)]
+        if let level = levels.first(where: { fixed + ($0.0 ? extrasWidth : 0) + countsWidth($0.1) + whole <= room }) {
+            (extras, counts) = level
+            return
+        }
+        (extras, counts) = (false, .waiting)
+        let least = title.count > 14 ? width(String(title.prefix(14)) + "…", section) : whole
+        titleWidth = min(whole, max(least, room - fixed - countsWidth(.waiting)))
     }
 }
 
