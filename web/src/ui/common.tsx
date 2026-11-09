@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { BellOff, Bookmark, Container, Crown, Loader2 } from "lucide-react";
+import { Asterisk, BellOff, Bookmark, Braces, CodeXml, Container, Cpu, Crown, Folder, Loader2, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -8,7 +8,10 @@ import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
-import { isManager, memberTag, teamSize } from "../kit/teams";
+import { clip, isManager, memberTag, teamSize } from "../kit/teams";
+import { boardColors, conversationKeys, managerColor } from "../kit/colors";
+import { projectColor } from "../kit/canvas";
+import { groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { holdFor } from "./press";
 
@@ -139,28 +142,36 @@ export function KeptMark({ className }: { className?: string }) {
 }
 
 /** The Manager tag after a manager's name, wherever it shows. */
-export function ManagerTag({ className, title = "Manager: it has a team" }: { className?: string; title?: string }) {
+export function ManagerTag({ className, title = "Manager: it has a team", color }: { className?: string; title?: string; color?: number }) {
   return (
-    <span className={cx("team-tag", "team-tag--manager", className)} title={title}>
+    <span className={cx("team-tag", "team-tag--manager", className, ...colored(color))} style={colorStyle(color)} title={title}>
+      <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
       Manager
     </span>
   );
 }
 
-/** A member's tag after its name, away from its manager: `↳` and the manager's name, read as "Managed by". */
-export function MemberTag({ name, manager, className }: { name: string; manager?: string; className?: string }) {
+/** How long a member's reference names its manager. */
+const MEMBER_REFERENCE = 18;
+
+/** A member's reference after its name, away from its manager: the team glyph in the manager's colour and its name, read as "Managed by". */
+export function MemberTag({ name, manager, className, color }: { name: string; manager?: string; className?: string; color?: number }) {
   const content = (
     <>
-      <span aria-hidden>↳ {name}</span>
+      <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
+      <span className="team-tag__name" aria-hidden>
+        {clip(name, MEMBER_REFERENCE)}
+      </span>
       <span className="visually-hidden">Managed by {name}</span>
     </>
   );
+  const classes = cx("team-tag", "team-tag--member", className, ...colored(color));
   return manager ? (
-    <a className={cx("team-tag", "team-tag--member", className)} href={`#/topic/${encodeURIComponent(manager)}`} title={`Managed by ${name}. Open its chat`}>
+    <a className={classes} style={colorStyle(color)} href={`#/topic/${encodeURIComponent(manager)}`} title={`Managed by ${name}. Open its chat`}>
       {content}
     </a>
   ) : (
-    <span className={cx("team-tag", "team-tag--member", className)} title={`Managed by ${name}`}>
+    <span className={classes} style={colorStyle(color)} title={`Managed by ${name}`}>
       {content}
     </span>
   );
@@ -177,9 +188,12 @@ export function TeamTags({ topic, nested = false, link = false, part, className 
   const size = useApp((s) => (manager && topic ? teamSize(s.state, topic) : 0));
   const lead = useApp((s) => (nested ? undefined : memberTag(s.state, topic)));
   const leadId = useApp((s) => (link && lead && topic ? s.state.topics[topic]?.managedBy : undefined));
-  const managerTag = manager && part !== "member" ? <ManagerTag className={className} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
+  const own = useManagerColor(manager ? topic : undefined);
+  const leadTopic = useApp((s) => (topic ? s.state.topics[topic]?.managedBy : undefined));
+  const leads = useManagerColor(lead ? leadTopic : undefined);
+  const managerTag = manager && part !== "member" ? <ManagerTag className={className} color={own} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
   // A sub-manager wears both: Manager, and its own manager's name where it is not beneath it.
-  const memberChip = lead && part !== "manager" ? <MemberTag name={lead} manager={leadId} className={className} /> : null;
+  const memberChip = lead && part !== "manager" ? <MemberTag name={lead} manager={leadId} className={className} color={leads} /> : null;
   return managerTag && memberChip ? (
     <>
       {managerTag}
@@ -611,6 +625,106 @@ export function Kbd({ children }: { children: ReactNode }) {
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
 
+// MARK: Colour: projects' board colours and managers' own (COLOR-DECISIONS.md)
+
+const noColors = new Map<string, number>();
+const noKeys = new Map<string, string>();
+const colorsOf = new WeakMap<object, Map<string, number>>();
+const keysOf = new WeakMap<object, WeakMap<object, Map<string, string>> | Map<string, string>>();
+
+/** Each project's board colour index, by the name the lists give it. */
+function useBoardColors(): Map<string, number> {
+  return useApp((s) => {
+    if (!s.canvas) return noColors;
+    let map = colorsOf.get(s.canvas);
+    if (!map) colorsOf.set(s.canvas, (map = boardColors(s.canvas)));
+    return map;
+  });
+}
+
+/** Each chat's conversation key the client holds: the board's windows, then history. */
+function useConversationKeys(): Map<string, string> {
+  return useApp((s) => {
+    if (!s.canvas && !s.history) return noKeys;
+    const outer = s.canvas ?? noKeys;
+    const inner = s.history ?? noKeys;
+    let byHistory = keysOf.get(outer) as WeakMap<object, Map<string, string>> | undefined;
+    if (!byHistory) keysOf.set(outer, (byHistory = new WeakMap()));
+    let map = byHistory.get(inner);
+    if (!map) byHistory.set(inner, (map = conversationKeys(s.canvas, s.history)));
+    return map;
+  });
+}
+
+/** A project's board colour index; none until the board has given it one. */
+export function useProjectColor(project?: string): number | undefined {
+  const colors = useBoardColors();
+  return project === undefined ? undefined : colors.get(project);
+}
+
+/** A manager's own colour index, from its conversation key, apart from its project's; none while its key is unknown. */
+export function useManagerColor(topic?: string): number | undefined {
+  const keys = useConversationKeys();
+  const colors = useBoardColors();
+  const project = useApp((s) => {
+    const group = topic ? s.state.topics[topic]?.group : undefined;
+    return group && s.state.groups[group] ? groupTitle(s.state.groups[group]) : undefined;
+  });
+  const key = topic ? keys.get(topic) : undefined;
+  return key === undefined ? undefined : managerColor(key, project === undefined ? undefined : colors.get(project));
+}
+
+/** The class that draws an element in a palette colour, through `--pc`, in either theme. */
+export function colored(color?: number): string[] {
+  return color === undefined ? [] : ["has-pc"];
+}
+
+/** A palette colour for CSS: both themes' values, which `.has-pc` picks between. */
+export function colorStyle(color?: number): React.CSSProperties | undefined {
+  return color === undefined ? undefined : ({ "--pc-l": projectColor(color, false), "--pc-d": projectColor(color, true) } as React.CSSProperties);
+}
+
+/** A short bar in a project's colour before its name; grey while the board has not given it one. */
+export function ProjectBar({ project, small = false, className }: { project?: string; small?: boolean; className?: string }) {
+  const color = useProjectColor(project);
+  return <span className={cx("q-pbar", small && "is-small", className, ...colored(color))} style={colorStyle(color)} aria-hidden />;
+}
+
+/** A project's mark: a folder in its colour on a tile tinted with it; grey with no colour known. */
+export function ProjectTile({ project, state, className }: { project: string; state?: AgentState; className?: string }) {
+  const color = useProjectColor(project);
+  return (
+    <RowMark state={state} className={cx("q-tile", className, ...colored(color))} style={colorStyle(color)} icon={<Folder size={16} fill="currentColor" strokeWidth={1.5} />} />
+  );
+}
+
+/** A manager's mark: the team glyph in its colour on a tile tinted with it, its state at the corner. */
+export function ManagerMark({ topic, state, dim }: { topic: string; state?: AgentState; dim?: boolean }) {
+  const color = useManagerColor(topic);
+  return (
+    <RowMark state={state} dim={dim} className={cx("q-tile", "manager-mark", ...colored(color))} style={colorStyle(color)} icon={<Users size={16} fill="currentColor" strokeWidth={1.5} />} />
+  );
+}
+
+const PROVIDER_ICONS: Record<string, typeof Cpu> = { claude: Asterisk, codex: CodeXml, omp: Terminal, opencode: Braces, gemini: Sparkle, aider: WandSparkles };
+const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
+
+/** A provider's name, as the lists spelled it. */
+export function providerName(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? provider;
+}
+
+/** A provider as its icon, in the surrounding text's colour; its name is the label. */
+export function ProviderIcon({ provider, size = 12, className }: { provider: string; size?: number; className?: string }) {
+  const Icon = PROVIDER_ICONS[provider] ?? Cpu;
+  const name = providerName(provider);
+  return (
+    <span className={cx("provider-icon", className)} role="img" aria-label={name} title={name}>
+      <Icon size={size} strokeWidth={2} aria-hidden />
+    </span>
+  );
+}
+
 // MARK: Quiet: the redesign's primitives (REDESIGN-SPEC.md), named as iOS's Quiet.swift names them; styles in quiet.css.
 
 /** The state as its shape in its tone. `mono` greys it, but for the states that need the owner. */
@@ -798,10 +912,10 @@ export function age(at: number, now = Date.now()): string {
  * A row's leading mark: a monochrome icon (or the chat's own picture) in a neutral circle, the state at its corner.
  * With `plain` and nothing to hold, no circle: the state's glyph alone, centred in the same width, so titles line up.
  */
-export function RowMark({ state, icon, dim, children, className, plain = false }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode; className?: string; plain?: boolean }) {
+export function RowMark({ state, icon, dim, children, className, plain = false, style }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode; className?: string; plain?: boolean; style?: React.CSSProperties }) {
   const inner = children ?? icon;
   return (
-    <span className={cx("q-mark", dim && "is-dim", plain && !inner && "is-plain", className)} aria-hidden>
+    <span className={cx("q-mark", dim && "is-dim", plain && !inner && "is-plain", className)} style={style} aria-hidden>
       {inner ?? (state && <StateGlyph state={state} size={13} />)}
       {inner && state && (
         <span className="q-mark__state">

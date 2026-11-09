@@ -9,7 +9,7 @@ import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { filesOf } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, ProjectTile, SkeletonRows } from "./common";
 import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
 import { ProjectFileCard } from "./ProjectFiles";
 import { ProjectSharing, useSharedStart } from "./Sharing";
@@ -91,9 +91,12 @@ export function Project({ project }: { project: string }) {
         {...teamProps(teams.get(topic.id), true)}
       />
     );
+  // The title's tile wears the project's board colour.
+  useEffect(() => store.readBoardColors(), []);
   return (
     <main className="screen screen--project" aria-label={project}>
       <header className="screen__head">
+        <ProjectTile project={project} className="screen__tile" />
         <h1>{project}</h1>
         <span className="screen__spacer" />
         <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />

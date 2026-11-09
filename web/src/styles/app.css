@@ -1100,7 +1100,7 @@ input[type="range"] {
 .state-counts {
   display: inline-flex;
   align-items: center;
-  column-gap: 8px;
+  column-gap: 6px;
   flex: none;
   position: relative;
   font: 600 var(--q-count) / 1 var(--font-mono);
@@ -1135,17 +1135,17 @@ input[type="range"] {
 }
 /* The name keeps its room: the counts give up whole counts, exited first, then all but what needs the owner. */
 .project__counts {
-  margin-left: 4px;
+  margin-left: 0;
 }
 .project__name {
   flex: 0 1 auto;
   min-width: 0;
 }
 /* The projects view: a project per row, opening to its agents. */
-.project-row__icon {
+.project-row__icon:not(.has-pc) {
   color: var(--q-muted);
 }
-.project-row.needs-you .project-row__icon {
+.project-row.needs-you .project-row__icon:not(.has-pc) {
   color: var(--q-ink-2);
 }
 .project-row__counts {
@@ -1530,7 +1530,8 @@ span.row__delete {
   box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
 }
 .team-tag--member {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   flex: 0 1 auto;
   /* In a narrow row the name keeps half: both clip, the tag after the name has. */
   max-width: 55%;
@@ -1596,15 +1597,24 @@ a.team-tag--member:hover {
   --team-step: 22px;
   margin-left: calc(var(--space-2xs) + var(--team-step) * var(--depth, 1));
 }
-.row--member::before {
-  content: "";
+/* Each manager's rail, 2px in its colour, down the gutter its fold sits in; grey while its colour is unknown. */
+.team-rail {
+  --team-step: 22px;
   position: absolute;
-  left: calc(var(--team-step) / 2 - var(--team-step) * var(--depth, 1));
-  width: calc(var(--team-step) * var(--depth, 1));
+  left: calc(var(--team-step) / 2 - 1px - var(--team-step) * (var(--depth, 1) - var(--level, 0)));
   top: 0;
   bottom: 0;
-  background: repeating-linear-gradient(to right, var(--color-rule-2) 0 var(--rule-hair), transparent var(--rule-hair) var(--team-step));
+  width: 2px;
+  background: var(--q-rule-2);
   pointer-events: none;
+}
+.team-rail.has-pc {
+  background: var(--pc);
+}
+/* An open manager's rail starts under its fold. */
+.team-rail.is-start {
+  left: calc(var(--team-step) / 2 - 1px);
+  top: calc(50% + 16px);
 }
 /* A manager's fold, in the gutter its members are indented by, so its avatar lines up with theirs. */
 .row__fold {
