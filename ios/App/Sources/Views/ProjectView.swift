@@ -40,42 +40,60 @@ struct ProjectView: View {
         }
         let pinned = model.pins.pinned(project: project)
         List {
-            if let line = sharedLine {
-                Section {
-                    Label(line, systemImage: "person.2")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("project-shared-line")
-                }
-            }
-            Section {
-                shortcuts
-            }
-            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-            ForEach(files) { ProjectFileSection(file: $0) }
-            if !live.isEmpty || !pending.isEmpty {
-                Section("Agents · \(live.flatMap { [$0.topic] + $0.members }.count + pending.count)") {
-                    ForEach(live) { team($0) }
-                    ForEach(pending) { PendingAgentRow(agent: $0) }
-                }
-            }
-            if !exited.isEmpty {
-                Section("Exited · \(exited.flatMap { [$0.topic] + $0.members }.count)") {
-                    ForEach(exited) { team($0) }
-                }
-            }
-            if !resumable.isEmpty {
-                Section {
-                    ForEach(resumable) { entry in
-                        Button { resuming = entry } label: { HistoryRow(entry: entry) }
-                            .buttonStyle(.plain)
+            Group {
+                // The head: who shares it, then its shortcuts, straight under the search field.
+                if let line = sharedLine {
+                    Section {
+                        Label(line, systemImage: "person.2")
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(Quiet.muted)
+                            .accessibilityIdentifier("project-shared-line")
+                            .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter))
                     }
-                } header: {
-                    Text("Resume")
-                } footer: {
-                    Text("Earlier conversations in this project. Resuming starts a new pane in its Agents window.")
+                }
+                shortcuts
+                    .listRowInsets(EdgeInsets(top: 8, leading: Quiet.Metrics.gutter, bottom: 4, trailing: Quiet.Metrics.gutter))
+            }
+            .quietListRows()
+            ForEach(files) { ProjectFileSection(file: $0) }
+                .listRowBackground(Color.clear)
+            Group {
+                if !live.isEmpty || !pending.isEmpty {
+                    Section {
+                        ForEach(live) { team($0) }
+                        ForEach(pending) { PendingAgentRow(agent: $0) }
+                    } header: {
+                        label("Agents", rows: live, extra: pending.count, counts: true)
+                    }
+                }
+                if !exited.isEmpty {
+                    Section {
+                        ForEach(exited) { team($0) }
+                    } header: {
+                        label("Exited", rows: exited)
+                    }
+                }
+                if !resumable.isEmpty {
+                    Section {
+                        ForEach(resumable) { entry in
+                            Button { resuming = entry } label: { HistoryRow(entry: entry) }
+                                .buttonStyle(.plain)
+                                .listRowInsets(TopicRow.insets)
+                        }
+                    } header: {
+                        SectionLabel(title: "Resume") {
+                            Text("\(resumable.count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+                        }
+                        .modifier(QuietHeader())
+                    } footer: {
+                        Text("Earlier conversations in this project. Resuming starts a new pane in its Agents window.")
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(Quiet.faint)
+                            .listRowInsets(TopicRow.insets)
+                    }
                 }
             }
+            .quietListRows()
             if topics.isEmpty && resumable.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
             } else if topics.isEmpty && resumable.isEmpty && pending.isEmpty {
@@ -89,6 +107,10 @@ struct ProjectView: View {
                 .listRowBackground(Color.clear)
             }
         }
+        .listStyle(.plain)
+        .listSectionSpacing(0)
+        .environment(\.defaultMinListHeaderHeight, 0)
+        .quietListSurface()
         .navigationTitle(project)
         .searchable(text: $query, prompt: "Search \(project)")
         .toolbar {
@@ -159,7 +181,7 @@ struct ProjectView: View {
         }
         .refreshable { await model.refreshHistory() }
         .task { await model.refreshHistory() }
-        .animation(.snappy, value: topics.map(\.id))
+        .animation(.quietMotion, value: topics.map(\.id))
         .accessibilityIdentifier("project-view")
     }
 
@@ -172,7 +194,7 @@ struct ProjectView: View {
                 Haptics.select()
                 var folds = FoldedTeams(foldedRaw)
                 folds.toggle(line.id)
-                withAnimation(.snappy) { foldedRaw = folds.raw }
+                withAnimation(.quietMotion) { foldedRaw = folds.raw }
             }
             if line.topic.isPlaceholder {
                 DeclaredAgentRow(topic: line.topic, depth: line.depth, team: fold)
@@ -201,11 +223,25 @@ struct ProjectView: View {
         return sharedWith(shares.map { WireShareTo(id: $0.id, name: $0.name) })
     }
 
+    /// A quiet section label: the section's name, its agents by state, and how many.
+    private func label(_ title: String, rows: [TreeRow], extra: Int = 0, counts: Bool = false) -> some View {
+        let agents = rows.flatMap { [$0.topic] + $0.members }
+        let byState = counts
+            ? AgentState.allCases.filter { $0 != .exited }.map { state in
+                StateCount(state: state, count: agents.filter { $0.state == state }.count + (state == .starting ? extra : 0))
+            }
+            : []
+        return SectionLabel(title: title, counts: byState) {
+            Text("\(agents.count + extra)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+        }
+        .modifier(QuietHeader())
+    }
+
     /// Tasks, schedules, and a new agent for this project, one tap away.
     private var shortcuts: some View {
         let tasks = model.tasks?.count(in: project) ?? 0
         let schedules = model.schedules?.schedules.filter { $0.tmuxSession == project }.count ?? 0
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             if model.listing.personalHub {
                 shortcut("Tasks", count: tasks, symbol: "checklist") { model.show(.projectTasks(project)) }
             }
@@ -222,19 +258,23 @@ struct ProjectView: View {
             Haptics.select()
             action()
         } label: {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.title3)
-                Text(count.map { "\(title) · \($0)" } ?? title)
-                    .font(.caption.weight(.medium))
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.subheadline).foregroundStyle(Quiet.ink2)
+                Text(title)
+                    .font(Quiet.Fonts.rowSecondary.weight(.medium))
+                    .foregroundStyle(Quiet.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                if let count {
+                    Text("\(count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .foregroundStyle(.tint)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
     }
 }
 
@@ -248,11 +288,13 @@ struct DeclaredMark: View {
         if let declared {
             let label = state ? declared.stateLabel : nil
             Text(label.map { "declared · \($0)" } ?? "declared")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(declared.failed != nil && state ? Color.red : Color.secondary)
-                .padding(.horizontal, 5)
+                .font(Quiet.Fonts.meta.weight(.medium))
+                .foregroundStyle(declared.failed != nil && state ? Quiet.alarm : Quiet.ink2)
+                .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 0.5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+                        .strokeBorder(Quiet.rule2, lineWidth: 1))
                 .lineLimit(1)
                 .fixedSize()
                 .accessibilityLabel("Declared in muxscope.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))
@@ -273,17 +315,17 @@ struct DeclaredAgentRow: View {
         let file = model.projectFiles.files.first { $0.folder == topic.declared?.folder }
         let agent = model.projectFiles.agent(topic.declared)
         let pending = file?.pending.first { $0.kind == "agent" && $0.id == agent?.id }
-        HStack(spacing: 12) {
-            AgentAvatar(name: topic.title, state: topic.state, size: depth > 0 ? 42 : 52)
-                .opacity(topic.state == .exited ? 0.55 : 1)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(topic.title).font(.body.weight(.medium)).lineLimit(1)
+        HStack(alignment: .center, spacing: Quiet.Metrics.markGap) {
+            RowMark(state: topic.state, size: depth > 0 ? Quiet.Metrics.markNested : Quiet.Metrics.mark,
+                    dimmed: topic.state == .exited, bare: true)
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(topic.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.muted).lineLimit(1)
                     DeclaredMark(declared: topic.declared, state: false)
                 }
                 Text(agent?.detail ?? topic.state.label)
-                    .font(.subheadline)
-                    .foregroundStyle(agent?.state == .failed ? Color.red : Color.secondary)
+                    .font(Quiet.Fonts.rowSecondary)
+                    .foregroundStyle(agent?.state == .failed ? Quiet.alarm : Quiet.faint)
                     .lineLimit(2)
             }
             Spacer(minLength: 4)
@@ -297,6 +339,8 @@ struct DeclaredAgentRow: View {
             }
             if let team { TeamFoldButton(team: team) }
         }
+        .padding(.vertical, Quiet.Metrics.rowPad)
+        .frame(minHeight: Quiet.Metrics.row2)
         .accessibilityElement(children: .contain)
         .listRowInsets(TopicRow.insets(depth: depth))
         .accessibilityIdentifier("declared-\(agent?.id ?? topic.id)")
@@ -598,5 +642,16 @@ struct ProjectFileInfo: View {
                 }
             }
         }
+    }
+}
+
+/// A section label in a plain list: on the page, across the gutter, not sticky-filled.
+struct QuietHeader: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, 2)
+            .background(Quiet.paper)
+            .textCase(nil)
+            .listRowInsets(TopicRow.insets)
     }
 }
