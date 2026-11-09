@@ -41,6 +41,14 @@ pub(super) fn request(
     let planned = call(kind, &action, &args, admin);
     let shape = (kind.to_owned(), action.clone());
     spawn_request(shared, connection, kind, request, action, move |worker| {
+        // The flag may predate the worker knowing it is the admin: read it
+        // once more before refusing.
+        let planned = match planned {
+            Err(error) if !admin && error.to_string() == ADMIN_ONLY && read_admin(worker) => {
+                call(&shape.0, &shape.1, &args, true)
+            }
+            planned => planned,
+        };
         let (method, arguments) = planned?;
         let timeout = if matches!(method, "people" | "shares" | "claude_login") {
             CALL_TIMEOUT
@@ -140,6 +148,20 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
         }
         _ => bail!("Unsupported request"),
     }
+}
+
+/// Reads this person's admin flag from the worker's `people` and keeps it.
+fn read_admin(shared: &Shared) -> bool {
+    client(shared)
+        .and_then(|client| client.call_timeout("people", json!({}), CALL_TIMEOUT))
+        .is_ok_and(|value| store_admin(shared, &value))
+}
+
+/// Keeps the admin flag a `people` reply gives, and returns it.
+fn store_admin(shared: &Shared, people: &Value) -> bool {
+    let admin = people["me"]["admin"].as_bool().unwrap_or(false);
+    shared.admin.store(admin, Ordering::Release);
+    admin
 }
 
 /// A worker reply as the app takes it: people marked with this device's
@@ -252,6 +274,8 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
         .spawn(move || {
             let mut events: Option<muxscope_protocol::Client> = None;
             let mut checked: Option<Instant> = None;
+            // `people` not yet read on this connection: tried every second until it is.
+            let mut people_due = true;
             let mut last: [Option<String>; 3] = [None, None, None];
             while !shared.stop.load(Ordering::Acquire) {
                 if events
@@ -274,10 +298,12 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                         continue;
                     }
                     checked = None;
+                    people_due = true;
                 }
                 let client = events.as_ref().expect("connected");
                 let mut changed: Vec<Event> = match client.next_event(Duration::from_secs(1)) {
                     Ok(Some(event)) => vec![event],
+                    Ok(None) if people_due => vec![Event::People],
                     Ok(None) if checked.is_some_and(|at| at.elapsed() < RECHECK) => continue,
                     Ok(None) => vec![Event::People, Event::Shares],
                     Err(_) => {
@@ -286,15 +312,19 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     }
                 };
                 changed.extend(client.drain_events().unwrap_or_default());
+                if people_due && !changed.contains(&Event::People) {
+                    changed.push(Event::People);
+                }
+                if checked.is_none() {
+                    changed.push(Event::Shares);
+                }
                 checked = Some(Instant::now());
                 let mut frames = Vec::new();
                 if changed.contains(&Event::People)
                     && let Ok(value) = client.call_timeout("people", json!({}), CALL_TIMEOUT)
                 {
-                    shared.admin.store(
-                        value["me"]["admin"].as_bool().unwrap_or(false),
-                        Ordering::Release,
-                    );
+                    people_due = false;
+                    store_admin(&shared, &value);
                     let mut frame = people(&value);
                     frame["type"] = json!("people");
                     frames.push((0, frame));
