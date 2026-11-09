@@ -250,12 +250,12 @@ test("an alert outside its chat shows a banner tinted by its sound that opens th
   await expect(banner.locator(".alert-banner__body")).toHaveText("Start set 4");
   // Never the plain toast.
   await expect(page.locator(".toast")).toHaveCount(0);
-  // Each sound its own tint.
+  // Each sound its own tint, on its bell.
   const tints: string[] = [];
   for (const sound of ["ping", "chime", "bell", "alarm"]) {
     await fireAlert("t7", `A ${sound}`, sound);
     await expect(banner).toHaveClass(new RegExp(`alert-banner--${sound}`));
-    tints.push(await banner.evaluate((el) => getComputedStyle(el).borderTopColor));
+    tints.push(await banner.locator(".alert-banner__icon").evaluate((el) => getComputedStyle(el).color));
   }
   expect(new Set(tints).size).toBe(4);
   // A tap opens the chat, and the banner goes.
