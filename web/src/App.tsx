@@ -119,7 +119,7 @@ export function App() {
       <div className="shell__main">
         {narrow && route.kind !== "home" && (
           <a className="back-link" href="#/">
-            <ArrowLeft size={16} aria-hidden /> Chats
+            <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">Chats</span>
           </a>
         )}
         {screen}

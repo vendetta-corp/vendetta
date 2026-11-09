@@ -15,12 +15,23 @@ export default defineConfig({
     baseURL: `http://localhost:${web}/`,
     viewport: { width: 1600, height: 1000 },
     colorScheme: "dark",
-    launchOptions: {
-      executablePath: process.env.CHROME ?? "/usr/bin/google-chrome-stable",
-      args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
-    },
     permissions: ["microphone", "clipboard-read", "clipboard-write"],
   },
+  projects: [
+    {
+      name: "chrome",
+      use: {
+        browserName: "chromium",
+        launchOptions: {
+          executablePath: process.env.CHROME ?? "/usr/bin/google-chrome-stable",
+          args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+        },
+      },
+    },
+    // iOS Safari and Brave draw with WebKit, whose font metrics differ: layout checks run there too.
+    // Playwright's WebKit needs `bunx playwright install webkit`; on a host it does not support, its missing libraries.
+    { name: "webkit", testMatch: /centring\.spec\.ts/, use: { browserName: "webkit", permissions: [] } },
+  ],
   webServer: [
     { command: `bun mock/server.ts --port ${mock}`, port: mock, reuseExistingServer: false, env: { MOCK_QUIET: "1" } },
     { command: `bunx vite --port ${web} --strictPort`, port: web, reuseExistingServer: false, env: { MUXSCOPE_APP: `ws://127.0.0.1:${mock}` } },
