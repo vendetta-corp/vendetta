@@ -283,7 +283,9 @@ struct TopicListView: View {
                             .accessibilityLabel("\(section.title) schedules, \(scheduled)")
                             .accessibilityIdentifier("project-schedules-\(section.title)")
                         }
-                        NewAgentHere(project: section.title) { newAgent = .init(project: section.title, here: true) }
+                        if model.startsAgents(in: section.title) {
+                            NewAgentHere(project: section.title) { newAgent = .init(project: section.title, here: true) }
+                        }
                     }
                     .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
                     .contextMenu {
@@ -296,8 +298,10 @@ struct TopicListView: View {
                             model.pins.pinned(project: section.title)
                                 ? Label("Unpin Project", systemImage: "pin.slash") : Label("Pin Project", systemImage: "pin")
                         }
-                        Button { newAgent = .init(project: section.title, here: true) } label: {
-                            Label("New Agent Here", systemImage: "plus.bubble")
+                        if model.startsAgents(in: section.title) {
+                            Button { newAgent = .init(project: section.title, here: true) } label: {
+                                Label("New Agent Here", systemImage: "plus.bubble")
+                            }
                         }
                         if listing.personalHub {
                             Button { model.show(.projectTasks(section.title)) } label: {
@@ -2088,7 +2092,9 @@ struct ProjectRow: View {
                 }
                 .padding(.vertical, 2)
             }
-            NewAgentHere(project: summary.name, action: newAgent)
+            if model.startsAgents(in: summary.name) {
+                NewAgentHere(project: summary.name, action: newAgent)
+            }
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 8))
         .accessibilityElement(children: .contain)

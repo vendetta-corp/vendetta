@@ -207,6 +207,33 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(WireJob.stepTitle("some_new_step"), "Some new step")
     }
 
+    /// Every step the worker names (src/admin, src/machines/container.rs) has its own title.
+    func testEveryWorkerStepHasATitleForItsJob() {
+        let jobs: [(WireJobKind, [String])] = [
+            (.projectCreate, ["config", "image", "clone", "claude", "create", "restart", "ready"]),
+            (.projectRemove, ["shares", "container", "forget"]),
+            (.machineRecreate, ["recreate"]),
+            (.instanceAdd, ["record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve", "ready"]),
+            (.instanceUpdate, ["copy", "setup", "restart", "installed"]),
+            (.instanceRemove, ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]),
+        ]
+        for (kind, steps) in jobs {
+            for step in steps {
+                let title = WireJob.stepTitle(step, kind: kind)
+                let fallback = step.prefix(1).uppercased() + step.dropFirst()
+                // "Ready" and "Installed" are their own words already.
+                if !["ready", "installed"].contains(step) {
+                    XCTAssertNotEqual(title, fallback, "\(kind) \(step) falls back to its name")
+                }
+            }
+        }
+        XCTAssertEqual(WireJob.stepTitle("restart", kind: .projectCreate), "Start it after a reboot")
+        XCTAssertEqual(WireJob.stepTitle("restart", kind: .instanceUpdate), "Restart their worker")
+        XCTAssertEqual(WireJob.stepTitle("user", kind: .instanceAdd), "Create the user")
+        XCTAssertEqual(WireJob.stepTitle("user", kind: .instanceRemove), "Remove the user")
+        XCTAssertEqual(WireJob.stepTitle("forget", kind: .projectRemove), "Forget the project")
+    }
+
     func testJobsListNewestFirstAndFindTheirTarget() {
         var state = ChatState()
         var older = job("ready", "done")

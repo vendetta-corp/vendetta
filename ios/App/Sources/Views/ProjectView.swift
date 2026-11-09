@@ -187,11 +187,7 @@ struct ProjectView: View {
     private var receivedProjectShare: WireReceivedShare? {
         model.shares?.received(group: group?.id)
     }
-    /// Agents start here for the owner, and for anyone it is shared with while its sharer answers.
-    private var creates: Bool {
-        guard group?.sharedBy != nil else { return true }
-        return receivedProjectShare?.state != .unreachable
-    }
+    private var creates: Bool { model.startsAgents(in: project) }
 
     /// Who shares this project with this person, or whom this person shares it with.
     private var sharedLine: String? {
