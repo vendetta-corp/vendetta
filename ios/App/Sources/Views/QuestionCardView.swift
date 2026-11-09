@@ -13,27 +13,30 @@ struct QuestionCardView: View {
     @State private var toggled: Set<String> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(card.review ? "Review answers" : "Question", systemImage: "questionmark.bubble.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                StateGlyph(state: .question, size: 9)
+                Text(card.review ? "Review answers" : "Question")
+                    .font(Quiet.Fonts.kicker)
+                    .foregroundStyle(Quiet.ask)
                 Spacer()
                 if let step = card.step, let steps = card.steps, steps > 1 {
-                    Text("\(step) of \(steps)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(step) of \(steps)").font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
                 }
             }
             if !card.prompt.isEmpty {
                 Text(card.prompt)
-                    .font(card.review ? .callout : .headline)
+                    .font(card.review ? .callout : Quiet.Fonts.heading)
+                    .foregroundStyle(Quiet.ink)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if card.multi {
-                Text("Choose any, then Done.").font(.caption).foregroundStyle(.secondary)
+                Text("Choose any, then Done.").font(.caption).foregroundStyle(Quiet.muted)
             }
-            VStack(spacing: 8) {
+            VStack(spacing: 0) {
                 ForEach(card.options) { option in
+                    Hairline()
                     let ticked = option.selected != toggled.contains(option.button.data)
                     OptionRow(option: option, selected: ticked, multi: card.multi, busy: pending != nil) {
                         if card.multi {
@@ -45,17 +48,19 @@ struct QuestionCardView: View {
                         }
                     }
                 }
+                Hairline()
             }
             ForEach(card.extras, id: \.self) { extra in
-                Text(extra).font(.footnote).foregroundStyle(.secondary)
+                Text(extra).font(.footnote).foregroundStyle(Quiet.muted)
             }
             if !card.actions.isEmpty {
                 FlowButtons(buttons: card.actions, busy: pending != nil) { tap($0) }
             }
         }
         .padding(14)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+        .overlay(
+            RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
+                .strokeBorder(Quiet.rule2, lineWidth: 1))
         .frame(maxWidth: 420, alignment: .leading)
         .onChange(of: message.text) { _, _ in
             pending = nil
@@ -93,30 +98,24 @@ struct OptionRow: View {
                 Image(systemName: multi
                     ? (selected ? "checkmark.square.fill" : "square")
                     : (selected ? "largecircle.fill.circle" : "circle"))
-                    .font(.title3)
-                    .foregroundStyle(selected ? Color.app : Color.secondary)
-                VStack(alignment: .leading, spacing: 3) {
+                    .font(.body)
+                    .foregroundStyle(selected ? Quiet.ink : Quiet.muted)
+                VStack(alignment: .leading, spacing: 2) {
                     AdaptiveStack(spacing: 6) {
-                        Text(option.label).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                        Text(option.label).font(.body.weight(.medium)).foregroundStyle(Quiet.ink)
+                            .multilineTextAlignment(.leading)
                         if option.recommended {
-                            Text("Recommended")
-                                .font(.caption2.bold())
-                                .fixedSize()
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.green.opacity(0.18), in: Capsule())
-                                .foregroundStyle(.green)
+                            Text("Recommended").font(.footnote).foregroundStyle(Quiet.muted).fixedSize()
                         }
                     }
                     if let detail = option.detail {
-                        Text(detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                        Text(detail).font(.footnote).foregroundStyle(Quiet.muted).multilineTextAlignment(.leading)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -135,8 +134,8 @@ struct FlowButtons: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { items }
-            VStack(alignment: .leading, spacing: 8) { items }
+            HStack(spacing: 18) { items }
+            VStack(alignment: .leading, spacing: 4) { items }
         }
     }
 
@@ -144,26 +143,31 @@ struct FlowButtons: View {
         ForEach(buttons, id: \.self) { button in
             let role = ChoiceRole(button)
             let primary = button.text == "Submit" || button.text == "Done"
-            Button(role: role == .cancel ? .cancel : nil) {
-                action(button)
-            } label: {
-                Text(button.text).font(.subheadline.weight(primary ? .semibold : .regular))
-            }
-            .buttonStyle(primary ? AnyButtonStyle(.borderedProminent) : AnyButtonStyle(.bordered))
+            styled(
+                Button(role: role == .cancel ? .cancel : nil) {
+                    action(button)
+                } label: {
+                    Text(button.text)
+                        .font(.subheadline.weight(primary ? .semibold : .regular))
+                        .frame(minHeight: 32)
+                },
+                primary: primary
+            )
             .disabled(busy)
             .accessibilityIdentifier("action-\(button.text)")
         }
     }
 }
 
-struct AnyButtonStyle: PrimitiveButtonStyle {
-    private let make: (Configuration) -> AnyView
-
-    init<S: PrimitiveButtonStyle>(_ style: S) {
-        make = { AnyView(style.makeBody(configuration: $0)) }
+extension FlowButtons {
+    /// Submit and Done stay the strong button; the rest are text buttons.
+    @ViewBuilder func styled(_ button: some View, primary: Bool) -> some View {
+        if primary {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.borderless)
+        }
     }
-
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
 
 extension QuestionThread.Ending {
@@ -185,8 +189,8 @@ extension QuestionThread.Ending {
 
     var color: Color {
         switch self {
-        case .answered: .green
-        case .cancelled, .resolved: .secondary
+        case .answered: Quiet.ink2
+        case .cancelled, .resolved: Quiet.muted
         }
     }
 }
@@ -211,7 +215,7 @@ struct ResolvedQuestionView: View {
                 Button {
                     Haptics.select()
                     scroll?.holdPlace()
-                    withAnimation(.snappy) { open.toggle() }
+                    withAnimation(.quietMotion) { open.toggle() }
                 } label: {
                     header(titles, count: count)
                 }
@@ -233,7 +237,9 @@ struct ResolvedQuestionView: View {
                 .transition(.opacity)
             }
         }
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
+                .strokeBorder(Quiet.rule, lineWidth: 1))
         .frame(maxWidth: 420, alignment: .leading)
     }
 
@@ -244,13 +250,13 @@ struct ResolvedQuestionView: View {
                 .foregroundStyle(thread.ending.color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(count > 1 ? "\(count) questions · \(thread.ending.label)" : "Question · \(thread.ending.label)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(Quiet.Fonts.kicker)
+                    .foregroundStyle(Quiet.muted)
                 // Open, the questions below say it in full.
                 if !titles.isEmpty && !open {
                     Text(titles.joined(separator: " · "))
                         .font(.subheadline)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Quiet.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
@@ -328,8 +334,8 @@ struct AnsweredCard: View {
         let asked = staticMessages ? [] : thread?.questions ?? []
         VStack(alignment: .leading, spacing: 10) {
             Label(cancelled ? "Question cancelled" : "Answered", systemImage: cancelled ? "xmark.circle.fill" : "checkmark.circle.fill")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(cancelled ? Color.secondary : Color.green)
+                .font(Quiet.Fonts.kicker)
+                .foregroundStyle(cancelled ? Quiet.muted : Quiet.ink2)
                 .accessibilityAddTraits(.isHeader)
             if cancelled {
                 // What it asked, on a line: nothing was answered.
@@ -348,7 +354,7 @@ struct AnsweredCard: View {
                 Button {
                     Haptics.select()
                     scroll?.holdPlace()
-                    withAnimation(.snappy) { open.toggle() }
+                    withAnimation(.quietMotion) { open.toggle() }
                 } label: {
                     HStack(spacing: 6) {
                         Text(open ? "Hide what was asked" : "Show what was asked")
@@ -375,11 +381,9 @@ struct AnsweredCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder((cancelled ? Color.secondary : Color.green).opacity(0.3), lineWidth: 1)
-        )
+            RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
+                .strokeBorder(Quiet.rule, lineWidth: 1))
         .frame(maxWidth: 420, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(cancelled ? "question-cancelled" : "answered-card")
@@ -403,14 +407,14 @@ struct AnsweredItem: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "checkmark")
                         .font(.footnote.weight(.bold))
-                        .foregroundStyle(Color.app)
+                        .foregroundStyle(Quiet.ink2)
                     Text(choice).font(.body.weight(.medium))
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
             if let custom = item.custom {
                 HStack(alignment: .top, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 1.5).fill(Color.app).frame(width: 3)
+                    Rectangle().fill(Quiet.rule2).frame(width: 1)
                     Text(custom).font(.body)
                 }
                 .fixedSize(horizontal: false, vertical: true)
