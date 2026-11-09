@@ -22,7 +22,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 
 const ADMIN_ONLY: &str = "admin_only: Only the admin's devices can do this.";
 
-/// One request: `people`, `projects`, `shares`, or `claude_login`.
+/// One request: `people`, `projects`, `shares`, `jobs`, or `claude_login`.
 pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
@@ -142,6 +142,10 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             "leave" => ("leave_share", json!({"id": text("id")?})),
             _ => bail!("Unsupported shares action"),
         }),
+        "jobs" => match action {
+            "list" => Ok(("jobs", json!({}))),
+            _ => bail!("Unsupported jobs action"),
+        },
         "claude_login" => {
             ensure!(admin, ADMIN_ONLY);
             Ok(("claude_login", json!({})))
@@ -172,6 +176,7 @@ fn result(shared: &Shared, kind: &str, action: &str, value: Value) -> Value {
         (_, "remove_plan") => json!({"plan": value["plan"].to_string(), "lines": value["lines"]}),
         ("shares", "list") => shares(shared, &value),
         ("projects", "list") => projects(shared, value),
+        ("jobs", "list") => jobs(&value),
         _ => value,
     }
 }
@@ -235,6 +240,28 @@ fn people(value: &Value) -> Value {
         .filter_map(|person| serde_json::from_value(person).ok())
         .collect();
     json!({"people": people})
+}
+
+/// `jobs {}` as the app lists it. A job the app's types cannot carry is
+/// logged by kind and id, never dropped without a word.
+fn jobs(value: &Value) -> Value {
+    let jobs: Vec<wire::Job> = value["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|job| match serde_json::from_value(job.clone()) {
+            Ok(job) => Some(job),
+            Err(_) => {
+                eprintln!(
+                    "app: left out a job the app cannot read: kind {}, id {}",
+                    job["kind"].as_str().unwrap_or("?"),
+                    job["id"].as_str().unwrap_or("?"),
+                );
+                None
+            }
+        })
+        .collect();
+    json!({"jobs": jobs})
 }
 
 /// `shares {}` with each received project's group here.
@@ -339,18 +366,14 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                 if changed.contains(&Event::Jobs)
                     && let Ok(value) = client.call_timeout("jobs", json!({}), CALL_TIMEOUT)
                 {
-                    let jobs: Vec<wire::Job> = value["jobs"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|job| serde_json::from_value(job.clone()).ok())
-                        .collect();
-                    frames.push((2, json!({"type": "jobs", "jobs": jobs})));
+                    let mut frame = jobs(&value);
+                    frame["type"] = json!("jobs");
+                    frames.push((2, frame));
                 }
                 let login =
                     changed.contains(&Event::ClaudeLogin) && shared.admin.load(Ordering::Acquire);
                 if (frames.is_empty() && !login) || shared.active.load(Ordering::Acquire) == 0 {
-                    // Nobody to tell; a device asks when it connects.
+                    // Nobody to tell; a device asks for each list when it connects.
                     last = [None, None, None];
                     continue;
                 }
@@ -487,5 +510,30 @@ mod tests {
                 {"name": "carol", "display_name": "Carol", "admin": false, "me": false, "state": "unreachable"},
             ]})
         );
+    }
+
+    #[test]
+    fn a_job_on_the_admin_s_own_machine_before_its_first_step_reaches_the_app() {
+        // As the worker's `jobs {}` gives an `instance_add` just started.
+        let listed = jobs(&json!({"jobs": [
+            {"id": "j-1", "kind": "instance_add", "instance": null, "target": "mira",
+             "step": null, "steps": ["user", "home", "worker"], "state": "running",
+             "started_ms": 5},
+            {"id": "j-2", "kind": "instance_add", "instance": null, "target": "ana",
+             "step": "worker", "steps": ["user", "worker"], "state": "done",
+             "started_ms": 1, "ended_ms": 4, "result": {"web_url": "http://x"}},
+            {"id": "j-3", "kind": "not_a_kind", "target": "x", "steps": [],
+             "state": "running", "started_ms": 0},
+        ]}));
+        assert_eq!(
+            listed,
+            json!({"jobs": [
+                {"id": "j-1", "kind": "instance_add", "target": "mira",
+                 "steps": ["user", "home", "worker"], "state": "running", "started_ms": 5},
+                {"id": "j-2", "kind": "instance_add", "target": "ana", "step": "worker",
+                 "steps": ["user", "worker"], "state": "done", "started_ms": 1, "ended_ms": 4},
+            ]})
+        );
+        assert_eq!(call("jobs", "list", &json!({}), false).unwrap().0, "jobs");
     }
 }

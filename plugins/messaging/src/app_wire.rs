@@ -761,12 +761,16 @@ pub struct Person {
 pub struct Job {
     pub id: String,
     pub kind: JobKind,
-    /// The person whose instance it acts in.
-    pub instance: String,
+    /// The person whose instance it acts in; none for the admin's own
+    /// machine, such as an instance being added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     /// The instance or project it makes or removes.
     pub target: String,
-    /// The step it is on, or ended on; one of `steps`.
-    pub step: String,
+    /// The step it is on, or ended on; one of `steps`. None until the
+    /// first step starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
     pub steps: Vec<String>,
     pub state: JobState,
     /// Why it failed: the step's command and output, for people.

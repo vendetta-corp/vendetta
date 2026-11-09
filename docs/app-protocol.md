@@ -623,9 +623,12 @@ A paired admin device can cause `sudo` actions: revoke a lost one at once.
 - `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their machine methods.
 - `remove_plan {name, purge}` → `{plan, lines}`, then `remove {plan, force?}` → `{job}`.
 
-`jobs {jobs}` events carry every job's progress, `[{id, kind, instance, target, step,
+`jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
 steps, state, error?, started_ms, ended_ms?}]`: show each step, the failing one's
-`error`, and offer Retry, the same request again.
+`error`, and offer Retry, the same request again. A job with no `instance` acts on the
+admin's own machine (adding a person is one); one with no `step` is starting. Events
+are not replayed: a device asks `jobs {request, action: "list"}` when it connects, as it
+does `people` and `shares`, and `jobs_result`'s `value` is `{jobs}`.
 
 ### Shares
 
