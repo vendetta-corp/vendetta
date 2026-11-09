@@ -690,14 +690,15 @@ struct TaskEditor: View {
     }
 }
 
-/// To-dos across a week and on the chosen day, in the hub's time zone: a week
-/// strip of dots on top, then what is overdue, the day's timed items in a soft
-/// block, and its whole-day items beneath.
+/// To-dos across a week and through the hours of the chosen day, in the hub's
+/// time zone: a week strip of dots on top, then what is overdue and the day's
+/// whole-day items, then the hours on hairlines with timed items as soft blocks.
 struct TaskCalendar: View {
     let tasks: TaskList
     var edit: (PersonalTask) -> Void
     @State private var day = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    static let hourHeight: CGFloat = 56
 
     var body: some View {
         let calendar = tasks.calendar
@@ -708,44 +709,44 @@ struct TaskCalendar: View {
         VStack(spacing: 0) {
             WeekStrip(tasks: tasks, day: $day)
             Hairline()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if !overdue.isEmpty {
-                        Label("\(overdue.count) overdue", systemImage: "exclamationmark.circle")
-                            .font(Quiet.Fonts.section)
-                            .foregroundStyle(Quiet.alarm)
-                            .padding(.top, 16)
-                            .padding(.bottom, 4)
-                        ForEach(overdue) { task in
-                            EntryRow(entry: AgendaEntry(task: task, kind: .deadline, time: nil), zone: tasks.timezone) { edit(task) }
-                        }
-                    }
-                    if !timed.isEmpty {
-                        VStack(spacing: 0) {
-                            ForEach(timed) { entry in
-                                EntryRow(entry: entry, zone: tasks.timezone, divider: entry.id != timed.last?.id) { edit(entry.task) }
+            // Overdue and whole-day items stay in view above the hours.
+            if !overdue.isEmpty || !allDay.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !overdue.isEmpty {
+                            Label("\(overdue.count) overdue", systemImage: "exclamationmark.circle")
+                                .font(Quiet.Fonts.section)
+                                .foregroundStyle(Quiet.alarm)
+                                .padding(.top, 10)
+                            ForEach(overdue) { task in
+                                EntryRow(entry: AgendaEntry(task: task, kind: .deadline, time: nil), zone: tasks.timezone,
+                                         divider: task.id != overdue.last?.id || !allDay.isEmpty) { edit(task) }
                             }
                         }
-                        .padding(.horizontal, Quiet.Metrics.insetPad)
-                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
-                        .padding(.top, 16)
-                    }
-                    if !allDay.isEmpty {
-                        SectionLabel(title: "All day")
-                        ForEach(allDay) { entry in
-                            EntryRow(entry: entry, zone: tasks.timezone) { edit(entry.task) }
+                        if !allDay.isEmpty {
+                            Text("All day")
+                                .font(Quiet.Fonts.section)
+                                .foregroundStyle(Quiet.muted)
+                                .padding(.top, 10)
+                            ForEach(allDay) { entry in
+                                EntryRow(entry: entry, zone: tasks.timezone, divider: entry.id != allDay.last?.id) { edit(entry.task) }
+                            }
                         }
                     }
-                    if overdue.isEmpty && timed.isEmpty && allDay.isEmpty {
-                        Text("Nothing on this day.")
-                            .font(Quiet.Fonts.rowSecondary)
-                            .foregroundStyle(Quiet.muted)
-                            .padding(.top, 24)
-                    }
+                    .padding(.horizontal, Quiet.Metrics.gutter)
+                    .padding(.bottom, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, Quiet.Metrics.gutter)
-                .padding(.bottom, 24)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxHeight: 180)
+                .fixedSize(horizontal: false, vertical: true)
+                Hairline()
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    timeline(timed, calendar: calendar)
+                }
+                .onAppear { scroll(proxy, timed, calendar) }
+                .onChange(of: day) { _, _ in scroll(proxy, tasks.agenda(on: day).filter { $0.time != nil }, calendar) }
             }
         }
         .background(Quiet.paper)
@@ -757,6 +758,112 @@ struct TaskCalendar: View {
                     day = calendar.date(byAdding: .day, value: value.translation.width < 0 ? 1 : -1, to: day) ?? day
                 }
             })
+    }
+
+    private func timeline(_ entries: [AgendaEntry], calendar: Calendar) -> some View {
+        let columns = Self.columns(entries, calendar: calendar)
+        return ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(String(format: "%02d:00", hour))
+                            .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.faint)
+                            .frame(width: 42, alignment: .trailing)
+                            .offset(y: -7)
+                        Hairline(color: Quiet.rule2)
+                    }
+                    .frame(height: Self.hourHeight, alignment: .top)
+                    .id(hour)
+                }
+            }
+            if calendar.isDateInToday(day) {
+                let now = Date()
+                // Now, across the hours: the only colour on the grid.
+                Rectangle().fill(Quiet.alarm).frame(height: 1)
+                    .padding(.leading, 50)
+                    .offset(y: Self.offset(now, calendar))
+                    .accessibilityHidden(true)
+            }
+            GeometryReader { geometry in
+                let width = geometry.size.width - 58
+                ForEach(entries) { entry in
+                    let (column, count) = columns[entry.id] ?? (0, 1)
+                    EntryBlock(entry: entry, zone: tasks.timezone) { edit(entry.task) }
+                        .frame(width: width / CGFloat(count) - 4, height: Self.hourHeight * 0.8)
+                        .offset(x: 54 + width / CGFloat(count) * CGFloat(column), y: Self.offset(entry.time!, calendar))
+                }
+            }
+        }
+        .frame(height: Self.hourHeight * 24)
+        .padding(.leading, 8)
+        .padding(.trailing, Quiet.Metrics.gutter)
+        .padding(.vertical, 12)
+    }
+
+    static func offset(_ time: Date, _ calendar: Calendar) -> CGFloat {
+        let parts = calendar.dateComponents([.hour, .minute], from: time)
+        return (CGFloat(parts.hour ?? 0) + CGFloat(parts.minute ?? 0) / 60) * hourHeight
+    }
+
+    /// Side-by-side columns for entries less than an hour apart.
+    static func columns(_ entries: [AgendaEntry], calendar: Calendar) -> [String: (Int, Int)] {
+        var groups: [[AgendaEntry]] = []
+        for entry in entries {
+            if let last = groups.last?.last, let a = last.time, let b = entry.time, b.timeIntervalSince(a) < 3600 {
+                groups[groups.count - 1].append(entry)
+            } else {
+                groups.append([entry])
+            }
+        }
+        var result: [String: (Int, Int)] = [:]
+        for group in groups {
+            for (index, entry) in group.enumerated() { result[entry.id] = (index, group.count) }
+        }
+        return result
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, _ timed: [AgendaEntry], _ calendar: Calendar) {
+        let hour = timed.first?.time.map { calendar.component(.hour, from: $0) }
+            ?? (calendar.isDateInToday(day) ? calendar.component(.hour, from: Date()) : 8)
+        proxy.scrollTo(max(0, hour - 1), anchor: .top)
+    }
+}
+
+/// A timed item on the hours: a soft block with its title, and its time in mono
+/// with what kind of date it is (due in the alarm tone once overdue).
+struct EntryBlock: View {
+    let entry: AgendaEntry
+    let zone: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.task.title)
+                    .font(Quiet.Fonts.rowSecondary.weight(.medium))
+                    .foregroundStyle(Quiet.ink)
+                    .lineLimit(2)
+                HStack(spacing: 4) {
+                    if let time = entry.time {
+                        Text(time.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: zone) ?? .current).hour().minute()))
+                            .font(Quiet.Fonts.time)
+                            .monospacedDigit()
+                            .foregroundStyle(Quiet.ink2)
+                    }
+                    Text(entry.kind == .deadline ? "Due" : "Start")
+                        .font(Quiet.Fonts.meta)
+                        .foregroundStyle(entry.kind == .deadline && entry.task.overdue(at: Date()) ? Quiet.alarm : Quiet.muted)
+                }
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
 }
 
