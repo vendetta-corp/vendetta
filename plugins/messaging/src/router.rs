@@ -1396,6 +1396,9 @@ pub(crate) struct Router {
     next_topic: usize,
     next_agent: usize,
     questions: HashMap<String, Draft>,
+    /// Conversations whose native question this router answered, until the
+    /// agent's own status stops saying a question is open.
+    answered: HashSet<String>,
     live_text: HashMap<String, LiveText>,
     progress_content: muxscope_protocol::ProgressContent,
     media: Cache,
@@ -1523,6 +1526,7 @@ impl Router {
             next_topic: 0,
             next_agent: 0,
             questions: HashMap::new(),
+            answered: HashSet::new(),
             live_text: HashMap::new(),
             progress_content: muxscope_protocol::ProgressContent::default(),
             media,
@@ -3015,6 +3019,14 @@ impl Router {
             || (agent.question_pending
                 && matches!(agent.state, AgentState::Idle | AgentState::Input));
         let id = state.question.as_ref().map(|question| question.id.clone());
+        // The native question this topic showed has just ended, here or in
+        // the terminal: a provider's status record that still says one is
+        // open lags the bridge, and is no question the bridge cannot reach.
+        if id.is_some() || !agent.question_pending {
+            self.answered.remove(key);
+        }
+        let resolved = id.is_none()
+            && (self.state.topics[index].question_id.is_some() || self.answered.contains(key));
         let changed = self.state.topics[index].question_id != id;
         let pending_changed = self.state.topics[index].question_pending != pending;
         if changed {
@@ -3036,7 +3048,7 @@ impl Router {
             self.state.topics[index].question_id = id;
             self.state.topics[index].question_pending = pending;
             self.save()?;
-            if announce && pending {
+            if announce && pending && !resolved {
                 let destination = self.state.topics[index]
                     .destination
                     .clone()
@@ -3390,6 +3402,7 @@ impl Router {
                 self.state.topics[index].question_id = None;
                 self.state.topics[index].question_pending = false;
                 self.questions.remove(key);
+                self.answered.insert(key.clone());
                 self.input_outcome(update, InputOutcome::Accepted)?;
                 let cleared = self.clear_question_menus(index)?;
                 self.callback_notice(
@@ -18764,6 +18777,29 @@ mod tests {
                 text.ends_with("\n\nDescribe the highlighted area")
                     && !text.contains("Original diagram")
             })
+        }));
+    }
+
+    #[test]
+    fn an_answered_question_whose_status_lags_is_not_announced_unreachable() {
+        let (_directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(&harness, 1, destination, &button(&harness, "2"));
+        router.tick().unwrap();
+        assert_eq!(native_answers(&harness).len(), 1);
+        // The bridge has no question; the provider's status record still says one is open.
+        harness.lock().agents[0]["question_pending"] = json!(true);
+        harness.lock().agents[0]["state"] = json!("input");
+        router.tick().unwrap();
+        harness.lock().agents[0]["question_pending"] = json!(false);
+        harness.lock().agents[0]["state"] = json!("running");
+        router.tick().unwrap();
+        assert!(!harness.lock().sent.iter().any(|message| {
+            message["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("no active native question bridge"))
         }));
     }
 
