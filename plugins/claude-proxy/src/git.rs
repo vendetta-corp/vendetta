@@ -29,8 +29,9 @@ pub const CONFIG: &str = "gitconfig";
 pub const PROXY_HOST: &str = "muxscope-git";
 /// A failed token command is run again no sooner than this.
 const RETRY_FAILED: Duration = Duration::from_secs(30);
-/// A token the host refused is loaded again no sooner than this after the last load.
-const RELOAD_REFUSED: Duration = Duration::from_secs(300);
+/// A token the host refused is loaded again once it is this old, so a host
+/// that refuses every token runs the command at most this often.
+const RELOAD_REFUSED: Duration = Duration::from_secs(15);
 /// The token command's time.
 const TOKEN_DEADLINE: Duration = Duration::from_secs(20);
 const MAX_TOKEN: usize = 1024;

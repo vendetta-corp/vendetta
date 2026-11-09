@@ -570,7 +570,12 @@ fn accept(listener: UnixListener, accepting: Accepting) {
         let spawned = thread::Builder::new()
             .name("claude-proxy conn".into())
             .spawn(move || {
+                // Ended here once served: the list above holds a clone.
+                let end = stream.try_clone();
                 handler(stream);
+                if let Ok(end) = end {
+                    let _ = end.shutdown(std::net::Shutdown::Both);
+                }
                 drop(slot);
             });
         if spawned.is_err() {
