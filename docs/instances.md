@@ -32,7 +32,8 @@ Every step checks before it acts, so rerunning a command that failed finishes it
   and updates itself there.
 - A config with the next free app port from 8744 and a `public_url` on your tailnet host
   (from your own `[plugins.messaging.app] public_url`, or `--tailnet-host`), the Master
-  (with `--dangerously-skip-permissions`, as yours), the Claude Mod, and the skills.
+  (with `--dangerously-skip-permissions`, as yours), `[machines] runtime = "podman"`, the Claude
+  Mod, and the skills.
 - `/var/lib/muxscope-claude/ana`, yours, in their group, mode 2750: where your Claude
   proxy makes their sockets. Their Claude gets the socket mode's variables from
   `~/.config/environment.d/60-muxscope-claude.conf` (Claude reads them only from its
