@@ -11,7 +11,9 @@ struct TimerCard: View {
     let message: Message
     let timer: AgentTimer
 
+    /// The control with its ring, and the round button inside it.
     static let control: CGFloat = 48
+    static let button: CGFloat = 40
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -38,7 +40,14 @@ struct TimerCard: View {
             }
             Spacer(minLength: 8)
             if timer.state == .running {
-                ticking { now in cancel(due: timer.remaining(at: now) == 0) }
+                ticking { now in
+                    // What is left of the countdown, as a ring around the one round control.
+                    ZStack {
+                        TimerRing(left: 1 - timer.elapsed(at: now, since: message.date))
+                        cancel(due: timer.remaining(at: now) == 0)
+                    }
+                    .frame(width: Self.control, height: Self.control)
+                }
             }
         }
         .padding(.horizontal, Quiet.Metrics.insetPad)
@@ -83,7 +92,7 @@ struct TimerCard: View {
     /// Cancel while it runs; once due, the server rings it.
     @ViewBuilder private func cancel(due: Bool) -> some View {
         if model.cancellingTimers.contains(timer.id) {
-            ProgressView().frame(width: Self.control, height: Self.control)
+            ProgressView().frame(width: Self.button, height: Self.button)
         } else {
             Button {
                 Haptics.select()
@@ -92,7 +101,7 @@ struct TimerCard: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Quiet.live)
-                    .frame(width: Self.control, height: Self.control)
+                    .frame(width: Self.button, height: Self.button)
                     .background(Quiet.live.opacity(0.16), in: Circle())
                     .contentShape(Circle())
             }
@@ -109,5 +118,24 @@ struct TimerCard: View {
     /// as the shown second changes.
     static func anchor(_ timer: AgentTimer, now: Date = Date()) -> Date {
         timer.ends.addingTimeInterval(-max(0, timer.ends.timeIntervalSince(now).rounded(.up)))
+    }
+}
+
+/// What is left of a running timer: a hairline-grey track with the running
+/// tone's arc emptying around the card's round control.
+struct TimerRing: View {
+    /// What is left, from 1 down to 0.
+    var left: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Quiet.rule2, lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: min(max(left, 0), 1))
+                .stroke(Quiet.live, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(1)
+        .accessibilityHidden(true)
     }
 }
