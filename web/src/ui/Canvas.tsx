@@ -65,7 +65,7 @@ import { useScreen, screens } from "../model/screens";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, Spinner, TeamTags, cx, mod, useMenu } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeletesIn, Empty, KeptMark, MachineMark, Menu, type MenuItem, MutedMark, ProviderIcon, Spinner, TeamTags, cx, mod, useMenu } from "./common";
 import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewPanel, PROVIDERS, Peek } from "./Overview";
@@ -1066,7 +1066,7 @@ function WindowFrame({
         {ended && <span className="canvas-window__ended">Ended</span>}
         {(ended || state === "exited") && <DeletesIn deletesMs={deletesMs} className="canvas-window__deletes" />}
         {busy && <Spinner size={12} label={w.topic && store.stopping.has(w.topic) ? "Stopping" : "Interrupting"} />}
-        <span className="canvas-window__provider">{PROVIDERS[w.provider] ?? w.provider}</span>
+        <ProviderIcon provider={w.provider} className="canvas-window__provider" />
         {more && <span className="canvas-window__actions">{more}</span>}
       </div>
       <div className={cx("canvas-window__body", chat && "is-chat")}>

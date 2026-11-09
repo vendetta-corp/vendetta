@@ -3272,7 +3272,7 @@ test("draws each project's frame in its color with its agents' windows, live scr
   expect(fitted.dot).toBeCloseTo(5, 0);
   // Each window's title bar names its agent and provider; its body is the terminal, in color.
   const hud = canvasWindow(page, "Fix the HUD resize");
-  await expect(hud.locator(".canvas-window__provider")).toHaveText("Codex");
+  await expect(hud.locator(".canvas-window__provider")).toHaveAccessibleName("Codex");
   const screen = hud.getByLabel("Terminal screen");
   await expect(screen).toContainText("Where should the HUD anchor?");
   await expect(screen.locator("span", { hasText: "41 insertions(+)" })).toHaveCSS("color", "rgb(111, 200, 132)");
