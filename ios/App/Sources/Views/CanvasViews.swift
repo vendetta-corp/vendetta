@@ -147,10 +147,10 @@ extension WireFrameState {
     /// A frame's header dot by what its agents need: red asks, amber works, green is ready, grey is unknown.
     var color: Color {
         switch self {
-        case .attention: .red
-        case .running: Color(red: 0.96, green: 0.64, blue: 0.12)
-        case .ready: .green
-        case .unknown: .gray
+        case .attention: Quiet.alarm
+        case .running: Quiet.ask
+        case .ready: Quiet.live
+        case .unknown: Quiet.muted
         }
     }
 
@@ -359,7 +359,7 @@ struct BoardSurface: View {
         // its pictures and heights are ready, and only once shown takes a touch.
         .opacity(revealed ? 1 : 0)
         .allowsHitTesting(revealed)
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(Quiet.paper)
         .overlay {
             if !revealed { BoardLoading() }
         }
@@ -1005,14 +1005,14 @@ struct BoardSurface: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        // Flat, like the dock: no glass, no shadow, a hairline to lift it off the board.
+        .background(Quiet.paper2, in: Capsule())
+        .overlay(Capsule().strokeBorder(Quiet.rule2, lineWidth: 1))
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private var rule: some View {
-        Rectangle().fill(Color(uiColor: .separator)).frame(width: 1, height: 22).padding(.horizontal, 3)
+        Rectangle().fill(Quiet.rule2).frame(width: 1, height: 22).padding(.horizontal, 3)
     }
 
     private func tool(_ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
@@ -1049,7 +1049,7 @@ struct BoardDots: View {
                 }
                 y += spacing
             }
-            context.fill(dots, with: .color(.primary.opacity(0.16)))
+            context.fill(dots, with: .color(Quiet.rule2))
         }
         .allowsHitTesting(false)
     }
@@ -1083,11 +1083,16 @@ struct BoardContent: View, Equatable {
             ForEach(canvas.frames) { frame in
                 let rect = camera.toScreen(frame.cells.points)
                 let tint = frame.tint(dark: dark)
-                RoundedRectangle(cornerRadius: max(6, 16 * zoom), style: .continuous)
-                    .fill(tint.opacity(0.07))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: max(6, 16 * zoom), style: .continuous)
-                            .strokeBorder(tint.opacity(0.85), lineWidth: 1.5)
+                let corner = max(4, 8 * zoom)
+                // A hairline frame; the project's colour only on a thin leading edge.
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(Quiet.rule2, lineWidth: 1)
+                    .overlay(alignment: .leading) {
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: corner, bottomLeadingRadius: corner, style: .continuous
+                        )
+                        .fill(tint)
+                        .frame(width: max(2, 3 * zoom))
                     }
                     .frame(width: rect.w, height: rect.h)
                     .offset(x: rect.x, y: rect.y)
@@ -1132,23 +1137,20 @@ struct BoardContent: View, Equatable {
     }
 }
 
-/// The board's tree: a line from each frame down to each frame under it, in
-/// the parent's color, beneath the windows and their launch lines.
+/// The board's tree: a grey hairline from each frame down to each frame under
+/// it, beneath the windows and their launch lines.
 struct BoardTree: View {
     let frames: [WireCanvasFrame]
     let zoom: Double
     let dark: Bool
 
     var body: some View {
-        let byProject = Dictionary(frames.map { ($0.project, $0) }, uniquingKeysWith: { first, _ in first })
         ZStack(alignment: .topLeading) {
             ForEach(Board.treeLines(frames)) { line in
                 Path { path in
                     path.addLines(line.points.map { CGPoint(x: $0.x * zoom, y: $0.y * zoom) })
                 }
-                .stroke(
-                    (byProject[line.parent]?.tint(dark: dark) ?? .secondary).opacity(0.5),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .stroke(Quiet.rule2, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
             }
         }
         .allowsHitTesting(false)
@@ -1168,14 +1170,15 @@ struct BoardEdges: View {
             let route = EdgeRoute(parent: camera.toScreen(parent.points), child: camera.toScreen(child.points), bend: 48 * zoom)
             return (edge.parent == selected || edge.child == selected, route)
         }
-        let dot = max(2, 4 * zoom)
+        let dot = max(1.5, 3 * zoom)
+        // Hairline grey; the selected window's lines in ink.
         ZStack(alignment: .topLeading) {
             curves(routes.filter { !$0.lit }.map(\.route))
-                .stroke(Color.primary.opacity(0.38), style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
-            ends(routes.filter { !$0.lit }.map(\.route), radius: dot).fill(Color.primary.opacity(0.38))
+                .stroke(Quiet.rule2, style: StrokeStyle(lineWidth: 1, lineCap: .round))
+            ends(routes.filter { !$0.lit }.map(\.route), radius: dot).fill(Quiet.rule2)
             curves(routes.filter(\.lit).map(\.route))
-                .stroke(Color.app, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-            ends(routes.filter(\.lit).map(\.route), radius: dot).fill(Color.app)
+                .stroke(Quiet.ink2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            ends(routes.filter(\.lit).map(\.route), radius: dot).fill(Quiet.ink2)
         }
         .allowsHitTesting(false)
     }
@@ -1221,31 +1224,29 @@ struct FrameLabel: View {
     static func size(_ project: String, scale: Double, most: Double) -> CGSize {
         let font = UIFont.systemFont(ofSize: fontSize * scale, weight: .semibold)
         let text = ((project.isEmpty ? "No project" : project) as NSString).size(withAttributes: [.font: font])
-        let width = ceil(text.width) + (12 + 10 + 8 + 15) * scale
+        let width = ceil(text.width) + (4 + 10 + 8 + 8 + 8 + 10) * scale
         return CGSize(width: min(width, max(most, 48 * scale)), height: ceil(font.lineHeight) + 12 * scale)
     }
 
     var body: some View {
-        let tint = frame.tint(dark: dark)
+        // The project's colour on its glyph alone; the name in ink; what its agents need as a dot.
         HStack(spacing: 8 * scale) {
-            Circle()
-                .fill(frame.state.color)
+            RoundedRectangle(cornerRadius: 2.5 * scale, style: .continuous)
+                .fill(frame.tint(dark: dark))
                 .frame(width: 10 * scale, height: 10 * scale)
-                .background(Circle().fill(frame.state.color.opacity(0.25)).padding(-3 * scale))
             Text(frame.project.isEmpty ? "No project" : frame.project)
                 .font(.system(size: Self.fontSize * scale, weight: .semibold))
+                .foregroundStyle(Quiet.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .layoutPriority(1)
+            Circle()
+                .fill(frame.state.color)
+                .frame(width: 8 * scale, height: 8 * scale)
         }
-        .padding(.leading, 12 * scale)
+        .padding(.leading, 4 * scale)
         .padding(.trailing, 10 * scale)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(
-            Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground))
-                .overlay(Capsule().fill(tint.opacity(0.16)))
-        )
-        .overlay(Capsule().strokeBorder(tint.opacity(0.85), lineWidth: 1.25))
-        .shadow(color: .black.opacity(0.18), radius: 6 * scale, y: 3 * scale)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(frame.project.isEmpty ? "No project" : frame.project): \(frame.state.label)")
@@ -1261,8 +1262,8 @@ struct FrameLabel: View {
 
 // MARK: Notes
 
-/// A schedule that started agents, as a card in its frame's color above
-/// them: a clock, the schedule's id, and its prompt's first line. A tap
+/// A schedule that started agents, as a flat card above them with its
+/// frame's colour on its leading edge and clock: the schedule's id, and its prompt's first line. A tap
 /// opens the schedule; dragging it moves it.
 struct NoteView: View {
     @Environment(AppModel.self) private var model
@@ -1280,27 +1281,27 @@ struct NoteView: View {
         let k = Self.scale(zoom: zoom)
         HStack(spacing: 14 * k) {
             Image(systemName: "clock")
-                .font(.system(size: 22 * k, weight: .semibold))
+                .font(.system(size: 22 * k, weight: .medium))
                 .foregroundStyle(tint)
                 .frame(width: 44 * k, height: 44 * k)
-                .background(Circle().fill(tint.opacity(0.16)))
+                .background(Circle().fill(Quiet.paper3))
             VStack(alignment: .leading, spacing: 4 * k) {
                 Text(note.title)
                     .font(.system(size: 20 * k, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Quiet.ink)
                 Text(note.detail)
                     .font(.system(size: 16 * k))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Quiet.muted)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16 * k)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(shape.fill(Color(uiColor: .secondarySystemGroupedBackground)).overlay(shape.fill(tint.opacity(0.1))))
-        .overlay(shape.strokeBorder(tint.opacity(0.85), lineWidth: 1.5))
+        .background(shape.fill(Quiet.paper2))
+        .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: max(2, 3 * zoom)) }
         .clipShape(shape)
-        .shadow(color: .black.opacity(0.12), radius: max(2, 6 * zoom), y: max(1, 2 * zoom))
+        .overlay(shape.strokeBorder(Quiet.rule, lineWidth: 1))
         // Touches reach the board beneath, which knows what they are on.
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -1362,7 +1363,7 @@ struct CanvasWindowView: View, Equatable {
         let resumable = ended ? model.endedChoices(window).resume : nil
         VStack(spacing: 0) {
             titleBar(title: title, state: state, bar: bar, topic: topic, menu: ended ? topic != nil || resumable != nil : topic != nil)
-            Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5)
+            Rectangle().fill(Quiet.rule).frame(height: 0.5)
             content(bar: bar)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(palette.bg))
@@ -1372,12 +1373,10 @@ struct CanvasWindowView: View, Equatable {
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(selected ? Color.app : Color(uiColor: .separator), lineWidth: selected ? 2 : 0.5)
+                .strokeBorder(selected ? Quiet.ink : Quiet.rule2, lineWidth: selected ? 1.5 : 1)
         }
         .background {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(Color(palette.bg))
-                .shadow(color: .black.opacity(dark ? 0.5 : 0.14), radius: max(2, 8 * zoom), y: max(1, 3 * zoom))
+            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Color(palette.bg))
         }
         .opacity(ended ? Self.endedOpacity : 1)
         .accessibilityElement(children: .contain)
@@ -1402,15 +1401,12 @@ struct CanvasWindowView: View, Equatable {
             model.stopping.contains($0) || model.interrupting.contains($0) || model.muting.contains($0) || model.keeping.contains($0)
         } ?? false
         return HStack(spacing: bar * 0.28) {
-            AgentAvatar(
-                name: title, state: state, symbol: topic?.master == true ? "crown.fill" : nil,
-                colors: topic?.master == true ? Theme.master : nil, picture: topic?.picture, size: bar * 0.68
-            )
-            .frame(width: bar * 0.68, height: bar * 0.68)
+            RowMark(state: state, symbol: topic?.master == true ? "crown" : nil, picture: topic?.picture, size: bar * 0.68)
+                .frame(width: bar * 0.68, height: bar * 0.68)
             Text(title)
                 .font(.system(size: bar * 0.44, weight: .semibold))
                 .lineLimit(1)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Quiet.ink)
             TeamTagMark(topic: topic, size: bar * 0.3)
             if let topic { MutedMark(topic: topic, size: bar * 0.34) }
             // Its chat's topic events are newer than the board's read.
@@ -1419,11 +1415,8 @@ struct CanvasWindowView: View, Equatable {
             MachineMark(machine: topic.map(\.machine) ?? window.machine, size: bar * 0.34)
             if ended {
                 Text("Ended")
-                    .font(.system(size: bar * 0.32, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, bar * 0.22)
-                    .padding(.vertical, bar * 0.06)
-                    .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+                    .font(.system(size: bar * 0.32, weight: .medium))
+                    .foregroundStyle(Quiet.muted)
                     .lineLimit(1)
                     .fixedSize()
                     .accessibilityIdentifier("canvas-ended-\(window.key)")
@@ -1455,7 +1448,7 @@ struct CanvasWindowView: View, Equatable {
         }
         .padding(.leading, bar * 0.24)
         .frame(height: bar)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .background(Quiet.paper2)
     }
 
     @ViewBuilder
@@ -1574,11 +1567,16 @@ struct ChatGlanceBody: View {
             // The bubbles' shapes, cheap to draw.
             VStack(spacing: height * 0.04) {
                 if glance.owner != nil {
-                    RoundedRectangle(cornerRadius: min(height, width) * 0.05).fill(Color.app.opacity(0.7))
-                        .frame(width: width * 0.55, height: height * 0.18).frame(maxWidth: .infinity, alignment: .trailing)
+                    // The owner's prompt as a muted quoted line: a rule and a grey bar.
+                    HStack(spacing: width * 0.02) {
+                        Rectangle().fill(Quiet.rule2).frame(width: max(1, width * 0.006))
+                        RoundedRectangle(cornerRadius: min(height, width) * 0.03).fill(Quiet.rule)
+                            .frame(width: width * 0.55)
+                    }
+                    .frame(height: height * 0.12).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if glance.agent != nil {
-                    RoundedRectangle(cornerRadius: min(height, width) * 0.05).fill(Color.secondary.opacity(0.25))
+                    RoundedRectangle(cornerRadius: min(height, width) * 0.03).fill(Quiet.rule2)
                         .frame(width: width * 0.8, height: height * 0.6).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -1622,16 +1620,16 @@ struct GlanceContent: View {
             if running {
                 HStack(spacing: 8) {
                     if animated {
-                        WorkingDots()
+                        WorkingDots().tint(Quiet.live)
                     } else {
                         HStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().frame(width: 5, height: 5) } }
                             .frame(height: 10)
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(Quiet.live)
                     }
                     if showTools, let tool = feed.currentTool {
                         CurrentToolLine(call: tool.call, others: tool.others)
                     } else {
-                        Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                        Text("Working").font(.subheadline.weight(.semibold)).foregroundStyle(Quiet.live)
                     }
                     Spacer(minLength: 0)
                 }
@@ -1656,9 +1654,8 @@ struct GlanceMessage: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if owner { Spacer(minLength: 40) }
             content.fixedSize(horizontal: false, vertical: true)
-            if !owner { Spacer(minLength: 24) }
+            Spacer(minLength: 24)
         }
     }
 
@@ -1666,12 +1663,12 @@ struct GlanceMessage: View {
     private var content: some View {
         if message.isThinking == true {
             HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 1).fill(Color.purple.opacity(0.35)).frame(width: 2)
+                Rectangle().fill(Quiet.rule2).frame(width: 1)
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("Thinking", systemImage: "brain")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.purple.opacity(0.85))
-                    Text(RenderedMarkdown.inline(message.text)).font(.callout).italic().foregroundStyle(.secondary)
+                    Text("Thinking")
+                        .font(Quiet.Fonts.kicker)
+                        .foregroundStyle(Quiet.ink2)
+                    Text(RenderedMarkdown.inline(message.text)).font(.callout).foregroundStyle(Quiet.muted)
                 }
             }
             .padding(.leading, 4)
@@ -1682,34 +1679,30 @@ struct GlanceMessage: View {
         } else if message.format == .question, let card = QuestionCard(message: message) {
             // The question and its choices, answered in the chat.
             VStack(alignment: .leading, spacing: 6) {
-                Label("Question", systemImage: "questionmark.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Text(card.prompt).font(.body.weight(.semibold))
+                Text("Question")
+                    .font(Quiet.Fonts.kicker)
+                    .foregroundStyle(Quiet.ask)
+                Text(card.prompt).font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
                 ForEach(Array(card.options.enumerated()), id: \.offset) { _, option in
                     Text("\(option.number). \(option.label)\(option.recommended ? "  (recommended)" : "")")
                         .font(.subheadline)
                     if let detail = option.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            .padding(12)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .quietInset()
+        } else if owner {
+            // The owner's prompt: a muted quoted line, not a bubble.
+            HStack(alignment: .top, spacing: 10) {
+                Rectangle().fill(Quiet.rule2).frame(width: 2)
+                MessageContent(message: message, active: false, collapsed: false, toggle: nil)
+                    .foregroundStyle(Quiet.muted)
+                    .environment(\.messageInk, MessageInk(text: .secondaryLabel))
+            }
+            .padding(.vertical, 2)
         } else {
             MessageContent(message: message, active: running, collapsed: false, toggle: nil)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(
-                    owner
-                        ? AnyShapeStyle(LinearGradient(colors: [Color.app.opacity(0.85), Color.app], startPoint: .top, endPoint: .bottom))
-                        : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
-                    in: BubbleShape(owner: owner, tail: true)
-                )
-                .overlay {
-                    if message.isFinal { BubbleShape(owner: false, tail: true).stroke(Color.app, lineWidth: 1.5) }
-                }
-                .foregroundStyle(owner ? Color.white : Color.primary)
-                .tint(owner ? .white : .app)
-                .environment(\.messageInk, owner ? MessageInk(text: .white, link: .white) : MessageInk())
+                // The answer sits on the page, no bubble.
+                .foregroundStyle(Quiet.ink)
         }
     }
 }
@@ -1912,19 +1905,21 @@ struct PeekBody: View {
         } else {
             let size = 14 * zoom
             VStack(alignment: .leading, spacing: 8 * zoom) {
-                Text(note.uppercased())
-                    .font(.system(size: 11 * zoom, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                Text(note)
+                    .font(.system(size: 12 * zoom, weight: .semibold))
+                    .foregroundStyle(Quiet.muted)
                 ForEach(Array(peek.enumerated()), id: \.offset) { _, message in
                     if message.owner {
-                        Text(message.text)
-                            .font(.system(size: size))
-                            .lineLimit(3)
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 10 * zoom)
-                            .padding(.vertical, 5 * zoom)
-                            .background(Color.app, in: RoundedRectangle(cornerRadius: 12 * zoom, style: .continuous))
-                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        // The owner's prompt as a muted quoted line.
+                        HStack(spacing: 8 * zoom) {
+                            Rectangle().fill(Quiet.rule2).frame(width: max(1, 2 * zoom))
+                            Text(message.text)
+                                .font(.system(size: size))
+                                .lineLimit(3)
+                                .foregroundStyle(Quiet.muted)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Text(message.text)
                             .font(.system(size: size))
@@ -1976,25 +1971,24 @@ struct BoardMinimap: View {
                 let rect = CGRect(map.toMap(frame.cells.points))
                 let shape = Path(roundedRect: rect, cornerRadius: 2)
                 let tint = frame.tint(dark: scheme == .dark)
-                context.fill(shape, with: .color(tint.opacity(0.3)))
-                context.stroke(shape, with: .color(tint.opacity(0.85)), lineWidth: 1)
+                context.stroke(shape, with: .color(Quiet.rule2), lineWidth: 1)
+                context.fill(Path(CGRect(x: rect.minX, y: rect.minY, width: 1.5, height: rect.height)), with: .color(tint))
             }
             for window in canvas.windows {
-                context.fill(Path(CGRect(map.toMap(window.cells.points))), with: .color(.primary.opacity(0.3)))
+                context.fill(Path(CGRect(map.toMap(window.cells.points))), with: .color(Quiet.muted.opacity(0.45)))
             }
             for note in canvas.notes {
                 let tint = canvas.frames.first { $0.project == note.project }?.tint(dark: scheme == .dark) ?? .secondary
-                context.fill(Path(CGRect(map.toMap(note.cells.points))), with: .color(tint.opacity(0.7)))
+                context.fill(Path(CGRect(map.toMap(note.cells.points))), with: .color(tint.opacity(0.6)))
             }
             let shown = Path(roundedRect: CGRect(map.toMap(view)), cornerRadius: 2)
-            context.fill(shown, with: .color(Color.app.opacity(0.12)))
-            context.stroke(shown, with: .color(Color.app), lineWidth: 1.5)
+            context.fill(shown, with: .color(Quiet.ink.opacity(0.08)))
+            context.stroke(shown, with: .color(Quiet.ink2), lineWidth: 1)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous).strokeBorder(Quiet.rule2, lineWidth: 1))
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in onMove(map.toBoard(CanvasPoint(x: value.location.x, y: value.location.y)), false) }
@@ -2030,9 +2024,7 @@ struct CanvasPrompt: View {
         let state = topic.map(model.shownState) ?? AgentState(window.state)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                AgentAvatar(
-                    name: title, state: state, symbol: topic?.master == true ? "crown.fill" : nil,
-                    colors: topic?.master == true ? Theme.master : nil, picture: topic?.picture, size: 30)
+                RowMark(state: state, symbol: topic?.master == true ? "crown" : nil, picture: topic?.picture, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -2062,15 +2054,15 @@ struct CanvasPrompt: View {
                         Text("Open").font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 32)
-                            .background(Color.app.opacity(0.14), in: Capsule())
+                            .background(Quiet.paper3, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Color.app)
+                    .foregroundStyle(Quiet.ink)
                     .accessibilityLabel("Open Chat")
                     .accessibilityIdentifier("canvas-open-chat")
                     Image(systemName: "ellipsis.circle")
                         .font(.title3)
-                        .foregroundStyle(Color.app)
+                        .foregroundStyle(Quiet.ink2)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                         .modifier(ChatActions(topic: topic, title: title, stop: stop, interrupt: true, placement: .menu))
