@@ -27,7 +27,7 @@ import {
 } from "../kit/projectFiles";
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, Chip, type Confirmation, Dialog, RuledRow, RuledTable, SectionLabel, cx } from "./common";
+import { Button, ChatMark, Chip, type Confirmation, Dialog, RuledRow, RuledTable, SectionLabel, cx } from "./common";
 
 /** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {
@@ -290,7 +290,7 @@ function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFile; age
   const state = rowState(agent, topic);
   const body = (
     <>
-      <Avatar name={name} state={state} avatar={topic?.avatar} size={28} dim={!topic || topic.state === "exited"} />
+      <ChatMark state={state} avatar={topic?.avatar} dim={!topic || topic.state === "exited"} />
       <span className="row__body">
         <span className="row__top">
           <span className="row__title">{name}</span>
