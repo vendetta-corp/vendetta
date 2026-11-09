@@ -37,6 +37,7 @@
 		733DB3AD85050742B81A0681 /* Alerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 231F503B2F117D0674FD1697 /* Alerts.swift */; };
 		8C12A52C26B57F9EB687AA2A /* MarkEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB77D47E5AB6D347C812577D /* MarkEditor.swift */; };
 		92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77AF0E3A3CA47F661DB315C9 /* Theme.swift */; };
+		5A1E7C0DE000000000000001 /* Quiet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1E7C0DE000000000000002 /* Quiet.swift */; };
 		9387C8E7F340C89774B3D035 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8896837EDC557B6434599A82 /* RootView.swift */; };
 		A1963802716EA2B45EEA6F7E /* PageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D00547046B8ED7E12A7F0F9 /* PageViews.swift */; };
 		A6F86ACEA11D03E96ADE0C35 /* MuxscopeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 138E462EF23EFE3C36FBC45B /* MuxscopeApp.swift */; };
@@ -104,6 +105,7 @@
 		578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerViews.swift; sourceTree = "<group>"; };
 		681ADABBC0EDB12B59791424 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		77AF0E3A3CA47F661DB315C9 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		5A1E7C0DE000000000000002 /* Quiet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Quiet.swift; sourceTree = "<group>"; };
 		7D4F47FD6EE4003A43FADCF9 /* AlertViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertViews.swift; sourceTree = "<group>"; };
 		7E5E743493FE0D393176C193 /* MuxscopeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxscopeUITests.swift; sourceTree = "<group>"; };
 		804387DE2E6BC41C101A4BE8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -213,6 +215,7 @@
 				8BB234EE78110DE86A8B0099 /* SchedulesView.swift */,
 				FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */,
 				681ADABBC0EDB12B59791424 /* TasksView.swift */,
+				5A1E7C0DE000000000000002 /* Quiet.swift */,
 				77AF0E3A3CA47F661DB315C9 /* Theme.swift */,
 				578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */,
 				CC56923ECE9202866D0A11B2 /* TopicListView.swift */,
@@ -442,6 +445,7 @@
 				CE62699015367DA8A37B4E1F /* Speech.swift in Sources */,
 				1064F1879AC6362F7A1F0304 /* Storage.swift in Sources */,
 				B7F2302DC529F3567C455641 /* TasksView.swift in Sources */,
+				5A1E7C0DE000000000000001 /* Quiet.swift in Sources */,
 				92D6983C83D0E239B66DB3B4 /* Theme.swift in Sources */,
 				A853073AAF4E4E09B5EBF7B4 /* TimerViews.swift in Sources */,
 				4EB89989D065FCDBC8F2D5B0 /* TopicListView.swift in Sources */,
