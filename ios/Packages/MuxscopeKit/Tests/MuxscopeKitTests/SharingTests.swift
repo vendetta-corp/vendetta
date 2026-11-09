@@ -317,6 +317,20 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(instanceNameProblem(""), "Give a name.")
     }
 
+    /// A container project's plan lists its conversations, a running one as
+    /// stopping, in the worker's order, as the remove sheet shows them.
+    func testAContainerProjectsRemovalPlanListsItsConversations() {
+        let lines = [
+            "The container muxscope-groceries (running): every agent in it ends",
+            "Its conversation Shopping list, which runs: it stops, then goes with its chats and topics",
+            "Its conversation Meal plan, with its chats and topics",
+            "Your checkout /home/nora/projects/groceries stays",
+        ]
+        let plan = RemovalPlan(["plan": "groceries:0:0123456789abcdef", "lines": .array(lines.map(JSON.string))])
+        XCTAssertEqual(plan?.lines, lines)
+        XCTAssertEqual(plan?.plan, "groceries:0:0123456789abcdef")
+    }
+
     func testARemovalPlanKeepsItsLines() {
         let plan = RemovalPlan(["plan": "p-1", "lines": ["User ana and /home/ana", "2 paired devices"]])
         XCTAssertEqual(plan, RemovalPlan(plan: "p-1", lines: ["User ana and /home/ana", "2 paired devices"]))
