@@ -168,7 +168,8 @@ messaging is explicitly configured.
   Never infer termination or topic-deletion authority from Telegram errors,
   native topic deletion, or process disappearance. Keep deletion tombstones and
   uncertain shutdown/delete intents across restarts; never recreate deleted
-  topics or replay uncertain operations. Fences and notice intents still
+  topics or replay uncertain operations. A deleted conversation resumed by a new
+  process, the deleted one confirmed exited, gets a new topic in its binding's place. Fences and notice intents still
   uncertain after 15 minutes retire without replay, with an audit receipt and
   an owner notice; an uncertain deletion settles as deleted.
   An accepted prompt's receipt (waiting, read, dropped) marks the owner's message;
