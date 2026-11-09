@@ -626,7 +626,7 @@ struct NewContainerProjectSheet: View {
                 if job == nil {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Create") { if let chosen { create(chosen, makeGit: false) } }
-                            .disabled(chosen == nil || starting)
+                            .disabled(chosen == nil || chosen?.name == nil || starting)
                             .accessibilityIdentifier("container-create")
                     }
                 }
@@ -688,10 +688,24 @@ struct NewContainerProjectSheet: View {
                     .accessibilityIdentifier("container-clone-name")
             }
         } footer: {
-            switch source {
-            case .existing: Text("The machine clones this repository; its own agents keep running here, and new ones start in the machine.")
-            case .new: Text("An empty repository in ~/projects/\(name.isEmpty ? "name" : name), with one empty commit.")
-            case .clone: Text("Cloned into ~/projects/\(chosen?.name ?? "name") with \(instance.isEmpty ? "your" : "their") git credentials.")
+            // What the worker will make of it: it folds the name the same way and is the one rule.
+            let folded = chosen?.name
+            if chosen != nil, folded == nil {
+                Text(source == .existing ? "Its folder name has no letters or digits a project name can use." : "Use some letters or digits.")
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("container-name-preview")
+            } else {
+                switch source {
+                case .existing:
+                    let machine = folded.flatMap { $0 == chosen?.typed ? nil : $0 }
+                    Text("The machine\(machine.map { ", \($0)," } ?? "") clones this repository; its own agents keep running here, and new ones start in the machine.")
+                case .new:
+                    Text(folded.map { "Makes ~/projects/\($0), an empty repository with one empty commit." } ?? "An empty repository in ~/projects, under the name you type, with one empty commit.")
+                        .accessibilityIdentifier("container-name-preview")
+                case .clone:
+                    Text("\(folded.map { "Makes ~/projects/\($0)" } ?? "Cloned into ~/projects"), with \(instance.isEmpty ? "your" : "their") git credentials.")
+                        .accessibilityIdentifier("container-name-preview")
+                }
             }
         }
         Section {

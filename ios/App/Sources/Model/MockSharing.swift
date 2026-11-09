@@ -539,7 +539,7 @@ final class MockSharing: @unchecked Sendable {
             ok(["projects": .array(list.map(JSON.object))])
         case "create":
             let from = args["from"]
-            let project: String
+            var project: String
             let origin: String
             if let folder = from["existing"].string {
                 project = String(folder.split(separator: "/").last ?? "")
@@ -555,7 +555,11 @@ final class MockSharing: @unchecked Sendable {
             } else {
                 return fail("invalid", "Say what to make it from: existing, new, or clone.")
             }
-            if project.isEmpty { return fail("invalid", "That is not a project name.") }
+            // As the worker does: the typed name folds; only nothing left is refused.
+            guard let folded = ProjectSource.machineName(project) else {
+                return fail("invalid", "“\(project.trimmingCharacters(in: .whitespaces))” has no letters or digits a project name can use")
+            }
+            project = folded
             // A Retry reruns a create that never finished: each step checks before it acts.
             let unfinished = list.contains { $0["name"]?.string == project && $0["state"]?.string == "absent" }
             if !unfinished && list.contains(where: { $0["name"]?.string == project }) {
