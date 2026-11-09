@@ -5067,12 +5067,13 @@ a.overview__item:hover {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+/* The owner's prompt: a muted quoted line, not a bubble. */
 .overview__said.is-owner {
   justify-self: start;
   max-width: 100%;
-  padding: 2px var(--space-xs);
-  border-radius: var(--radius-tag);
-  background: var(--color-owner);
+  padding-left: var(--space-xs);
+  border-left: 2px solid var(--q-rule-2);
+  color: var(--q-muted);
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
@@ -5107,14 +5108,14 @@ a.overview__item:hover {
   grid-template-columns: minmax(0, 1fr);
   position: relative;
   overflow: clip;
-  /* A frame's header dot by what its agents need: red asks, amber works, green is ready, grey is unknown. */
-  --frame-attention: var(--tone-alarm);
-  --frame-running: var(--tone-ask);
-  --frame-ready: var(--color-live);
-  --frame-unknown: var(--color-muted);
+  /* A frame's header dot by what its agents need, in the state tones: amber asks, green works, blue is ready, grey is unknown. */
+  --frame-attention: var(--tone-ask);
+  --frame-running: var(--tone-live);
+  --frame-ready: var(--tone-ready);
+  --frame-unknown: var(--q-muted);
   --canvas-dot: color-mix(in oklab, var(--color-ink) 12%, transparent);
   --canvas-chrome: var(--color-paper-2);
-  --canvas-edge: color-mix(in oklab, var(--color-ink) 42%, transparent);
+  --canvas-edge: var(--q-rule-2);
 }
 /* Only the back arrow goes back: no edge or trackpad swipe navigates while the board shows, and it pans instead. */
 html.on-canvas,
@@ -5181,12 +5182,14 @@ html.on-canvas body,
 .canvas .is-ready {
   --frame: var(--frame-ready);
 }
-/* Each project in its own color (`--project`, set per frame for the theme); the border stays visible zoomed out. */
+/* A project's frame: a hairline tile, its color (`--project`, set per frame for the theme) only on a thin
+   leading edge and its label's glyph; the lines keep their screen size zoomed out. */
 .canvas-frame {
   position: absolute;
   border-radius: var(--radius-card);
-  border: max(1px, calc(1px * var(--px, 1))) solid color-mix(in oklab, var(--project) 70%, transparent);
-  background: color-mix(in oklab, var(--project) 4%, transparent);
+  border: max(1px, calc(1px * var(--px, 1))) solid var(--q-rule-2);
+  border-left: max(2px, calc(2px * var(--px, 1))) solid var(--project);
+  background: color-mix(in oklab, var(--q-paper-2) 45%, transparent);
 }
 .canvas__labels {
   position: absolute;
@@ -5201,23 +5204,29 @@ html.on-canvas body,
 .canvas-label__pill {
   position: absolute;
   left: 0;
-  bottom: -1px;
+  bottom: 4px;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 12px 4px 9px;
-  border-radius: var(--radius-control) var(--radius-control) 0 0;
-  border: 1px solid color-mix(in oklab, var(--project) 70%, transparent);
-  background: color-mix(in oklab, var(--project) 10%, var(--color-paper));
-  box-shadow: none;
-  color: var(--project);
-  font: 500 15px / 1.2 var(--font-mono);
-  letter-spacing: -0.01em;
+  padding: 3px 8px 3px 2px;
+  border-radius: var(--radius-control);
+  color: var(--q-ink);
+  font: 600 15px / 1.2 var(--font-body);
   white-space: nowrap;
   transform: scale(var(--label-scale, 1));
   transform-origin: 0 100%;
   cursor: grab;
-  border-bottom: 0;
+}
+.canvas-label__pill:hover {
+  background: var(--color-hover);
+}
+/* The project's glyph, its one mark of color beside the frame's edge. */
+.canvas-label__glyph {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--project);
 }
 .canvas-label__dot {
   width: 8px;
@@ -5238,9 +5247,9 @@ html.on-canvas body,
   overflow: visible;
   pointer-events: none;
 }
-/* Dimmed as one layer, so a trunk that several lines share is no darker than their branches. */
+/* Hairlines, grey: drawn as one layer, so a trunk that several lines share is no darker than their branches. */
 .canvas__tree {
-  opacity: 0.5;
+  opacity: 1;
 }
 /*
  * The board's lines keep their size on screen at any zoom through `--px`, screen
@@ -5249,27 +5258,28 @@ html.on-canvas body,
  */
 .canvas-tree {
   fill: none;
-  stroke: var(--project);
-  stroke-width: calc(2px * var(--px, 1));
+  stroke: var(--canvas-edge);
+  stroke-width: calc(1px * var(--px, 1));
   stroke-linejoin: round;
 }
-/* Launch lines are 1.75 pixels with 7-pixel dots at their ends; a selected window's are brighter and heavier. */
+/* Launch lines are grey hairlines with 5-pixel dots at their ends; a selected window's are in ink, a little heavier. */
 .canvas-edge path {
   fill: none;
   stroke: var(--canvas-edge);
-  stroke-width: calc(1.75px * var(--px, 1));
+  stroke-width: calc(1px * var(--px, 1));
+  transition: stroke var(--q-dur) var(--q-ease);
 }
 .canvas-edge circle {
   fill: var(--canvas-edge);
-  r: calc(3.5px * var(--px, 1));
+  r: calc(2.5px * var(--px, 1));
 }
 .canvas-edge.is-selected path {
-  stroke: var(--color-accent);
-  stroke-width: calc(2.5px * var(--px, 1));
+  stroke: var(--q-ink-2);
+  stroke-width: calc(1.5px * var(--px, 1));
 }
 .canvas-edge.is-selected circle {
-  fill: var(--color-accent);
-  r: calc(4.5px * var(--px, 1));
+  fill: var(--q-ink-2);
+  r: calc(3px * var(--px, 1));
 }
 .canvas-window {
   position: absolute;
@@ -5277,13 +5287,12 @@ html.on-canvas body,
   flex-direction: column;
   border-radius: var(--radius-card);
   overflow: clip;
-  border: 1px solid var(--color-rule-2);
+  border: 1px solid var(--q-rule-2);
   background: var(--term-bg);
-  box-shadow: var(--shadow-card);
 }
 .canvas-window.is-selected {
-  border-color: var(--color-ink);
-  box-shadow: 0 0 0 var(--ring, 2px) var(--color-ink), var(--shadow-card);
+  border-color: var(--q-ink);
+  box-shadow: 0 0 0 var(--ring, 2px) var(--q-ink);
 }
 .canvas-window__bar {
   display: flex;
@@ -5292,29 +5301,30 @@ html.on-canvas body,
   flex: none;
   height: 28px;
   padding: 0 4px 0 7px;
-  border-bottom: 1px solid var(--color-rule);
-  background: var(--color-paper-2);
+  border-bottom: 1px solid var(--q-rule);
+  background: var(--q-paper-2);
   font-size: 12px;
   cursor: grab;
-  --avatar-ground: var(--color-paper-2);
+  --avatar-ground: var(--q-paper-2);
 }
-/* A schedule's note: a card in its project's color, above the agents it started; a click opens the schedule. */
+/* A schedule's note: a quiet card above the agents it started, its project's color on the leading edge and the clock; a click opens the schedule. */
 .canvas-note {
   position: absolute;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 0 18px;
-  border: 1px solid color-mix(in oklab, var(--project) 70%, transparent);
+  border: 1px solid var(--q-rule-2);
+  border-left: 2px solid var(--project);
   border-radius: var(--radius-card);
-  background: color-mix(in oklab, var(--project) 6%, var(--color-paper-2));
-  box-shadow: var(--shadow-card);
-  color: var(--color-ink);
+  background: var(--q-paper-2);
+  color: var(--q-ink);
   cursor: pointer;
   overflow: clip;
+  transition: background-color var(--q-dur) var(--q-ease);
 }
 .canvas-note:hover {
-  background: color-mix(in oklab, var(--project) 12%, var(--color-paper-2));
+  background: var(--q-paper-3);
 }
 .canvas-note:focus-visible {
   outline: 2px solid var(--color-focus);
@@ -5333,14 +5343,14 @@ html.on-canvas body,
 }
 .canvas-note__title {
   overflow: clip;
-  color: var(--project);
-  font: 500 17px / 1.25 var(--font-mono);
+  color: var(--q-ink);
+  font: 600 17px / 1.25 var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .canvas-note__detail {
   overflow: clip;
-  color: var(--color-ink-2);
+  color: var(--q-muted);
   font-size: 15px;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -5349,7 +5359,6 @@ html.on-canvas body,
 /* An ended conversation: dimmed, with no screen; its big buttons stay clear. */
 .canvas-window.is-ended {
   border-style: dashed;
-  box-shadow: none;
 }
 .canvas-window.is-ended > .canvas-window__bar {
   opacity: 0.72;
