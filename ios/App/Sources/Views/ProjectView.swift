@@ -448,7 +448,14 @@ struct ProjectFileSection: View {
                 }
             }
         } header: {
-            if !folded { Text("Project File") }
+            // A quiet label like the project's other sections (iOS home's `QuietHeader`).
+            if !folded {
+                SectionLabel(title: "Project file")
+                    .padding(.bottom, 2)
+                    .background(Quiet.paper)
+                    .textCase(nil)
+                    .listRowInsets(TopicRow.insets)
+            }
         }
         .modifier(TrustDialogs(file: file, trusting: $trusting, untrusting: $untrusting))
         .sheet(isPresented: $info) { ProjectFileInfo(folder: file.folder) }
@@ -460,7 +467,7 @@ struct ProjectFileSection: View {
             Text("muxscope.toml").font(.subheadline.weight(.medium).monospaced()).lineLimit(1)
             Text(file.stateLine)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(file.error != nil ? Color.red : Color.secondary)
+                .foregroundStyle(file.error != nil ? Quiet.alarm : Color.secondary)
                 .lineLimit(1)
         }
         .accessibilityElement(children: .combine)
@@ -471,7 +478,7 @@ struct ProjectFileSection: View {
             Text("muxscope.toml").font(.body.weight(.medium).monospaced()).lineLimit(1).fixedSize()
             Text(file.stateLine)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(file.error != nil ? Color.red : Color.secondary)
+                .foregroundStyle(file.error != nil ? Quiet.alarm : Color.secondary)
             Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.head)
             if file.error == nil && (file.state == .untrusted || file.state == .trusted) {
