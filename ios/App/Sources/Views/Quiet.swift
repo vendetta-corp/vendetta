@@ -890,8 +890,8 @@ extension Quiet {
 }
 
 /// A manager's own colour, the same on every device and on the web: FNV-1a
-/// 32-bit of its conversation key's UTF-8 bytes, modulo the board's 12
-/// colours, moved one on where it would match its project's.
+/// 32-bit of its chat id's UTF-8 bytes, modulo the board's 12 colours, moved
+/// one on where it would match its project's.
 enum ManagerColor {
     static func fnv1a(_ key: String) -> UInt32 {
         var hash: UInt32 = 2_166_136_261

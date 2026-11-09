@@ -2504,18 +2504,11 @@ extension AppModel {
     /// The project's colour, or nil while the board has given it none.
     func projectColor(_ project: String) -> UInt32? { projectColors[project] }
 
-    /// A chat's conversation key, which chats do not carry: from the board's
-    /// windows, else the history.
-    func conversationKey(chat: String) -> String? {
-        if let key = canvas?.windows.first(where: { $0.topic == chat })?.conversation_key, !key.isEmpty { return key }
-        if let key = history.first(where: { $0.topic == chat })?.conversationKey, !key.isEmpty { return key }
-        return nil
-    }
-
-    /// A manager's own colour, the same on every device; nil while its key is unknown.
+    /// A manager's own colour, the same on every device: from its chat id,
+    /// which the server gives the conversation once and keeps across resumes.
     func managerColor(_ topic: Topic) -> UInt32? {
-        guard topic.manager, let key = conversationKey(chat: topic.id) else { return nil }
-        return ManagerColor.index(key: key, projectColor: projectColor(listing.projectName(topic)))
+        guard topic.manager else { return nil }
+        return ManagerColor.index(key: topic.id, projectColor: projectColor(listing.projectName(topic)))
     }
 
     /// The colour of the manager `id`, for a member's reference and the team rail.
