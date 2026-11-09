@@ -323,6 +323,67 @@ pub(crate) fn claude_login(home: &Path, claude: super::registry::Claude) -> Resu
     Ok(())
 }
 
+/// The person's global git config: `~/.config/git/config` when only that
+/// one exists, as git itself would write, else `~/.gitconfig`.
+fn global_git_config(home: &Path) -> PathBuf {
+    let dotfile = home.join(".gitconfig");
+    let xdg = home.join(".config/git/config");
+    if !dotfile.exists() && xdg.exists() {
+        xdg
+    } else {
+        dotfile
+    }
+}
+
+fn git_config(home: &Path, file: &Path, args: &[&str]) -> Result<std::process::Output> {
+    std::process::Command::new("git")
+        .arg("config")
+        .arg("--file")
+        .arg(file)
+        .args(args)
+        .env("HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .context("Run git config")
+}
+
+/// The person's git with the admin's git proxy: their git config includes
+/// the `gitconfig` the proxy keeps in their folder, once, which sends the
+/// admin's git hosts through it (git skips an include whose file is
+/// missing); with their own login, the include goes.
+pub(crate) fn git_login(home: &Path, git: super::registry::Git) -> Result<()> {
+    let name = home
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("The home has no name")?;
+    let include = crate::claude_proxy::instance_host_dir(name).join("gitconfig");
+    let include = include.to_str().context("The include path is not UTF-8")?;
+    let file = global_git_config(home);
+    let listed = git_config(home, &file, &["--get-all", "include.path"])?;
+    let present = String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .any(|line| line == include);
+    let change: &[&str] = match git {
+        super::registry::Git::Proxy if !present => &["--add", "include.path", include],
+        super::registry::Git::Own if present => {
+            &["--fixed-value", "--unset-all", "include.path", include]
+        }
+        _ => return Ok(()),
+    };
+    let output = git_config(home, &file, change)?;
+    ensure!(
+        output.status.success(),
+        "git config failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
+}
+
 /// Tell Claude its copied binary is its native install, as its installer
 /// would, only when `installMethod` is missing. The key is inserted as text,
 /// so the rest of the file stays byte for byte; a file that is not a JSON
@@ -675,5 +736,49 @@ mod tests {
         let stamp = Stamp::read(home).unwrap();
         assert_eq!(stamp.installed["claude"], "2.1.318");
         assert_eq!(stamp.installed["muxscope"], "sha256:1");
+    }
+
+    #[test]
+    fn git_login_adds_the_include_once_and_removes_only_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().join("ana");
+        fs::create_dir(&home).unwrap();
+        fs::write(
+            home.join(".gitconfig"),
+            "[user]\n\tname = Ana\n[include]\n\tpath = ~/mine.inc\n",
+        )
+        .unwrap();
+        let include = "/var/lib/muxscope-claude/ana/host/gitconfig";
+        let includes = || {
+            let out = git_config(
+                &home,
+                &home.join(".gitconfig"),
+                &["--get-all", "include.path"],
+            )
+            .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git_login(&home, super::super::registry::Git::Proxy).unwrap();
+        git_login(&home, super::super::registry::Git::Proxy).unwrap();
+        assert_eq!(includes(), format!("~/mine.inc\n{include}\n"));
+        git_login(&home, super::super::registry::Git::Own).unwrap();
+        git_login(&home, super::super::registry::Git::Own).unwrap();
+        assert_eq!(includes(), "~/mine.inc\n");
+        assert!(
+            fs::read_to_string(home.join(".gitconfig"))
+                .unwrap()
+                .contains("name = Ana")
+        );
+        // Only the XDG file: that one is changed.
+        let other = directory.path().join("bo");
+        fs::create_dir_all(other.join(".config/git")).unwrap();
+        fs::write(other.join(".config/git/config"), "").unwrap();
+        git_login(&other, super::super::registry::Git::Proxy).unwrap();
+        assert!(!other.join(".gitconfig").exists());
+        assert!(
+            fs::read_to_string(other.join(".config/git/config"))
+                .unwrap()
+                .contains("/var/lib/muxscope-claude/bo/host/gitconfig")
+        );
     }
 }
