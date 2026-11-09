@@ -52,6 +52,7 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistS
 import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
 import { type Shares, type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
+import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 
 const FETCH_PREFIX = "fetch:";
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
@@ -149,7 +150,7 @@ export interface PageOrigin {
 /** A narration's piece of audio, base64, with the server's estimate of the whole reading's seconds. */
 type NarrationPart = { index: number; mime: string; data: string; length?: number };
 
-export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string; reason?: Wire.Refusal } | { kind: "uncertain"; message: string };
+export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string; reason?: Wire.Refusal; busy?: boolean } | { kind: "uncertain"; message: string };
 
 export interface Toast {
   id: number;
@@ -936,7 +937,7 @@ export class AppStore {
             break;
           }
           const message = r.message ?? (r.reason && REFUSAL_TEXT[r.reason]) ?? "Request failed";
-          this.settle(r.request, r.ok ? { kind: "done", value: r.value } : r.uncertain ? { kind: "uncertain", message } : { kind: "failed", message, ...(r.reason ? { reason: r.reason } : {}) });
+          this.settle(r.request, r.ok ? { kind: "done", value: r.value } : r.uncertain ? { kind: "uncertain", message } : { kind: "failed", message, ...(r.reason ? { reason: r.reason } : {}), ...(r.busy ? { busy: true } : {}) });
           break;
         }
         default:
@@ -1645,8 +1646,22 @@ export class AppStore {
 
   // MARK: Requests
 
-  /** Sends a frame under a fresh request ID and waits for its own reply; `part` gets a narration's pieces before it. Nothing is ever resent. */
-  request(fields: Record<string, unknown>, timeout = 45, part?: (part: NarrationPart) => void): Promise<RequestOutcome> {
+  /**
+   * Sends a frame under a fresh request ID and waits for its own reply; `part` gets a narration's pieces before it.
+   * A read the server refused as busy, having run nothing, is asked again after a pause; nothing else is ever resent.
+   */
+  async request(fields: Record<string, unknown>, timeout = 45, part?: (part: NarrationPart) => void): Promise<RequestOutcome> {
+    const read = isRead(String(fields.type), typeof fields.action === "string" ? fields.action : "");
+    let outcome = await this.requestOnce(fields, timeout, part);
+    for (const pause of BUSY_RETRY_MS) {
+      if (!read || outcome.kind !== "failed" || !outcome.busy) break;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      outcome = await this.requestOnce(fields, timeout, part);
+    }
+    return outcome;
+  }
+
+  private requestOnce(fields: Record<string, unknown>, timeout: number, part?: (part: NarrationPart) => void): Promise<RequestOutcome> {
     const id = crypto.randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(id, { kind: "uncertain", message: "Muxscope did not reply in time." }), timeout * 1000);
