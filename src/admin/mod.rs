@@ -490,6 +490,15 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
         // With the machine gone its conversations end as a confirmed manual
         // deletion: their chats and topics, each judged afresh, never replayed.
         if removed {
+            // Its agents leave every listing first: the messaging plugin never
+            // deletes a chat whose agent still lists, and never retries one.
+            if let Some(links) = crate::machines::link::links() {
+                let deadline = std::time::Instant::now() + Duration::from_secs(20);
+                while links.get(&machine.name).is_some() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                publish(Event::Agents);
+            }
             for deletion in &deletions {
                 if let Err(error) =
                     crate::deletion::Deletion::carry_out(deletion, &hosts, std::process::id())

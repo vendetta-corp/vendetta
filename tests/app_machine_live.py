@@ -316,9 +316,27 @@ public_url = "wss://example.invalid:{port}/v1"
                                                      if (t.get('machine') or {}).get('name') == name
                                                      and t['id'] not in chats), None),
                                        'the second agent\'s chat', timeout=120)
+            # A conversation with a turn, so it has a transcript to list once it ends.
+            since = device.send(second_chat, 'hello second')
+            device.until(lambda: next((m for m in device.agent_messages(second_chat, since)
+                                       if 'SYNTHETIC REPLY' in m['text']), None), 'the second reply', timeout=180)
+            second = wait(lambda: next((a for a in owner.call('list_agents')['agents']
+                                        if a['process_key'] == second['process_key'] and a['state'] == 'idle'), None),
+                          'the second agent idle again', timeout=120)
             owner.call('close_agent', {'id': second['id']}, timeout=120)
-            wait(lambda: any(e['conversation_key'] == second['conversation_key'] and e['exited']
-                             for e in owner.call('list_history')['entries']), 'the second conversation exited', timeout=60)
+            # Matched by its process: a new conversation's key changes once Claude names its session.
+            def ended():
+                if any(a['process_key'] == second['process_key'] for a in owner.call('list_agents')['agents']):
+                    return None
+                return next((e for e in owner.call('list_history')['entries']
+                             if e['process_key'] == second['process_key'] and e['exited']), None)
+            try:
+                wait(ended, 'the second conversation exited', timeout=90)
+            except AssertionError:
+                print('history:', [{k: e.get(k) for k in ('process_key', 'conversation_key', 'exited', 'title')}
+                                   for e in owner.call('list_history')['entries'] if e.get('machine')])
+                print('second:', {k: second.get(k) for k in ('process_key', 'conversation_key', 'state')})
+                raise
             chats = {t['id'] for t in device.topics.values() if (t.get('machine') or {}).get('name') == name}
             assert topic in chats and second_chat in chats, (topic, second_chat, chats)
 
