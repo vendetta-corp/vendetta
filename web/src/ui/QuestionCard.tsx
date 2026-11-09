@@ -1,7 +1,7 @@
 // Native cards for the router's question menus, the answers the agent took,
 // and plain button rows. Every click sends exactly the router's own button;
 // nothing is answered automatically.
-import { ChevronDown, CircleHelp } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Answered, Choice, Message } from "../kit/models";
 import { type AskedPage as AskedPageData, type QuestionCard as Card, askedPages, questionCount, questionTitle } from "../kit/question";
@@ -26,7 +26,7 @@ export function QuestionCard({ card, message }: { card: Card; message: Message }
     <section className="question" aria-label={card.review ? "Review answers" : "Question"}>
       <header className="question__head">
         <span className="question__label">
-          <CircleHelp size={15} aria-hidden />
+          <span className="state-dot tone-ask" style={{ width: 9, height: 9 }} aria-hidden />
           {card.review ? "Review answers" : "Question"}
         </span>
         {card.step !== undefined && card.steps !== undefined && card.steps > 1 && (
@@ -65,7 +65,7 @@ export function QuestionCard({ card, message }: { card: Card; message: Message }
                 <span className="option__text">
                   <span className="option__label">
                     {option.label}
-                    {option.recommended && <span className="tag tag--good">recommended</span>}
+                    {option.recommended && <span className="option__recommended">Recommended</span>}
                   </span>
                   {option.detail && <span className="option__detail">{option.detail}</span>}
                 </span>
@@ -84,7 +84,7 @@ export function QuestionCard({ card, message }: { card: Card; message: Message }
           {card.actions.map((button) => {
             const primary = button.text === "Submit" || button.text === "Done";
             return (
-              <Button key={button.data} size="sm" variant={primary ? "primary" : "secondary"} disabled={pending !== null} busy={pending === button.data} onClick={() => tap(button)}>
+              <Button key={button.data} size="sm" variant={primary ? "primary" : "ghost"} className={primary ? undefined : "question__text-button"} disabled={pending !== null} busy={pending === button.data} onClick={() => tap(button)}>
                 {button.text}
               </Button>
             );

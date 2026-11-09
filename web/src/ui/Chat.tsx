@@ -520,7 +520,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         />
       )}
       <ConnectionBanner />
-      {info?.state === "approval" && <ApprovalBanner />}
+      {info?.state === "approval" && <ApprovalBanner project={project} call={(info.tools ?? []).filter((t) => !t.done).at(-1)} />}
       <div
         className="chat__scroll"
         ref={scroller}

@@ -52,15 +52,19 @@ export function ConnectionBanner() {
   );
 }
 
-/** Approvals are human-only and happen in the provider terminal. */
-export function ApprovalBanner() {
+/** Approvals are human-only and happen in the provider terminal: a compact card with the call it holds, when known. */
+export function ApprovalBanner({ project, call }: { project?: string; call?: ToolCall }) {
   return (
     <div className="approval" role="alert">
-      <Hand size={18} aria-hidden />
-      <div>
+      <span className="approval__kicker">
+        <span className="state-dot tone-alarm" style={{ width: 9, height: 9 }} aria-hidden />
         <strong>Approval required</strong>
-        <p>Review it in the agent’s terminal. Muxscope never approves provider dialogs.</p>
-      </div>
+        {project && <span className="approval__project">{project}</span>}
+      </span>
+      {call && <code className="approval__call">{toolText(call)}</code>}
+      <p>
+        <Hand size={14} aria-hidden /> Review it in the agent’s terminal. Muxscope never approves provider dialogs.
+      </p>
     </div>
   );
 }
