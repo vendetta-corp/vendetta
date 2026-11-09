@@ -7,7 +7,7 @@ import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, KeptMark, MachineMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, KeptMark, MachineMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -447,7 +447,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       }}
     >
       <header className="chat__head">
-        <Avatar name={name} master={info?.master} state={info?.state} avatar={info?.avatar} size={30} dim={machineDown(info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
+        <ChatMark master={info?.master} state={info?.state} avatar={info?.avatar} dim={machineDown(info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>

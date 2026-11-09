@@ -247,7 +247,7 @@ export function DeletesIn({ deletesMs, className }: { deletesMs?: number; classN
 export function UnreadBadge({ count, muted = false }: { count: number; muted?: boolean }) {
   if (!count) return null;
   return (
-    <span className={cx("badge", muted && "is-muted")} aria-label={`${count} unread${muted ? ", muted" : ""}`}>
+    <span className={cx("badge", muted && "is-muted")} data-count={count} aria-label={`${count} unread${muted ? ", muted" : ""}`}>
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -795,10 +795,10 @@ export function age(at: number, now = Date.now()): string {
 }
 
 /** A row's leading mark: a monochrome icon (or the chat's own picture) in a neutral circle, the state at its corner. */
-export function RowMark({ state, icon, dim, children }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode }) {
+export function RowMark({ state, icon, dim, children, className }: { state?: AgentState; icon?: ReactNode; dim?: boolean; children?: ReactNode; className?: string }) {
   const inner = children ?? icon;
   return (
-    <span className={cx("q-mark", dim && "is-dim")} aria-hidden>
+    <span className={cx("q-mark", dim && "is-dim", className)} aria-hidden>
       {inner ?? (state && <StateGlyph state={state} size={11} />)}
       {inner && state && (
         <span className="q-mark__state">
@@ -837,5 +837,17 @@ export function QuietRow({ title, secondary, status, meta, time, unread = 0, mut
         {meta && <MetaLine parts={meta} />}
       </span>
     </div>
+  );
+}
+
+/** A chat's `RowMark`: its own picture or emoji, the Master's crown, or else its state alone, centred. */
+export function ChatMark({ state, master, avatar, dim }: { state?: AgentState; master?: boolean; avatar?: ChatAvatar; dim?: boolean }) {
+  const crown = master ? <Crown size={16} strokeWidth={1.75} /> : undefined;
+  const emoji = avatar && "emoji" in avatar ? avatar.emoji : undefined;
+  const inner = emoji ? <span className="avatar__emoji">{emoji}</span> : avatar && "image" in avatar ? <AvatarImage id={avatar.image} fallback={crown} /> : crown;
+  return (
+    <RowMark state={state} dim={dim} className={cx("chat-mark", master && "is-master", avatar && "has-picture")}>
+      {inner}
+    </RowMark>
   );
 }
