@@ -106,3 +106,94 @@ test("New agent on a phone with projects: a sheet listing them, the search waiti
   expect(parseFloat(await find.evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
   await noSidewaysScroll(page);
 });
+
+/** Stands in for Safari's visual viewport, so a test can raise the keyboard: `keyboard(page, 336)` covers that much, `0` lowers it. */
+async function fakeKeyboard(page: Page) {
+  await page.addInitScript(() => {
+    const view = new EventTarget() as EventTarget & { height: number; offsetTop: number; width: number };
+    view.height = innerHeight;
+    view.offsetTop = 0;
+    view.width = innerWidth;
+    Object.defineProperty(window, "visualViewport", { value: view });
+    (window as unknown as { keyboard: (px: number, scrolled: number) => void }).keyboard = (px, scrolled) => {
+      view.height = innerHeight - px;
+      // Safari scrolls the page under the keyboard to show the field.
+      view.offsetTop = scrolled;
+      view.dispatchEvent(new Event("resize"));
+    };
+  });
+}
+const keyboard = (page: Page, px: number, scrolled = 0) => page.evaluate(([px, scrolled]) => (window as unknown as { keyboard: (px: number, s: number) => void }).keyboard(px, scrolled), [px, scrolled]);
+
+test("with the keyboard up, a sheet and a chat's composer stay above it and the chat's header on top", async ({ page }) => {
+  await fakeKeyboard(page);
+  await open(page);
+  await page.getByRole("button", { name: "New agent" }).first().tap();
+  await expectSheet(page);
+  await keyboard(page, 336);
+  const sheet = page.locator("dialog[open]");
+  await expect.poll(async () => Math.round(((await sheet.boundingBox())!.y + (await sheet.boundingBox())!.height))).toBe(844 - 336);
+  expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await keyboard(page, 0);
+  await page.keyboard.press("Escape");
+  await page.goto("/#/topic/t1");
+  const composer = page.getByRole("textbox", { name: /Message/ });
+  await expect(composer).toBeVisible();
+  await keyboard(page, 336, 120);
+  // The app follows the part of the page still seen: its top at the scrolled offset, its bottom at the keys.
+  await expect.poll(async () => Math.round((await page.locator(".shell").boundingBox())!.y)).toBe(120);
+  const shell = (await page.locator(".shell").boundingBox())!;
+  expect(Math.round(shell.height)).toBe(844 - 336);
+  const field = (await composer.boundingBox())!;
+  expect(field.y + field.height).toBeLessThanOrEqual(120 + 844 - 336);
+  expect((await page.locator(".chat__head").boundingBox())!.y).toBeGreaterThanOrEqual(120);
+  await expect(page.locator(".dock")).toBeHidden();
+});
+
+test("home is the iOS app's: a large title, the screens in a dock, and pushed screens with a round back button", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("heading", { name: "Muxscope", level: 1 })).toBeVisible();
+  // The desktop's list of screens gives its room to the chats.
+  await expect(page.locator(".sidebar__nav")).toBeHidden();
+  const dock = page.getByRole("navigation", { name: "Screens" });
+  for (const name of ["Chats", "Overview", "Tasks", "Schedules", "Settings"]) {
+    const box = (await dock.getByRole("button", { name }).boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+  await noSidewaysScroll(page);
+  await dock.getByRole("button", { name: "Settings" }).tap();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  const back = page.getByRole("link", { name: "Chats" });
+  const box = (await back.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  // Beside the screen's title, never over it.
+  expect((await page.getByRole("heading", { name: "Settings" }).boundingBox())!.x).toBeGreaterThan(box.x + box.width);
+  await back.tap();
+  await expect(dock).toBeVisible();
+  // Select agents moved into the menu; the dock's circle starts one.
+  await page.getByRole("button", { name: "More" }).tap();
+  await expect(page.getByRole("menuitem", { name: "Select agents" })).toBeVisible();
+});
+
+test("in a chat your messages sit on the right, and a long press on a message opens its menu", async ({ page }) => {
+  await open(page, "reset", "#/topic/t1");
+  const mine = page.locator(".message--owner .bubble--owner").first();
+  await expect(mine).toBeVisible();
+  const bubble = (await mine.boundingBox())!;
+  expect(Math.round(bubble.x + bubble.width)).toBeGreaterThan(390 - 40);
+  // The chat's other header buttons are in its menu, as on iOS.
+  await expect(page.locator(".chat__head").getByRole("button", { name: "Search in chat" })).toBeHidden();
+  await noSidewaysScroll(page);
+  const answer = page.locator(".message--agent .bubble").last();
+  await answer.scrollIntoViewIfNeeded();
+  const at = (await answer.boundingBox())!;
+  const point = { x: Math.round(at.x + 20), y: Math.round(at.y + Math.min(at.height / 2, 12)) };
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  await page.waitForTimeout(700);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+  await expect(page.getByRole("menuitem", { name: "Copy" })).toBeVisible();
+});

@@ -17,8 +17,14 @@
   .shell {
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
+  /* With the keyboard up Safari scrolls the page under it; the app keeps to the part still seen,
+     so a chat's header stays on top and its composer right above the keys. */
   html.has-keyboard .shell {
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--visible-height, 100%);
     padding-bottom: 0;
+    transform: translateY(var(--visible-top, 0px));
   }
 
   /* Dialogs are sheets: the full width, from the bottom, above the keyboard. */
@@ -93,4 +99,211 @@
 /* A sheet holds the focus after a tap without a ring around all of it. */
 .dialog__frame:focus {
   outline: none;
+}
+
+/* MARK: Phone screens */
+
+.sidebar__title,
+.dock {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  /* The chat list: the actions in the corner, a large title, and a dock at the bottom. */
+  .sidebar {
+    position: relative;
+  }
+  .sidebar__head {
+    min-height: 52px;
+    padding: 0 var(--space-xs);
+  }
+  .sidebar__head .wordmark {
+    display: none;
+  }
+  .sidebar__head .btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .sidebar__title {
+    display: block;
+    padding: 0 var(--space-md) var(--space-xs);
+    font-size: 1.875rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.15;
+  }
+  .sidebar__summary {
+    margin-top: 0;
+  }
+  .sidebar__nav {
+    display: none;
+  }
+  .sidebar__search .kbd {
+    display: none;
+  }
+  .sidebar__list {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+  .dock {
+    position: fixed;
+    z-index: var(--z-sticky, 20);
+    inset-inline: max(var(--space-md), env(safe-area-inset-left)) max(var(--space-md), env(safe-area-inset-right));
+    bottom: max(var(--space-sm), env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    pointer-events: none;
+  }
+  html.has-keyboard .dock {
+    display: none;
+  }
+  .dock__bar,
+  .dock__action {
+    pointer-events: auto;
+    border: var(--rule-hair) solid var(--q-rule-2, var(--color-rule-2));
+    background: color-mix(in oklab, var(--q-paper-2, var(--color-paper-2)) 88%, transparent);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 6px 24px oklch(0% 0 0 / 0.28);
+  }
+  .dock__bar {
+    display: flex;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 28px;
+  }
+  .dock__item,
+  .dock__action {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 24px;
+    color: var(--q-ink-2, var(--color-ink-2));
+    background: transparent;
+    border: 0;
+  }
+  .dock__item[aria-current="page"] {
+    background: var(--q-paper-3, var(--color-paper-3, var(--color-rule)));
+    color: var(--q-ink, var(--color-ink));
+  }
+  .dock__count {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    min-width: 16px;
+    padding: 0 3px;
+    border-radius: 8px;
+    background: var(--color-paper);
+    font: 600 10px / 16px var(--font-mono);
+    color: var(--q-muted, var(--color-muted));
+  }
+  .dock__action {
+    width: 56px;
+    height: 56px;
+    border-radius: 28px;
+    color: var(--q-ink, var(--color-ink));
+  }
+
+  /* Pushed screens: a round back button where iOS puts it, beside the screen's own title. */
+  .shell.is-narrow .back-link {
+    position: absolute;
+    z-index: 3;
+    top: 6px;
+    left: 8px;
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: var(--rule-hair) solid var(--q-rule-2, var(--color-rule-2));
+    border-radius: 22px;
+    background: var(--q-paper-2, var(--color-paper-2));
+    color: var(--color-ink);
+    font-size: 0;
+    gap: 0;
+  }
+  .shell.is-narrow .back-link svg {
+    width: 20px;
+    height: 20px;
+  }
+  .shell.is-narrow .chat__head,
+  .shell.is-narrow .screen__head {
+    min-height: 56px;
+    padding-left: 60px;
+  }
+  .shell.is-narrow .overview__head {
+    padding-left: 52px;
+  }
+  .screen__head h1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Header buttons as large as a finger; the chat's extra ones live in its menu, as on iOS. */
+  .screen__head .btn,
+  .chat__head .btn {
+    min-height: 44px;
+  }
+  .screen__head .btn--icon,
+  .chat__head .btn--icon {
+    min-width: 44px;
+  }
+  .chat__actions > .btn--ghost:not([aria-label="More"]) {
+    display: none;
+  }
+
+  /* Your messages on the right, as bubbles; the agent's answers on the page. */
+  .message--owner .message__stack {
+    align-items: flex-end;
+  }
+  .message--owner .bubble--owner {
+    max-width: 85%;
+    border-radius: 18px;
+    padding: 8px 14px;
+  }
+  .message--owner .message__meta {
+    justify-content: flex-end;
+  }
+  /* A held message opens its menu; the hover buttons stay away. */
+  :root.js .message__actions {
+    display: none;
+  }
+  .message {
+    -webkit-touch-callout: none;
+  }
+
+  /* Controls a finger can hit. */
+  .btn {
+    min-height: 40px;
+  }
+  .btn--icon {
+    min-width: 40px;
+  }
+  .segmented__option {
+    min-height: 36px;
+  }
+  .composer .btn--icon,
+  .composer .icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* A project's header buttons keep their names for readers and show only their icons. */
+  .screen--project .screen__head .btn--ghost {
+    min-width: 44px;
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+    justify-content: center;
+  }
+
+  /* A list beside its detail shows the list alone until one is chosen. */
+  .screen__body--split .schedules__detail:has(> .empty:only-child) {
+    display: none;
+  }
 }
