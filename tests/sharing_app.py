@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_machine_live import PAGES, Device, connect, listening  # noqa: E402
 from app_transport import free_port  # noqa: E402
-from machines import BINARY, RELAY, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
+from machines import BINARY, RELAY, TOKEN, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
 from web_push import PushService, bun  # noqa: E402
 
 PEOPLE = ('georgi', 'ana')
@@ -70,7 +70,7 @@ def main():
     prefix = f'muxscope-test-{pid}-'
     name = 'groceries'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-sharing-app-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='mxsa-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
     sockets_of = {person: f'muxscope-test-peer-{pid}-{person}' for person in PEOPLE}
     seam = [{'name': person, 'display_name': person.capitalize(), 'admin': person == 'georgi',
              'socket': sockets_of[person]} for person in PEOPLE]
@@ -228,7 +228,7 @@ listen = "{relay_socket}"
         login = request(georgi, 'claude_login')
         assert login['ok'] and login['value']['plugin'] == 'running', login
         assert any(t['id'] == f'machine:{name}' for t in login['value']['targets']), login
-        assert 'token' not in json.dumps(login['value']).lower(), login
+        assert TOKEN not in json.dumps(login), 'the Claude login\'s status carried the token'
         print('PASS the admin\'s device lists its container project with the share, and the Claude login\'s status')
 
         assert not request(georgi, 'shares', 'set_role', {'id': share_id, 'role': 'viewer'})['ok']
