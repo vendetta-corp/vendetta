@@ -424,23 +424,21 @@ struct TableBlock: View {
     }
 }
 
-/// A tool call line in Claude Code's style: a dot, the tool, and what it was given.
+/// A tool call line: the tool, and what it was given.
 struct ToolCallLine: View {
     let name: String
     let detail: String?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("⏺").font(.caption).foregroundStyle(.green)
-            (Text(name).font(.callout.weight(.semibold))
-                // Paths have no spaces; let them wrap after each slash.
-                + Text(detail.map { "(\($0.replacingOccurrences(of: "/", with: "/\u{200B}")))" } ?? "")
-                .font(.callout.monospaced()).foregroundColor(.secondary))
+        // The verb in ink, what it was given in mono.
+        (Text(name).font(.callout.weight(.medium)).foregroundColor(Quiet.ink)
+            // Paths have no spaces; let them wrap after each slash.
+            + Text(detail.map { " " + $0.replacingOccurrences(of: "/", with: "/\u{200B}") } ?? "")
+            .font(.system(.footnote, design: .monospaced)).foregroundColor(Quiet.muted))
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(detail.map { "\(name): \($0)" } ?? name)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(detail.map { "\(name): \($0)" } ?? name)
     }
 }
