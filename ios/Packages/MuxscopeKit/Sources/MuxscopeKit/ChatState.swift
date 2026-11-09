@@ -50,11 +50,15 @@ public struct RequestResult: Equatable, Sendable {
     /// Why the worker refused it for a project machine; `message` says so for
     /// people. Nothing reached the machine, so it is never uncertain.
     public var refusal: WireRefusal?
+    /// Refused because too many requests already wait: it ran nothing, and a
+    /// read may be asked again ([`RequestRetry`]).
+    public var busy = false
 
     public init(
         request: String, ok: Bool, value: JSON = .null, message: String? = nil, uncertain: Bool = false,
-        refusal: WireRefusal? = nil
+        refusal: WireRefusal? = nil, busy: Bool = false
     ) {
+        self.busy = !ok && busy
         self.request = request
         self.ok = ok
         self.value = value
@@ -264,9 +268,9 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "error":
             let code = frame["code"].string ?? "error"
             let message = frame["message"].string ?? "Request failed"
-            if code == "request", let id = frame["id"].string {
+            if code == "request" || code == "busy", let id = frame["id"].string {
                 // Refused before it ran: certainly not applied.
-                return [.result(RequestResult(request: id, ok: false, message: message))]
+                return [.result(RequestResult(request: id, ok: false, message: message, busy: code == "busy"))]
             }
             if code == "request" {
                 return [.requestFailed(request: frame["request"].string ?? "", message: message)]

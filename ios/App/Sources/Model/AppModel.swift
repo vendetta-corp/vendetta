@@ -372,6 +372,8 @@ final class AppModel {
     @ObservationIgnored private var refreshing: [CheckedContinuation<Bool, Never>] = []
     @ObservationIgnored private var refreshes = 0
     @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
+    /// Requests the server refused as busy, until `request` reads it.
+    @ObservationIgnored private var busyRefused: Set<String> = []
     /// Messages sent from pages, by client ID, waiting to hear whether Muxscope took them.
     @ObservationIgnored private var sendWaiters: [String: CheckedContinuation<SendOutcome, Never>] = [:]
     /// Narrations being read, by request: where each piece's audio goes.
@@ -706,6 +708,7 @@ final class AppModel {
                 failFetch(String(result.request.dropFirst(Self.fetchPrefix.count)))
             case .result(let result):
                 if let refusal = result.refusal { refusals[result.request] = refusal }
+                if result.busy { busyRefused.insert(result.request) }
                 let message = result.message ?? "Request failed"
                 settle(
                     result.request,
@@ -2321,8 +2324,26 @@ final class AppModel {
         return await request(frame, timeout: timeout)
     }
 
-    /// Sends a frame under a fresh request ID and waits for its own reply.
+    /// Sends a frame under a fresh request ID and waits for its own reply. A
+    /// read the server refused as busy, having run nothing, is asked again
+    /// under the same ID after a pause; nothing else is ever resent.
     func request(_ fields: [String: JSON], id: String = UUID().uuidString, timeout: Double = 45) async -> RequestOutcome {
+        var outcome = await requestOnce(fields, id: id, timeout: timeout)
+        guard RequestRetry.isRead(fields) else {
+            busyRefused.remove(id)
+            return outcome
+        }
+        for pause in RequestRetry.busyPauses {
+            guard case .failed = outcome, busyRefused.remove(id) != nil else { break }
+            refusals.removeValue(forKey: id)
+            try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+            outcome = await requestOnce(fields, id: id, timeout: timeout)
+        }
+        busyRefused.remove(id)
+        return outcome
+    }
+
+    private func requestOnce(_ fields: [String: JSON], id: String, timeout: Double) async -> RequestOutcome {
         var frame = fields
         frame["request"] = .string(id)
         return await withCheckedContinuation { continuation in
