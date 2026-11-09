@@ -90,9 +90,10 @@ public struct JobStep: Equatable, Sendable, Identifiable {
 
 extension WireJob {
     /// Each step in order: done before the current one, the current one running,
-    /// failed, or done, and the rest waiting.
+    /// failed, or done, and the rest waiting. A running job with no step yet is
+    /// starting: every step waits.
     public var progress: [JobStep] {
-        let at = steps.firstIndex(of: step) ?? (state == .done ? steps.count - 1 : 0)
+        let at = step.flatMap { steps.firstIndex(of: $0) } ?? (state == .done ? steps.count - 1 : step == nil && state == .running ? -1 : 0)
         return steps.enumerated().map { index, name in
             let status: JobStep.Status
             if index < at || state == .done {
@@ -163,6 +164,9 @@ extension WireJob {
     }
 
     public var running: Bool { state == .running }
+
+    /// The step it is on in words, or "Starting" before the first.
+    public var stepText: String { step.map { Self.stepTitle($0, kind: kind) } ?? "Starting" }
 }
 
 /// The jobs as the server last sent them, newest first.
@@ -380,6 +384,8 @@ public enum SharingRequest: Equatable, Sendable {
     case removeProjectPlan(instance: String?, name: String, purge: Bool)
     case removeProject(instance: String?, plan: String, force: Bool)
     case shares
+    /// Every job now: asked on each connection, since missed events are not replayed.
+    case jobs
     case share(project: String, person: String)
     case unshare(id: String)
     case leave(id: String)
@@ -422,6 +428,7 @@ public enum SharingRequest: Equatable, Sendable {
             if force { args["force"] = true }
             return frame("projects", "remove", args)
         case .shares: return frame("shares", "list")
+        case .jobs: return frame("jobs", "list")
         case .share(let project, let person):
             return frame("shares", "share", ["project": .string(project), "person": .string(person)])
         case .unshare(let id): return frame("shares", "unshare", ["id": .string(id)])

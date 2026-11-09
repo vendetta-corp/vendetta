@@ -335,7 +335,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                         refusal: WireRefusal(frame: frame)))
             ]
         case "schedule_result", "task_result", "agents_result", "people_result", "projects_result", "shares_result",
-            "claude_login_result":
+            "jobs_result", "claude_login_result":
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true
             return [

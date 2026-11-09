@@ -238,7 +238,7 @@ final class AppModel {
     /// pushed: apart from `state`, so a change redraws only what shows them.
     private(set) var people: People?
     private(set) var shares: WireShares?
-    private(set) var jobs = Jobs()
+    var jobs = Jobs()
     /// Every person's instance, as the admin's People screen last read them.
     var instances: [WireInstance]?
     var instancesError: String?
