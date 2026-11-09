@@ -86,6 +86,8 @@ export function Home({ narrow }: { narrow: boolean }) {
 function useCanvasReads() {
   const linked = useApp((s) => s.link.kind === "online");
   const topics = useApp((s) => s.state.topics);
+  // While the board shows, its reads give the lists their colours too.
+  useEffect(() => store.boardShown(), []);
   useEffect(() => {
     if (!linked) return;
     const timer = setTimeout(() => void store.refreshCanvas(), 300);

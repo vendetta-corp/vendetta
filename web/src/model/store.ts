@@ -2146,10 +2146,20 @@ export class AppStore {
 
   /** When the lists last read the board for its colours. */
   private boardColorsAt = 0;
+  /** How many boards show, which read it themselves. */
+  private boards = 0;
 
-  /** The lists' project and manager colours are the board's: they read it, read-only, at most once a minute. */
+  /** A board shows until the returned function says it no longer does. */
+  boardShown(): () => void {
+    this.boards++;
+    return () => {
+      this.boards--;
+    };
+  }
+
+  /** The lists' project and manager colours are the board's: they read it, read-only, at most once a minute, unless a board shows and reads it. */
   readBoardColors(): void {
-    if (this.link.kind !== "online" || this.canvasRead || Date.now() - this.boardColorsAt < 60_000) return;
+    if (this.boards > 0 || this.link.kind !== "online" || this.canvasRead || Date.now() - this.boardColorsAt < 60_000) return;
     this.boardColorsAt = Date.now();
     void this.refreshCanvas();
   }
