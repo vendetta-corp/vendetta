@@ -161,6 +161,10 @@ impl Backend for Tmux {
         Tmux::zoom(self, viewport, location, zoomed)
     }
 
+    fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
+        Tmux::fit(self, location, width, height)
+    }
+
     fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
         Tmux::create_session(self, name, cwd)
     }

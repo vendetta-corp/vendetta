@@ -234,6 +234,12 @@ impl Hosts {
         Ok(self.host_of(server)?.sessions()?.1)
     }
 
+    /// Size the pane at `location` for a preview of `width`×`height`, where its
+    /// host may (see [`muxscope_host::Backend::fit`]).
+    pub(crate) fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
+        self.host_of(&location.server)?.fit(location, width, height)
+    }
+
     pub(crate) fn screen_at(&self, location: &TerminalRef) -> Result<Screen> {
         // A chooser previewing its own pane would mirror itself.
         let own = muxscope_protocol::process::descriptor(std::process::id(), 0)

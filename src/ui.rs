@@ -380,6 +380,33 @@ fn load_file_open() -> HashMap<String, bool> {
         .collect()
 }
 
+/// Ask the host to size a previewed pane that is not the preview's size, once
+/// per pane and size, again after a while if it still is not: a client that
+/// showed its window meanwhile sized it back. Hosts leave panes they may not
+/// size as they are, and a failure leaves the preview showing the pane as is.
+fn fit_preview(app: &mut App, hosts: &crate::host::Hosts, pane: &TerminalRef, size: (u16, u16)) {
+    let area = app.preview_area;
+    if area.is_empty() || size == (area.width, area.height) {
+        return;
+    }
+    if app
+        .preview_fit
+        .as_ref()
+        .is_some_and(|(fitted, width, height, at)| {
+            fitted == pane
+                && (*width, *height) == (area.width, area.height)
+                && at.elapsed() < PREVIEW_REFIT
+        })
+    {
+        return;
+    }
+    app.preview_fit = Some((pane.clone(), area.width, area.height, Instant::now()));
+    let _ = hosts.fit(pane, area.width, area.height);
+}
+
+/// How long the preview waits before asking again to fit a pane.
+const PREVIEW_REFIT: Duration = Duration::from_secs(3);
+
 fn save_file_open(open: &HashMap<String, bool>) {
     remember_value("project_file_open", serde_json::json!(open));
 }
@@ -843,6 +870,8 @@ struct App {
     preview_error: String,
     preview_scroll: Scroll,
     preview_area: Rect,
+    /// The pane and size the preview last asked its host to fit, and when.
+    preview_fit: Option<(TerminalRef, u16, u16, Instant)>,
     preview_pane: Option<TerminalRef>,
     /// The previewed machine agent's handle on the chooser's connection.
     /// A machine agent's screen, captured off this thread.
@@ -1214,6 +1243,7 @@ impl App {
             preview_error: String::new(),
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
+            preview_fit: None,
             preview_pane: None,
             machine_screens: None,
             preview_time: Instant::now() - Duration::from_secs(10),
@@ -7931,6 +7961,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 match crate::preview::capture(&hosts, &pane) {
                     Ok(preview) => {
+                        fit_preview(&mut app, &hosts, &pane, preview.size());
                         app.preview = Some(preview);
                         app.preview_error.clear();
                     }
