@@ -471,3 +471,11 @@
   margin-right: 5px;
   align-self: center;
 }
+/* In running text, as on the overview's lines. */
+.overview__bar {
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.overview__provider {
+  vertical-align: -1px;
+}

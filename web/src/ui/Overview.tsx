@@ -8,7 +8,7 @@ import { groupTitle } from "../kit/sharing";
 import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, headline, problemLabel, taskDue, when } from "../kit/overview";
 import { type AppStore, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
-import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
+import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, ProjectBar, ProviderIcon, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
 import { resumeConfirmation, useChatActions } from "./Sidebar";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
@@ -105,15 +105,25 @@ function Agent({ agent, now, onResume, onConfirm, latest }: { agent: OverviewAge
   const deletesMs = useApp((s) => (state === "exited" ? keptOf(s, agent).deletesMs : undefined));
   // Ready agents show only their last reply, so a long list stays short.
   const said = latest ? agent.peek?.slice(-1) : agent.peek;
-  const provider = PROVIDERS[agent.provider] ?? agent.provider;
+  const provider = agent.provider ? (
+    <>
+      {" · "}
+      <ProviderIcon provider={agent.provider} size={11} className="overview__provider" />
+    </>
+  ) : null;
   // A machine is named after its project: its badge stands where the project would.
   const meta = machine ? (
     <>
+      <ProjectBar project={agent.project} small className="overview__bar" />
       <MachineMark machine={machine} />
-      {provider && ` · ${provider}`}
+      {provider}
     </>
   ) : (
-    [agent.project, provider].filter(Boolean).join(" · ")
+    <>
+      {agent.project && <ProjectBar project={agent.project} small className="overview__bar" />}
+      {agent.project}
+      {provider}
+    </>
   );
   const body = (
     <>
@@ -338,7 +348,17 @@ export function OverviewPanel({ onClose }: { onClose?: () => void }) {
                   <a className="overview__item" href={`#/schedule/${encodeURIComponent(schedule.id)}`}>
                     <span className="overview__text">
                       <strong>{schedule.prompt || schedule.id}</strong>
-                      <span className="muted small">{[schedule.project, PROVIDERS[schedule.provider] ?? schedule.provider, schedule.file && "muxscope.toml"].filter(Boolean).join(" · ")}</span>
+                      <span className="muted small">
+                        {schedule.project && <ProjectBar project={schedule.project} small className="overview__bar" />}
+                        {schedule.project}
+                        {schedule.provider && (
+                          <>
+                            {schedule.project && " · "}
+                            <ProviderIcon provider={schedule.provider} size={11} className="overview__provider" />
+                          </>
+                        )}
+                        {schedule.file && `${schedule.project || schedule.provider ? " · " : ""}muxscope.toml`}
+                      </span>
                     </span>
                     <span className={cx("overview__when small", schedule.problem && "is-problem")}>
                       {schedule.problem ? problemLabel[schedule.problem] : schedule.next_ms !== undefined ? when(schedule.next_ms, now) : ""}
