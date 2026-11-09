@@ -1,0 +1,64 @@
+// Icons and placeholders centred by geometry, not by font metrics: measured in Chromium
+// and WebKit (iOS Safari and Brave), whose fonts differ, at phone size.
+import { type Locator, type Page, expect, test } from "@playwright/test";
+
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+
+test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, userAgent: IPHONE, deviceScaleFactor: 3 });
+
+async function open(page: Page, route: string) {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+}
+
+const centre = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+
+/** The button's icon sits in its middle, within a pixel each way. */
+async function expectCentred(button: Locator, name: string) {
+  await expect(button, name).toBeVisible();
+  const outer = (await button.boundingBox())!;
+  const icon = (await button.locator("svg").first().boundingBox())!;
+  const [a, b] = [centre(outer), centre(icon)];
+  expect(Math.abs(a.x - b.x), `${name}: icon ${b.x.toFixed(1)} vs button ${a.x.toFixed(1)} across`).toBeLessThanOrEqual(1);
+  expect(Math.abs(a.y - b.y), `${name}: icon ${b.y.toFixed(1)} vs button ${a.y.toFixed(1)} down`).toBeLessThanOrEqual(1);
+}
+
+test("a chat's header buttons, composer buttons, and placeholder are centred", async ({ page }) => {
+  // An idle chat, which offers Voice and Queue beside the field.
+  await open(page, "#/topic/t2");
+  await expectCentred(page.getByRole("link", { name: "Chats" }), "back");
+  await expectCentred(page.locator(".chat__head").getByRole("button", { name: "More" }), "more");
+  const row = page.locator(".composer__row");
+  await expectCentred(row.getByRole("button", { name: "Attach" }), "attach");
+  await expectCentred(row.getByRole("button", { name: /^Queue/ }), "queue");
+  await expectCentred(row.getByRole("button", { name: /^Voice/ }), "voice mode");
+  await expectCentred(row.getByRole("button", { name: "Record a voice message" }), "mic");
+  // The one line of the empty field: its line box in the middle of the field, level with the buttons.
+  const field = row.locator("textarea");
+  const line = await field.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const top = r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop);
+    const bottom = r.bottom - parseFloat(s.borderBottomWidth) - parseFloat(s.paddingBottom);
+    return { line: parseFloat(s.lineHeight), centre: (top + bottom) / 2, box: r.top + r.height / 2, content: bottom - top, font: parseFloat(s.fontSize) };
+  });
+  expect(line.font, "16px or Safari zooms into it").toBeGreaterThanOrEqual(16);
+  expect(Math.abs(line.content - line.line), "one line fills the field's content box").toBeLessThanOrEqual(1);
+  expect(Math.abs(line.centre - line.box), "the line box is the field's middle").toBeLessThanOrEqual(1);
+  const attach = centre((await row.getByRole("button", { name: "Attach" }).boundingBox())!);
+  expect(Math.abs(line.centre - attach.y), "the placeholder level with the + button").toBeLessThanOrEqual(1);
+  // With text, the send button takes the mic's place.
+  await field.fill("hello");
+  await expectCentred(row.getByRole("button", { name: "Send", exact: true }), "send");
+});
+
+test("the dock's buttons are centred", async ({ page }) => {
+  await open(page, "#/");
+  const dock = page.locator(".dock");
+  for (const name of ["Chats", "Overview", "Tasks", "Schedules", "Settings", "New agent"]) await expectCentred(dock.getByRole("button", { name, exact: true }), name);
+});
