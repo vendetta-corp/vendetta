@@ -348,6 +348,21 @@ final class MockSharing: @unchecked Sendable {
                 self.endReceived(MockSocket.live ?? socket, "r-ana-recipes")
             }
         }
+        // `-UITestNewProject NAME` (MUX_NEW_PROJECT): a container project made elsewhere 3 s after launch, as from another device.
+        if let name = MockSharing.option("-UITestNewProject", "MUX_NEW_PROJECT") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                self.projects["georgi", default: []].append([
+                    "name": .string(name), "state": "absent", "repo": .string("/home/georgi/projects/\(name)"),
+                    "origin": "new", "image_current": true, "memory": "4g", "agents": 0,
+                ])
+                _ = self.startJob(MockSocket.live ?? socket, kind: "project_create", instance: nil, target: name, steps: Self.projectSteps) {
+                    for at in self.projects["georgi", default: []].indices where self.projects["georgi"]![at]["name"]?.string == name {
+                        self.projects["georgi"]![at]["state"] = "running"
+                    }
+                }
+            }
+        }
         if let after = MockSharing.option("-UITestPromptAfter", "MUX_PROMPT_AFTER").flatMap(Double.init) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000))

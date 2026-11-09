@@ -733,7 +733,12 @@ final class AppModel {
                 if leftShares.isEmpty && toast?.text != text { toast = Toast(text: text, isWarning: true) }
             case .people(let people): adoptSharing(people: people)
             case .shares(let shares): adoptSharing(shares: shares)
-            case .jobs(let jobs): self.jobs = jobs
+            case .jobs(let jobs):
+                // Container projects are reread as a job to make, remove, or recreate one starts and ends,
+                // so home shows a new one building, then ready.
+                let changed = jobs.changedProjects(since: self.jobs)
+                self.jobs = jobs
+                for instance in changed { Task { await refreshContainerProjects(instance: instance) } }
             case .claudeLoginChanged:
                 if claudeLogin != nil { Task { await refreshClaudeLogin() } }
             case .pushRegistered:
