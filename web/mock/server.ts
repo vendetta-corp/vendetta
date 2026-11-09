@@ -738,9 +738,27 @@ function scheduleFrom(args: J, previous?: J): J | string {
   return record;
 }
 
+/** GET /empty: a fresh instance of a person who is not the admin, with no projects, chats, history, tasks, or schedules. */
+let empty = false;
+function emptyWorld() {
+  reset();
+  empty = true;
+  groups.length = 0;
+  for (const k of Object.keys(topics)) delete topics[k];
+  messages.length = 0;
+  tasks = [];
+  schedules = [];
+  projectFiles.length = 0;
+  delete features.admin;
+  delete (features as J).personal_hub;
+  sharing.installEmpty();
+  for (const ws of sockets) ws.close();
+}
+
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
 const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, machines });
 function reset() {
+  empty = false;
   marks.reset();
   launches.length = 0;
   resetMedia();
@@ -809,7 +827,7 @@ const historyEntries = (): J[] => {
     .filter((t) => !t.master || masterInHistory)
     .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: stoppedMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id, ...sharedEntry(t) }))
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
-  const ended = process.env.MOCK_DEMO ? demoEnded : [
+  const ended = empty ? [] : process.env.MOCK_DEMO ? demoEnded : [
     // An agent still starting: no activity yet.
     { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "starting", updated_ms: 0, conversation_key: "k-starting" },
     { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
@@ -2274,7 +2292,7 @@ function handle(ws: any, frame: J) {
         }
         case "projects":
           // Most recently used first, as the chooser ranks them: never alphabetical.
-          return ok({ sessions: process.env.MOCK_DEMO ? groups.map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })) : PROJECTS });
+          return ok({ sessions: empty ? [] : process.env.MOCK_DEMO ? groups.map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })) : PROJECTS });
         case "options":
           return ok(LAUNCH_OPTIONS);
         case "history":
@@ -2771,6 +2789,11 @@ Bun.serve({
       return new Response("reset");
     }
     const url = new URL(request.url);
+    if (url.pathname === "/empty") {
+      emptyWorld();
+      resetLink();
+      return new Response("empty");
+    }
     if (url.pathname === "/master-history") {
       masterInHistory = true;
       return new Response("listed");
