@@ -1,63 +1,50 @@
 import MuxscopeKit
 import SwiftUI
 
-/// An agent's timer in its chat: a ring and a live countdown while it runs,
-/// with Cancel; "Done" and the time it rang once it has; "Cancelled" if it
-/// was. Only the digits and the ring change as it ticks: the clock keeps the
-/// width of its widest reading, so nothing around it moves.
+/// An agent's timer in its chat, as Apple's Clock sets one: large light
+/// tabular numerals counting down with a small label, and one round Cancel in
+/// the running tone. Once done or cancelled it shows its length dimmed: ink
+/// weight shows the state. The clock keeps the width of its widest reading, so
+/// nothing around it moves as it ticks.
 struct TimerCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let timer: AgentTimer
 
-    static let ring: CGFloat = 46
+    static let control: CGFloat = 48
 
     var body: some View {
-        HStack(spacing: 12) {
-            switch timer.state {
-            case .running:
-                // Only the ring, the digits, and Cancel's due check tick, on the
-                // timer's own second boundaries; the card around them stays put.
-                ticking { now in
-                    TimerRing(progress: timer.elapsed(at: now, since: message.date), tint: .app, symbol: "timer")
-                }
-                VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                switch timer.state {
+                case .running:
+                    // Only the digits and Cancel's due check tick, on the timer's
+                    // own second boundaries; the card around them stays put.
                     ZStack(alignment: .leading) {
-                        Text(AgentTimer.widest(total)).hidden()
+                        BigNumerals(text: AgentTimer.widest(total)).hidden()
                         ticking { now in
                             let left = timer.remaining(at: now)
-                            Text(AgentTimer.clock(left)).accessibilityLabel("\(AgentTimer.clock(left)) left")
+                            BigNumerals(text: AgentTimer.clock(left)).accessibilityLabel("\(AgentTimer.clock(left)) left")
                         }
                     }
-                    .font(.title2.weight(.semibold).monospacedDigit())
-                    label
+                    label(nil)
+                case .done:
+                    BigNumerals(text: AgentTimer.clock(total), finished: true)
+                    label(Text("Done ") + Text(timer.ends, format: .dateTime.hour().minute()).monospacedDigit())
+                case .cancelled:
+                    BigNumerals(text: AgentTimer.clock(total), finished: true)
+                    label(Text("Cancelled"))
                 }
-                Spacer(minLength: 8)
+            }
+            Spacer(minLength: 8)
+            if timer.state == .running {
                 ticking { now in cancel(due: timer.remaining(at: now) == 0) }
-            case .done:
-                TimerRing(progress: 1, tint: (message.alert ?? .ping).tint, symbol: "bell.fill")
-                VStack(alignment: .leading, spacing: 1) {
-                    // One text, so the time shares the word's baseline.
-                    (Text("Done").font(.title2.weight(.semibold))
-                        + Text("  ") + Text(timer.ends, format: .dateTime.hour().minute())
-                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary))
-                    label
-                }
-                Spacer(minLength: 0)
-            case .cancelled:
-                TimerRing(progress: 0, tint: .secondary, symbol: "xmark")
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Cancelled").font(.title2.weight(.semibold)).foregroundStyle(.secondary)
-                    label
-                }
-                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Quiet.Metrics.insetPad)
+        .padding(.vertical, 8)
         .frame(maxWidth: 340, alignment: .leading)
-        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(tint.opacity(0.45), lineWidth: 1))
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibility)
         .accessibilityIdentifier("timer-\(timer.state.rawValue)")
@@ -74,18 +61,12 @@ struct TimerCard: View {
     /// The countdown's whole length in seconds, from when the agent set it.
     private var total: Int { max(0, Int(timer.ends.timeIntervalSince(message.date).rounded(.up))) }
 
-    private var tint: Color {
-        switch timer.state {
-        case .running: .app
-        case .done: (message.alert ?? .ping).tint
-        case .cancelled: .gray
-        }
-    }
-
-    private var label: some View {
-        Text(message.text.isEmpty ? "Timer" : message.text)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+    /// The timer's name, after its state once it has ended.
+    private func label(_ state: Text?) -> some View {
+        let name = Text(message.text.isEmpty ? "Timer" : message.text)
+        return (state.map { $0 + Text(" · ") + name } ?? name)
+            .font(Quiet.Fonts.rowSecondary)
+            .foregroundStyle(timer.state == .running ? Quiet.ink2 : Quiet.muted)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -102,15 +83,21 @@ struct TimerCard: View {
     /// Cancel while it runs; once due, the server rings it.
     @ViewBuilder private func cancel(due: Bool) -> some View {
         if model.cancellingTimers.contains(timer.id) {
-            ProgressView().frame(minWidth: 72, minHeight: 34)
+            ProgressView().frame(width: Self.control, height: Self.control)
         } else {
-            Button("Cancel") {
+            Button {
                 Haptics.select()
                 Task { await model.cancelTimer(timer.id) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Quiet.live)
+                    .frame(width: Self.control, height: Self.control)
+                    .background(Quiet.live.opacity(0.16), in: Circle())
+                    .contentShape(Circle())
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .frame(minHeight: 34)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel")
             .disabled(due)
             .opacity(due ? 0 : 1)
             .accessibilityHidden(due)
@@ -122,27 +109,5 @@ struct TimerCard: View {
     /// as the shown second changes.
     static func anchor(_ timer: AgentTimer, now: Date = Date()) -> Date {
         timer.ends.addingTimeInterval(-max(0, timer.ends.timeIntervalSince(now).rounded(.up)))
-    }
-}
-
-/// How much of a timer has passed, as a ring around its symbol.
-struct TimerRing: View {
-    var progress: Double
-    var tint: Color
-    var symbol: String
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(tint.opacity(0.2), lineWidth: 4)
-            Circle()
-                .trim(from: 0, to: progress)
-                .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(tint)
-        }
-        .frame(width: TimerCard.ring, height: TimerCard.ring)
-        .accessibilityHidden(true)
     }
 }
