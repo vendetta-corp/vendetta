@@ -105,6 +105,8 @@ export interface RequestResult {
   uncertain: boolean;
   /** The worker refused it for a project machine before anything reached it; `message` says why. */
   reason?: Wire.Refusal;
+  /** Refused because too many requests already wait: it ran nothing, and a read may be asked again. */
+  busy?: boolean;
 }
 
 /** Side effects of applying a server frame, for the UI layer to act on. */
@@ -159,9 +161,9 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
       const code = str(f.code) ?? "error";
       const message = str(f.message) ?? "Request failed";
       const requestId = str(f.id);
-      if (code === "request" && requestId) {
+      if ((code === "request" || code === "busy") && requestId) {
         // Refused before it ran: certainly not applied.
-        return [state, [{ type: "result", result: { request: requestId, ok: false, message, value: null, uncertain: false } }]];
+        return [state, [{ type: "result", result: { request: requestId, ok: false, message, value: null, uncertain: false, ...(code === "busy" ? { busy: true } : {}) } }]];
       }
       if (code === "request") return [state, [{ type: "requestFailed", request: str(f.request) ?? "", message }]];
       return [state, [{ type: "rejected", code, message }]];

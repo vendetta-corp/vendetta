@@ -703,3 +703,47 @@ describe("jobs after a reconnect", () => {
     expect(store.state.jobs?.[0].step).toBe("home");
   });
 });
+
+describe("a request refused as busy", () => {
+  it("is asked again after a pause when it only reads, and settles with the answer", async () => {
+    vi.useFakeTimers();
+    const { store, sent, receive } = connected();
+    const listed = store.refreshJobs();
+    expect(sent.at(-1)).toMatchObject({ type: "jobs", action: "list" });
+    receive({ type: "error", code: "busy", request: "jobs", id: sent.at(-1)!.request, message: "Too many requests at once; try again shortly" });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ type: "jobs", action: "list" });
+    expect(sent[1].request).not.toBe(sent[0].request);
+    receive({ type: "jobs_result", request: sent[1].request, action: "list", ok: true, value: { jobs: [{ id: "j1", kind: "instance_add", target: "mira", steps: [], state: "running", started_ms: 1 }] } });
+    await listed;
+    expect(store.state.jobs?.map((j) => j.id)).toEqual(["j1"]);
+    vi.useRealTimers();
+  });
+
+  it("stops after about ten seconds of pauses", async () => {
+    vi.useFakeTimers();
+    const { store, sent, receive } = connected();
+    const outcome = store.call("projects", "list");
+    for (let i = 0; i < 10; i++) {
+      receive({ type: "error", code: "busy", request: "projects", id: sent.at(-1)!.request, message: "busy" });
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    expect(sent).toHaveLength(6);
+    expect(await outcome).toMatchObject({ kind: "failed", busy: true });
+    vi.useRealTimers();
+  });
+
+  it("is never sent again when it changes something", async () => {
+    vi.useFakeTimers();
+    const { store, sent, receive } = connected();
+    const outcome = store.call("agents", "create", { project: "shop" });
+    receive({ type: "error", code: "busy", request: "agents", id: sent.at(-1)!.request, message: "Too many requests at once; try again shortly" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sent).toHaveLength(1);
+    expect(await outcome).toMatchObject({ kind: "failed", busy: true, message: "Too many requests at once; try again shortly" });
+    vi.useRealTimers();
+  });
+});
