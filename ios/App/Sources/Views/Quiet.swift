@@ -890,9 +890,14 @@ extension Quiet {
 }
 
 /// A manager's own colour, the same on every device and on the web: FNV-1a
-/// 32-bit of its chat id's UTF-8 bytes, modulo the board's 12 colours, moved
-/// one on where it would match its project's.
+/// 32-bit of its chat id's UTF-8 bytes picks one of the board's cool and
+/// violet colours, moved one on where it would match its project's. The
+/// reds, oranges and yellows stay the attention states' alone.
 enum ManagerColor {
+    /// The board colours a manager may take: green to magenta. Amber, lime,
+    /// rose and orange read as a question or an approval.
+    static let allowed: [UInt32] = [2, 3, 4, 5, 6, 7, 8, 9]
+
     static func fnv1a(_ key: String) -> UInt32 {
         var hash: UInt32 = 2_166_136_261
         for byte in key.utf8 {
@@ -903,8 +908,9 @@ enum ManagerColor {
     }
 
     static func index(hash: UInt32, projectColor: UInt32?) -> UInt32 {
-        let index = hash % 12
-        return index == projectColor ? (index + 1) % 12 : index
+        let slot = Int(hash % UInt32(allowed.count))
+        let index = allowed[slot]
+        return index == projectColor ? allowed[(slot + 1) % allowed.count] : index
     }
 
     static func index(key: String, projectColor: UInt32?) -> UInt32 {
