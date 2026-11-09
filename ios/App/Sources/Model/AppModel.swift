@@ -716,7 +716,6 @@ final class AppModel {
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
                 prerenderRecent()
-                Task { [weak self] in await self?.refreshSharing() }
             case .unshared(let topic, let project, let by):
                 // Its chat is gone: never left open with a composer that would send elsewhere.
                 if wide, selection == .topic(topic) { selection = nil }
