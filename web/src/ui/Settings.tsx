@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Logo, Segmented, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ClaudeLoginPanel, PeopleRow } from "./Sharing";
 
 function deviceName(): string {
@@ -170,7 +170,7 @@ export function Settings() {
       <div className="screen__body">
         <div className="settings">
           <section className="panel">
-            <h2>Connection</h2>
+            <SectionLabel title="Connection" />
             <div className="setting">
               <Server size={18} aria-hidden />
               <div className="setting__text">
@@ -195,13 +195,13 @@ export function Settings() {
           </section>
           {admin && (
             <section className="panel">
-              <h2>People</h2>
+              <SectionLabel title="People" />
               <PeopleRow />
             </section>
           )}
           {admin && <ClaudeLoginPanel />}
           <section className="panel">
-            <h2>Appearance</h2>
+            <SectionLabel title="Appearance" />
             <div className="setting">
               <span className="setting__text">
                 <strong>Theme</strong>
@@ -219,11 +219,11 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>Color</h2>
+            <SectionLabel title="Color" />
             <AccentPicker />
           </section>
           <section className="panel">
-            <h2>Chats</h2>
+            <SectionLabel title="Chats" />
             <div className="setting">
               <Layers size={18} aria-hidden />
               <div className="setting__text">
@@ -264,7 +264,7 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>Notifications</h2>
+            <SectionLabel title="Notifications" />
             <div className="setting">
               {notifications ? <Bell size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
               <div className="setting__text">
@@ -307,7 +307,7 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>Alerts</h2>
+            <SectionLabel title="Alerts" />
             <div className="setting">
               {alertSounds ? <BellRing size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
               <div className="setting__text">
@@ -350,11 +350,11 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>Listening</h2>
+            <SectionLabel title="Listening" />
             <p className="muted small">{narration ? "Replies are read with the server’s voice, and cached in this browser so a replay is instant." : "The server has no voice service, so the browser’s own voice reads replies."}</p>
           </section>
           <section className="panel">
-            <h2>This browser</h2>
+            <SectionLabel title="This browser" />
             <div className="setting">
               <Unlink size={18} aria-hidden />
               <div className="setting__text">
@@ -373,29 +373,27 @@ export function Settings() {
             </div>
           </section>
           <section className="panel">
-            <h2>About</h2>
-            <dl className="facts">
-              <div>
-                <dt>Version</dt>
-                <dd className="num">{__APP_VERSION__}</dd>
-              </div>
-              <div>
-                <dt>Build</dt>
-                <dd className="mono">{__APP_COMMIT__}</dd>
-              </div>
-            </dl>
+            <SectionLabel title="About" />
+            <RuledTable label="About">
+              <RuledRow label="Version" mono>
+                {__APP_VERSION__}
+              </RuledRow>
+              <RuledRow label="Build" mono>
+                {__APP_COMMIT__}
+              </RuledRow>
+            </RuledTable>
           </section>
           <section className="panel">
-            <h2>Keyboard</h2>
-            <dl className="facts shortcuts">
-              <div><dt>Search chats</dt><dd><kbd className="kbd">Ctrl K</kbd></dd></div>
-              <div><dt>Search in chat</dt><dd><kbd className="kbd">/</kbd></dd></div>
-              <div><dt>Next or previous chat</dt><dd><kbd className="kbd">Alt ↓</kbd> <kbd className="kbd">Alt ↑</kbd></dd></div>
-              <div><dt>Send</dt><dd><kbd className="kbd">Enter</kbd></dd></div>
-              <div><dt>New line</dt><dd><kbd className="kbd">Shift Enter</kbd></dd></div>
-              <div><dt>Add to queue</dt><dd><kbd className="kbd">Ctrl Enter</kbd></dd></div>
-              <div><dt>Talk to Master</dt><dd><kbd className="kbd">Alt M</kbd></dd></div>
-            </dl>
+            <SectionLabel title="Keyboard" />
+            <RuledTable label="Keyboard" className="shortcuts">
+              <RuledRow label="Search chats"><kbd className="kbd">Ctrl K</kbd></RuledRow>
+              <RuledRow label="Search in chat"><kbd className="kbd">/</kbd></RuledRow>
+              <RuledRow label="Next or previous chat"><kbd className="kbd">Alt ↓</kbd> <kbd className="kbd">Alt ↑</kbd></RuledRow>
+              <RuledRow label="Send"><kbd className="kbd">Enter</kbd></RuledRow>
+              <RuledRow label="New line"><kbd className="kbd">Shift Enter</kbd></RuledRow>
+              <RuledRow label="Add to queue"><kbd className="kbd">Ctrl Enter</kbd></RuledRow>
+              <RuledRow label="Talk to Master"><kbd className="kbd">Alt M</kbd></RuledRow>
+            </RuledTable>
           </section>
         </div>
       </div>

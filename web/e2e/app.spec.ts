@@ -2740,7 +2740,7 @@ test("voice links start voice mode with Master or a chat", async ({ page }) => {
 
 test("names its version and build in settings", async ({ page }) => {
   await open(page, "#/settings");
-  await expect(page.locator(".facts", { hasText: "Version" })).toContainText("1.0.0");
+  await expect(page.locator(".q-ruled", { hasText: "Version" })).toContainText("1.0.0");
 });
 
 test("reads a schedule's history when opened straight from its address", async ({ page }) => {

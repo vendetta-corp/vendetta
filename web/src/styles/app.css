@@ -6359,13 +6359,50 @@ button.task__body:hover {
   color: var(--color-muted);
 }
 
-/* Settings and pins */
+/* Settings and pins: quiet sections, each setting a plain row under a hairline. */
 .settings {
   max-width: 720px;
   margin: 0 auto;
-  padding: var(--space-md) var(--space-lg) var(--space-2xl);
+  padding: 0 var(--space-lg) var(--space-2xl);
   display: grid;
-  gap: var(--space-md);
+}
+.settings > .panel {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+/* A panel another screen draws here (People's Claude login) reads as a section label too. */
+.settings > .panel > h2 {
+  margin-top: var(--q-section-above);
+  padding-bottom: var(--q-section-below);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+  font-size: var(--q-section);
+  font-weight: 600;
+  color: var(--q-muted);
+}
+.settings > .panel > .setting,
+.settings > .panel > .login-targets {
+  padding: 10px 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.settings > .panel > .setting:last-child {
+  border-bottom: 0;
+}
+.settings > .panel > p {
+  padding: 10px 0;
+}
+.settings > .panel > .setting > svg {
+  color: var(--q-muted);
+}
+.settings .setting__text strong {
+  font-weight: 500;
+}
+.settings .setting__text .muted {
+  color: var(--q-muted);
+}
+.settings .q-ruled {
+  padding-top: 2px;
 }
 .setting {
   display: flex;
@@ -6440,6 +6477,7 @@ button.task__body:hover {
 }
 .shortcuts dd {
   display: flex;
+  align-items: center;
   gap: var(--space-2xs);
   justify-content: flex-end;
 }
