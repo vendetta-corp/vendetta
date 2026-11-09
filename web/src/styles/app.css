@@ -1383,6 +1383,10 @@ input[type="range"] {
   color: var(--q-ink-2);
   overflow-wrap: anywhere;
 }
+/* It opens in place as the row comes to need the owner: opacity only, 150 ms. */
+.row__ask {
+  animation: q-open var(--q-dur) var(--q-ease);
+}
 .row__ask.is-call {
   font: 400 var(--q-meta) / 1.5 var(--font-mono);
 }
