@@ -746,7 +746,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
               <TeamTags topic={live ? entry.topic : undefined} part="member" className="row__lead" />
             </span>
             {entry.exited && <DeletesIn deletesMs={entry.deletesMs} className="row__deletes" />}
-            {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <span className="visually-hidden">{stateLabel[entry.state]}</span>}
+            {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <StateDot state={entry.state} size={8} />}
             {entry.state !== "starting" && entry.updatedMs > 0 && <span className="row__time num">{age(entry.updatedMs)}</span>}
           </span>
         </span>
