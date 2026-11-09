@@ -783,6 +783,8 @@ export class AppStore {
       void this.refreshPeople();
       void this.refreshShares();
       if (this.state.admin && this.instances) void this.refreshInstances();
+      this.boardColorsAt = 0;
+      this.readBoardColors();
     }
     if (state.kind === "refused") {
       if (state.code === "pairing" || !this.hasCredentials) {
@@ -2140,6 +2142,16 @@ export class AppStore {
       this.overviewError = outcome.message;
     }
     this.changed();
+  }
+
+  /** When the lists last read the board for its colours. */
+  private boardColorsAt = 0;
+
+  /** The lists' project and manager colours are the board's: they read it, read-only, at most once a minute. */
+  readBoardColors(): void {
+    if (this.link.kind !== "online" || this.canvasRead || Date.now() - this.boardColorsAt < 60_000) return;
+    this.boardColorsAt = Date.now();
+    void this.refreshCanvas();
   }
 
   /** Rereads the canvas; asked again while a read is out, it reads once more after it, and both callers wait for that. */

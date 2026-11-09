@@ -12,12 +12,12 @@ import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOP
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn, overdue } from "../kit/tasks";
-import { type TeamFold, between, count, foldTeams, inTeams, managerChoices, teamSize } from "../kit/teams";
+import { type TeamFold, between, count, foldTeams, inTeams, isManager, managerChoices, teamSize } from "../kit/teams";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu, ChatMark, RowMark, StateGlyph, TintedStatus, UnreadDot, age } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu, ChatMark, StateGlyph, TintedStatus, UnreadDot, age, ManagerMark, ProjectBar, ProjectTile, ProviderIcon, colored, colorStyle, useManagerColor } from "./common";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -25,7 +25,7 @@ import { ChoicePicker, TeamChoicesDialog, teamDefaults } from "./TeamChoices";
 import { type SwipeAction, usePullToRefresh, useReorder, useSwipeActions } from "./touch";
 import { UsageDialog } from "./Usage";
 import { ContainerDialog, SharedMark, SharesMark, useSharedStart } from "./Sharing";
-import { allows } from "../kit/sharing";
+import { allows, groupTitle } from "../kit/sharing";
 
 type Tab = "chats" | "history";
 /** How the chat list shows projects: every agent in one tree, or a list of projects to open. */
@@ -298,6 +298,38 @@ export function teamProps(fold: TeamFold | undefined, foldable: boolean): TeamPr
   return fold ? { team: fold.members, folded: fold.folded, urgent: fold.urgent, attention: fold.attention, foldable } : {};
 }
 
+/**
+ * A team's rails, in its managers' colours: on a member, one for each manager it is listed
+ * beneath, down the gutter its fold sits in; on an open manager, the start of its own.
+ */
+function TeamRails({ topic, depth, open }: { topic: string; depth: number; open: boolean }) {
+  const chain = useApp((s) => {
+    const ids: string[] = [];
+    let id = s.state.topics[topic]?.managedBy;
+    for (let i = 0; i < depth && id; i++) {
+      ids.unshift(id);
+      id = s.state.topics[id]?.managedBy;
+    }
+    return ids.join("\n");
+  });
+  return (
+    <>
+      {chain
+        .split("\n")
+        .filter(Boolean)
+        .map((manager, level) => (
+          <TeamRail key={manager} manager={manager} level={level} />
+        ))}
+      {open && <TeamRail manager={topic} start />}
+    </>
+  );
+}
+
+function TeamRail({ manager, level = 0, start = false }: { manager: string; level?: number; start?: boolean }) {
+  const color = useManagerColor(manager);
+  return <span className={cx("team-rail", start && "is-start", ...colored(color))} style={{ ...colorStyle(color), "--level": level } as React.CSSProperties} aria-hidden />;
+}
+
 /** A folded team's summary: how many members it hides, and the most urgent of them needing the owner. */
 function FoldedTeam({ team, urgent, attention }: { team: number; urgent?: AgentState; attention: number }) {
   const label = `${count(team, "member")} hidden${attention ? `, ${attention} need${attention === 1 ? "s" : ""} you` : ""}`;
@@ -374,7 +406,11 @@ export const TopicRow = memo(function TopicRow({
           {checked && <Check size={12} strokeWidth={2.5} />}
         </span>
       )}
-      <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+      {isManager(topic) && !topic.avatar ? (
+        <ManagerMark topic={topic.id} state={topic.state} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+      ) : (
+        <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+      )}
       <span className="row__body">
         <span className="row__top">
           {unreadCount > 0 && <UnreadDot muted={topic.muted} />}
@@ -430,6 +466,7 @@ export const TopicRow = memo(function TopicRow({
       }}
     >
       {swipe.layer}
+      {(depth > 0 || (team !== undefined && !folded)) && <TeamRails topic={topic.id} depth={depth} open={team !== undefined && !folded} />}
       {team !== undefined && (
         <button
           type="button"
@@ -528,6 +565,8 @@ function StateCounts({ summary, className, fit = false }: { summary?: ProjectSum
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(parent);
+    // The name settles once its font has loaded: measure again then too.
+    for (const el of parent.children) if (el !== own) observer.observe(el);
     return () => observer.disconnect();
   }, [fit, key]);
   if (!summary) return null;
@@ -615,6 +654,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
       </button>
       <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
+        <ProjectBar project={section.title} />
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
@@ -654,7 +694,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
   return (
     <div className={cx("row", "project-row", summary.attention > 0 && "needs-you", summary.unread > 0 && "is-unread")} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
       <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}${summary.fileNeed ? `. ${FILE_NEED_TITLE[summary.fileNeed]}` : ""}`}>
-        <RowMark icon={<Folder size={16} />} className="project-row__icon" />
+        <ProjectTile project={summary.name} className="project-row__icon" />
         <span className="row__body">
           <span className="row__top">
             {summary.unread > 0 && <UnreadDot />}
@@ -679,6 +719,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
   const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
   const muted = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.muted);
+  const manager = useApp((s) => isManager(entry.topic ? s.state.topics[entry.topic] : undefined));
   // The Master's conversation is never the owner's to keep.
   const master = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.master);
   const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
@@ -732,7 +773,11 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
     >
       {swipe.layer}
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
-        <ChatMark state={entry.state} avatar={avatar} dim={entry.exited || machineDown(entry.machine)} />
+        {manager && live && entry.topic && !avatar ? (
+          <ManagerMark topic={entry.topic} state={entry.state} dim={entry.exited || machineDown(entry.machine)} />
+        ) : (
+          <ChatMark state={entry.state} avatar={avatar} dim={entry.exited || machineDown(entry.machine)} />
+        )}
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
@@ -746,8 +791,13 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
             <span className="row__subtitle row__meta">
               <TeamTags topic={live ? entry.topic : undefined} part="manager" className="line-tag" />
               {/* A machine is named after its project: its badge stands where the project would. */}
+              <ProjectBar project={entry.shared ? groupTitle({ name: entry.project, sharedBy: entry.shared.by }) : entry.project} small className="row__bar" />
               {entry.machine ? <MachineMark machine={entry.machine} /> : <span className="row__project">{highlight(entry.project, query)}</span>}
-              {entry.provider && <span className="row__provider">{PROVIDER_NAMES[entry.provider] ?? entry.provider}</span>}
+              {entry.provider && (
+                <span className="row__provider">
+                  <ProviderIcon provider={entry.provider} />
+                </span>
+              )}
               {/* Its manager on this line, so the name keeps the first. */}
               <TeamTags topic={live ? entry.topic : undefined} part="member" className="row__lead" />
             </span>
@@ -1034,6 +1084,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
           <ChevronLeft size={16} aria-hidden />
         </button>
         <a className="project__toggle" href={`#/${routePath({ kind: "project", project: summary.name })}`} title="Open the project with all its agents">
+          <ProjectBar project={summary.name} />
           <span className="project__name">{summary.name}</span>
           {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
           <StateCounts summary={summary} className="project__counts" fit />
@@ -1555,6 +1606,14 @@ export function Sidebar() {
   const schedules = useApp((s) => s.schedules?.schedules.length ?? 0);
   const narrow = useApp(() => window.innerWidth < 900);
   const voiceOn = useApp((s) => s.state.transcription);
+  // Projects' colours are the board's: read it once online, and again when a listed project has none yet.
+  const uncolored = useApp((s) => {
+    const framed = new Set((s.canvas?.frames ?? []).map((f) => f.project));
+    return Object.values(s.state.groups).filter((g) => !framed.has(groupTitle(g))).length;
+  });
+  useEffect(() => {
+    if (link.kind === "online") store.readBoardColors();
+  }, [link.kind, uncolored]);
   const [query, setQueryText] = useState("");
   // Each search starts on titles; clearing it forgets a picked scope.
   const [scope, setScope] = useState<SearchScope>(INITIAL_SCOPE);
