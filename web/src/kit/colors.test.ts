@@ -1,19 +1,19 @@
 import { describe, expect, test } from "vitest";
-import { boardColors, fnv1a32, managerColor, managerIndex } from "./colors";
+import { MANAGER_COLORS, boardColors, fnv1a32, managerColor, managerIndex } from "./colors";
 import { parseCanvas } from "./canvas";
 
 // COLOR-DECISIONS.md's test vectors, which iOS checks too.
 describe("a manager's colour", () => {
   const rows: [string, number, number | undefined, number][] = [
-    ["", 0x811c9dc5, undefined, 1],
-    ["a", 0xe40c292c, undefined, 4],
-    ["t1762681234567000", 0xc78b59d9, undefined, 5],
-    ["t1762681234567000", 0xc78b59d9, 5, 6],
-    ["t1762681234567001", 0xc68b5846, 3, 6],
-    ["t-lead", 0x93a0aba8, undefined, 4],
-    ["t-store", 0x1ece318b, undefined, 7],
-    ["t-checkout", 0x83b9b8ce, undefined, 10],
-    ["tΩβ", 0xb2c89a8a, undefined, 10],
+    ["", 0x811c9dc5, undefined, 7],
+    ["a", 0xe40c292c, undefined, 6],
+    ["t1762681234567000", 0xc78b59d9, undefined, 3],
+    ["t1762681234567000", 0xc78b59d9, 3, 4],
+    ["t1762681234567001", 0xc68b5846, 3, 8],
+    ["t-lead", 0x93a0aba8, undefined, 2],
+    ["t-store", 0x1ece318b, undefined, 5],
+    ["t-checkout", 0x83b9b8ce, undefined, 8],
+    ["tΩβ", 0xb2c89a8a, undefined, 4],
   ];
   for (const [key, hash, project, index] of rows) {
     test(`${JSON.stringify(key)} with project colour ${project ?? "none"} is ${index}`, () => {
@@ -21,9 +21,11 @@ describe("a manager's colour", () => {
       expect(managerColor(key, project)).toBe(index);
     });
   }
-  test("one past the last colour wraps to the first", () => {
-    expect(managerIndex(0x0000000b, 11)).toBe(0);
-    expect(managerIndex(23, 11)).toBe(0);
+  test("one past the last allowed colour wraps to the first", () => {
+    expect(managerIndex(0x00000007, 9)).toBe(2);
+  });
+  test("a manager never wears amber, lime, rose or orange", () => {
+    for (let hash = 0; hash < 64; hash++) for (const project of [undefined, ...Array.from({ length: 12 }, (_, i) => i)]) expect(MANAGER_COLORS).toContain(managerIndex(hash, project));
   });
 });
 

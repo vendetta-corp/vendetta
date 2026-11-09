@@ -1,6 +1,6 @@
 // Colour that means something in the lists: each project's board colour, and
 // each manager's own, the same on every device (COLOR-DECISIONS.md).
-import { PROJECT_COLORS, type Canvas } from "./canvas";
+import type { Canvas } from "./canvas";
 
 /** FNV-1a 32-bit of the text's UTF-8 bytes. */
 export function fnv1a32(text: string): number {
@@ -12,10 +12,17 @@ export function fnv1a32(text: string): number {
   return h >>> 0;
 }
 
-/** The palette index a hash picks, moved on by one when it is the project's own colour. */
+/**
+ * The board colours a manager may take: green round to magenta. Amber, lime, rose and orange
+ * would read as the states that need the owner, so managers never wear them.
+ */
+export const MANAGER_COLORS = [2, 3, 4, 5, 6, 7, 8, 9] as const;
+
+/** The manager colour a hash picks, moved on to the next allowed one when it is the project's own colour. */
 export function managerIndex(hash: number, project?: number): number {
-  const i = hash % PROJECT_COLORS;
-  return project === i ? (i + 1) % PROJECT_COLORS : i;
+  const slot = (hash >>> 0) % MANAGER_COLORS.length;
+  const i = MANAGER_COLORS[slot];
+  return project === i ? MANAGER_COLORS[(slot + 1) % MANAGER_COLORS.length] : i;
 }
 
 /**
