@@ -102,8 +102,9 @@ struct ChatView: View {
     }
 
     /// Where a chat's agent runs: its project and provider, those the app knows.
-    private func runsIn(_ info: Topic) -> [String?] {
-        let provider = model.history.first { $0.topic == info.id }?.provider
+    /// `provider: false` where the provider shows as its icon instead.
+    private func runsIn(_ info: Topic, provider named: Bool = true) -> [String?] {
+        let provider = named ? model.history.first { $0.topic == info.id }?.provider : nil
         return [info.group == nil ? nil : model.state.projectName(info), provider.map(NewAgentSheet.providerName)]
     }
 
@@ -111,7 +112,8 @@ struct ChatView: View {
     /// and when auto-delete removes it; the state's name only with `label`.
     private func stateLine(_ info: Topic, managerInline: Bool, label: Bool, meta: Bool) -> some View {
         let state = model.shownState(info)
-        let line = meta ? MetaLine(runsIn(info)).text : ""
+        let line = meta ? MetaLine(runsIn(info, provider: false)).text : ""
+        let provider = meta ? model.history.first { $0.topic == info.id }?.provider ?? "" : ""
         return HStack(spacing: 4) {
             // A manager whose name needs the whole line: its tag leads this one.
             if info.manager && !managerInline {
@@ -124,6 +126,11 @@ struct ChatView: View {
             if !line.isEmpty {
                 Text("·")
                 Text(line)
+            }
+            // The provider as its icon, its name for VoiceOver.
+            if !provider.isEmpty {
+                if !line.isEmpty || label { Text("·") }
+                ProviderIcon(provider: provider)
             }
             // A sub-manager names its own manager here too.
             if info.managedBy != nil { ManagerLink(topic: info, separated: true, part: .member) }
