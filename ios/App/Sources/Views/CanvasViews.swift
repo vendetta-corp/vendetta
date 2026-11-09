@@ -1431,8 +1431,8 @@ struct CanvasWindowView: View, Equatable {
             }
             Spacer(minLength: 0)
             if rect.w > bar * 9 {
-                Text(window.provider.lowercased())
-                    .font(.system(size: bar * 0.36, weight: .medium, design: .monospaced))
+                ProviderIcon(provider: window.provider)
+                    .font(.system(size: bar * 0.4, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

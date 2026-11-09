@@ -145,6 +145,7 @@ struct HistoryList: View {
         let entries = model.history.filter { $0.matches(query) }
         let live = entries.filter { !$0.exited }
         let exited = entries.filter(\.exited)
+        let projects = Array(Set(live.map(\.project))).sorted()
         List {
             // The status above the sections takes the quiet rows itself: isim draws a false `if`
             // in a Group as an empty row.
@@ -185,6 +186,8 @@ struct HistoryList: View {
             await model.refreshHistory()
             loaded = true
         }
+        // The board gives each project its colour; read it when one shown has none.
+        .task(id: "\(model.link == .online)|\(projects)") { await model.readColors(for: projects) }
         .confirmationDialog(
             "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
             titleVisibility: .visible
@@ -302,7 +305,12 @@ struct HistoryRow: View {
         let entry = model.shown(entry)
         let topic = entry.topic.flatMap { model.listing.topics[$0] }
         HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
-            RowMark(state: state, picture: topic?.picture, dimmed: exited || entry.machine?.dimmed == true, bare: true)
+            let manager = topic?.manager == true && topic?.picture == nil
+            let color = manager ? topic.flatMap(model.managerColor) : nil
+            RowMark(
+                state: state, symbol: manager ? "person.2.fill" : nil, picture: topic?.picture,
+                dimmed: exited || entry.machine?.dimmed == true, bare: true,
+                tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(entry.title).font(Quiet.Fonts.rowTitle).lineLimit(1)
@@ -324,7 +332,7 @@ struct HistoryRow: View {
                 }
                 HStack(alignment: .center, spacing: 6) {
                     TeamTagMark(topic: topic, part: .manager, followed: true)
-                    MetaLine(entry.project, entry.provider.isEmpty ? nil : entry.provider.capitalized)
+                    ProjectMeta(project: entry.project, color: model.projectColor(entry.project), provider: entry.provider)
                     TeamTagMark(topic: topic, part: .member, separated: true)
                     Spacer(minLength: 4)
                     DeletesIn(deletesMs: entry.deletesMs, font: Quiet.Fonts.time)
@@ -1350,7 +1358,7 @@ struct OverviewLists: View {
         let restarting = agent.state == .exited && model.resumingConversations.contains(agent.conversation_key)
         let state = restarting ? .starting : AgentState(agent.state)
         let exited = state == .exited
-        let meta = [agent.project, agent.provider.capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
+        let meta = ProjectMeta(project: agent.project, color: model.projectColor(agent.project), provider: agent.provider)
         // Its chat's topic events are newer than the overview's read.
         let chat = agent.topic.flatMap { model.listing.topics[$0] }
         let kept = chat?.kept ?? agent.kept
@@ -1388,12 +1396,10 @@ struct OverviewLists: View {
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         TeamTagMark(topic: chat, followed: true)
-                        Text(agent.detail.isEmpty || exited ? meta : agent.detail).lineLimit(2)
+                        if agent.detail.isEmpty || exited { meta } else { Text(agent.detail).lineLimit(2) }
                     }
                     .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2)
-                    if !agent.detail.isEmpty && !exited {
-                        Text(meta).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1)
-                    }
+                    if !agent.detail.isEmpty && !exited { meta }
                     if let peek = agent.peek, !peek.isEmpty, !exited {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(Array((latest ? Array(peek.suffix(1)) : peek).enumerated()), id: \.offset) { _, message in
@@ -1428,10 +1434,9 @@ struct OverviewLists: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(schedule.prompt.isEmpty ? schedule.id : schedule.prompt).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(2)
-                    Text(
-                        [schedule.project, schedule.provider.capitalized, schedule.file == true ? "muxscope.toml" : ""]
-                            .filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    ProjectMeta(
+                        project: schedule.project, color: model.projectColor(schedule.project), provider: schedule.provider,
+                        extra: [schedule.file == true ? "muxscope.toml" : ""])
                 }
                 Spacer(minLength: 8)
                 if let problem = schedule.problem {
