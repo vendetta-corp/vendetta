@@ -70,7 +70,12 @@ test("on a fresh Muxscope, New agent offers to make a project, then starts an ag
   const name = made.getByRole("textbox", { name: "Project name" });
   expect(parseFloat(await name.evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
   await name.tap();
-  await name.fill("groceries");
+  // Typed as a person types it: the sheet says what it becomes, and only nothing usable is an error.
+  await name.fill("!!!");
+  await expect(made.getByText("Use some letters or digits.")).toBeVisible();
+  await expect(made.getByRole("button", { name: "Create" })).toBeDisabled();
+  await name.fill("Test626 Groceries");
+  await expect(made.getByText("Makes ~/projects/test626-groceries")).toBeVisible();
   await made.getByRole("button", { name: "Create" }).tap();
   await expect(made.getByText("Ready")).toBeVisible();
   await expect(made.getByRole("button", { name: "Done" })).toBeVisible({ timeout: 10_000 });
@@ -78,8 +83,8 @@ test("on a fresh Muxscope, New agent offers to make a project, then starts an ag
   // Back on New agent, the new project is one to start in.
   sheet = await expectSheet(page);
   await expect(sheet.getByRole("heading", { name: "New agent" })).toBeVisible();
-  await sheet.getByRole("option", { name: /groceries/ }).tap();
-  await expect.poll(() => creates.find((f) => f.action === "create")?.args).toMatchObject({ project: "groceries", cwd: "/home/georgi/projects/groceries" });
+  await sheet.getByRole("option", { name: /test626-groceries/ }).tap();
+  await expect.poll(() => creates.find((f) => f.action === "create")?.args).toMatchObject({ project: "test626-groceries", cwd: "/home/georgi/projects/test626-groceries" });
 });
 
 test("New container project from the menu opens as a sheet a phone can fill in", async ({ page }) => {

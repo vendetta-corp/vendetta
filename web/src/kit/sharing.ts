@@ -437,15 +437,33 @@ export function removalWarning(person: string): string {
   return `${person}’s home goes: their conversations, chats, paired devices, Claude login, and their container projects with their clones.`;
 }
 
-/** Project and repository names the worker takes for `new` and `clone`. */
-export function validProjectName(name: string): boolean {
-  return /^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name);
+/**
+ * The machine name a typed project name becomes, as the worker folds it
+ * (`muxscope_protocol::machine_name`): lowercase ASCII letters, digits, `_`,
+ * `.`, and `-` kept; every run of anything else, spaces included, one `-`;
+ * trimmed of separators at either end; at most 63. `undefined` when nothing
+ * usable is left. `fixtures/machine-names.json` holds the cases all three share.
+ */
+export function machineName(typed: string): string | undefined {
+  let folded = "";
+  for (const ch of typed) {
+    const c = ch >= "A" && ch <= "Z" ? ch.toLowerCase() : ch;
+    if (/^[a-z0-9_.-]$/.test(c)) folded += c;
+    else if (!folded.endsWith("-")) folded += "-";
+  }
+  const name = folded.replace(/^[_.-]+|[_.-]+$/g, "").slice(0, 63).replace(/[_.-]+$/, "");
+  return /^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name) ? name : undefined;
 }
 
 /** The project a clone URL names, as `git clone` would: its last part without `.git`. */
 export function cloneName(url: string): string {
   const last = url.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "";
-  return last.replace(/\.git$/, "").toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[^a-z0-9]+/, "");
+  return last.replace(/\.git$/, "");
+}
+
+/** A folder's last part, as an existing project's machine is named from it. */
+export function folderName(path: string): string {
+  return path.trim().replace(/\/+$/, "").split("/").pop() ?? "";
 }
 
 /** Instance names `muxscope instance add` takes: a Linux user name. */

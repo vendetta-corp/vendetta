@@ -24,7 +24,8 @@ import {
   shareable,
   validDisplayName,
   validPersonName,
-  validProjectName,
+  machineName,
+  folderName,
   STEP_LABEL,
   stepLabel,
   until,
@@ -239,15 +240,22 @@ describe("parsers", () => {
   });
 
   test("names", () => {
-    expect(validProjectName("groceries")).toBe(true);
-    expect(validProjectName("Big Project")).toBe(false);
     expect(validPersonName("ana")).toBe(true);
     expect(validPersonName("1ana")).toBe(false);
     expect(validDisplayName("Ana")).toBe(true);
     expect(validDisplayName('A"na')).toBe(false);
     expect(validDisplayName("")).toBe(false);
-    expect(cloneName("https://git.example.com/me/Shop-List.git")).toBe("shop-list");
+    expect(cloneName("https://git.example.com/me/Shop-List.git")).toBe("Shop-List");
+    expect(machineName(cloneName("https://git.example.com/me/Shop-List.git"))).toBe("shop-list");
     expect(cloneName("git@host:me/notes/")).toBe("notes");
+    expect(machineName(folderName("~/projects/MyApp/"))).toBe("myapp");
+  });
+
+  // The worker's own cases (crates/protocol), which the iOS kit runs too.
+  const names = Object.values(import.meta.glob<{ typed: string; name: string | null }[]>("../../../fixtures/machine-names.json", { eager: true, import: "default" }))[0] ?? [];
+  test("typed project names fold as the worker folds them", () => {
+    expect(names.length).toBeGreaterThan(10);
+    for (const { typed, name } of names) expect([typed, machineName(typed)]).toEqual([typed, name ?? undefined]);
   });
 });
 

@@ -47,6 +47,18 @@ const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", 
 const PROJECT_REMOVE_STEPS = ["shares", "container", "volumes", "clone"];
 const STEP_MS = 600;
 
+/** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
+function machineName(typed: string): string | undefined {
+  let folded = "";
+  for (const ch of typed) {
+    const c = ch >= "A" && ch <= "Z" ? ch.toLowerCase() : ch;
+    if (/^[a-z0-9_.-]$/.test(c)) folded += c;
+    else if (!folded.endsWith("-")) folded += "-";
+  }
+  const name = folded.replace(/^[_.-]+|[_.-]+$/g, "").slice(0, 63).replace(/[_.-]+$/, "");
+  return /^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name) ? name : undefined;
+}
+
 export function createSharing(d: SharingDeps) {
   const now = Date.now();
   const minute = 60_000;
@@ -420,7 +432,10 @@ export function createSharing(d: SharingDeps) {
               name = from.name ?? from.clone.replace(/\.git$/, "").split("/").at(-1) ?? "";
               origin = "clone";
             } else return fail("invalid", "Say what to make it from: existing, new, or clone."), true;
-            if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return fail("invalid", "That is not a project name."), true;
+            // As the worker does: the typed name folds; only nothing left is refused.
+            const typed = name;
+            name = machineName(typed) ?? "";
+            if (!name) return fail("invalid", `“${typed.trim()}” has no letters or digits a project name can use`), true;
             // Retry reruns a create whose job failed: each step checks before it acts.
             const earlier = list.find((p) => p.name === name);
             if (earlier && earlier.state !== "absent") return fail("exists", `${name} is already a container project.`), true;
