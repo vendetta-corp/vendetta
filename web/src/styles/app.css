@@ -1824,6 +1824,7 @@ a.team-tag--member:hover {
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  background: var(--q-paper);
 }
 .chat--empty {
   justify-content: center;
@@ -1832,9 +1833,9 @@ a.team-tag--member:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 52px;
+  min-height: 56px;
   padding: 0 var(--space-xs) 0 var(--space-md);
-  border-bottom: var(--rule-hair) solid var(--color-rule);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
 }
 .chat__title {
   flex: 1;
@@ -1851,30 +1852,39 @@ a.team-tag--member:hover {
   color: var(--color-muted);
 }
 .chat__title h1 {
-  font: 600 var(--text-sm) / 1.3 var(--font-body);
+  font: 600 var(--q-row-title) / 1.3 var(--font-body);
+  color: var(--q-ink);
   text-transform: none;
   letter-spacing: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* One meta line: the state, then the project and what else is known, joined by middots. */
 .chat__title p {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--text-xs);
-  color: var(--color-muted);
-  font: 400 var(--text-xs) / 1.35 var(--font-body);
+  min-width: 0;
+  color: var(--q-muted);
+  font: 400 var(--q-meta) / 1.4 var(--font-body);
+  white-space: nowrap;
 }
-.chat__project::before,
-.chat__deletes::before {
-  content: "";
-  display: inline-block;
-  width: 1px;
-  height: 10px;
-  margin: 0 6px 0 var(--space-3xs);
-  background: var(--color-rule-2);
-  vertical-align: -1px;
+.chat__state {
+  color: var(--q-ink-2);
+}
+.chat__title p > :is(.chat__project, .chat__deletes, .chat__shared)::before {
+  content: "·";
+  display: inline;
+  width: auto;
+  height: auto;
+  margin: 0 6px 0 0;
+  background: none;
+  color: var(--q-faint);
+}
+.chat__chip {
+  display: inline-flex;
+  flex: none;
 }
 .chat__actions {
   display: flex;
