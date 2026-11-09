@@ -1949,9 +1949,11 @@ name = "muxscope-claude-proxy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "clap",
  "httparse",
  "libc",
+ "muxscope-credentials",
  "muxscope-protocol",
  "muxscope-ui-common",
  "rustls",
