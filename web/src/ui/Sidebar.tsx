@@ -24,7 +24,7 @@ import { MessageRow } from "./MessageRow";
 import { ChoicePicker, TeamChoicesDialog, teamDefaults } from "./TeamChoices";
 import { type SwipeAction, usePullToRefresh, useReorder, useSwipeActions } from "./touch";
 import { UsageDialog } from "./Usage";
-import { ContainerDialog, SharedMark, SharesMark } from "./Sharing";
+import { ContainerDialog, SharedMark, SharesMark, useSharedStart } from "./Sharing";
 import { allows } from "../kit/sharing";
 
 type Tab = "chats" | "history";
@@ -517,9 +517,13 @@ function StateCounts({ summary, className, fit = false }: { summary?: ProjectSum
 }
 
 /** Starts an agent or a manager in this project, from right where it is listed. */
-function NewHere({ project, onNewAgent, className }: { project: string; onNewAgent: (project: string) => void; className?: string }) {
+function NewHere({ project, group, onNewAgent, className }: { project: string; group?: chat.TreeSection["group"]; onNewAgent: (project: string) => void; className?: string }) {
+  // A shared project's agents start at its sharer's, and not while they are out of reach.
+  const shared = useSharedStart(group);
+  if (!shared.own && !shared.start) return null;
+  const start = shared.own ? () => onNewAgent(project) : shared.start!;
   return (
-    <button type="button" className={cx("icon-button", "project__new", className)} onClick={() => onNewAgent(project)} aria-label={`Start an agent in ${project}`} title={`New agent or manager in ${project}`}>
+    <button type="button" className={cx("icon-button", "project__new", className)} onClick={start} aria-label={`Start an agent in ${project}`} title={`New agent or manager in ${project}`}>
       <Plus size={15} aria-hidden />
     </button>
   );
@@ -548,8 +552,10 @@ function ProjectLinks({ project }: { project: string }) {
 }
 
 /** A project's actions: open it, pin it, start an agent there, its tasks. */
-function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: string) => void) {
+function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: string) => void, group?: chat.TreeSection["group"]) {
   const menu = useMenu();
+  const shared = useSharedStart(group);
+  const start = shared.own ? () => onNewAgent(project) : shared.start;
   const personalHub = useApp((s) => s.state.personalHub);
   const layer = menu.at && (
     <Menu
@@ -558,7 +564,7 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
       items={[
         { label: "Open project", icon: <Folder size={15} />, onSelect: () => store.show({ kind: "project", project }) },
         { label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(project, !pinned) },
-        { label: "New agent here", icon: <Plus size={15} />, onSelect: () => onNewAgent(project) },
+        ...(start ? [{ label: "New agent here", icon: <Plus size={15} />, onSelect: start }] : []),
         ...(personalHub ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project }) }] : []),
       ]}
     />
@@ -567,7 +573,7 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
 }
 
 function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; summary?: ProjectSummary; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
-  const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent);
+  const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent, section.group);
   return (
     <div className="project" onContextMenu={menu.fromContext}>
       <button
@@ -586,7 +592,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         <StateCounts summary={summary} className="project__counts" fit />
       </a>
       <ProjectLinks project={section.title} />
-      {!section.group?.sharedBy && <NewHere project={section.title} onNewAgent={onNewAgent} />}
+      <NewHere project={section.title} group={section.group} onNewAgent={onNewAgent} />
       <button type="button" className="icon-button project__more" onClick={menu.fromButton} aria-label={`Actions for ${section.title}`} aria-haspopup="menu">
         <MoreHorizontal size={15} />
       </button>
@@ -613,7 +619,7 @@ function FileNeedTag({ need }: { need: FileNeed }) {
 }
 
 function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: ProjectSummary; pinned: boolean; onEnter: (project: string) => void; onNewAgent: (project: string) => void }) {
-  const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent);
+  const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent, summary.section?.group);
   const group = summary.section?.group;
   const machine = group?.machine ?? summary.section?.topics.find((t) => t.machine)?.machine;
   return (
@@ -636,8 +642,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
         </span>
         <ChevronRight size={16} className="project-row__enter" aria-hidden />
       </button>
-      {/* A shared project's agents start from its own screen, where its role is checked. */}
-      {!group?.sharedBy && <NewHere project={summary.name} onNewAgent={onNewAgent} className="project-row__new" />}
+      <NewHere project={summary.name} group={group} onNewAgent={onNewAgent} className="project-row__new" />
       {layer}
     </div>
   );
@@ -1006,7 +1011,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
           <StateCounts summary={summary} className="project__counts" fit />
         </a>
         <ProjectLinks project={summary.name} />
-        <NewHere project={summary.name} onNewAgent={onNewAgent} />
+        <NewHere project={summary.name} group={summary.section?.group} onNewAgent={onNewAgent} />
       </div>
       {launches.map((launch) => (
         <LaunchRow key={launch.id} launch={launch} />

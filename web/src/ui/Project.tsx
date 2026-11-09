@@ -8,12 +8,11 @@ import { countIn } from "../kit/tasks";
 import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { filesOf } from "../kit/projectFiles";
-import { allows } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, SkeletonRows } from "./common";
 import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
 import { ProjectFileCard } from "./ProjectFiles";
-import { ProjectSharing, useReceived } from "./Sharing";
+import { ProjectSharing, useSharedStart } from "./Sharing";
 import { usePullToRefresh } from "./touch";
 
 export function Project({ project }: { project: string }) {
@@ -48,7 +47,9 @@ export function Project({ project }: { project: string }) {
   const group = section?.group ?? Object.values(state.groups).find((g) => g.name === project && !g.sharedBy);
   const name = group?.name ?? project;
   const sharedBy = group?.sharedBy;
-  const received = useReceived(group?.id);
+  // New agent: the usual dialog in one's own; at the sharer's in a shared one, while they are reachable.
+  const sharedStart = useSharedStart(group);
+  const newHere = sharedStart.own ? () => setNewAgent(true) : sharedStart.start;
   const folder = useApp((s) => s.projects?.find((p) => p.name === name)?.cwd);
   // A container project: its group says so, or a chat in its machine, or the person's list of them.
   const listed = useApp((s) => (sharedBy ? undefined : s.container(name)));
@@ -124,12 +125,8 @@ export function Project({ project }: { project: string }) {
                 </span>
               </a>
             )}
-            {(!sharedBy || (received && allows({ by: received.by, state: received.state }, "create"))) && (
-              <button
-                type="button"
-                className="shortcut"
-                onClick={() => (sharedBy && group ? void store.createAgent({ project: name, cwd: "", group: group.id }) : setNewAgent(true))}
-              >
+            {newHere && (
+              <button type="button" className="shortcut" onClick={newHere}>
                 <Plus size={18} aria-hidden />
                 <span>New agent</span>
               </button>
@@ -180,7 +177,7 @@ export function Project({ project }: { project: string }) {
             </Empty>
           )}
           {!searching && !topics.length && !resumable.length && !launches.length && !loadingHistory && !files.some((f) => f.agents.length) && (
-            <Empty title="No agents" action={<Button variant="primary" icon={<Plus size={16} />} onClick={() => setNewAgent(true)}>New agent</Button>}>
+            <Empty title="No agents" action={newHere && <Button variant="primary" icon={<Plus size={16} />} onClick={newHere}>New agent</Button>}>
               Nothing is running in {project} right now.
             </Empty>
           )}

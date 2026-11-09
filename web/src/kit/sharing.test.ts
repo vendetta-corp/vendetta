@@ -25,6 +25,8 @@ import {
   validDisplayName,
   validPersonName,
   validProjectName,
+  STEP_LABEL,
+  stepLabel,
   until,
   targetName,
   tokens,
@@ -291,5 +293,24 @@ describe("the board", () => {
     expect(canvas.frames.map((f) => f.project)).toEqual(["groceries", "groceries · Georgi"]);
     expect(colorTarget(canvas.frames[0])).toEqual({ project: "groceries" });
     expect(colorTarget(canvas.frames[1])).toEqual({ project: "groceries", person: "georgi" });
+  });
+});
+
+describe("job steps", () => {
+  // The worker's own step lists (src/admin/mod.rs, src/machines/container.rs).
+  const REAL: [Wire.JobKind, string[]][] = [
+    ["instance_add", ["record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve", "ready"]],
+    ["instance_update", ["copy", "setup", "restart", "installed"]],
+    ["instance_remove", ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]],
+    ["project_create", ["config", "image", "clone", "claude", "create", "restart", "ready"]],
+    ["project_remove", ["shares", "container", "forget"]],
+    ["machine_recreate", ["recreate"]],
+  ];
+  test("every step the worker runs has a title", () => {
+    // A title of its own, for that kind or for every job: never the name made readable.
+    for (const [kind, steps] of REAL) for (const step of steps) expect(step in STEP_LABEL || stepLabel(step, kind) !== stepLabel(step), `${kind} ${step}`).toBe(true);
+    expect(stepLabel("restart", "project_create")).toBe("Start with the computer");
+    expect(stepLabel("restart", "instance_update")).toBe("Restart their Muxscope");
+    expect(stepLabel("brand_new")).toBe("Brand new");
   });
 });

@@ -226,6 +226,23 @@ test.describe("shares", () => {
     await expect(page.getByPlaceholder("Message")).toBeVisible();
   });
 
+  test("New agent and + on a shared project start at the sharer's, and are gone while they are out of reach", async ({ page }) => {
+    await open(page, "#/project/" + encodeURIComponent("recipes · Ana"));
+    const plus = page.locator(".sidebar").getByRole("button", { name: "Start an agent in recipes · Ana" });
+    const shortcut = page.getByRole("main").getByRole("button", { name: "New agent" });
+    await expect(plus).toBeVisible();
+    await expect(shortcut).toBeVisible();
+    await fetch(`${MOCK}/sharing/peer?name=ana&state=unreachable`);
+    await expect(plus).toHaveCount(0);
+    await expect(shortcut).toHaveCount(0);
+    await page.locator(".sidebar .project", { hasText: "recipes · Ana" }).getByRole("button", { name: "Actions for recipes · Ana" }).click();
+    await expect(page.getByRole("menuitem", { name: "New agent here" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await fetch(`${MOCK}/sharing/peer?name=ana&state=linked`);
+    await plus.click();
+    await expect.poll(async () => (await (await fetch(`${MOCK}/launches`)).json()).at(-1)?.group).toBe("g-peer-ana-recipes");
+  });
+
   test("a revoked share's chats go, with a toast", async ({ page }) => {
     await open(page, "#/topic/ts1");
     // The shares list is in once the chat offers Leave: what goes is told against it.

@@ -143,26 +143,63 @@ export function jobSteps(job: Job): { step: string; state: StepState }[] {
   });
 }
 
-/** What people read for a step's name. */
+/**
+ * What people read for a step's name: the worker's instance and container
+ * project steps (src/admin, src/machines/container.rs), and those older
+ * versions or the mock name.
+ */
 export const STEP_LABEL: Record<string, string> = {
-  user: "Linux user",
-  install: "Install Muxscope",
-  service: "Start their Muxscope",
+  // Adding a person (`instance add`).
+  record: "Record them",
+  user: "Make their Linux user",
+  groups: "Add them to groups",
+  home: "Make their home",
+  subids: "Give them container IDs",
+  linger: "Let their services run while logged out",
+  copy: "Copy Muxscope to them",
+  setup: "Set up their Muxscope",
+  claude_socket: "Open their Claude login",
+  worker: "Start their Muxscope",
+  serve: "Serve their apps",
+  // Updating a person.
+  installed: "Check what is installed",
+  // Removing a person.
+  removing: "Mark them as leaving",
+  processes: "Stop their processes",
+  mounts: "Unmount their folders",
+  files: "Remove their files",
+  forget: "Forget it",
+  // A container project.
   config: "Configuration",
   image: "Build the machine image",
   clone: "Clone the repository",
+  claude: "Connect its Claude login",
   create: "Create the machine",
   restart_enabled: "Start with the computer",
-  login: "Claude login",
+  shares: "End its shares",
+  container: "Remove the container",
+  volumes: "Remove its volumes",
+  recreate: "Recreate the machine",
+  // Every job.
   ready: "Ready",
+  // Older names.
+  install: "Install Muxscope",
+  service: "Start their Muxscope",
+  login: "Claude login",
   stop: "Stop the machine",
   remove: "Remove",
-  volumes: "Remove its volumes",
-  shares: "End its shares",
   pair: "Pairing code",
 };
 
-export const stepLabel = (step: string): string => STEP_LABEL[step] ?? step.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+/** Steps whose name means something else in one kind of job. */
+const STEP_LABEL_BY_KIND: Partial<Record<Wire.JobKind, Record<string, string>>> = {
+  project_create: { restart: "Start with the computer" },
+  instance_update: { restart: "Restart their Muxscope" },
+  instance_add: { restart: "Restart their Muxscope" },
+};
+
+export const stepLabel = (step: string, kind?: Wire.JobKind): string =>
+  (kind && STEP_LABEL_BY_KIND[kind]?.[step]) ?? STEP_LABEL[step] ?? step.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 export function parseInstances(value: unknown): Instance[] {
   return arr(obj(value).instances).flatMap((item): Instance[] => {

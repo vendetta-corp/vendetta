@@ -88,12 +88,12 @@ const STEP_GLYPH = {
 /** A job's steps as they go, the failing one's output, and Retry. */
 export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: () => void; retrying?: boolean }) {
   return (
-    <div className={cx("job", `is-${job.state}`)} aria-label={`${stepLabel(job.step)}: ${job.state}`}>
+    <div className={cx("job", `is-${job.state}`)} aria-label={`${stepLabel(job.step, job.kind)}: ${job.state}`}>
       <ol className="job__steps">
         {jobSteps(job).map(({ step, state }) => (
           <li key={step} className={cx("job__step", `is-${state}`)}>
             <span className="job__glyph">{STEP_GLYPH[state]}</span>
-            <span>{stepLabel(step)}</span>
+            <span>{stepLabel(step, job.kind)}</span>
           </li>
         ))}
       </ol>
@@ -1001,4 +1001,21 @@ export function NewContainerButton({ compact = false }: { compact?: boolean }): 
       {open && <ContainerDialog onClose={() => setOpen(false)} />}
     </>
   );
+}
+
+/**
+ * How a project's New agent or + behaves: one's own opens the usual dialog
+ * (`own`); a shared one starts an agent at the sharer's while their Muxscope is
+ * linked (`start`), and offers nothing while it is out of reach or not known yet.
+ */
+export function useSharedStart(group?: { id: string; name: string; sharedBy?: string }): { own: true } | { own: false; start?: () => void } {
+  const state = useApp((s) => {
+    if (!group?.sharedBy) return undefined;
+    const received = s.state.shares?.received.find((r) => r.group === group.id);
+    if (received) return received.state;
+    return Object.values(s.state.topics).find((t) => t.group === group.id && t.shared)?.shared?.state;
+  });
+  if (!group?.sharedBy) return { own: true };
+  if (state !== "linked") return { own: false };
+  return { own: false, start: () => void store.createAgent({ project: group.name, cwd: "", group: group.id }) };
 }
