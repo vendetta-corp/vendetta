@@ -90,11 +90,14 @@ public struct TreeSection: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
     public var rows: [TreeRow]
+    /// A container project listed with no agents yet: how its machine is.
+    public var status: ProjectStatus?
 
-    public init(id: String, title: String, rows: [TreeRow]) {
+    public init(id: String, title: String, rows: [TreeRow], status: ProjectStatus? = nil) {
         self.id = id
         self.title = title
         self.rows = rows
+        self.status = status
     }
 
     /// A section where no chat manages another.

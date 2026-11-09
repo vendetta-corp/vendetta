@@ -184,8 +184,10 @@ struct TopicListView: View {
         let listing = model.listing
         let searching = ChatState.searchable(query)
         let titles = !searching || scope.findsTitles
+        // Container projects with no agents yet are listed too, after the rest.
         let tree = model.pins.arrange(
             listing.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
+            .withProjects(model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups, filter: titles ? query : "")
         if searching && scope.findsMessages && !found.hits.isEmpty {
             Section("Messages") {
                 ForEach(found.hits) { hit in
@@ -1366,6 +1368,7 @@ struct ProjectHeader: View {
             ProjectBar(color: color)
             title
             if let need { FileNeedTag(need: need) }
+            if let status = section.status { ProjectStatusTag(status: status) }
             GroupMark(project: section.title)
             if let summary, let fit {
                 switch fit.counts {
@@ -1380,7 +1383,8 @@ struct ProjectHeader: View {
                     ProjectCounts(summary: summary, exited: false)
                     ProjectCounts(summary: summary.waiting, exited: false)
                 }
-            } else {
+            } else if section.status == nil {
+                // A container project with no agents yet shows its machine instead of a count of none.
                 Text("\(section.topics.count)")
                     .font(Quiet.Fonts.count)
                     .monospacedDigit()
@@ -1911,6 +1915,26 @@ struct FileNeedTag: View {
     }
 }
 
+/// How a container project with no agents yet is, beside its name: its
+/// machine being made, failed, or as it runs.
+struct ProjectStatusTag: View {
+    var status: ProjectStatus
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "shippingbox")
+            Text(status.rawValue)
+        }
+        .font(Quiet.Fonts.chip)
+        .foregroundStyle(status == .failed ? Quiet.alarm : Quiet.muted)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Machine \(status.rawValue)")
+        .accessibilityIdentifier("project-status")
+    }
+}
+
 /// The mark of a kept conversation, which auto-delete never removes: a
 /// bookmark, as the pin already means pinned to the top of the list.
 struct KeptMark: View {
@@ -2270,6 +2294,8 @@ struct ProjectList: View {
 
     var body: some View {
         let tree = model.pins.arrange(model.listing.tree(exited: true, starting: model.resumingTopics))
+            .withProjects(model.containerProjects[""] ?? [], jobs: model.jobs, groups: model.listing.groups)
+        let statuses = Dictionary(tree.sections.compactMap { s in s.status.map { (s.title, $0) } }, uniquingKeysWith: { first, _ in first })
         let listing = model.listing
         let starting = model.resumingTopics
         // Each row counts what entering its project shows.
@@ -2278,7 +2304,9 @@ struct ProjectList: View {
         }, files: model.projectFiles)
         Section {
             ForEach(projects) { summary in
-                ProjectRow(summary: summary, pinned: model.pins.pinned(project: summary.name)) { newAgent(summary.name) }
+                ProjectRow(summary: summary, pinned: model.pins.pinned(project: summary.name), status: statuses[summary.name]) {
+                    newAgent(summary.name)
+                }
             }
             if projects.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("No project matches “\(query.trimmingCharacters(in: .whitespaces))”.")
@@ -2294,6 +2322,8 @@ struct ProjectRow: View {
     @Environment(AppModel.self) private var model
     var summary: ProjectSummary
     var pinned = false
+    /// A container project with no agents yet: how its machine is.
+    var status: ProjectStatus? = nil
     var newAgent: () -> Void
 
     var body: some View {
@@ -2320,6 +2350,7 @@ struct ProjectRow: View {
                                 .foregroundStyle(summary.live > 0 || unread > 0 ? Quiet.ink : Quiet.muted)
                                 .lineLimit(1)
                             if let need = model.projectFiles.need(project: summary.name) { FileNeedTag(need: need) }
+                            if let status { ProjectStatusTag(status: status) }
                             GroupMark(project: summary.name)
                             Spacer(minLength: 4)
                             UnreadCount(count: unread)

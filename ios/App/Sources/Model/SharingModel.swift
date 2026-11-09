@@ -54,7 +54,9 @@ extension AppModel {
         async let people = sharing(.people)
         async let shares = sharing(.shares)
         async let jobs = refreshJobs()
-        let (who, what, _) = await (people, shares, jobs)
+        // Home lists every container project, those without agents too.
+        async let containers: Void = refreshContainerProjects()
+        let (who, what, _, _) = await (people, shares, jobs, containers)
         adoptSharing(people: who.value.map(People.init(json:)), shares: what.value.map(WireShares.init(json:)))
     }
 

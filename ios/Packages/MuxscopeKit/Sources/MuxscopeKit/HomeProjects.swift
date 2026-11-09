@@ -1,0 +1,62 @@
+import Foundation
+
+/// A container project's machine as home shows it: being made, failed to be
+/// made, or as it runs.
+public enum ProjectStatus: String, Equatable, Sendable {
+    case building, failed, running, stopped, unreachable, unavailable
+
+    public init(project: WireContainerProject, jobs: Jobs) {
+        let job = jobs.latest(.projectCreate, target: project.name).flatMap { $0.instance == nil ? $0 : nil }
+        switch project.state {
+        case .absent: self = job?.state == .failed ? .failed : .building
+        case _ where job?.state == .running: self = .building
+        case .running: self = .running
+        case .stopped: self = .stopped
+        case .unreachable: self = .unreachable
+        case .unavailable: self = .unavailable
+        }
+    }
+}
+
+extension Tree {
+    /// Home with every project of this person's that has no agents yet: their
+    /// own container projects, with how each machine is, and projects shared
+    /// with them. They follow the projects with agents, which keep their place.
+    public func withProjects(
+        _ containers: [WireContainerProject], jobs: Jobs, groups: [String: ProjectGroup], filter: String = ""
+    ) -> Tree {
+        let query = filter.trimmingCharacters(in: .whitespaces)
+        var shown = Set(sections.map(\.title))
+        var extra: [TreeSection] = []
+        func add(_ section: TreeSection) {
+            guard !shown.contains(section.title),
+                query.isEmpty || section.title.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            else { return }
+            shown.insert(section.title)
+            extra.append(section)
+        }
+        for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy != nil {
+            add(TreeSection(id: group.id, title: group.name, rows: []))
+        }
+        for project in containers {
+            let id = groups.values.first { $0.sharedBy == nil && $0.name == project.name }?.id ?? "container:\(project.name)"
+            add(TreeSection(id: id, title: project.name, rows: [], status: ProjectStatus(project: project, jobs: jobs)))
+        }
+        guard !extra.isEmpty else { return self }
+        return Tree(master: master, sections: sections + extra)
+    }
+}
+
+extension Jobs {
+    /// Whose container projects to reread: each project job that started or
+    /// ended since `before`, by its instance (nil for one's own).
+    public func changedProjects(since before: Jobs) -> [String?] {
+        let kinds: Set<WireJobKind> = [.projectCreate, .projectRemove, .machineRecreate]
+        let was = Dictionary(before.all.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
+        var seen: [String?] = []
+        for job in all where kinds.contains(job.kind) && was[job.id] != job.state && !seen.contains(job.instance) {
+            seen.append(job.instance)
+        }
+        return seen
+    }
+}

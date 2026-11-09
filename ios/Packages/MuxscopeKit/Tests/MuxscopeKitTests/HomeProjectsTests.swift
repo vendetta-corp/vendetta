@@ -1,0 +1,41 @@
+import XCTest
+
+@testable import MuxscopeKit
+
+/// A container project with no agents is on home the moment it is listed.
+final class HomeProjectsTests: XCTestCase {
+    func container(_ name: String, _ state: WireContainerState = .running) -> WireContainerProject {
+        WireContainerProject(
+            name: name, state: state, repo: "/home/nora/projects/\(name)", origin: .new, image_current: true, memory: "4g",
+            agents: 0, unfetched: nil, shares: nil, error: nil)
+    }
+
+    func job(_ id: String, _ state: WireJobState, _ target: String = "soup", kind: WireJobKind = .projectCreate, instance: String? = nil) -> WireJob {
+        WireJob(id: id, kind: kind, instance: instance, target: target, step: nil, steps: ["config", "ready"], state: state, error: nil, started_ms: 1, ended_ms: nil)
+    }
+
+    func testEveryContainerProjectIsListedWithItsMachineAfterThoseWithAgents() {
+        let jobs = Jobs([job("j1", .running, "soup"), job("j2", .failed, "stew")])
+        let home = Tree(master: nil, sections: [TreeSection(id: "g-shop", title: "shop", rows: [])]).withProjects(
+            [container("shop"), container("garden", .stopped), container("soup", .absent), container("stew", .absent)],
+            jobs: jobs, groups: [:])
+        XCTAssertEqual(home.sections.map(\.title), ["shop", "garden", "soup", "stew"])
+        XCTAssertEqual(home.sections.map(\.status), [nil, .stopped, .building, .failed])
+        XCTAssertTrue(home.sections.allSatisfy { $0.topics.isEmpty })
+    }
+
+    func testASharedProjectWithoutChatsIsListedAndASearchFilters() {
+        let groups = ["g-ana-recipes": ProjectGroup(id: "g-ana-recipes", name: "recipes", sharedBy: "Ana")]
+        let tree = Tree(master: nil, sections: [])
+        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups).sections.map(\.id), ["g-ana-recipes"])
+        XCTAssertEqual(tree.withProjects([container("garden")], jobs: Jobs(), groups: groups, filter: "GAR").sections.map(\.title), ["garden"])
+    }
+
+    func testProjectsAreRereadAsAProjectJobStartsAndEnds() {
+        XCTAssertEqual(Jobs([job("j1", .running)]).changedProjects(since: Jobs()), [nil])
+        XCTAssertEqual(Jobs([job("j1", .done)]).changedProjects(since: Jobs([job("j1", .running)])), [nil])
+        XCTAssertEqual(Jobs([job("j1", .done)]).changedProjects(since: Jobs([job("j1", .done)])), [])
+        XCTAssertEqual(Jobs([job("j2", .done, instance: "ana")]).changedProjects(since: Jobs()), ["ana"])
+        XCTAssertEqual(Jobs([job("j3", .done, "ana", kind: .instanceAdd)]).changedProjects(since: Jobs()), [])
+    }
+}
