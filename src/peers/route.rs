@@ -443,7 +443,10 @@ fn listing(
     if let Some(entries) = listing[list].as_array_mut() {
         annotate_given(entries);
     }
-    let added = shared_entries(control, history);
+    let mut added = shared_entries(control, history);
+    if let Some(key) = args["conversation_key"].as_str() {
+        added.retain(|entry| entry["conversation_key"] == key);
+    }
     if let Some(entries) = listing[list].as_array_mut() {
         entries.extend(added);
     }

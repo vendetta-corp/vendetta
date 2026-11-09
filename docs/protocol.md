@@ -93,6 +93,10 @@ the schedule tools: `list_schedules`, `create_schedule`,
 `stop_scheduler`. Guards against an agent controlling itself check the calling
 process and its ancestors.
 
+`list_history {limit?, conversation_key?}` lists the newest conversations; with
+`conversation_key`, only that conversation, found in every record of the history's
+seven days, so one that newer agents pushed out of a listing can still be resumed.
+
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
 `list_history`, and everything built on them show it as `title` (`list_history`
