@@ -225,6 +225,8 @@ export function createSharing(d: SharingDeps) {
     given: given.map((s) => ({ ...s })),
     received: received.map(({ person, ...s }) => ({ ...s, state: stateOf(person) })),
   });
+  /** This person's own chats in a container project's machine. */
+  const projectChats = (name: string) => Object.keys(d.machines).filter((id) => d.machines[id].name === name && d.topics[id] && !sharedTopics[id]);
   const announceShares = () => d.emit({ type: "shares", ...sharesValue() });
   const announcePeople = () => d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
   const announceJobs = () => d.emit({ type: "jobs", jobs: jobs.map((j) => ({ ...j, steps: [...j.steps] })) });
@@ -470,6 +472,11 @@ export function createSharing(d: SharingDeps) {
           case "remove_plan": {
             if (!project) return fail("unknown", "No such container project."), true;
             const lines = [`The container ${project.name}`];
+            // As the worker's: each of its conversations, deleted with its chats; one that runs stops first.
+            for (const id of projectChats(project.name)) {
+              const t = d.topics[id];
+              lines.push(t.state === "exited" ? `Its conversation ${t.title}, with its chats and topics` : `Its conversation ${t.title}, which runs: it stops, then goes with its chats and topics`);
+            }
             if (args.purge) lines.push(`Its volumes and its clone of ${project.repo}`);
             if (project.unfetched?.length) lines.push(`Branches not fetched yet, which go with it: ${project.unfetched.join(", ")}`);
             const ending = given.filter((s) => s.project === project.name);
@@ -490,6 +497,13 @@ export function createSharing(d: SharingDeps) {
             const job = startJob("project_remove", owner, target.name, PROJECT_REMOVE_STEPS.filter((s) => plan.purge || (s !== "volumes" && s !== "clone")), () => {
               projects[owner] = list.filter((p) => p !== target);
               given = given.filter((s) => s.project !== target.name);
+              // Its conversations go as a confirmed deletion: their chats too.
+              if (owner === ME.name)
+                for (const id of projectChats(target.name)) {
+                  delete d.topics[id];
+                  delete d.machines[id];
+                  d.emit({ type: "topic_deleted", topic: id });
+                }
               announceShares();
               refreshGiven();
             });
