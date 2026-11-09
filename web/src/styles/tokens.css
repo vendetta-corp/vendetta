@@ -52,6 +52,38 @@
   --inspector: clamp(300px, 19vw, 380px);
   --measure: 780px;
 
+  /* The quiet look (REDESIGN-SPEC.md): type, row metrics, and motion, the same names as iOS's Quiet. */
+  --q-title: var(--text-2xl);
+  --q-big: 2.125rem;
+  --q-numeral: 3rem;
+  --q-heading: var(--text-lg);
+  --q-section: var(--text-sm);
+  --q-row-title: var(--text-body);
+  --q-row-secondary: var(--text-sm);
+  --q-meta: var(--text-xs);
+  --q-micro: var(--text-2xs);
+  --q-micro-tracking: 0.06em;
+  --q-count: var(--text-xs);
+  --q-gutter: 16px;
+  --q-row-pad: 8px;
+  --q-line-gap: 2px;
+  --q-glyph: 16px;
+  --q-glyph-gap: 10px;
+  --q-row-1: 36px;
+  --q-row-2: 52px;
+  --q-row-3: 64px;
+  --q-task-row: 36px;
+  --q-section-above: 20px;
+  --q-section-below: 6px;
+  --q-ruled-row: 24px;
+  --q-step-pitch: 30px;
+  --q-step-marker: 14px;
+  --q-inset-pad: 10px;
+  --q-inset-radius: 6px;
+  --q-tag-radius: 3px;
+  --q-dur: 150ms;
+  --q-ease: ease-out;
+
   /* Night: neutral carbon. */
   --color-paper: oklch(16.5% 0.004 264);
   --color-paper-2: oklch(19.5% 0.005 264);

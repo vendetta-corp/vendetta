@@ -1,0 +1,288 @@
+/*
+ * The quiet look's primitives (REDESIGN-SPEC.md), named as iOS's Quiet.swift names them.
+ * Tokens are the `--q-*` values in tokens.css. Colour only for meaning: state tones,
+ * and the accent for unread alone.
+ */
+
+/* A count's glyph, monochrome: only the states that need the owner keep their tone. */
+.state-dot.is-mono {
+  --tone: var(--color-muted);
+}
+.state-dot.is-mono.tone-ask {
+  --tone: var(--tone-ask);
+}
+.state-dot.is-mono.tone-alarm {
+  --tone: var(--tone-alarm);
+}
+.state-dot::before {
+  transition: background-color var(--q-dur) var(--q-ease), border-color var(--q-dur) var(--q-ease);
+}
+
+/* MARK: Section label */
+
+.q-section {
+  margin-top: var(--q-section-above);
+  padding-bottom: var(--q-section-below);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.q-section__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--q-section);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.q-section__end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.q-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font: 600 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.q-counts__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.q-counts__item.tone-ask,
+.q-counts__item.tone-alarm {
+  color: var(--tone);
+}
+
+/* MARK: Meta line and tags */
+
+.q-meta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+.q-tag {
+  display: inline-block;
+  flex: none;
+  padding: 1px 5px;
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--q-tag-radius);
+  font: 500 var(--q-micro) / 1.35 var(--font-mono);
+  letter-spacing: var(--q-micro-tracking);
+  text-transform: uppercase;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.q-tag.is-active {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+/* MARK: Ruled tables */
+
+.q-ruled {
+  display: grid;
+  margin: 0;
+}
+.q-ruled__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--q-ruled-row);
+  min-width: 0;
+}
+.q-ruled__label {
+  flex: none;
+  font: 500 var(--q-micro) / 1.4 var(--font-mono);
+  letter-spacing: var(--q-micro-tracking);
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+/* The leader: dots at the text's middle between the label and the value. */
+.q-ruled__row::after {
+  content: "";
+  order: 1;
+  flex: 1 1 12px;
+  min-width: 12px;
+  height: 1px;
+  background: radial-gradient(circle, var(--color-rule-2) 0.5px, transparent 0.75px) 0 0 / 4px 1px repeat-x;
+}
+.q-ruled__value {
+  order: 2;
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+.q-limit {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  min-width: 120px;
+}
+.q-limit__bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-rule);
+  overflow: hidden;
+}
+.q-limit__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--color-ink);
+}
+.q-limit__bar.is-mid > span {
+  background: var(--tone-ask);
+}
+.q-limit__bar.is-high > span {
+  background: var(--tone-alarm);
+}
+.q-limit__resets {
+  font: 400 var(--q-meta) / 1.3 var(--font-mono);
+  color: var(--color-muted);
+}
+
+/* MARK: Status, unread, inset, numerals */
+
+.q-status {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--q-row-secondary);
+  color: var(--tone);
+}
+.q-status .state-dot {
+  align-self: center;
+}
+.q-status__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-unread-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+.q-unread-dot.is-muted {
+  background: var(--color-muted);
+}
+.q-unread-count {
+  font: 600 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+.q-inset {
+  padding: var(--q-inset-pad);
+  border-radius: var(--q-inset-radius);
+  background: var(--color-paper-2);
+}
+.q-numerals {
+  display: grid;
+  justify-items: start;
+}
+.q-numerals__value {
+  font: 300 var(--q-numeral) / 1.05 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+.q-numerals__label {
+  font-size: var(--q-row-secondary);
+  color: var(--color-ink-2);
+}
+.q-numerals.is-finished .q-numerals__value,
+.q-numerals.is-finished .q-numerals__label {
+  color: var(--color-muted);
+}
+
+/* MARK: Step timeline */
+
+.q-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.q-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--q-step-marker) 1fr;
+  gap: 10px;
+  min-height: var(--q-step-pitch);
+  padding-bottom: 6px;
+  font-size: var(--q-row-secondary);
+  color: var(--color-ink-2);
+}
+.q-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--q-step-marker) / 2 - 0.5px);
+  top: calc(var(--q-step-marker) + 5px);
+  bottom: 2px;
+  width: 1px;
+  background: var(--color-rule-2);
+}
+.q-step__marker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--q-step-marker);
+  height: var(--q-step-marker);
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-rule-2);
+  color: var(--color-paper);
+  font: 700 9px / 1 var(--font-body);
+}
+.q-step.is-done {
+  color: var(--color-muted);
+}
+.q-step.is-done .q-step__marker {
+  border-color: var(--color-ink-2);
+  background: var(--color-ink-2);
+}
+.q-step.is-current {
+  color: var(--color-ink);
+}
+.q-step.is-current .q-step__marker {
+  border-color: var(--tone-live);
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
+.q-step.is-blocked .q-step__marker {
+  border-color: var(--tone-alarm);
+  color: var(--tone-alarm);
+}
+.q-step.is-abandoned {
+  color: var(--color-muted);
+  text-decoration: line-through;
+}
+.q-step.is-abandoned .q-step__marker {
+  border-color: var(--color-muted);
+  color: var(--color-muted);
+}

@@ -3,6 +3,7 @@ import { BellOff, Bookmark, Container, Crown, Loader2 } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
+import type { Plan } from "../kit/wire";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
@@ -609,3 +610,174 @@ export function Kbd({ children }: { children: ReactNode }) {
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
+
+// MARK: Quiet: the redesign's primitives (REDESIGN-SPEC.md), named as iOS's Quiet.swift names them; styles in quiet.css.
+
+/** The state as its shape in its tone. `mono` greys it, but for the states that need the owner. */
+export function StateGlyph({ state, size = 10, mono = false }: { state: AgentState; size?: number; mono?: boolean }) {
+  return (
+    <span
+      className={cx("state-dot", `tone-${stateTone[state]}`, state === "starting" && "is-starting", mono && "is-mono")}
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label={stateLabel[state]}
+      title={stateLabel[state]}
+    />
+  );
+}
+
+export interface StateCount {
+  state: AgentState;
+  count: number;
+}
+
+/** Mono numbers beside monochrome glyphs; only the question and approval counts are tinted. */
+export function GlyphCounts({ counts, label }: { counts: StateCount[]; label?: string }) {
+  const shown = counts.filter((c) => c.count > 0);
+  if (!shown.length) return null;
+  return (
+    <span className="q-counts" role="img" aria-label={label ?? shown.map((c) => `${c.count} ${stateLabel[c.state].toLowerCase()}`).join(", ")}>
+      {shown.map((c) => (
+        <span key={c.state} className={cx("q-counts__item", `tone-${stateTone[c.state]}`)} aria-hidden>
+          {c.count}
+          <StateGlyph state={c.state} size={8} mono />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** A quiet section heading: room above, a small semibold label, counts and a menu at the end, and a hairline beneath. */
+export function SectionLabel({ title, counts, children, className, as: Tag = "h2" }: { title: ReactNode; counts?: StateCount[]; children?: ReactNode; className?: string; as?: "h2" | "h3" | "div" }) {
+  return (
+    <div className={cx("q-section", className)}>
+      <Tag className="q-section__title">{title}</Tag>
+      {counts && <GlyphCounts counts={counts} />}
+      {children && <span className="q-section__end">{children}</span>}
+    </div>
+  );
+}
+
+/** Data about a thing in one muted mono line: `atlas-api · opus · main`. Empty parts drop out. */
+export function MetaLine({ parts, className }: { parts: (string | undefined | null | false)[]; className?: string }) {
+  const text = parts
+    .filter((p): p is string => typeof p === "string")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join(" · ");
+  if (!text) return null;
+  return (
+    <span className={cx("q-meta", className)} title={text}>
+      {text}
+    </span>
+  );
+}
+
+/** A small outlined mono tag in caps (`CLAUDE`, `OPUS·MED`); filled only when active. */
+export function MonoTag({ children, active = false, title, className }: { children: ReactNode; active?: boolean; title?: string; className?: string }) {
+  return (
+    <span className={cx("q-tag", active && "is-active", className)} title={title}>
+      {children}
+    </span>
+  );
+}
+
+/** Key and value pairs: muted caps labels, dotted leaders, mono values at the end; no boxes. */
+export function RuledTable({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
+  return (
+    <dl className={cx("q-ruled", className)} aria-label={label}>
+      {children}
+    </dl>
+  );
+}
+
+export function RuledRow({ label, children, className }: { label: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <div className={cx("q-ruled__row", className)}>
+      <dt className="q-ruled__label">{label}</dt>
+      <dd className="q-ruled__value">{children}</dd>
+    </div>
+  );
+}
+
+/** A usage limit as a thin bar, with when it resets where that is known. */
+export function LimitBar({ fraction, resets }: { fraction: number; resets?: string }) {
+  const used = Math.min(Math.max(fraction, 0), 1);
+  const percent = Math.round(used * 100);
+  return (
+    <span className="q-limit">
+      <span className={cx("q-limit__bar", used >= 0.95 ? "is-high" : used >= 0.8 && "is-mid")} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={`${percent}% used`}>
+        <span style={{ width: `${percent}%` }} />
+      </span>
+      {resets && <span className="q-limit__resets">{resets}</span>}
+    </span>
+  );
+}
+
+/** A state's glyph and words in its tone, with no fill behind them: `◆ Asks: …`. */
+export function TintedStatus({ state, children, className }: { state: AgentState; children: ReactNode; className?: string }) {
+  return (
+    <span className={cx("q-status", `tone-${stateTone[state]}`, className)}>
+      <StateGlyph state={state} size={9} />
+      <span className="q-status__text">{children}</span>
+    </span>
+  );
+}
+
+/** Unread: a small dot before the title, in the owner's colour, grey for a muted chat. */
+export function UnreadDot({ muted = false }: { muted?: boolean }) {
+  return <span className={cx("q-unread-dot", muted && "is-muted")} aria-hidden />;
+}
+
+/** How many are unread, in grey mono, only when more than one. */
+export function UnreadCount({ count }: { count: number }) {
+  if (count <= 1) return null;
+  return (
+    <span className="q-unread-count" aria-label={`${count} unread`}>
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
+/** A figure set large and light in tabular numerals, with a small label; muted once finished. */
+export function BigNumerals({ value, label, finished = false }: { value: ReactNode; label?: ReactNode; finished?: boolean }) {
+  return (
+    <span className={cx("q-numerals", finished && "is-finished")}>
+      <span className="q-numerals__value">{value}</span>
+      {label && <span className="q-numerals__label">{label}</span>}
+    </span>
+  );
+}
+
+export type StepStatus = "done" | "current" | "pending" | "blocked" | "abandoned";
+export interface QuietStep {
+  text: ReactNode;
+  status: StepStatus;
+}
+
+const STEP_MARK: Record<StepStatus, string> = { done: "✓", current: "", pending: "", blocked: "!", abandoned: "–" };
+const STEP_SPOKEN: Record<StepStatus, string> = { done: "Done", current: "In progress", pending: "Pending", blocked: "Blocked", abandoned: "Abandoned" };
+
+/** A todo list's items in order across its phases, as timeline steps. */
+export function planSteps(plan: Plan): QuietStep[] {
+  return plan.phases.flatMap((phase) => phase.items.map((item) => ({ text: item.text, status: item.status === "active" ? "current" : item.status })));
+}
+
+/** Steps joined by a hairline: a check disc when done, a turning arc when current, hollow while pending. */
+export function StepTimeline({ steps, className }: { steps: QuietStep[]; className?: string }) {
+  return (
+    <ol className={cx("q-steps", className)}>
+      {steps.map((step, i) => (
+        <li key={i} className={cx("q-step", `is-${step.status}`)}>
+          <span className="q-step__marker" aria-hidden>
+            {STEP_MARK[step.status]}
+          </span>
+          <span>
+            <span className="visually-hidden">{STEP_SPOKEN[step.status]}: </span>
+            {step.text}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
