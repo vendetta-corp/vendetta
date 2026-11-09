@@ -784,14 +784,20 @@ struct TaskCalendar: View {
                     .offset(y: Self.offset(now, calendar))
                     .accessibilityHidden(true)
             }
+            // Every block placed from the grid's top by its own time, never after the one before it.
             GeometryReader { geometry in
                 let width = geometry.size.width - 58
-                ForEach(entries) { entry in
-                    let (column, count) = columns[entry.id] ?? (0, 1)
-                    EntryBlock(entry: entry, zone: tasks.timezone) { edit(entry.task) }
-                        .frame(width: width / CGFloat(count) - 4, height: Self.hourHeight * 0.8)
-                        .offset(x: 54 + width / CGFloat(count) * CGFloat(column), y: Self.offset(entry.time!, calendar))
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                    ForEach(entries) { entry in
+                        let (column, count) = columns[entry.id] ?? (0, 1)
+                        EntryBlock(entry: entry, zone: tasks.timezone) { edit(entry.task) }
+                            .frame(width: width / CGFloat(count) - 4, height: Self.hourHeight * 0.8)
+                            .padding(.leading, 54 + width / CGFloat(count) * CGFloat(column))
+                            .padding(.top, Self.offset(entry.time!, calendar))
+                    }
                 }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
             }
         }
         .frame(height: Self.hourHeight * 24)
