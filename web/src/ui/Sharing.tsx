@@ -370,7 +370,7 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
         <>
           <label className="field">
             <span className="field__label">Name</span>
-            <input value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="ana" aria-label="Name" autoFocus spellCheck={false} autoComplete="off" />
+            <input value={name} onChange={(e) => setName(e.target.value.trim().toLowerCase())} placeholder="ana" aria-label="Name" autoFocus={finePointer()} spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
             <span className={cx("field__help", name && !nameOk && "is-error")}>{name && !nameOk ? "A Linux user name: lowercase letters, digits, dashes, and underscores." : "Their Linux user’s name. Their home and their own Muxscope go under it."}</span>
           </label>
           <label className="field">
@@ -753,21 +753,21 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
           {from === "existing" && (
             <label className="field">
               <span className="field__label">Folder</span>
-              <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/projects/notes" aria-label="Folder" spellCheck={false} autoComplete="off" autoFocus={!existing && finePointer()} className="mono" />
+              <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="~/projects/notes" aria-label="Folder" spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" autoFocus={!existing && finePointer()} className="mono" />
               <span className="field__help">A git repository. Its host conversations stay on the computer; new agents start in the machine.</span>
             </label>
           )}
           {from === "clone" && (
             <label className="field">
               <span className="field__label">Repository URL</span>
-              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://git.example.com/me/shop.git" aria-label="Repository URL" spellCheck={false} autoComplete="off" autoFocus={finePointer()} className="mono" />
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://git.example.com/me/shop.git" aria-label="Repository URL" spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" inputMode="url" autoFocus={finePointer()} className="mono" />
               <span className="field__help">Cloned with {instance ? "their" : "your"} git credentials.</span>
             </label>
           )}
           {from !== "existing" && (
             <label className="field">
               <span className="field__label">Name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder={from === "clone" ? cloneName(url) || "shop" : "groceries"} spellCheck={false} autoComplete="off" autoFocus={from === "new" && finePointer()} className="mono" />
+              <input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} aria-label="Project name" autoCapitalize="none" autoCorrect="off" placeholder={from === "clone" ? cloneName(url) || "shop" : "groceries"} spellCheck={false} autoComplete="off" autoFocus={from === "new" && finePointer()} className="mono" />
               <span className={cx("field__help", name.trim() && !validProjectName(name.trim()) && "is-error")}>
                 {name.trim() && !validProjectName(name.trim()) ? "Lowercase letters, digits, dots, dashes, and underscores." : `In ~/projects/${target || "NAME"}, which must not exist yet.`}
               </span>
