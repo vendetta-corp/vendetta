@@ -1,12 +1,12 @@
 // Muxscope's native schedules. Failed or uncertain runs block a schedule until
 // the owner checks the agent and acknowledges; nothing is retried.
-import { AlertTriangle, ArrowRight, CircleHelp, Clock, FastForward, Folder, OctagonX, Pencil, Play, Plus, Repeat, RotateCw, Send, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleHelp, FastForward, OctagonX, Pencil, Play, Plus, Repeat, RotateCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, target } from "../kit/schedules";
-import { formatMoment, localZone, stamp } from "../kit/time";
+import { dayString, formatDay, formatMoment, formatTime, localZone, stamp } from "../kit/time";
 import { shortPath } from "../kit/launch";
 import { routePath, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
 import { usePullToRefresh } from "./touch";
 
 function when(date: Date): string {
@@ -68,34 +68,77 @@ function FileTag() {
   );
 }
 
+/** One schedule on the agenda: its time in mono, the name, how it repeats, and its project. */
 function ScheduleRow({ schedule, selected, project }: { schedule: Schedule; selected: boolean; project?: string }) {
   const next = schedule.nextRun;
   return (
-    <a className={cx("schedule-row", selected && "is-selected")} href={`#/${routePath({ kind: "schedule", id: schedule.id, project })}`} aria-current={selected ? "page" : undefined}>
-      <span className="schedule-row__title">
-        {schedule.recoveryNeeded && <AlertTriangle size={14} className="tone-ask-text" aria-label="Needs attention" />}
-        {scheduleName(schedule)}
-        {schedule.file && <FileTag />}
+    <a className={cx("schedule-row", selected && "is-selected", !schedule.enabled && !schedule.recoveryNeeded && "is-off")} href={`#/${routePath({ kind: "schedule", id: schedule.id, project })}`} aria-current={selected ? "page" : undefined}>
+      <span className="schedule-row__time">
+        {schedule.recoveryNeeded ? (
+          <AlertTriangle size={14} className={schedule.lastOutcome?.status === "failed" ? "tone-alarm-text" : "tone-ask-text"} aria-label="Needs attention" />
+        ) : next ? (
+          <time dateTime={stamp(next)} title={when(next)}>
+            {formatTime(next)}
+          </time>
+        ) : (
+          <span aria-hidden>–</span>
+        )}
       </span>
-      <span className="schedule-row__timing">{timing(schedule)}</span>
-      <span className="schedule-row__details">
-        {next && (
-          <span className="detail">
-            <Clock size={12} aria-hidden /> {when(next)}
-          </span>
-        )}
-        {schedule.lastOutcome && <OutcomeLabel status={schedule.lastOutcome.status} at={schedule.lastOutcome.at} />}
-        {schedule.reuse && (
-          <span className="detail">
-            <Repeat size={12} aria-hidden /> Same agent
-          </span>
-        )}
-        <span className="detail">
-          <Folder size={12} aria-hidden /> {schedule.tmuxSession}
+      <span className="schedule-row__main">
+        <span className="schedule-row__title">
+          <span className="schedule-row__name">{scheduleName(schedule)}</span>
+          {schedule.file && <FileTag />}
         </span>
+        <span className="schedule-row__details">
+          <span className="schedule-row__timing">{timing(schedule)}</span>
+          {schedule.reuse && (
+            <span className="detail">
+              <Repeat size={12} aria-hidden /> Same agent
+            </span>
+          )}
+          {schedule.lastOutcome && <OutcomeLabel status={schedule.lastOutcome.status} at={schedule.lastOutcome.at} />}
+        </span>
+      </span>
+      <span className="schedule-row__project" title={schedule.tmuxSession}>
+        {schedule.tmuxSession}
       </span>
     </a>
   );
+}
+
+/** A day on the agenda as Things heads it: the date's numeral large, the weekday muted beside it. */
+function DayHeader({ day }: { day: Date }) {
+  const named = formatDay(day);
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(day);
+  const sameMonth = day.getMonth() === new Date().getMonth() && day.getFullYear() === new Date().getFullYear();
+  const month = sameMonth ? "" : new Intl.DateTimeFormat(undefined, { month: "short" }).format(day);
+  return (
+    <h2 className="schedule-day">
+      <span className="schedule-day__numeral">{day.getDate()}</span>
+      <span className="schedule-day__name">
+        {named === "Today" || named === "Tomorrow" ? named : weekday}
+        {month && <span className="schedule-day__month"> {month}</span>}
+      </span>
+    </h2>
+  );
+}
+
+/** Enabled schedules by the day of their next run, earliest first; those with no next run after them. */
+function agenda(schedules: Schedule[]): { key: string; day?: Date; label?: string; schedules: Schedule[] }[] {
+  const zone = localZone();
+  const timed = schedules.filter((s) => s.nextRun).sort((a, b) => a.nextRun!.getTime() - b.nextRun!.getTime());
+  const days: { key: string; day?: Date; label?: string; schedules: Schedule[] }[] = [];
+  for (const s of timed) {
+    const key = dayString(s.nextRun!, zone);
+    const last = days[days.length - 1];
+    if (last?.key === key) last.schedules.push(s);
+    else days.push({ key, day: s.nextRun!, schedules: [s] });
+  }
+  const demand = schedules.filter((s) => !s.nextRun && s.onDemand);
+  const untimed = schedules.filter((s) => !s.nextRun && !s.onDemand);
+  if (demand.length) days.push({ key: "demand", label: "On demand", schedules: demand });
+  if (untimed.length) days.push({ key: "untimed", label: "No next run", schedules: untimed });
+  return days;
 }
 
 function RunRow({ run }: { run: ScheduleRun }) {
@@ -138,9 +181,9 @@ function RememberedAgent({ conversation }: { conversation?: ScheduleConversation
   useEffect(() => {
     if (key && !known && !store.historyLoading) void store.refreshHistory();
   }, [key, known]);
-  if (!conversation) return <dd className="muted">The first run starts it</dd>;
+  if (!conversation) return <span className="muted">The first run starts it</span>;
   return (
-    <dd>
+    <>
       {topic && title ? (
         <>
           <a href={`#/topic/${encodeURIComponent(topic)}`} title="Open its chat">
@@ -152,7 +195,7 @@ function RememberedAgent({ conversation }: { conversation?: ScheduleConversation
         <span className="mono">{conversation.sessionId}</span>
       )}
       <span className="muted small"> since {when(conversation.since)}</span>
-    </dd>
+    </>
   );
 }
 
@@ -235,27 +278,17 @@ function Detail({ id, project }: { id: string; project?: string }) {
         </div>
       )}
       <section className="panel panel--half">
-        <h3>When</h3>
-        <dl className="facts">
-          <div>
-            <dt>Timing</dt>
-            <dd>{timing(schedule)}</dd>
-          </div>
+        <SectionLabel title="When" as="h3" />
+        <RuledTable>
+          <RuledRow label="Timing">{timing(schedule)}</RuledRow>
           {schedule.cron && (
-            <div>
-              <dt>Cron</dt>
-              <dd className="mono">{schedule.cron}</dd>
-            </div>
+            <RuledRow label="Cron" mono>
+              {schedule.cron}
+            </RuledRow>
           )}
-          {(next || schedule.consumed || schedule.onDemand) && (
-            <div>
-              <dt>Next run</dt>
-              <dd>{next ? when(next) : schedule.consumed ? "Already ran" : "When run by hand or a webhook"}</dd>
-            </div>
-          )}
-          <div>
-            <dt>Enabled</dt>
-            <dd className="switch-field">
+          {(next || schedule.consumed || schedule.onDemand) && <RuledRow label="Next run">{next ? when(next) : schedule.consumed ? "Already ran" : "When run by hand or a webhook"}</RuledRow>}
+          <RuledRow label="Enabled">
+            <span className="switch-field">
               {(busy === "enable" || busy === "disable") && <Spinner size={14} label="Saving" />}
               <Switch
                 checked={schedule.enabled}
@@ -263,55 +296,40 @@ function Detail({ id, project }: { id: string; project?: string }) {
                 disabled={!!busy || schedule.recoveryNeeded || schedule.consumed}
                 onChange={(on) => perform(on ? "enable" : "disable", { id }, on ? "Enabled" : "Disabled")}
               />
-            </dd>
-          </div>
-        </dl>
+            </span>
+          </RuledRow>
+        </RuledTable>
       </section>
       <section className="panel panel--half">
-        <h3>Agent</h3>
-        <dl className="facts">
+        <SectionLabel title="Agent" as="h3" />
+        <RuledTable>
           {schedule.file?.agent ? (
-            <div>
-              <dt>Prompts</dt>
-              <dd>
-                Declared agent <span className="mono">{schedule.file.agent}</span>, while it runs
-              </dd>
-            </div>
+            <RuledRow label="Prompts">
+              Declared agent <span className="mono">{schedule.file.agent}</span>, while it runs
+            </RuledRow>
           ) : (
-            <div>
-              <dt>Conversation</dt>
-              <dd>{TARGETS[target(schedule)]}</dd>
-            </div>
+            <RuledRow label="Conversation">{TARGETS[target(schedule)]}</RuledRow>
           )}
           {schedule.reuse && (
-            <div>
-              <dt>Current agent</dt>
+            <RuledRow label="Current agent">
               <RememberedAgent conversation={schedule.conversation} />
-            </div>
+            </RuledRow>
           )}
-          <div>
-            <dt>Provider</dt>
-            <dd>{schedule.provider ?? "Default"}</dd>
-          </div>
+          <RuledRow label="Provider">{schedule.provider ?? "Default"}</RuledRow>
           {schedule.sessionId && (
-            <div>
-              <dt>Session</dt>
-              <dd className="mono">{schedule.sessionId}</dd>
-            </div>
+            <RuledRow label="Session" mono>
+              {schedule.sessionId}
+            </RuledRow>
           )}
-          <div>
-            <dt>Project</dt>
-            <dd>{schedule.tmuxSession}</dd>
-          </div>
-          <div>
-            <dt>Folder</dt>
-            <dd className="mono">{schedule.cwd}</dd>
-          </div>
-        </dl>
+          <RuledRow label="Project">{schedule.tmuxSession}</RuledRow>
+          <RuledRow label="Folder" mono>
+            {schedule.cwd}
+          </RuledRow>
+        </RuledTable>
       </section>
       <section className="panel">
-        <h3>Prompt</h3>
-        <p className="plain prompt-text">{schedule.prompt}</p>
+        <SectionLabel title="Prompt" as="h3" />
+        <p className="plain prompt-text q-inset">{schedule.prompt}</p>
       </section>
       <div className="row-actions">
         <Button
@@ -351,7 +369,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
       </div>
       {schedule.recoveryNeeded && <p className="muted small">Runs are blocked until the last one is acknowledged.</p>}
       <section className="panel">
-        <h3>History</h3>
+        <SectionLabel title="History" as="h3" />
         {runs ? runs.length ? <div className="runs">{runs.map((r) => <RunRow key={r.key} run={r} />)}</div> : <p className="muted">No runs yet.</p> : historyError ? <p className="muted small">{historyError}</p> : <Spinner label="Loading runs" />}
       </section>
       {editing && <ScheduleEditor original={schedule} onClose={() => setEditing(false)} />}
@@ -679,25 +697,25 @@ export function Schedules({ selected, project }: { selected?: string; project?: 
                 </Empty>
               )}
               {attention.length > 0 && (
-                <section className="schedule-group">
-                  <h2 className="tone-ask-text">Needs attention</h2>
-                  <p className="muted small">A run failed or its outcome is unknown. These stay paused until you check the agent and acknowledge.</p>
+                <section className="schedule-group schedule-group--attention">
+                  <SectionLabel title="Needs attention" className="tone-ask-text" />
+                  <p className="muted small schedule-group__note">A run failed or its outcome is unknown. These stay paused until you check the agent and acknowledge.</p>
                   {attention.map((s) => (
                     <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}
                 </section>
               )}
-              {active.length > 0 && (
-                <section className="schedule-group">
-                  <h2>Active</h2>
-                  {active.map((s) => (
+              {agenda(active).map((group) => (
+                <section key={group.key} className="schedule-group" aria-label={group.day ? formatDay(group.day) : group.label}>
+                  {group.day ? <DayHeader day={group.day} /> : <SectionLabel title={group.label} />}
+                  {group.schedules.map((s) => (
                     <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}
                 </section>
-              )}
+              ))}
               {off.length > 0 && (
                 <section className="schedule-group">
-                  <h2>Off</h2>
+                  <SectionLabel title="Off" />
                   {off.map((s) => (
                     <ScheduleRow key={s.id} schedule={s} selected={s.id === selected} project={project} />
                   ))}

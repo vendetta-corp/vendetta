@@ -6181,15 +6181,14 @@ button.task__body:hover {
   font: 400 0.65rem / 1.3 var(--font-mono);
 }
 
-/* Schedules */
+/* Schedules: a day agenda, Things' day headers over rows of a mono time, the name, and the project. */
 .schedules {
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-sm);
+  padding: 0 var(--q-gutter) var(--space-lg);
   display: grid;
-  gap: var(--space-md);
   align-content: start;
-  border-right: var(--rule-hair) solid var(--color-rule);
+  border-right: var(--rule-hair) solid var(--q-rule);
 }
 .schedules__detail {
   min-height: 0;
@@ -6198,17 +6197,19 @@ button.task__body:hover {
 .worker {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-sm);
-  border-radius: var(--radius-control);
-  background: var(--color-paper-2);
-  border: var(--rule-hair) solid var(--color-rule);
-  font-size: var(--text-sm);
+  gap: var(--space-xs);
+  padding: var(--space-sm) 0 0;
+  font-size: var(--q-row-secondary);
+  color: var(--q-ink-2);
+}
+.worker strong {
+  font-weight: 500;
 }
 .worker > div {
   flex: 1;
 }
 .worker__dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -6216,60 +6217,125 @@ button.task__body:hover {
 }
 .worker.is-running .worker__dot {
   background: var(--tone-live);
+  animation: q-pulse 1.8s ease-in-out infinite;
 }
 .schedule-group {
   display: grid;
-  gap: var(--space-2xs);
 }
-.schedule-group h2 {
-  font-size: var(--text-xs);
-  color: var(--color-muted);
-  padding: 0 var(--space-xs);
+.schedule-group .q-section {
+  margin-bottom: var(--space-3xs);
+}
+.schedule-group--attention .q-section,
+.schedule-group--attention .q-section__title {
+  color: var(--tone-ask);
+}
+.schedule-group__note {
+  padding: var(--space-2xs) 0 var(--space-xs);
+}
+.schedule-day {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  margin-top: var(--space-lg);
+  padding-bottom: var(--space-xs);
+  margin-bottom: var(--space-3xs);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+  font-weight: 400;
+}
+.schedule-day__numeral {
+  font: 600 var(--q-big) / 1 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-ink);
+}
+.schedule-day__name {
+  font-size: var(--text-body);
+  font-weight: 500;
+  color: var(--q-muted);
 }
 .schedule-row {
   display: grid;
-  gap: var(--space-3xs);
-  padding: var(--space-xs);
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-height: var(--q-row-2);
+  margin: 0 calc(-1 * var(--space-xs));
+  padding: var(--q-row-pad) var(--space-xs);
   border-radius: var(--radius-control);
   text-decoration: none;
-  color: inherit;
+  color: var(--q-ink);
+  transition: background-color var(--q-dur) var(--q-ease);
 }
 .schedule-row:hover {
   background: var(--color-hover);
 }
 .schedule-row.is-selected {
-  background: var(--color-selected);
+  background: var(--q-paper-3);
+}
+.schedule-row.is-off {
+  color: var(--q-muted);
+}
+.schedule-row__time {
+  font: 500 var(--q-meta) / 1.6 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+.schedule-row__time svg {
+  vertical-align: -2px;
+}
+.schedule-row__main {
+  display: grid;
+  gap: var(--q-line-gap);
+  min-width: 0;
 }
 .schedule-row__title {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  font-size: var(--q-row-title);
   font-weight: 500;
-  font: 500 var(--text-xs) / 1.4 var(--font-mono);
 }
-.schedule-row__timing {
-  font-size: var(--text-sm);
-  color: var(--color-ink-2);
+.schedule-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .schedule-row__details {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2xs) var(--space-sm);
+  align-items: baseline;
+  gap: var(--space-3xs) var(--space-sm);
+  font-size: var(--q-row-secondary);
+  color: var(--q-faint);
+}
+.schedule-row__details .detail {
+  font-family: var(--font-body);
+  font-size: var(--q-meta);
+  color: var(--q-faint);
+}
+.schedule-row__project {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--q-meta);
+  color: var(--q-muted);
 }
 .outcome {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
-  font-size: var(--text-2xs);
-  color: var(--color-muted);
-  font-family: var(--font-mono);
+  font-size: var(--q-meta);
+  color: var(--q-muted);
 }
-.outcome--succeeded,
-.outcome--submitted {
-  color: var(--color-live);
+.outcome .muted {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-faint);
 }
 .outcome--failed {
-  color: var(--color-accent-2);
+  color: var(--tone-alarm);
 }
 .outcome--uncertain {
   color: var(--tone-ask);
@@ -6278,7 +6344,7 @@ button.task__body:hover {
   max-width: 1200px;
   padding: var(--space-md) var(--space-lg) var(--space-2xl);
   display: grid;
-  gap: var(--space-md);
+  gap: var(--space-sm) var(--space-xl);
 }
 .schedule-detail__head {
   display: flex;
@@ -6296,10 +6362,47 @@ button.task__body:hover {
 }
 .schedule-detail__head h2 {
   flex: 1;
-  font-size: var(--text-2xl);
-  text-transform: none;
   overflow-wrap: anywhere;
-  font: 500 var(--text-lg) / 1.3 var(--font-mono);
+  font: 600 var(--q-heading) / 1.3 var(--font-body);
+  color: var(--q-ink);
+}
+.schedule-detail > .panel {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.schedule-detail .q-section {
+  margin-top: var(--space-xs);
+  margin-bottom: var(--space-3xs);
+}
+.schedule-detail .switch-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.schedule-detail .prompt-text {
+  margin-top: var(--space-xs);
+}
+.schedule-detail .runs {
+  gap: 0;
+}
+.schedule-detail .run {
+  border-radius: 0;
+  padding: var(--space-xs) 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.schedule-detail .run--linked {
+  padding-right: 32px;
+}
+.schedule-detail .run:last-child {
+  border-bottom: 0;
+}
+.schedule-detail .run .num {
+  font-family: var(--font-mono);
+  font-size: var(--q-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-faint);
 }
 .panel {
   color: var(--color-ink);
