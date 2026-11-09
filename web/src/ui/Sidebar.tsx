@@ -364,6 +364,8 @@ export const TopicRow = memo(function TopicRow({
   const actions = useChatActions(topic, title, onConfirm);
   const swipe = useSwipeActions(selecting ? {} : actions.swipes);
   const subtitle = needsAttention(topic.state) || draft ? undefined : rowPreview(latest, topic.state);
+  // The second line is the state itself, not the agent's words: it takes the state's tone.
+  const stateWords = (topic.state === "running" || topic.state === "idle") && subtitle === stateLabel[topic.state];
   const asking = useAsking(topic);
   const body = (
     <>
@@ -399,6 +401,10 @@ export const TopicRow = memo(function TopicRow({
             <span className="row__subtitle">
               <span className="row__draft">Draft:</span> {draft}
             </span>
+          ) : stateWords ? (
+            <TintedStatus state={topic.state} glyph={false} className="row__status">
+              {subtitle}
+            </TintedStatus>
           ) : (
             <span className="row__subtitle">{subtitle}</span>
           )}
@@ -532,7 +538,7 @@ function StateCounts({ summary, className, fit = false }: { summary?: ProjectSum
       {items.map(({ state, count }) => (
         <span key={state} data-state={state} className={cx("state-count", "num", `is-${state}`, state === "exited" && "state-count--exited", !keep(state) && "is-dropped")} aria-hidden>
           {count}
-          <StateGlyph state={state} size={8} mono />
+          <StateGlyph state={state} size={9} />
         </span>
       ))}
     </span>
