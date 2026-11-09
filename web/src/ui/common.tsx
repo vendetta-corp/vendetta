@@ -14,6 +14,7 @@ import { projectColor } from "../kit/canvas";
 import { groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { holdFor } from "./press";
+import { finePointer } from "./viewport";
 
 export function cx(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(" ");
@@ -352,6 +353,8 @@ export function Dialog({
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
+    // A tap opened it: the sheet holds the focus, not its first button or a field the keyboard would cover it for.
+    if (dialog && !finePointer() && !(document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement)) dialog.querySelector<HTMLElement>(".dialog__frame")?.focus();
   }, []);
   return createPortal(
     <dialog
@@ -366,7 +369,7 @@ export function Dialog({
         if (event.target === ref.current && dismissable) onClose();
       }}
     >
-      <div className="dialog__frame">
+      <div className="dialog__frame" tabIndex={-1}>
         <header className="dialog__head">
           <h2 id={heading}>{title}</h2>
           {actions && <div className="dialog__actions">{actions}</div>}

@@ -23,11 +23,15 @@ import "./styles/home.css";
 import "./styles/marks.css";
 import "./styles/sharing.css";
 import "./styles/quiet.css";
+import "./styles/phone.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { trackVisualViewport } from "./ui/viewport";
 // Subtitles in the marks editor: captions, the cue list, and the cue checks.
 import "./ui/EditorCues";
+
+trackVisualViewport();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

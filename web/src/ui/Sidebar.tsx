@@ -5,7 +5,7 @@ import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check,
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
-import { type Choice, choiceArgs, keepChoice, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, choiceArgs, keepChoice, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, startable, stateLabel, toolText } from "../kit/models";
 import { groupingQuestions, isResolvedMenu } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
@@ -18,6 +18,7 @@ import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu, ChatMark, StateGlyph, TintedStatus, UnreadDot, age, ManagerMark, ProjectBar, ProjectTile, ProviderIcon, colored, colorStyle, useManagerColor } from "./common";
+import { finePointer } from "./viewport";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -1139,7 +1140,11 @@ function liveIn(state: chat.ChatState): Map<string, number> {
  * that one alone with Start, until the owner asks for another.
  */
 export function NewAgentDialog({ project, members: chosen, manager = false, onClose }: { project?: string; members?: string[]; manager?: boolean; onClose: () => void }) {
-  const projects = useApp((s) => s.projects);
+  const listed = useApp((s) => s.projects);
+  const containers = useApp((s) => s.containers[""]);
+  const projects = useMemo(() => (listed ? launchProjects(listed, containers ?? []) : containers?.length ? launchProjects([], containers) : undefined), [listed, containers]);
+  /** A project made here, then offered with the others. */
+  const [making, setMaking] = useState(false);
   const projectsError = useApp((s) => s.projectsError);
   const projectsLoading = useApp((s) => s.projectsLoading);
   const options = useApp((s) => s.launchOptions);
@@ -1169,8 +1174,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const projectField = useRef<HTMLInputElement>(null);
   useEffect(() => {
     store.refreshProjects();
-    // After the dialog opens, which focuses its first control.
-    projectField.current?.focus();
+    void store.refreshContainers();
+    // After the dialog opens, which focuses its first control. On a touch screen the
+    // keyboard would cover the choices, so the field waits for a tap, as on iOS.
+    if (finePointer()) projectField.current?.focus();
   }, []);
   useEffect(() => {
     if (online && !store.launchOptions) void store.refreshLaunchOptions();
@@ -1389,7 +1396,17 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               <Spinner label="Loading projects" />
             </div>
           ))}
-        {projects && !shown.length && <p className="muted project-picker__none">{searching ? `No project matches “${query.trim()}”.` : "No project matches."}</p>}
+        {!projects && projectsError && !projectsLoading && (
+          <button type="button" className="project-picker__more" onClick={() => setMaking(true)}>
+            <Plus size={15} aria-hidden /> New project…
+          </button>
+        )}
+        {projects && !shown.length && searching && <p className="muted project-picker__none">No project matches “{query.trim()}”.</p>}
+        {projects && !projects.length && !searching && (
+          <Empty title="No projects yet" action={<Button variant="primary" icon={<Plus size={16} />} onClick={() => setMaking(true)}>New project</Button>}>
+            An agent starts in a project. Make one: empty, cloned from a URL, or one of your folders.
+          </Empty>
+        )}
         {shown.map((p, i) => {
           const isPlace = managing && place === p.name;
           const running = counts.get(p.name);
@@ -1433,6 +1450,15 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           <ChevronDown size={15} aria-hidden /> Show all {found.length} projects
         </button>
       )}
+      {making && (
+        <ContainerDialog
+          onClose={() => {
+            setMaking(false);
+            store.refreshProjects();
+            void store.refreshContainers();
+          }}
+        />
+      )}
       <p className="muted small">{managing ? "Managers open in the project’s Agents window and run their team from there." : "New agents open in the project’s Agents window."} Approvals still need you at the terminal.</p>
     </Dialog>
   );
@@ -1460,7 +1486,7 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
       <p className="muted small">Choose who manages {names.length <= 3 ? names.join(", ") : count(names.length, "agent")}. Muxscope tells it about them.</p>
       <span className="search">
         <Search size={15} aria-hidden />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an agent" aria-label="Find an agent" autoFocus />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an agent" aria-label="Find an agent" autoFocus={finePointer()} />
       </span>
       <div className="project-picker" role="list" aria-label="Agents">
         {!shown.length && <p className="muted">{choices.length ? "No agent matches." : "No agent can take them: an agent never joins a team beneath it."}</p>}

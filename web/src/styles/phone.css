@@ -1,0 +1,96 @@
+/* MARK: Phones
+ * Portrait phones, as the iOS app lays them out: one screen at a time, dialogs as
+ * sheets from the bottom that stay above the on-screen keyboard, fields Safari
+ * does not zoom into, and room for the notch and the home indicator.
+ * Wider screens never match, so the desktop stays as it is. */
+
+/* Safari zooms the page into a field whose text is under 16px when it takes the caret. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="range"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+@media (max-width: 640px) {
+  .shell {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  html.has-keyboard .shell {
+    padding-bottom: 0;
+  }
+
+  /* Dialogs are sheets: the full width, from the bottom, above the keyboard. */
+  .dialog,
+  .dialog--wide,
+  .dialog--confirm {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    inset: auto 0 var(--keyboard, 0px);
+    max-height: calc(var(--visible-height, 100dvh) - max(env(safe-area-inset-top), 12px) - 8px);
+    border-width: var(--rule-hair) 0 0;
+    border-radius: 12px 12px 0 0;
+  }
+  .dialog--full {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    inset: auto 0 var(--keyboard, 0px);
+    height: calc(var(--visible-height, 100dvh) - max(env(safe-area-inset-top), 12px) - 8px);
+    border-width: var(--rule-hair) 0 0;
+    border-radius: 12px 12px 0 0;
+  }
+  .dialog[open] {
+    animation: sheet-rise var(--dur-long, 240ms) var(--q-ease, ease-out);
+  }
+  .dialog__head {
+    min-height: 52px;
+    padding-inline: var(--space-md) var(--space-xs);
+  }
+  .dialog__head h2 {
+    font-size: var(--text-lg);
+  }
+  .dialog__head .btn--ghost,
+  .dialog__head .icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* The last row of a sheet clears the home indicator, unless the keyboard covers it. */
+  .dialog__foot,
+  .dialog__frame > .dialog__body:last-child {
+    padding-bottom: calc(var(--space-sm) + env(safe-area-inset-bottom));
+  }
+  html.has-keyboard .dialog__foot,
+  html.has-keyboard .dialog__frame > .dialog__body:last-child {
+    padding-bottom: var(--space-sm);
+  }
+  .dialog__foot {
+    flex-wrap: wrap;
+  }
+  .dialog__foot .btn {
+    min-height: 44px;
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .dialog__foot .dialog__note {
+    flex-basis: 100%;
+  }
+}
+
+@keyframes sheet-rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog[open] {
+    animation: none;
+  }
+}
+
+/* A sheet holds the focus after a tap without a ring around all of it. */
+.dialog__frame:focus {
+  outline: none;
+}
