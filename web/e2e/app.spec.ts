@@ -3244,21 +3244,21 @@ test("draws each project's frame in its color with its agents' windows, live scr
   for (const label of ["hub: Ready", "muxscope: Needs you", "acme-art.shop: Ready", "dot: Working", "peak-coach: Ready", "groceries: Ready"]) await expect(overview.getByRole("group", { name: label })).toBeVisible();
   // Every live agent, and the ended one that started Release notes.
   await expect(overview.locator(".canvas-window")).toHaveCount(11);
-  // Each project has its own color; its state is the dot in its header.
+  // Each project has its own color, on its frame's leading edge; its state is the dot in its header.
   await expect(overview.getByRole("group", { name: "muxscope: Needs you" }).locator(".canvas-label__dot")).toHaveClass(/is-attention/);
   await expect(overview.getByRole("group", { name: "dot: Working" }).locator(".canvas-label__dot")).toHaveClass(/is-running/);
-  const colors = await overview.locator(".canvas-frame").evaluateAll((frames) => frames.map((f) => getComputedStyle(f).borderTopColor));
+  const colors = await overview.locator(".canvas-frame").evaluateAll((frames) => frames.map((f) => getComputedStyle(f).borderLeftColor));
   expect(new Set(colors).size).toBe(6);
-  // The Master's project is on top, the others in a row beneath it, each joined to it by a line in its color.
+  // The Master's project is on top, the others in a row beneath it, each joined to it by a grey hairline, as the launch lines are.
   const hub = await frameBox(page, "hub");
   const children = ["acme-art.shop", "dot", "groceries", "muxscope", "peak-coach"];
   for (const project of children) expect((await frameBox(page, project)).y).toBeGreaterThan(hub.y + hub.height);
   await expect(overview.locator("[data-tree]")).toHaveCount(5);
-  const hubColor = await overview.getByRole("group", { name: "hub: Ready" }).evaluate((pill) => getComputedStyle(pill).color);
-  for (const project of children) await expect(overview.locator(`[data-tree="hub>${project}"]`)).toHaveCSS("stroke", hubColor);
+  const lineColor = await overview.locator('[data-edge="k-master>k-t1"] path').evaluate((path) => getComputedStyle(path).stroke);
+  for (const project of children) await expect(overview.locator(`[data-tree="hub>${project}"]`)).toHaveCSS("stroke", lineColor);
   // Master's lines run to the agents it launched in other frames, and one from an agent to its own.
   for (const edge of ["k-master>k-t1", "k-master>k-t4", "k-master>k-t7", "k-t1>k-t6", "k-t1>proc-b1-48211-7731"]) await expect(overview.locator(`[data-edge="${edge}"]`)).toHaveCount(1);
-  // Zoomed out to fit, they keep their size on screen: 1.75 pixels, with 7-pixel dots at their ends.
+  // Zoomed out to fit, they keep their size on screen: 1-pixel hairlines, with 5-pixel dots at their ends.
   const onScreen = (edge: string) =>
     overview.locator(`[data-edge="${edge}"]`).evaluate((line) => {
       const zoom = new DOMMatrix(getComputedStyle(line.closest(".canvas__board")!).transform).a;
@@ -3266,8 +3266,8 @@ test("draws each project's frame in its color with its agents' windows, live scr
     });
   const fitted = await onScreen("k-master>k-t1");
   expect(fitted.zoom).toBeLessThan(0.5);
-  expect(fitted.stroke).toBeCloseTo(1.75, 1);
-  expect(fitted.dot).toBeCloseTo(7, 0);
+  expect(fitted.stroke).toBeCloseTo(1, 1);
+  expect(fitted.dot).toBeCloseTo(5, 0);
   // Each window's title bar names its agent and provider; its body is the terminal, in color.
   const hud = canvasWindow(page, "Fix the HUD resize");
   await expect(hud.locator(".canvas-window__provider")).toHaveText("Codex");
@@ -3282,8 +3282,8 @@ test("draws each project's frame in its color with its agents' windows, live scr
   await expect(overview.locator('[data-edge="k-master>k-t1"]')).toHaveClass(/is-selected/);
   await expect(overview.locator('[data-edge="k-master>k-t4"]')).not.toHaveClass(/is-selected/);
   const lit = await onScreen("k-master>k-t1");
-  expect(lit.stroke).toBeCloseTo(2.5, 1);
-  expect(lit.dot).toBeCloseTo(9, 0);
+  expect(lit.stroke).toBeCloseTo(1.5, 1);
+  expect(lit.dot).toBeCloseTo(6, 0);
   // A click on the board lets go of it.
   const board = (await overview.locator(".canvas__viewport").boundingBox())!;
   await page.mouse.click(board.x + 20, board.y + board.height / 2);
