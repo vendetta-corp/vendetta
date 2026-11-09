@@ -716,6 +716,47 @@ export interface TreeSection {
   launches?: Launch[];
   /** The project's group: its sharer and machine. */
   group?: ProjectGroup;
+  /** A container project listed with no agents yet: how its machine is. */
+  status?: ProjectStatus;
+}
+
+/** A container project's machine as home shows it: being made, failed to be made, or as it runs. */
+export type ProjectStatus = Wire.MachineState | "building" | "failed";
+
+const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "machine_recreate"]);
+
+/** Whose container projects to reread: each project job that started or ended since `before`, by its instance (undefined for one's own). */
+export function changedProjectJobs(before: readonly Job[] | undefined, after: readonly Job[] | undefined): (string | undefined)[] {
+  const was = new Map((before ?? []).map((j) => [j.id, j.state]));
+  const ended = (after ?? []).filter((j) => PROJECT_JOBS.has(j.kind) && was.get(j.id) !== j.state);
+  return [...new Set(ended.map((j) => j.instance ?? ""))].map((i) => i || undefined);
+}
+
+/**
+ * Home with every project of this person's that has no agents yet: their own
+ * container projects, with how each machine is, and projects shared with them.
+ * They follow the projects with agents, which keep their place.
+ */
+export function withProjects(tree: Tree, state: ChatState, containers: readonly Wire.ContainerProject[], filter = ""): Tree {
+  const query = filter.trim().toLowerCase();
+  const shown = new Set(tree.sections.map((s) => s.title));
+  const extra: TreeSection[] = [];
+  const add = (section: TreeSection) => {
+    if (shown.has(section.title) || (query && !section.title.toLowerCase().includes(query))) return;
+    shown.add(section.title);
+    extra.push(section);
+  };
+  for (const group of Object.values(state.groups)) {
+    if (group.sharedBy) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
+  }
+  for (const project of containers) {
+    const job = state.jobs?.find((j) => j.kind === "project_create" && !j.instance && j.target === project.name);
+    const status: ProjectStatus = job?.state === "running" || (project.state === "absent" && job?.state !== "failed") ? "building" : project.state === "absent" ? "failed" : project.state;
+    const group = Object.values(state.groups).find((g) => !g.sharedBy && g.name === project.name);
+    const machine = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
+    add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });
+  }
+  return extra.length ? { ...tree, sections: [...tree.sections, ...extra] } : tree;
 }
 
 export interface Tree {

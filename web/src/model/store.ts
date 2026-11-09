@@ -783,6 +783,8 @@ export class AppStore {
       void this.refreshPeople();
       void this.refreshShares();
       void this.refreshJobs();
+      // Home lists every container project, those without agents too.
+      void this.refreshContainers();
       if (this.state.admin && this.instances) void this.refreshInstances();
       this.boardColorsAt = 0;
       this.readBoardColors();
@@ -804,8 +806,11 @@ export class AppStore {
     for (const event of events) this.observeInspection(event);
     if (frame.type === "welcome") this.replayTo = Number(frame.seq) || 0;
     const sharesBefore = this.state.shares;
+    const jobsBefore = this.state.jobs;
     const [next, effects] = chat.apply(this.state, frame);
     this.state = next;
+    // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
+    for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshContainers(instance);
     this.applySuppression();
     // Each connection names this browser's subscription again, as the iPhone app sends its token.
     if (frame.type === "welcome" || frame.type === "snapshot") void this.syncPush();

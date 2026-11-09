@@ -1,7 +1,7 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
 import { GripVertical } from "lucide-react";
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, MessagesSquare, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, MessagesSquare, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
@@ -659,6 +659,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
+        {section.status && <ProjectStatusTag status={section.status} />}
         <StateCounts summary={summary} className="project__counts" fit />
       </a>
       <ProjectLinks project={section.title} />
@@ -678,6 +679,26 @@ const FILE_NEED_TITLE: Record<FileNeed, string> = {
   invalid: "Its muxscope.toml does not check; nothing changed from it",
   approval: "Its muxscope.toml added agents or schedules that wait for your approval",
 };
+
+const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building", failed: "failed", running: "running", stopped: "stopped", unreachable: "unreachable", unavailable: "unavailable" };
+const PROJECT_STATUS_TITLE: Record<chat.ProjectStatus, string> = {
+  building: "Its machine is being made; agents can start in it once it is ready",
+  failed: "Making its machine failed; New container project shows why and retries",
+  running: "Its machine runs; no agents in it yet",
+  stopped: "Its machine is stopped; starting an agent starts it",
+  unreachable: "Its machine cannot be reached",
+  unavailable: "The container runtime is not available",
+};
+
+/** How a container project with no agents yet is, beside its name. */
+function ProjectStatusTag({ status }: { status: chat.ProjectStatus }) {
+  return (
+    <span className={cx("team-tag", "project-status", status === "failed" && "is-alarm")} title={PROJECT_STATUS_TITLE[status]} aria-label={`Machine ${PROJECT_STATUS[status]}`}>
+      <Container size={11} aria-hidden />
+      {PROJECT_STATUS[status]}
+    </span>
+  );
+}
 
 /** What a project's muxscope.toml needs, beside its name wherever the project is listed. */
 function FileNeedTag({ need }: { need: FileNeed }) {
@@ -700,7 +721,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
           <span className="row__top">
             {summary.unread > 0 && <UnreadDot />}
             <span className="row__title">{summary.name}</span>
-            {machine && <MachineMark machine={machine} named={false} className="row__machine" />}
+            {summary.section?.status ? <ProjectStatusTag status={summary.section.status} /> : machine && <MachineMark machine={machine} named={false} className="row__machine" />}
             {summary.fileNeed && <FileNeedTag need={summary.fileNeed} />}
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           </span>
@@ -868,7 +889,8 @@ function useSummaries() {
     // Exited conversations come from history: the counts wait for it.
     if (online && !store.history && !store.historyLoading) store.refreshHistory();
   }, [online]);
-  const all = useMemo(() => arrange(chat.tree(state, "", true), pins), [state, pins]);
+  const containers = useApp((s) => s.containers[""]);
+  const all = useMemo(() => arrange(chat.withProjects(chat.tree(state, "", true), state, containers ?? []), pins), [state, pins, containers]);
   const files = useApp((s) => s.projectFiles);
   const summaries = useMemo(() => projectSummaries(state, all, history ?? [], files), [state, all, history, files]);
   return { all, summaries };
@@ -885,8 +907,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const titles = !searching || findsTitles(scope);
   const launches = searching ? [] : s.launches;
   const tree = useMemo(
-    () => arrange(withLaunches(chat.tree(state, titles ? query : "", s.showExited || searching), launches), s.pins),
-    [state, titles, query, s.pins, s.showExited, searching, launches],
+    () => arrange(chat.withProjects(withLaunches(chat.tree(state, titles ? query : "", s.showExited || searching), launches), state, s.containers[""] ?? [], titles ? query : ""), s.pins),
+    [state, titles, query, s.pins, s.showExited, searching, launches, s.containers],
   );
   const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
   // Titles filter as the owner types; messages wait for a pause, and a newer query cancels them.
