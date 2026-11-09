@@ -200,23 +200,37 @@ fn admitted(stream: &UnixStream, uid: u32) -> Result<(), Option<(u32, i32)>> {
 }
 
 /// The target's folder and its socket, made afresh: 0700 and 0600 for the
-/// admin's own targets; setgid 2750 and 0660 under an instance's folder,
-/// whose group the setgid bit hands down.
+/// admin's own targets; 2750 and 0660 under an instance's folder, whose group
+/// and setgid bit each new folder takes from the one above. Those folders are
+/// never chmodded: the admin is not in the instance's group, and the kernel
+/// clears setgid on such a chmod, which would hand everything below the
+/// admin's own group and shut the instance out.
 fn bind(target: &Target, my_uid: u32) -> Result<UnixListener> {
+    use std::os::unix::fs::MetadataExt;
     let own = target.uid == my_uid;
-    let mode = if own { 0o700 } else { 0o2750 };
     let mut missing = Vec::new();
     let mut folder = target.dir.as_path();
     while !folder.exists() {
         missing.push(folder.to_path_buf());
         folder = folder.parent().context("The target folder has no parent")?;
     }
+    let group = std::fs::metadata(folder)?.gid();
     for folder in missing.iter().rev() {
         std::fs::DirBuilder::new()
-            .mode(mode & 0o777)
+            .mode(if own { 0o700 } else { 0o750 })
             .create(folder)
             .with_context(|| format!("Make {}", folder.display()))?;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode))?;
+        if own {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    if !own {
+        let meta = std::fs::metadata(&target.dir)?;
+        anyhow::ensure!(
+            meta.gid() == group && meta.mode() & 0o2050 == 0o2050,
+            "{} must be setgid and group-readable in the instance's group ({group})",
+            target.dir.display()
+        );
     }
     let path = target.dir.join(SOCKET);
     match std::fs::symlink_metadata(&path) {
@@ -594,6 +608,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_instance_target_keeps_its_folder_group_and_is_never_chmodded() {
+        use std::os::unix::fs::MetadataExt;
+        let directory = tempfile::tempdir().unwrap();
+        let instance = directory.path().join("ana");
+        std::fs::create_dir(&instance).unwrap();
+        std::fs::set_permissions(&instance, std::fs::Permissions::from_mode(0o2750)).unwrap();
+        let group = std::fs::metadata(&instance).unwrap().gid();
+        let me = unsafe { libc::geteuid() };
+        let target = |dir: PathBuf| Target {
+            id: "instance:ana/machine:shop".into(),
+            kind: "machine".into(),
+            instance: Some("ana".into()),
+            machine: Some("shop".into()),
+            dir,
+            uid: me + 1,
+        };
+        let shop = instance.join("machines/shop");
+        drop(bind(&target(shop.clone()), me).unwrap());
+        for folder in [instance.join("machines"), shop.clone()] {
+            let meta = std::fs::metadata(&folder).unwrap();
+            assert_eq!(meta.gid(), group);
+            assert_eq!(
+                meta.mode() & 0o2050,
+                0o2050,
+                "{} lost setgid",
+                folder.display()
+            );
+        }
+        let socket = std::fs::metadata(shop.join(SOCKET)).unwrap();
+        assert_eq!((socket.gid(), socket.mode() & 0o777), (group, 0o660));
+        // A folder that lost its setgid bit is refused, not served.
+        let broken = instance.join("host");
+        std::fs::create_dir(&broken).unwrap();
+        std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o750)).unwrap();
+        let error = bind(&target(broken), me).expect_err("a folder without setgid was served");
+        assert!(error.to_string().contains("must be setgid"), "{error:#}");
+    }
+
+    #[test]
     fn no_uid_takes_every_connection() {
         let slots = Arc::new(Slots::default());
         let targets: Vec<Arc<AtomicUsize>> = (0..8).map(|_| Arc::default()).collect();
@@ -662,7 +715,13 @@ mod tests {
             dir: directory.path().join("instance/host"),
             ..target
         };
+        // `instance add` makes the instance's folder setgid in its group.
         std::fs::create_dir(directory.path().join("instance")).unwrap();
+        std::fs::set_permissions(
+            directory.path().join("instance"),
+            std::fs::Permissions::from_mode(0o2750),
+        )
+        .unwrap();
         let _listener = bind(&other, me).unwrap();
         assert_eq!(mode(&other.dir), 0o2750);
         assert_eq!(mode(&other.dir.join(SOCKET)), 0o660);
