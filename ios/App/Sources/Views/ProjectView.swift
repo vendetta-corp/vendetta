@@ -551,95 +551,132 @@ struct ProjectFileInfo: View {
     }
 
     private func content(_ file: ProjectFile) -> some View {
-        List {
-            Section {
-                LabeledContent("Project", value: file.project)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Folder").font(.caption).foregroundStyle(.secondary)
-                    Text(file.folder).font(.callout.monospaced()).textSelection(.enabled)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                RuledTable {
+                    RuledRow("Project", file.project)
+                    RuledRow("Folder", file.folder, mono: true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(file.stateLine)
+                            .font(Quiet.Fonts.rowTitle)
+                            .foregroundStyle(file.error != nil ? Quiet.alarm : Quiet.ink)
+                        Text(file.note)
+                            .font(Quiet.Fonts.rowSecondary)
+                            .foregroundStyle(Quiet.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(file.stateLine)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(file.error != nil ? Color.red : Color.primary)
-                    Text(file.note).font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
                 if let error = file.error {
                     Text(error)
-                        .font(.caption.monospaced())
+                        .font(Quiet.Fonts.figure)
+                        .foregroundStyle(Quiet.alarm)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .quietInset()
                         .accessibilityIdentifier("file-info-error")
                 }
-                if file.canTrust {
-                    Button("Trust This Folder…", systemImage: "checkmark.shield") { trusting = true }
-                        .disabled(model.projectBusy.contains(file.folder))
-                        .accessibilityIdentifier("file-info-trust")
+                if file.canTrust || file.canUntrust {
+                    HStack(spacing: 20) {
+                        if file.canTrust {
+                            Button("Trust This Folder…", systemImage: "checkmark.shield") { trusting = true }
+                                .disabled(model.projectBusy.contains(file.folder))
+                                .accessibilityIdentifier("file-info-trust")
+                        }
+                        if file.canUntrust {
+                            Button("Stop Trusting…", systemImage: "xmark.shield", role: .destructive) { untrusting = true }
+                                .tint(Quiet.alarm)
+                                .disabled(model.projectBusy.contains(file.folder))
+                                .accessibilityIdentifier("file-info-untrust")
+                        }
+                    }
+                    .font(Quiet.Fonts.label.weight(.medium))
+                    .padding(.top, 12)
                 }
-                if file.canUntrust {
-                    Button("Stop Trusting…", systemImage: "xmark.shield", role: .destructive) { untrusting = true }
-                        .disabled(model.projectBusy.contains(file.folder))
-                        .accessibilityIdentifier("file-info-untrust")
-                }
-            } footer: {
                 Text(ProjectFile.trustNote)
-            }
-            if !file.agents.isEmpty {
-                Section("Agents · \(file.agents.count)") {
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(Quiet.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+                if !file.agents.isEmpty {
+                    fileSection("Agents", file.agents.count)
                     ForEach(file.agents) { agent in
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                             HStack(spacing: 6) {
-                                Text(agent.title).font(.body.weight(.medium))
+                                Text(agent.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
                                 if agent.name?.isEmpty == false {
-                                    Text(agent.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    Text(agent.id).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
                                 }
                             }
-                            Text(file.run(agent)).font(.subheadline).foregroundStyle(.secondary)
-                            Text(agent.detail).font(.caption)
-                                .foregroundStyle(agent.state == .failed ? Color.red : Color.secondary)
+                            Text(file.run(agent)).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2)
+                            Text(agent.detail).font(Quiet.Fonts.meta)
+                                .foregroundStyle(agent.state == .failed ? Quiet.alarm : Quiet.muted)
                         }
+                        .fileRow(last: agent.id == file.agents.last?.id)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("file-info-agent-\(agent.id)")
                     }
                 }
-            }
-            if !file.schedules.isEmpty {
-                Section("Schedules · \(file.schedules.count)") {
+                if !file.schedules.isEmpty {
+                    fileSection("Schedules", file.schedules.count)
                     ForEach(file.schedules) { schedule in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(schedule.id).font(.body.weight(.medium).monospaced())
-                            Text(schedule.when).font(.subheadline)
-                            Text(schedule.target).font(.subheadline).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                            Text(schedule.id).font(Quiet.Fonts.rowTitle.monospaced()).foregroundStyle(Quiet.ink)
+                            Text(schedule.when).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2)
+                            Text(schedule.target).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                             if let cwd = schedule.cwd {
-                                Text(cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                Text(cwd).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
                                     .lineLimit(1).truncationMode(.head)
                             }
                         }
+                        .fileRow(last: schedule.id == file.schedules.last?.id)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("file-info-schedule-\(schedule.id)")
                     }
                 }
-            }
-            if !file.pending.isEmpty {
-                Section("Awaiting Approval · \(file.pending.count)") {
+                if !file.pending.isEmpty {
+                    fileSection("Awaiting approval", file.pending.count)
                     ForEach(file.pending, id: \.key) { item in
                         HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(file.label(item)).font(.subheadline.weight(.medium))
+                            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                                Text(file.label(item)).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
                                 if let schedule = item.schedule {
-                                    Text(schedule.when).font(.caption).foregroundStyle(.secondary)
+                                    Text(schedule.when).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                                 }
                                 let run = item.agent.map(file.run) ?? item.schedule.map(\.target) ?? ""
-                                if !run.isEmpty { Text(run).font(.caption).foregroundStyle(.secondary) }
+                                if !run.isEmpty { Text(run).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted) }
                             }
                             Spacer()
                             ApproveButton(file: file, item: item)
                         }
+                        .fileRow(last: item.key == file.pending.last?.key)
                     }
                 }
             }
+            .padding(.horizontal, Quiet.Metrics.gutter)
+            .padding(.bottom, 24)
+        }
+        .background(Quiet.paper)
+    }
+
+    /// A section's label with how many it holds, in mono.
+    private func fileSection(_ title: String, _ count: Int) -> some View {
+        SectionLabel(title: title) {
+            Text("\(count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+        }
+    }
+}
+
+extension View {
+    /// A row of the project file sheet, with a hairline under all but the last.
+    fileprivate func fileRow(last: Bool) -> some View {
+        VStack(spacing: 0) {
+            self
+                .padding(.vertical, Quiet.Metrics.rowPad)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !last { Hairline() }
         }
     }
 }
