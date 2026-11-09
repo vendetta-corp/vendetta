@@ -441,7 +441,8 @@ pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Remov
     let context = Machines::load(config)?;
     let machine = context.machine(name)?;
     let mut lines = Vec::new();
-    match context.owned(&machine)? {
+    let owned = context.owned(&machine)?;
+    match &owned {
         Some(container) => lines.push(format!(
             "The container {} ({}): every agent in it ends",
             machine.container,
@@ -452,6 +453,24 @@ pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Remov
             }
         )),
         None => lines.push(format!("No container {} yet", machine.container)),
+    }
+    // Its conversations go with it, as a confirmed deletion: their history
+    // entries, app chats, and topics; one still running stops first.
+    let running = owned
+        .as_ref()
+        .is_some_and(|container| container.status == Status::Running);
+    for entry in conversations(&machine, running) {
+        let title = entry.shown_title();
+        let title = if title.trim().is_empty() {
+            entry.provider.clone()
+        } else {
+            title
+        };
+        lines.push(if entry.exited {
+            format!("Its conversation {title}, with its chats and topics")
+        } else {
+            format!("Its conversation {title}, which runs: it stops, then goes with its chats and topics")
+        });
     }
     let mut unfetched = Vec::new();
     if purge {
@@ -487,6 +506,29 @@ pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Remov
         lines,
         unfetched,
     })
+}
+
+/// The project's conversations, as the host last copied its machine's
+/// history: each as the host's deletion path takes a machine's entry, with
+/// whether it still runs (none does while the machine is not running).
+pub fn conversations(machine: &super::Machine, running: bool) -> Vec<crate::history::Entry> {
+    let entries = std::fs::read(machine.history_cache())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value["entries"].as_array().cloned())
+        .unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    entries
+        .into_iter()
+        .filter_map(|value| {
+            let live = running && !value["exited"].as_bool().unwrap_or(true);
+            let mut entry: crate::history::Entry = serde_json::from_value(value).ok()?;
+            entry.server = format!("{}{}", super::route::ENTRY_SERVER, machine.name);
+            entry.exited = !live;
+            seen.insert(crate::lifecycle::conversation(&entry))
+                .then_some(entry)
+        })
+        .collect()
 }
 
 pub fn digest(lines: &[String]) -> String {
@@ -594,6 +636,56 @@ pub fn listing(machines: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_projects_conversations_are_its_machines_copied_history_once_each() {
+        let state =
+            std::env::temp_dir().join(format!("muxscope-conversations-{}", std::process::id()));
+        let mut settings = super::super::Settings::default();
+        settings.projects.insert(
+            "groceries".into(),
+            super::super::Project {
+                repo: "/home/me/projects/groceries".into(),
+                memory: None,
+            },
+        );
+        let machine = super::super::Machine::new(&settings, "groceries", &state).unwrap();
+        assert!(conversations(&machine, true).is_empty(), "no copy yet");
+        let entry = |pid: u32, session: &str, title: &str, exited: bool| {
+            json!({"boot": "b", "server": "", "pane": "%1", "tmux_session": "groceries", "provider": "claude",
+                "pid": pid, "process_start": "9", "session_id": session, "state": "idle", "updated_ms": 1,
+                "title": title, "project": "groceries", "tab": "", "exited": exited})
+        };
+        std::fs::create_dir_all(machine.history_cache().parent().unwrap()).unwrap();
+        std::fs::write(
+            machine.history_cache(),
+            serde_json::to_vec(&json!({"entries": [
+                entry(10, "s1", "Shopping list", false),
+                entry(11, "s2", "Meal plan", true),
+                entry(10, "s1", "Shopping list", false),
+            ]}))
+            .unwrap(),
+        )
+        .unwrap();
+        let running = conversations(&machine, true);
+        assert_eq!(
+            running
+                .iter()
+                .map(|e| (e.title.as_str(), e.exited))
+                .collect::<Vec<_>>(),
+            [("Shopping list", false), ("Meal plan", true)]
+        );
+        // Each is the machine's, so its keys are wrapped and no host process is looked for.
+        assert!(
+            running
+                .iter()
+                .all(|e| crate::machines::route::entry_machine(e) == Some("groceries"))
+        );
+        assert!(crate::lifecycle::conversation(&running[0]).contains("groceries"));
+        // A machine that is not running runs none of them.
+        assert!(conversations(&machine, false).iter().all(|e| e.exited));
+        let _ = std::fs::remove_dir_all(&state);
+    }
 
     #[test]
     fn clone_urls_run_no_commands() {

@@ -153,7 +153,9 @@ messaging is explicitly configured.
   conversations and Telegram topics listed. The owner's enabled `[auto_delete]`
   also authorizes deleting exited conversations' history entries, app chats,
   Telegram topics, and Discord channels, through that same path; it never ends a
-  process or touches a file, and authorizes nothing else. A manager may delete a member
+  process or touches a file, and authorizes nothing else. Removing a container project, its
+  plan listing each of its conversations (one that runs as stopping), authorizes deleting
+  them through that same path once its machine is gone. A manager may delete a member
   of its own team (`delete_member`), never a kept one or one working, asking, or awaiting
   approval: one SIGTERM once idle, confirmed exit, then that same path; this authorizes
   nothing else. Telegram /delete presents Yes/No
