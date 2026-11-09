@@ -35,6 +35,9 @@ enum Quiet {
     static let ask = dynamic(0x9d6400, 0xf3c443)
     static let alarm = dynamic(0xc2181d, 0xff645f)
 
+    /// Thinking's purple: the board's violet (colour 8), as thinking was purple before the quiet look.
+    static let thinking = project(8)
+
     static func tone(_ state: AgentState) -> Color {
         switch state {
         case .running: live
