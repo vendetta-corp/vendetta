@@ -1983,3 +1983,72 @@ fn a_session_s_end_is_logged_as_a_fixed_phrase() {
         "an error"
     );
 }
+
+/// A device's burst of reads on connect: more than run at once wait their
+/// turn and all are answered; only past a connection's queue is one refused
+/// `busy`, having run nothing.
+#[test]
+fn a_burst_of_calls_waits_its_turn_and_every_one_is_answered() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, _| match method {
+        "scheduler_status" => {
+            thread::sleep(Duration::from_millis(20));
+            Some(Ok(json!({"running":true,"schedules":[]})))
+        }
+        _ => Some(Ok(json!({}))),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let (mut socket, _, _) = pair(&fixture);
+    let answered = |socket: &mut Client, count: usize| {
+        let mut ok = std::collections::HashSet::new();
+        let mut busy = std::collections::HashSet::new();
+        while ok.len() + busy.len() < count {
+            let value = next(socket);
+            match value["type"].as_str() {
+                Some("schedule_result") => {
+                    assert_eq!(value["ok"], true, "{value}");
+                    ok.insert(value["request"].as_str().unwrap().to_owned());
+                }
+                Some("error") => {
+                    assert_eq!(value["code"], "busy", "{value}");
+                    busy.insert(value["id"].as_str().unwrap().to_owned());
+                }
+                _ => {}
+            }
+        }
+        (ok, busy)
+    };
+    for request in 0..20 {
+        write(
+            &mut socket,
+            json!({"type":"schedule","request":format!("a{request}"),"action":"list"}),
+        );
+    }
+    let (ok, busy) = answered(&mut socket, 20);
+    assert_eq!((ok.len(), busy.len()), (20, 0));
+
+    // Past what one connection may have waiting, the rest are refused busy and never run.
+    let before = calls.lock().unwrap().len();
+    let sent = MAX_CALLS + MAX_WAITING_PER_CONNECTION + 10;
+    for request in 0..sent {
+        write(
+            &mut socket,
+            json!({"type":"schedule","request":format!("b{request}"),"action":"list"}),
+        );
+    }
+    let (ok, busy) = answered(&mut socket, sent);
+    assert!(!busy.is_empty(), "nothing was refused");
+    assert!(
+        ok.len() >= MAX_CALLS + MAX_WAITING_PER_CONNECTION,
+        "{}",
+        ok.len()
+    );
+    assert!(ok.is_disjoint(&busy));
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        calls.lock().unwrap().len() - before,
+        ok.len(),
+        "a refused call ran"
+    );
+}

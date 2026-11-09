@@ -663,6 +663,11 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl State {
+    /// Whether a connection is still open.
+    pub(crate) fn is_open(&self, connection: u64) -> bool {
+        self.open.contains(&connection)
+    }
+
     /// Queues output for one connection; false once it closed.
     pub(crate) fn reply(&mut self, connection: u64, payload: Value) -> bool {
         if !self.open.contains(&connection) {

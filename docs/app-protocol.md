@@ -571,6 +571,10 @@ declared states update without asking; a batch keeps only the last one.
 uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
 A request refused before it runs replies `error` with `code: "request"` and its `id`.
+Requests run a few at a time across every device, the rest waiting their turn in order;
+only when too many already wait (128 in all, 32 from one connection) is one refused with
+`code: "busy"`, having run nothing: clients ask a read again after a pause, and leave a
+change for the person to retry.
 
 A request the worker refuses for a project machine (see [Machines](machines.md))
 carries `reason` beside `message`, on `send_failed` and on any `*_result` or
