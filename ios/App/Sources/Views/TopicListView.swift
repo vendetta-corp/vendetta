@@ -516,7 +516,11 @@ struct TopicListChrome: ViewModifier {
     func body(content: Content) -> some View {
         let listing = model.listing
         content
-        .searchable(text: $query, isPresented: $searchActive, prompt: tab == .chats ? scope.prompt : "History")
+        // In the navigation bar's drawer, always: on iOS 26 the default puts it at the
+        // bottom, under the floating dock, where the two overlapped.
+        .searchable(
+            text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .always),
+            prompt: tab == .chats ? scope.prompt : "History")
         .searchScopes($scope) {
             if tab == .chats {
                 ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
