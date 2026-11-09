@@ -448,14 +448,7 @@ struct ProjectFileSection: View {
                 }
             }
         } header: {
-            // A quiet label like the project's other sections (iOS home's `QuietHeader`).
-            if !folded {
-                SectionLabel(title: "Project file")
-                    .padding(.bottom, 2)
-                    .background(Quiet.paper)
-                    .textCase(nil)
-                    .listRowInsets(TopicRow.insets)
-            }
+            if !folded { SectionLabel(title: "Project file").modifier(QuietHeader()) }
         }
         .modifier(TrustDialogs(file: file, trusting: $trusting, untrusting: $untrusting))
         .sheet(isPresented: $info) { ProjectFileInfo(folder: file.folder) }
