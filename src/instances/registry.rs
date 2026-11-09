@@ -31,6 +31,25 @@ pub(crate) enum Claude {
     Own,
 }
 
+/// Whose git login the instance uses for the admin's git hosts: the admin's,
+/// through the proxy, or its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Git {
+    #[default]
+    Proxy,
+    Own,
+}
+
+impl Git {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Proxy => "proxy",
+            Self::Own => "own",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Instance {
     pub(crate) name: String,
@@ -49,6 +68,12 @@ pub(crate) struct Instance {
     pub(crate) display_name: Option<String>,
     #[serde(default)]
     pub(crate) claude: Claude,
+    #[serde(default)]
+    pub(crate) git: Git,
+    /// The git choice last set up in their own git config; a different one
+    /// is set up by the next add or update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) git_applied: Option<Git>,
 }
 
 pub(crate) struct Store {
