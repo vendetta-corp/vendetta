@@ -115,6 +115,21 @@ struct ProjectView: View {
         .task(id: model.link == .online) { await model.readColors(for: [project]) }
         .searchable(text: $query, prompt: "Search \(project)")
         .toolbar {
+            // The title in the project's colour, as its row's tile shows it.
+            ToolbarItem(placement: .principal) {
+                let color = model.projectColor(project)
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(color.map(Quiet.project) ?? Quiet.ink2)
+                        .frame(width: 26, height: 26)
+                        .background(color.map(Quiet.tile) ?? Quiet.paper2, in: Circle())
+                        .accessibilityHidden(true)
+                    Text(project).font(.headline).foregroundStyle(Quiet.ink).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Haptics.select()
