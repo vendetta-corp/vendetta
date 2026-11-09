@@ -1840,11 +1840,11 @@ struct ManagerLink: View {
         if let tag {
             if case .member = tag, let manager = topic.managedBy {
                 if separated { Text("·") }
-                Button { model.push(.topic(manager)) } label: { TeamTagLabel(tag: tag) }
+                Button { model.push(.topic(manager)) } label: { TeamTagLabel(tag: tag, color: model.managerColor(id: manager)) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Opens its manager's chat")
             } else {
-                TeamTagLabel(tag: tag)
+                TeamTagLabel(tag: tag, color: model.managerColor(topic))
             }
         }
     }
