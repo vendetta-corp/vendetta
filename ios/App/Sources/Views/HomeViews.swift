@@ -704,7 +704,7 @@ struct NewAgentSheet: View {
         let topic = model.state.topics[id]
         let title = model.state.displayName(id)
         return HStack(spacing: 12) {
-            AgentAvatar(name: title, state: topic?.state, picture: topic?.picture, size: 34)
+            RowMark(state: topic?.state, picture: topic?.picture, size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(.medium)).lineLimit(1)
@@ -721,9 +721,9 @@ struct NewAgentSheet: View {
             Spacer(minLength: 4)
             Button {
                 Haptics.select()
-                withAnimation(.snappy) { team.removeAll { $0 == id } }
+                withAnimation(.quietMotion) { team.removeAll { $0 == id } }
             } label: {
-                Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(.red)
+                Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(Quiet.alarm)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Remove \(title) from the team")
@@ -1063,8 +1063,7 @@ struct ManagerPicker: View {
             }
         } label: {
             HStack(spacing: 12) {
-                AgentAvatar(name: topic.title, state: topic.state, picture: topic.picture, size: 40)
-                    .opacity(exited ? 0.55 : 1)
+                RowMark(state: topic.state, picture: topic.picture, size: 40, dimmed: exited)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(topic.title).font(.body.weight(.medium)).lineLimit(1)
