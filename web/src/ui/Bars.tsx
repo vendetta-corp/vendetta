@@ -127,15 +127,16 @@ export function WorkingBar({ status, tools = [], accessory }: { status?: Message
         >
           <Dots />
           <span className="working__label">Working</span>
+          {/* One line: the call in flight, then the todo's progress and its current step. */}
+          {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} done={tool.call.done} title={tools.map(toolText).join("\n")} />}
           {summary && summary.total > 0 && (
             <>
-              <span className="working__count num muted">
-                {summary.done}/{summary.total}
+              <span className="working__count num">
+                todo {summary.done}/{summary.total}
               </span>
               {current && <span className="working__step">{current.text}</span>}
             </>
           )}
-          {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} done={tool.call.done} title={tools.map(toolText).join("\n")} />}
           {plan && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
         </button>
         {accessory}
