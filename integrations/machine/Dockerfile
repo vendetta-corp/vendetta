@@ -24,6 +24,9 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION" \
 USER root
 RUN install -o root -g root -m 0755 /tmp/claude /usr/local/bin/claude && rm /tmp/claude \
  && rm -rf /home/agent/.local/bin /home/agent/.local/share/claude
+# Git to the admin's git hosts goes through the admin's git proxy, by the
+# gitconfig beside its socket (docs/machines.md); git skips a missing include.
+RUN git config --system include.path /run/muxscope-claude/gitconfig
 # Muxscope's own programs, root's: an agent cannot replace what the next start runs.
 COPY --chown=root:root --chmod=0755 muxscope muxscope-host-tmux /usr/local/bin/
 COPY --chown=root:root --chmod=0755 entrypoint.sh /usr/local/bin/muxscope-entrypoint
