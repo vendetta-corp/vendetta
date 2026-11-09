@@ -55,13 +55,28 @@ impl TokenSource {
         deadline: Instant,
         max_bytes: usize,
     ) -> Result<String> {
+        self.load_with_environment(stop, deadline, max_bytes, &[])
+    }
+
+    /// As [`Self::load_with_limits`], a command running with `environment`
+    /// set over the inherited one, such as a session bus address or a
+    /// password manager's settings.
+    pub fn load_with_environment(
+        &self,
+        stop: &AtomicBool,
+        deadline: Instant,
+        max_bytes: usize,
+        environment: &[(String, String)],
+    ) -> Result<String> {
         check_lookup(stop, deadline)?;
         self.validate()?;
         check_lookup(stop, deadline)?;
         let mut token = match self {
             Self::Env { env } => std::env::var(env)
                 .map_err(|_| anyhow!("Credential environment variable is unavailable"))?,
-            Self::Command { command } => load_command(command, stop, deadline, max_bytes)?,
+            Self::Command { command } => {
+                load_command(command, stop, deadline, max_bytes, environment)?
+            }
         };
         check_lookup(stop, deadline)?;
         ensure!(token.len() <= max_bytes, "Credential output exceeds limit");
@@ -88,10 +103,12 @@ fn load_command(
     stop: &AtomicBool,
     deadline: Instant,
     max_bytes: usize,
+    environment: &[(String, String)],
 ) -> Result<String> {
     let mut command = Command::new(&argv[0]);
     command
         .args(&argv[1..])
+        .envs(environment.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -236,6 +253,26 @@ mod tests {
         assert_eq!(
             source.load(&AtomicBool::new(false)).unwrap(),
             "synthetic-token"
+        );
+    }
+
+    #[test]
+    fn a_command_runs_with_the_given_environment_over_the_inherited_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = script(
+            directory.path(),
+            "[ \"$MUXSCOPE_TEST_REASON\" = 'git proxy' ] || exit 1\n[ -n \"$PATH\" ] || exit 2\necho token",
+            &[],
+        );
+        let stop = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        assert!(source.load(&stop).is_err(), "the variable was not set");
+        let environment = [("MUXSCOPE_TEST_REASON".to_owned(), "git proxy".to_owned())];
+        assert_eq!(
+            source
+                .load_with_environment(&stop, deadline, MAX_CREDENTIAL, &environment)
+                .unwrap(),
+            "token"
         );
     }
 
