@@ -131,6 +131,19 @@ test.describe("container projects", () => {
     await expect(remove.getByRole("button", { name: "Remove and drop branches" })).toBeEnabled();
   });
 
+  test("removing a machine lists its conversations, the running one as stopping, and deletes them with their chats", async ({ page }) => {
+    await open(page, "#/project/groceries");
+    await expect(row(page, "Pantry sync")).toBeVisible();
+    await page.getByRole("button", { name: "Machine" }).click();
+    await dialog(page).getByRole("button", { name: "Remove" }).click();
+    const remove = page.getByRole("dialog", { name: /Remove groceries/ });
+    await expect(remove.locator(".confirm__items li", { hasText: "Its conversation Pantry sync, which runs: it stops" })).toBeVisible();
+    await remove.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(remove.getByRole("button", { name: "Done" })).toBeVisible({ timeout: 15_000 });
+    // Nothing dead is left listed: its chat went with the machine.
+    await expect(row(page, "Pantry sync")).toHaveCount(0);
+  });
+
   test("a host project offers Run in a container; a folder that is not git asks first", async ({ page }) => {
     await open(page, "#/project/muxscope");
     await expect(page.getByRole("button", { name: "Share" })).toHaveCount(0);
