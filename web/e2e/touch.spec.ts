@@ -236,6 +236,8 @@ test("a finger drags a pin by its grip to a new place", async ({ page }) => {
   await expect(names).toHaveText(["Checkout copy", "Product photos", "Training coach"]);
   const grip = page.getByRole("dialog").locator(".reorder-grip").first();
   await expect(grip).toBeVisible();
+  // On a phone the pins come up as a sheet: it has risen before a finger takes a grip.
+  await expect.poll(() => page.getByRole("dialog").evaluate((d) => d.getAnimations().length)).toBe(0);
   const from = middle((await grip.boundingBox())!);
   const height = (await page.getByRole("dialog").locator(".pins__item").first().boundingBox())!.height;
   await swipe(page, from, 0, Math.round(height * 2.2));

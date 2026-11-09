@@ -1,7 +1,7 @@
 // The home list: Master, projects and their agents, history, search, and the
 // new-agent and pin dialogs.
 import { GripVertical } from "lucide-react";
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check, ChevronLeft, Folders, ListTree, Hand, ImageIcon, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Folder, Gauge, Info, ListChecks, MailOpen, MessageSquareText, MessagesSquare, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, Plus, Search, Settings, SlidersHorizontal, SquareCheck, SquarePen, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
@@ -18,7 +18,7 @@ import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
 import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu, ChatMark, StateGlyph, TintedStatus, UnreadDot, age, ManagerMark, ProjectBar, ProjectTile, ProviderIcon, colored, colorStyle, useManagerColor } from "./common";
-import { finePointer } from "./viewport";
+import { finePointer, usePhone } from "./viewport";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
@@ -1624,6 +1624,44 @@ function NavItem({ label, icon, count, current, onClick }: { label: string; icon
   );
 }
 
+/** The chat list's floating dock on a phone, as on iOS: the other screens, and a new agent in its own circle. */
+function Dock({ personalHub, openTasks, onNewAgent }: { personalHub: boolean; openTasks: number; onNewAgent: () => void }) {
+  const items = [
+    { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) },
+    { label: "Overview", icon: <LayoutGrid size={20} />, onClick: () => store.show({ kind: "overview" }) },
+    ...(personalHub
+      ? [
+          {
+            label: "Tasks",
+            icon: <ListChecks size={20} />,
+            count: openTasks,
+            onClick: () => {
+              writeLocal("tasksCalendar", false);
+              store.show({ kind: "tasks" });
+            },
+          },
+        ]
+      : []),
+    { label: "Schedules", icon: <Clock size={20} />, onClick: () => store.show({ kind: "schedules" }) },
+    { label: "Settings", icon: <Settings size={20} />, onClick: () => store.show({ kind: "settings" }) },
+  ];
+  return (
+    <div className="dock">
+      <nav className="dock__bar" aria-label="Screens">
+        {items.map((item) => (
+          <button key={item.label} type="button" className="dock__item" aria-label={item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
+            {item.icon}
+            {!!item.count && <span className="dock__count num" aria-hidden>{item.count}</span>}
+          </button>
+        ))}
+      </nav>
+      <button type="button" className="dock__action" aria-label="New agent" onClick={onNewAgent}>
+        <SquarePen size={20} />
+      </button>
+    </div>
+  );
+}
+
 export function Sidebar() {
   const personalHub = useApp((s) => s.state.personalHub);
   const link = useApp((s) => s.link);
@@ -1631,6 +1669,7 @@ export function Sidebar() {
   const openTasks = useApp((s) => s.tasks?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled").length ?? 0);
   const schedules = useApp((s) => s.schedules?.schedules.length ?? 0);
   const narrow = useApp(() => window.innerWidth < 900);
+  const phone = usePhone();
   const voiceOn = useApp((s) => s.state.transcription);
   // Projects' colours are the board's: read it once online, and again when a listed project has none yet.
   const uncolored = useApp((s) => {
@@ -1720,18 +1759,21 @@ export function Sidebar() {
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
         <div className="sidebar__actions">
           {voiceOn && <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />}
-          <Button variant="ghost" label="New agent" icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />
-          <Button
-            variant="ghost"
-            label={selecting ? "Stop selecting" : "Select agents"}
-            icon={<SquareCheck size={16} />}
-            pressed={selecting}
-            onClick={() => {
-              if (selecting) return store.endSelecting();
-              setTab("chats");
-              store.startSelecting();
-            }}
-          />
+          {/* On a phone the dock starts agents and the menu selects them, as on iOS. */}
+          {!phone && <Button variant="ghost" label="New agent" icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />}
+          {(!phone || selecting) && (
+            <Button
+              variant="ghost"
+              label={selecting ? "Stop selecting" : "Select agents"}
+              icon={<SquareCheck size={16} />}
+              pressed={selecting}
+              onClick={() => {
+                if (selecting) return store.endSelecting();
+                setTab("chats");
+                store.startSelecting();
+              }}
+            />
+          )}
           <Button variant="ghost" label="More" icon={<MoreHorizontal size={16} />} onClick={more.fromButton} />
         </div>
         {more.at && (
@@ -1739,6 +1781,18 @@ export function Sidebar() {
             at={more.at}
             onClose={more.close}
             items={[
+              ...(phone && !selecting
+                ? [
+                    {
+                      label: "Select agents",
+                      icon: <SquareCheck size={15} />,
+                      onSelect: () => {
+                        setTab("chats");
+                        store.startSelecting();
+                      },
+                    },
+                  ]
+                : []),
               { label: "Show exited agents", icon: <Eye size={15} />, checked: showExited, onSelect: () => store.setShowExited(!showExited) },
               { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
               { label: "New container project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
@@ -1748,6 +1802,7 @@ export function Sidebar() {
           />
         )}
       </header>
+      {phone && <h1 className="sidebar__title">Muxscope</h1>}
       <StatusSummary />
       <div className="sidebar__nav">
         <NavItem label="Overview" icon={<LayoutGrid size={15} />} current={route.kind === "overview" || (route.kind === "home" && !narrow)} onClick={() => store.show({ kind: "overview" })} />
@@ -1851,6 +1906,7 @@ export function Sidebar() {
           <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
         )}
       </div>
+      {phone && !selecting && <Dock personalHub={!!personalHub} openTasks={openTasks} onNewAgent={() => setNewAgent({})} />}
       {selecting && <SelectionBar chosen={selection} onNewManager={(members) => setNewAgent({ members, manager: true })} onAddTo={setAddingTo} onConfirm={setConfirm} />}
       {newAgent && <NewAgentDialog project={newAgent.project} members={newAgent.members} manager={newAgent.manager} onClose={() => setNewAgent(null)} />}
       {newContainer && <ContainerDialog onClose={() => setNewContainer(false)} />}

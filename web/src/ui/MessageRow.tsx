@@ -516,7 +516,11 @@ export const MessageRow = memo(function MessageRow({
       ref={rowRef}
       className={cx("message", origin ? "message--origin" : owner ? "message--owner" : "message--agent", message.thought && "message--thinking", firstInRun && "is-first", highlighted && "is-found", referenced && "is-referenced", swipe.offset > 0 && "is-swiping")}
       data-message={message.id}
-      onPointerDown={swipe.onPointerDown}
+      onPointerDown={(event) => {
+        swipe.onPointerDown(event);
+        // A press held on a touch screen opens the menu, as a long press does on iOS: Safari sends no contextmenu for one.
+        if (!preview && event.pointerType === "touch" && !(event.target as HTMLElement).closest("a[href]")) menu.fromHold(event);
+      }}
       onContextMenu={(event) => {
         // A held or right-clicked link gets the browser's own menu for that link.
         if (!preview && !(event.target as HTMLElement).closest("a[href]")) menu.fromContext(event);
