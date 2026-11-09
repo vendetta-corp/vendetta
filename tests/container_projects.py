@@ -271,9 +271,10 @@ checkouts = "{checkouts}"
             assert ended['state'] == 'failed' and 'Not fetched yet' in ended['error'], ended
             assert listed('origin') is not None and clone.exists(), 'a refused removal removed'
             stale = plan['plan'].rsplit(':', 1)[0] + ':0000000000000000'
-            ended, _ = wait_job(control, control.call('container_project_remove',
-                                                      {'plan': stale, 'force': True})['job'])
-            assert ended['state'] == 'failed' and 'plan changed' in ended['error'], ended
+            # A plan that is not the current one is refused before any job starts.
+            refused = control.call('container_project_remove', {'plan': stale, 'force': True}, error=True)
+            assert 'plan changed' in refused, refused
+            assert listed('origin') is not None and clone.exists(), 'a stale plan removed'
             ended, _ = wait_job(control, control.call('container_project_remove',
                                                       {'plan': plan['plan'], 'force': True})['job'])
             assert ended['state'] == 'done', ended
