@@ -457,7 +457,7 @@ struct ProjectFileSection: View {
     /// Folded: the file's name and state, nothing else.
     private var foldedLine: some View {
         HStack(spacing: 6) {
-            Text("muxscope.toml").font(.subheadline.weight(.medium).monospaced()).lineLimit(1)
+            Text("muxscope.toml").font(.subheadline.weight(.medium).monospaced()).foregroundStyle(Quiet.ink).lineLimit(1)
             Text(file.stateLine)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(file.error != nil ? Quiet.alarm : Color.secondary)
@@ -468,7 +468,7 @@ struct ProjectFileSection: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("muxscope.toml").font(.body.weight(.medium).monospaced()).lineLimit(1).fixedSize()
+            Text("muxscope.toml").font(.body.weight(.medium).monospaced()).foregroundStyle(Quiet.ink).lineLimit(1).fixedSize()
             Text(file.stateLine)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(file.error != nil ? Quiet.alarm : Color.secondary)
