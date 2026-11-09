@@ -7,7 +7,7 @@ import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, KeptMark, MachineMark, Menu, MutedMark, Spinner, StateDot, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, StateGlyph, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -454,17 +454,25 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             {!tagBelow && <TeamTags topic={topic} link className="chat__tag" />}
             <MachineMark machine={info?.machine} />
             <SharedMark shared={shared} />
-            {info?.muted && <MutedMark />}
-            {info?.kept && <KeptMark />}
             <DeclaredMark declared={info?.declared} />
+            {info?.muted && (
+              <span className="chat__chip" role="img" aria-label="Muted" title="Muted: no notifications but its alerts">
+                <Chip active icon={<BellOff size={12} aria-hidden />}>Muted</Chip>
+              </span>
+            )}
+            {info?.kept && (
+              <span className="chat__chip" role="img" aria-label="Kept" title="Kept: never deleted automatically">
+                <Chip active icon={<Bookmark size={12} aria-hidden />}>Kept</Chip>
+              </span>
+            )}
             {busy && <Spinner size={13} label={busy} className="chat__busy" />}
           </div>
           <p>
             {tagBelow && <TeamTags topic={topic} link className="chat__tag line-tag" />}
             {info ? (
               <>
-                <StateDot state={info.state} size={8} />
-                <span>{stateLabel[info.state]}</span>
+                <StateGlyph state={info.state} size={8} />
+                <span className="chat__state">{stateLabel[info.state]}</span>
                 <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />
                 {project && <span className="chat__project">{project}</span>}
                 {shared ? <span className="chat__shared">Shared by {shared.by}</span> : sharedWith(info.shares) && <span className="chat__shared">{sharedWith(info.shares)}</span>}
