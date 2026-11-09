@@ -664,6 +664,8 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
     super::projects::directory(&context.state)?;
     private_directory(&machine.directory)?;
     private_directory(&machine.inbox)?;
+    // Its target first: the clone's origin comes from the target's gitconfig.
+    claude_ready(machine)?;
     // --no-hardlinks: the container is the owner's uid and must not share
     // object files with the owner's repository.
     let mut clone = Process::new("git");
@@ -674,6 +676,7 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE");
     checked(clone, "Cloning the project")?;
+    set_origin(machine)?;
     for volume in [&machine.claude_volume, &machine.state_volume] {
         context.runtime.checked(
             &strings(&[
@@ -704,6 +707,45 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
 /// The machine's Claude proxy folder, made before the container mounts it,
 /// and the proxy's socket waited for briefly. A socket that has not come is
 /// said, not fatal: Claude retries.
+/// The remote prefixes a target's `gitconfig` sends through the admin's git
+/// proxy: its `insteadOf` values.
+fn proxied_prefixes(gitconfig: &str) -> Vec<&str> {
+    gitconfig
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("insteadOf = "))
+        .collect()
+}
+
+/// A fresh clone's `origin`: the owner's repo's own remote when the admin's
+/// git proxy serves its host in this machine, so agents inside fetch and push
+/// there; otherwise the repo's path stays, which the machine cannot reach.
+/// Run only on a clone just made, before the machine ever ran in it.
+fn set_origin(machine: &Machine) -> Result<()> {
+    let Some(dir) = &machine.claude_dir else {
+        return Ok(());
+    };
+    let Ok(config) = std::fs::read_to_string(dir.join("gitconfig")) else {
+        return Ok(());
+    };
+    let mut get = git(&machine.repo);
+    get.args(["config", "--get", "remote.origin.url"]);
+    let Ok(output) = get.output() else {
+        return Ok(());
+    };
+    let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if url.is_empty()
+        || !proxied_prefixes(&config)
+            .iter()
+            .any(|prefix| url.starts_with(prefix))
+    {
+        return Ok(());
+    }
+    let mut set = git(&machine.clone);
+    set.args(["remote", "set-url", "origin", &url]);
+    checked(set, "Setting the clone's origin")?;
+    Ok(())
+}
+
 pub fn claude_ready(machine: &Machine) -> Result<()> {
     let Some(dir) = &machine.claude_dir else {
         return Ok(());
@@ -770,6 +812,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
             "{} exists and is not a clone",
             machine.clone.display()
         );
+        claude_ready(machine)?;
         let mut clone = Process::new("git");
         clone
             .args(["clone", "--quiet", "--no-hardlinks", "--no-tags", "--"])
@@ -778,6 +821,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE");
         checked(clone, "Cloning the project")?;
+        set_origin(machine)?;
     }
     for volume in [&machine.claude_volume, &machine.state_volume] {
         match context.runtime.volume_owner(volume)? {
@@ -1109,6 +1153,16 @@ fn status_print(entries: &[serde_json::Value]) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn proxied_prefixes_are_the_gitconfigs_rewritten_remotes() {
+        let config = "# Muxscope\n[url \"http://muxscope-git/git.example.dev/\"]\n\tinsteadOf = https://git.example.dev/\n\tinsteadOf = git@git.example.dev:\n[http \"http://muxscope-git/\"]\n\tproxy = \"socks5h://localhost/run/muxscope-claude/git.sock\"\n";
+        assert_eq!(
+            proxied_prefixes(config),
+            ["https://git.example.dev/", "git@git.example.dev:"]
+        );
+    }
+
     use super::*;
 
     #[test]
