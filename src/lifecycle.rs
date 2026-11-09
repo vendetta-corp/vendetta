@@ -138,13 +138,8 @@ pub(crate) fn list(directory: &Path) -> Result<Vec<Request>> {
                         && !request.entry.boot.is_empty()
                         && !request.entry.process_start.is_empty()
                         && request.conversation_key == conversation(&request.entry)
-                        && request.process_key
-                            == crate::mcp_control::process_key(
-                                &request.entry.boot,
-                                &request.entry.provider,
-                                request.entry.pid,
-                                &request.entry.process_start
-                            )
+                        // A machine's entry's keys are wrapped with its name, as `prepare` writes them.
+                        && request.process_key == process(&request.entry)
                         && request.topics.len() <= 1
                         && request.topics.iter().all(|topic| !topic.account.is_empty()
                             && !topic.owner.is_empty()
@@ -437,6 +432,37 @@ mod tests {
         checkpoint(&directory, &entry, "11");
         assert!(prepare(&directory, &[(entry, confirmed)]).is_err());
         assert!(list(&directory).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_machines_conversation_is_a_valid_deletion_request_with_its_wrapped_keys() {
+        let root = crate::test_support::tempdir().unwrap();
+        let directory = root.path().join("notifications");
+        let mut entry = entry();
+        entry.server = format!("{}shop", crate::machines::route::ENTRY_SERVER);
+        fs::create_dir_all(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = directory.join("messaging-app-native-200.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "platform": "app", "account": "native", "owner": "200", "topics": [{
+                    "conversation_key": conversation(&entry), "process_key": process(&entry),
+                    "destination": {"channel": "200", "thread": "12"}, "name": "Shopping list"
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(process(&entry).starts_with("muxscope:machine:v1/4:shop/"));
+        let confirmed = topics(&directory, &entry).unwrap();
+        assert_eq!(confirmed.len(), 1);
+        prepare(&directory, &[(entry.clone(), confirmed)]).unwrap();
+        // The messaging plugin reads it as the authority to delete the machine conversation's chat.
+        let listed = list(&directory).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].process_key, process(&entry));
     }
 
     #[test]
