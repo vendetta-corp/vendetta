@@ -317,8 +317,7 @@ struct TopicListView: View {
                     }
                     .padding(.top, Quiet.Metrics.sectionAbove - 8)
                     .padding(.bottom, 2)
-                    .background(Quiet.paper)
-                    .listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter - 4, bottom: 0, trailing: Quiet.Metrics.gutter - 8))
+                    .quietHeaderSurface(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter - 4, bottom: 0, trailing: Quiet.Metrics.gutter - 8))
                     .contextMenu { projectMenu(section.title) }
                 }
             }
@@ -336,9 +335,7 @@ struct TopicListView: View {
                         // As a project's label, past the fold chevron's room.
                         SectionLabel(title: project, counts: [StateCount(state: .starting, count: agents.count)])
                             .padding(.bottom, 2)
-                            .background(Quiet.paper)
-                            .textCase(nil)
-                            .listRowInsets(TopicRow.insets)
+                            .quietHeaderSurface()
                     }
                 }
             }
@@ -696,11 +693,9 @@ struct ChatListRow: View {
                 TeamFoldButton(team: team)
             }
             .modifier(TeamIndent(topic: topic, depth: depth, team: team))
-            // On wide screens the whole row shows the selection, as a link's does.
-            .listRowBackground(
-                model.wide && choice == nil
-                    ? (model.selection == .topic(topic.id) ? Quiet.paper3 : Color.clear)
-                    : nil)
+            // On wide screens the whole row shows the selection, as a link's does;
+            // otherwise it is on the page as every other row.
+            .listRowBackground(model.wide && choice == nil && model.selection == .topic(topic.id) ? Quiet.paper3 : Color.clear)
         } else {
             link(row).modifier(TeamIndent(topic: topic, depth: depth, team: team))
         }
@@ -1309,6 +1304,19 @@ extension View {
         listRowSeparator(.hidden)
             .listSectionSeparator(.hidden)
             .listRowBackground(Color.clear)
+    }
+
+    /// A section header on the quiet page, its content inset by `insets`: its
+    /// paper reaches past them to both edges of the list, so a pinned header
+    /// is one band with the page, never an inset strip over the rows.
+    func quietHeaderSurface(_ insets: EdgeInsets = TopicRow.insets) -> some View {
+        background {
+            Quiet.paper
+                .padding(.leading, -insets.leading)
+                .padding(.trailing, -insets.trailing)
+        }
+        .textCase(nil)
+        .listRowInsets(insets)
     }
 
     /// A list on the quiet page.
