@@ -660,10 +660,26 @@ struct RowMark: View {
     var picture: ChatPicture? = nil
     var size: CGFloat = Quiet.Metrics.mark
     var dimmed = false
+    /// With no symbol or picture, the state's glyph alone, centred in the
+    /// mark's column, with no circle behind it.
+    var bare = false
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
         let size = size * min(scale, 1.6)
+        if bare && symbol == nil && picture == nil {
+            Group {
+                if let state { StateGlyph(state: state, size: size * 0.3) }
+            }
+            .frame(width: size, height: size)
+            .opacity(dimmed ? 0.55 : 1)
+            .accessibilityHidden(true)
+        } else {
+            circled(size)
+        }
+    }
+
+    private func circled(_ size: CGFloat) -> some View {
         ZStack(alignment: .bottomTrailing) {
             Circle()
                 .fill(Quiet.paper2)
@@ -781,6 +797,8 @@ struct DockItem: Identifiable, Hashable {
     var id: String
     var symbol: String
     var label: String
+    /// The button's accessibility identifier, where a screen keeps an older one; else `dock-<id>`.
+    var identifier: String? = nil
 }
 
 /// The floating bottom dock: one flat capsule of icons, the current one on a
@@ -806,7 +824,7 @@ struct QuietDock: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.label)
-                    .accessibilityIdentifier("dock-\(item.id)")
+                    .accessibilityIdentifier(item.identifier ?? "dock-\(item.id)")
                     .accessibilityAddTraits(item.id == selected ? .isSelected : [])
                 }
             }
@@ -822,7 +840,7 @@ struct QuietDock: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(action.label)
-                .accessibilityIdentifier("dock-\(action.id)")
+                .accessibilityIdentifier(action.identifier ?? "dock-\(action.id)")
             }
         }
         .padding(.horizontal, Quiet.Metrics.gutter)
