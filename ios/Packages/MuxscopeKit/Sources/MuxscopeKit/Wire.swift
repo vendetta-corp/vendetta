@@ -807,12 +807,14 @@ public enum WireJobState: String, Codable, Equatable, Sendable {
 public struct WireJob: Codable, Equatable, Sendable {
 	public let id: String
 	public let kind: WireJobKind
-	/// The person whose instance it acts in.
-	public let instance: String
+	/// The person whose instance it acts in; none for the admin's own
+	/// machine, such as an instance being added.
+	public let instance: String?
 	/// The instance or project it makes or removes.
 	public let target: String
-	/// The step it is on, or ended on; one of `steps`.
-	public let step: String
+	/// The step it is on, or ended on; one of `steps`. None until the
+	/// first step starts.
+	public let step: String?
 	public let steps: [String]
 	public let state: WireJobState
 	/// Why it failed: the step's command and output, for people.
@@ -820,7 +822,7 @@ public struct WireJob: Codable, Equatable, Sendable {
 	public let started_ms: Int64
 	public let ended_ms: Int64?
 
-	public init(id: String, kind: WireJobKind, instance: String, target: String, step: String, steps: [String], state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?) {
+	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?) {
 		self.id = id
 		self.kind = kind
 		self.instance = instance

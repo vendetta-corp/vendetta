@@ -1335,7 +1335,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 }
                 Ok(Some(reply))
             }
-            "people" | "projects" | "shares" | "claude_login" => {
+            "people" | "projects" | "shares" | "jobs" | "claude_login" => {
                 let request = value["request"]
                     .as_str()
                     .filter(|id| !id.is_empty() && id.len() <= 64)

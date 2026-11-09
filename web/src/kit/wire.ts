@@ -480,12 +480,18 @@ export type JobState = "running" | "done" | "failed";
 export interface Job {
 	id: string;
 	kind: JobKind;
-	/** The person whose instance it acts in. */
-	instance: string;
+	/**
+	 * The person whose instance it acts in; none for the admin's own
+	 * machine, such as an instance being added.
+	 */
+	instance?: string;
 	/** The instance or project it makes or removes. */
 	target: string;
-	/** The step it is on, or ended on; one of `steps`. */
-	step: string;
+	/**
+	 * The step it is on, or ended on; one of `steps`. None until the
+	 * first step starts.
+	 */
+	step?: string;
 	steps: string[];
 	state: JobState;
 	/** Why it failed: the step's command and output, for people. */
