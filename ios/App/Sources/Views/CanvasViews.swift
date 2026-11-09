@@ -1663,11 +1663,11 @@ struct GlanceMessage: View {
     private var content: some View {
         if message.isThinking == true {
             HStack(alignment: .top, spacing: 10) {
-                Rectangle().fill(Quiet.rule2).frame(width: 1)
+                Rectangle().fill(Quiet.thinking).frame(width: 2)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Thinking")
+                    Label("Thinking", systemImage: "brain")
                         .font(Quiet.Fonts.kicker)
-                        .foregroundStyle(Quiet.ink2)
+                        .foregroundStyle(Quiet.thinking)
                     Text(RenderedMarkdown.inline(message.text)).font(.callout).foregroundStyle(Quiet.muted)
                 }
             }

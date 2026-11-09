@@ -430,8 +430,9 @@ struct ToolCallLine: View {
     let detail: String?
 
     var body: some View {
-        // The verb in ink, what it was given in mono.
-        (Text(name).font(.callout.weight(.medium)).foregroundColor(Quiet.ink)
+        // Claude Code's green dot, the verb in ink, what it was given in mono.
+        (Text("⏺ ").font(.caption).foregroundColor(Quiet.live)
+            + Text(name).font(.callout.weight(.medium)).foregroundColor(Quiet.ink)
             // Paths have no spaces; let them wrap after each slash.
             + Text(detail.map { " " + $0.replacingOccurrences(of: "/", with: "/\u{200B}") } ?? "")
             .font(.system(.footnote, design: .monospaced)).foregroundColor(Quiet.muted))
