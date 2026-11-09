@@ -13,7 +13,8 @@ async function open(page: Page, route = "#/", prefs: Record<string, string> = {}
   }, prefs);
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
 }
 
 function sentFrames(page: Page, types: string[]) {
