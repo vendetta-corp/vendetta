@@ -2243,21 +2243,13 @@ mod tests {
         let mut swift = Swift {
             prefix: "Wire".into(),
             no_version_header: true,
-            type_mappings: mappings(&[
-                ("Millis", "Int64"),
-                ("Seq", "UInt64"),
-                ("Rev", "UInt64"),
-            ]),
+            type_mappings: mappings(&[("Millis", "Int64"), ("Seq", "UInt64"), ("Rev", "UInt64")]),
             default_decorators: vec!["Equatable".into(), "Sendable".into()],
             ..Default::default()
         };
         let mut typescript = TypeScript {
             no_version_header: true,
-            type_mappings: mappings(&[
-                ("Millis", "number"),
-                ("Seq", "number"),
-                ("Rev", "number"),
-            ]),
+            type_mappings: mappings(&[("Millis", "number"), ("Seq", "number"), ("Rev", "number")]),
             ..Default::default()
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
