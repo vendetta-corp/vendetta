@@ -7,7 +7,7 @@ import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, ChatMark, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, StateDot, TeamTags, cx, useBlobUrl } from "./common";
+import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateDot, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, KeptMark, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
 import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
@@ -144,27 +144,24 @@ export function Inspector({ topic }: { topic?: string }) {
           </p>
         </div>
       </div>
-      <dl className="facts">
-        <div>
-          <dt>State</dt>
-          <dd className={cx("state-text", `tone-${info.state}`)}>
-            <StateDot state={info.state} size={8} /> {stateLabel[info.state]}
+      <RuledTable className="inspector__facts">
+        <RuledRow label="State">
+          <span className="state-text">
+            <StateGlyph state={info.state} size={8} /> {stateLabel[info.state]}
             <DeletesIn deletesMs={info.deletesMs} />
-          </dd>
-        </div>
+          </span>
+        </RuledRow>
         {latest && (
-          <div>
-            <dt>Last message</dt>
-            <dd className="num">{formatMoment(new Date(latest.ts))}</dd>
-          </div>
+          <RuledRow label="Last message" mono>
+            {formatMoment(new Date(latest.ts))}
+          </RuledRow>
         )}
         {queue && (
-          <div>
-            <dt>Queued</dt>
-            <dd className="num">{queue.items.length}</dd>
-          </div>
+          <RuledRow label="Queued" mono>
+            {queue.items.length}
+          </RuledRow>
         )}
-      </dl>
+      </RuledTable>
       <div className="inspector__actions">
         <Button size="sm" icon={<Info size={15} />} onClick={() => store.inspect("status", topic)} pressed={mine?.kind === "status"}>
           Status
