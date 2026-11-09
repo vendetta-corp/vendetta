@@ -210,7 +210,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         "container_project_remove" => {
             require_owner(control, name)?;
-            project_remove(args)
+            project_remove(control, args)
         }
         "machine_recreate" => {
             let name = machine_name(args)?.to_owned();
@@ -450,10 +450,25 @@ fn project_create(args: &Value) -> Result<Value> {
     Ok(json!({ "job": job }))
 }
 
-fn project_remove(args: &Value) -> Result<Value> {
+fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
     let plan = text(args, "plan")?;
-    let (name, _) = crate::machines::container::parse_plan(plan)?;
+    let (name, purge) = crate::machines::container::parse_plan(plan)?;
     let force = args["force"].as_bool().unwrap_or(false);
+    // The conversations the owner confirmed: the plan lists them, so it
+    // still being the same plan means they are the same ones.
+    let config = crate::master_start::config_path().map(ToOwned::to_owned);
+    let current = crate::machines::container::removal(config.clone(), &name, purge)?;
+    ensure!(
+        current.plan == plan,
+        "The plan changed: look at it again before removing {name}"
+    );
+    let machine = crate::machines::cli::Machines::load(config)?.machine(&name)?;
+    let server = control.server_key()?;
+    let deletions = crate::machines::container::conversations(&machine, false)
+        .into_iter()
+        .map(|entry| crate::deletion::Deletion::exited(&server, entry))
+        .collect::<Result<Vec<_>>>()?;
+    let hosts = control.hosts().clone();
     let mut argv = vec![
         "machine",
         "project",
@@ -463,7 +478,6 @@ fn project_remove(args: &Value) -> Result<Value> {
         "--expect",
         plan,
     ];
-    let (_, purge) = crate::machines::container::parse_plan(plan)?;
     if purge {
         argv.push("--purge");
     }
@@ -472,7 +486,22 @@ fn project_remove(args: &Value) -> Result<Value> {
     }
     argv.extend(["--", &name]);
     let job = jobs::begin(Kind::ProjectRemove, None, &name, &REMOVE_STEPS)?;
-    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, move |removed| {
+        // With the machine gone its conversations end as a confirmed manual
+        // deletion: their chats and topics, each judged afresh, never replayed.
+        if removed {
+            for deletion in &deletions {
+                if let Err(error) =
+                    crate::deletion::Deletion::carry_out(deletion, &hosts, std::process::id())
+                {
+                    eprintln!(
+                        "Removing {}: a conversation stays: {error:#}",
+                        deletion.entries[0].0.title
+                    );
+                }
+            }
+            let _ = std::fs::remove_file(machine.history_cache());
+        }
         for event in [
             Event::Shares,
             Event::Machines,

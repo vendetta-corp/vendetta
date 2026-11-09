@@ -632,7 +632,9 @@ A paired admin device can cause `sudo` actions: revoke a lost one at once.
   folds it into the machine's name (`fixtures/machine-names.json`), and clients preview
   that under the field ("Makes ~/projects/test626"), with an error only when nothing is left.
 - `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their machine methods.
-- `remove_plan {name, purge}` → `{plan, lines}`, then `remove {plan, force?}` → `{job}`.
+- `remove_plan {name, purge}` → `{plan, lines}`, then `remove {plan, force?}` → `{job}`. The
+  lines name each of the project's conversations, one that runs as stopping; once the
+  machine is gone they are deleted as a confirmed deletion, their chats with `topic_deleted`.
 
 `jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
 steps, state, error?, started_ms, ended_ms?}]`: show each step, the failing one's

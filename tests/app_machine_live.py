@@ -11,7 +11,9 @@ machine agent's chat with its machine, a prompt and its reply, a reply's image
 inline, a `/photo` of a file inside the machine, a reply's page copied here as
 `NAME--plan`, the chat exited once the machine stops, a prompt refused with the
 worker's sentence while the runtime cannot be used, and a prompt that resumes
-the stopped machine once it can. Everything it creates is removed by exact name.
+the stopped machine once it can, and removing the project deleting its
+conversations, a running one and one that ended, with their chats. Everything
+it creates is removed by exact name.
 """
 import argparse
 import base64
@@ -297,6 +299,54 @@ public_url = "wss://example.invalid:{port}/v1"
                 raise
             print('PASS once the runtime is back, a prompt resumes the machine and is answered')
             assert agent['pid'] == 0
+
+            # A second conversation that ended, beside the one that runs: removing the
+            # project lists both, says the running one stops, and deletes both with
+            # their chats, as a confirmed deletion.
+            running = wait(lambda: next((a for a in owner.call('list_agents')['agents']
+                                         if a.get('machine') and a['state'] == 'idle'), None),
+                           'the resumed agent idle', timeout=120)
+            chats = {t['id'] for t in device.topics.values() if (t.get('machine') or {}).get('name') == name}
+            owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
+            second = wait(lambda: next((a for a in owner.call('list_agents')['agents']
+                                        if a.get('machine') and a['state'] == 'idle'
+                                        and a['process_key'] != running['process_key']), None),
+                          'the second machine agent to idle', timeout=120)
+            second_chat = device.until(lambda: next((t['id'] for t in device.topics.values()
+                                                     if (t.get('machine') or {}).get('name') == name
+                                                     and t['id'] not in chats), None),
+                                       'the second agent\'s chat', timeout=120)
+            owner.call('close_agent', {'id': second['id']}, timeout=120)
+            wait(lambda: any(e['conversation_key'] == second['conversation_key'] and e['exited']
+                             for e in owner.call('list_history')['entries']), 'the second conversation exited', timeout=60)
+            chats = {t['id'] for t in device.topics.values() if (t.get('machine') or {}).get('name') == name}
+            assert topic in chats and second_chat in chats, (topic, second_chat, chats)
+
+            def answer(request, action, args):
+                device.client.send({'type': 'projects', 'request': request, 'action': action, 'args': args})
+                return device.client.until(lambda f: device.note(f) or (f['type'] == 'projects_result'
+                                                                        and f.get('request') == request), action)
+            planned = wait(lambda: (lambda result: result['ok'] and sum('Its conversation' in line
+                                                                        for line in result['value']['lines']) == 2
+                                    and result)(answer(f'plan-{time.monotonic()}', 'remove_plan', {'name': name})),
+                           'a removal plan listing both conversations', timeout=60)
+            lines = planned['value']['lines']
+            assert sum('which runs: it stops' in line for line in lines) == 1, lines
+            print('PASS the removal plan lists the project\'s conversations, the running one as stopping:', lines)
+            removed = answer('remove', 'remove', {'plan': planned['value']['plan']})
+            assert removed['ok'], removed
+            job = removed['value']['job']['id']
+            ended = device.until(lambda: next((j for f in device.frames if f['type'] == 'jobs' for j in f['jobs']
+                                               if j['id'] == job and j['state'] != 'running'), None),
+                                 'the removal to end', timeout=300)
+            assert ended['state'] == 'done', ended
+            device.until(lambda: chats <= {f['topic'] for f in device.frames if f['type'] == 'topic_deleted'},
+                         'both chats deleted', timeout=60)
+            history = owner.call('list_history')['entries']
+            left = [e for e in history if e['project'] == name or e.get('machine')]
+            assert not left, left
+            assert not [a for a in owner.call('list_agents')['agents'] if a.get('machine')]
+            print('PASS removing the project deletes its conversations\' history and app chats, the running one stopped')
             device.client.close()
         print('app machine live test passed')
     except BaseException:
