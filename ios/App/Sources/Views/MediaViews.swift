@@ -540,14 +540,14 @@ struct AudioBubble: View {
                     }
                 } label: {
                     ZStack {
-                        Circle().fill(owner ? Color.white : Color.app)
+                        Circle().fill(owner ? Quiet.ink : Color.app)
                         // Drawn as a picture, as on the board, never loading: it only shows.
                         if url == nil && !finished && !staticMessages {
-                            ProgressView().controlSize(.small).tint(owner ? .app : .white)
+                            ProgressView().controlSize(.small).tint(owner ? Quiet.paper : .white)
                         } else {
                             Image(systemName: playing ? "pause.fill" : "play.fill")
                                 .font(.system(size: button * 0.4, weight: .bold))
-                                .foregroundStyle(owner ? Color.app : Color.white)
+                                .foregroundStyle(owner ? Quiet.paper : Color.white)
                                 .offset(x: playing ? 0 : 1.5)
                                 .contentTransition(.symbolEffect(.replace))
                         }
@@ -600,7 +600,7 @@ struct VoiceWaveform: View {
 
     var body: some View {
         let heights = heights
-        let base = owner ? Color.white : Color.app
+        let base = owner ? Quiet.ink : Color.app
         Canvas { context, size in
             let step = size.width / CGFloat(heights.count)
             let width = max(2, step * 0.55)

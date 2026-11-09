@@ -222,7 +222,7 @@ struct ChatView: View {
                             if unfolded.contains(row.id) {
                                 FoldedResponses(run: run, active: active, open: true) {
                                     puller.holdPlace()
-                                    withAnimation(.snappy) { _ = unfolded.remove(row.id) }
+                                    withAnimation(.quietMotion) { _ = unfolded.remove(row.id) }
                                 }
                                 .padding(.top, 8)
                                 .id(row.id)
@@ -235,7 +235,7 @@ struct ChatView: View {
                             } else {
                                 FoldedResponses(run: run, active: active, open: false) {
                                     puller.holdPlace()
-                                    withAnimation(.snappy) { _ = unfolded.insert(row.id) }
+                                    withAnimation(.quietMotion) { _ = unfolded.insert(row.id) }
                                 }
                                 .padding(.top, 8)
                                 .id(row.id)
@@ -713,20 +713,18 @@ struct FoldedResponses: View {
             Haptics.select()
             toggle()
         } label: {
-            HStack(spacing: 8) {
-                if active {
-                    WorkingDots().foregroundStyle(.tint)
-                } else {
-                    Image(systemName: "text.bubble").foregroundStyle(.secondary)
-                }
+            HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(run.count == 1 ? "1 in-between response" : "\(run.count) in-between responses")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    HStack(spacing: 6) {
+                        if active { StateGlyph(state: .running, size: 8) }
+                        Text(run.count == 1 ? "1 in-between response" : "\(run.count) in-between responses")
+                            .font(Quiet.Fonts.kicker)
+                            .foregroundStyle(active ? Quiet.ink2 : Quiet.muted)
+                    }
                     if !open, !line.isEmpty {
                         Text(line)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Quiet.muted)
                             .lineLimit(2)
                             .contentTransition(.opacity)
                     }
@@ -734,20 +732,13 @@ struct FoldedResponses: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Quiet.muted)
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.app.opacity(active ? 0.45 : 0), lineWidth: 1)
-            )
+            .turnRule()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: 340, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityLabel(
             "\(run.count) in-between \(run.count == 1 ? "response" : "responses")\(line.isEmpty ? "" : ", working: \(line)")")
@@ -761,12 +752,10 @@ struct DayHeader: View {
 
     var body: some View {
         Text(date, format: .dateTime.weekday(.wide).day().month())
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(.thinMaterial, in: Capsule())
-            .padding(.vertical, 8)
+            .font(Quiet.Fonts.meta.weight(.medium))
+            .foregroundStyle(Quiet.muted)
+            .padding(.top, 16)
+            .padding(.bottom, 6)
     }
 }
 

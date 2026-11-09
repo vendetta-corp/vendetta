@@ -98,7 +98,7 @@ struct MessageRow: View, Equatable {
                     .transition(.scale.combined(with: .opacity))
                     .accessibilityLabel(model.speaker.loading ? "Preparing to read aloud" : "Reading aloud")
                 }
-                Spacer(minLength: 32)
+                Spacer(minLength: 0)
             }
         }
         .contextMenu {
@@ -160,35 +160,22 @@ struct MessageRow: View, Equatable {
             toggle: toggle ?? { model.toggleCollapsed(message.id) })
         if message.kind == .image || message.kind == .video || message.kind == .album, message.text.isEmpty {
             content
-        } else if message.format == .progress {
+        } else if message.format == .progress || (!owner && message.step == true) {
+            // A turn's working lines sit under a thin rule, quieter than its answer.
+            content.turnRule()
+        } else if owner {
+            // Only the owner's prompts sit on a surface, a neutral one.
             content
-                .padding(12)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.app.opacity(latest && running ? 0.45 : 0.15), lineWidth: 1)
-                )
-        } else {
-            content
-                .padding(.horizontal, 13)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(
-                    owner
-                        ? AnyShapeStyle(LinearGradient(
-                            colors: [Color.app.opacity(0.85), Color.app],
-                            startPoint: .top, endPoint: .bottom))
-                        : AnyShapeStyle(Color(uiColor: .secondarySystemBackground)),
-                    in: BubbleShape(owner: owner, tail: lastInRun)
-                )
-                .overlay {
-                    // The final reply, the one that notifies, matters most.
-                    if message.isFinal {
-                        BubbleShape(owner: false, tail: lastInRun).stroke(Color.app, lineWidth: 1.5)
-                    }
-                }
-                .foregroundStyle(owner ? Color.white : Color.primary)
-                .tint(owner ? .white : .app)
-                .environment(\.messageInk, owner ? MessageInk(text: .white, link: .white) : MessageInk())
+                .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                .foregroundStyle(Quiet.ink)
+        } else {
+            // Answers sit on the page at reading width.
+            content
+                .foregroundStyle(Quiet.ink)
+                .padding(.horizontal, 2)
+                .frame(maxWidth: 680, alignment: .leading)
         }
     }
 
@@ -204,9 +191,10 @@ struct MessageRow: View, Equatable {
             Text(message.date, format: .dateTime.hour().minute())
             if owner { DeliveryMark(message: message) }
         }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
+        .font(Quiet.Fonts.time)
+        .monospacedDigit()
+        .foregroundStyle(Quiet.faint)
+        .padding(.horizontal, 2)
     }
 }
 
@@ -234,14 +222,14 @@ struct DeliveryMark: View {
         case .delivered:
             Image(systemName: "checkmark.circle").accessibilityLabel("Delivered")
         case .accepted:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Accepted")
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Quiet.live).accessibilityLabel("Accepted")
         case .rejected:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Rejected")
+            Image(systemName: "xmark.circle.fill").foregroundStyle(Quiet.alarm).accessibilityLabel("Rejected")
         case .failed where message.refusal != nil:
             // Refused for its project machine before anything reached it: the
             // worker's sentence, never a resend.
             Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(Quiet.alarm)
                 .accessibilityIdentifier("delivery-refused")
         case .failed:
             let unconfirmed = message.error == ChatState.unconfirmed
@@ -249,7 +237,7 @@ struct DeliveryMark: View {
                 if unconfirmed { confirming = true } else { model.resend(message) }
             } label: {
                 Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Quiet.alarm)
             }
             .buttonStyle(.plain)
             .accessibilityHint(unconfirmed ? "Asks to send it again or discard it" : "Sends it again")
@@ -282,7 +270,7 @@ struct ReceiptMark: View {
         case .dropped:
             HStack(spacing: 6) {
                 mark("Not delivered", "exclamationmark.circle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Quiet.alarm)
                     .accessibilityIdentifier("receipt-dropped")
                 let enabled = model.canResend(message)
                 Button { model.resendDropped(message) } label: {
@@ -353,8 +341,7 @@ struct OriginCard: View {
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1))
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(origin.title)
         .accessibilityIdentifier("origin-\(message.id)")
@@ -393,8 +380,8 @@ struct OriginCard: View {
                 }
             }
         }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(.secondary)
+        .font(Quiet.Fonts.kicker)
+        .foregroundStyle(Quiet.muted)
         .lineLimit(1)
     }
 
@@ -439,15 +426,14 @@ struct ReplyQuote: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(Color.app).frame(width: 3)
+            Rectangle().fill(Quiet.rule2).frame(width: 1)
             Text(message.preview.isEmpty ? "Message" : message.preview)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Quiet.muted)
                 .lineLimit(2)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -613,14 +599,14 @@ struct ProgressContent: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 if active {
-                    WorkingDots()
-                    Text("Working").font(.caption.weight(.semibold))
+                    StateGlyph(state: .running, size: 8)
+                    Text("Working")
                 } else {
-                    Image(systemName: "checkmark.circle").font(.caption.weight(.semibold))
-                    Text("Progress").font(.caption.weight(.semibold))
+                    Text("Progress")
                 }
             }
-            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .font(Quiet.Fonts.kicker)
+            .foregroundStyle(Quiet.muted)
             if !message.text.isEmpty {
                 MarkdownView(
                     text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true,
@@ -631,9 +617,8 @@ struct ProgressContent: View {
             } else if let footer = message.footer {
                 Text(styled(footer.text, bold: footer.bold))
                     .font(.callout)
-                    .padding(10)
+                    .foregroundStyle(Quiet.ink2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -736,34 +721,41 @@ struct ThinkingNote: View {
     @Environment(\.chatScroll) private var scroll
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Color.purple.opacity(0.35))
-                .frame(width: 2)
-            VStack(alignment: .leading, spacing: 4) {
-                Label("Thinking", systemImage: "brain")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.purple.opacity(0.85))
-                Text(RenderedMarkdown.inline(text))
-                    .font(.callout)
-                    .italic()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(open ? nil : 3)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Thinking")
+                .font(Quiet.Fonts.kicker)
+                .foregroundStyle(Quiet.muted)
+            Text(RenderedMarkdown.inline(text))
+                .font(.callout)
+                .foregroundStyle(Quiet.muted)
+                .lineLimit(open ? nil : 3)
         }
+        .turnRule()
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 4)
-        .padding(.leading, 4)
+        .padding(.vertical, 2)
         // A tap anywhere on it opens or closes it.
         .contentShape(Rectangle())
         .onTapGesture {
             scroll?.holdPlace()
-            withAnimation(.snappy) { open.toggle() }
+            withAnimation(.quietMotion) { open.toggle() }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: open ? "Collapse" : "Expand") {
             scroll?.holdPlace()
             open.toggle()
         }
+    }
+}
+
+extension View {
+    /// A turn's working lines: thinking, tool calls, and what it said on the
+    /// way, under a one-point rule at the leading edge, in a quieter ink.
+    func turnRule() -> some View {
+        padding(.leading, 12)
+            .padding(.vertical, 2)
+            .overlay(alignment: .leading) { Rectangle().fill(Quiet.rule2).frame(width: 1) }
+            .environment(\.messageInk, MessageInk(text: UIColor(Quiet.ink2)))
+            .foregroundStyle(Quiet.ink2)
+            .frame(maxWidth: 680, alignment: .leading)
     }
 }
