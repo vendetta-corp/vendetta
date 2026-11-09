@@ -1149,6 +1149,11 @@ struct OverviewLists: View {
                 Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Quiet.paper)
+        .listRowBackground(Quiet.paper)
+        .listRowSeparatorTint(Quiet.rule)
         .refreshable { await model.refreshOverview() }
         .accessibilityIdentifier("overview-lists")
         .confirmationDialog(
@@ -1183,14 +1188,14 @@ struct OverviewLists: View {
         let wire = overview.wire
         Section {
             VStack(alignment: .leading, spacing: 4) {
-                Text(overview.headline).font(.title2.weight(.semibold))
+                Text(overview.headline).font(Quiet.Fonts.title).foregroundStyle(Quiet.ink)
                 Text(
                     "\(wire.attention.count) need you · \(wire.running.count) working · \(wire.ready.count) ready"
                         + (wire.tasks.available ? " · \(wire.tasks.items.count) today" : "")
                 )
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(Quiet.Fonts.rowSecondary).monospacedDigit().foregroundStyle(Quiet.muted)
                 if let error = model.overviewError {
-                    Text("Not current: \(error)").font(.caption).foregroundStyle(.orange)
+                    Text("Not current: \(error)").font(Quiet.Fonts.meta).foregroundStyle(Quiet.ask)
                 }
             }
             .padding(.vertical, 4)
@@ -1198,36 +1203,36 @@ struct OverviewLists: View {
         }
         if let files = wire.project_files, !files.isEmpty {
             // Project files waiting for trust, invalid, missing, or with items to approve.
-            Section("Project Files") {
+            Section {
                 ForEach(files, id: \.folder) { file in
                     Button { model.push(.project(file.project)) } label: {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(file.project).font(.body.weight(.medium)).lineLimit(1)
-                                Text(file.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                Text(file.project).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
+                                Text(file.folder).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
                                     .lineLimit(1).truncationMode(.head)
                             }
                             Spacer(minLength: 8)
                             Text(Self.fileState(file))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(file.state == .invalid ? Color.red : Color.secondary)
+                                .font(Quiet.Fonts.meta.weight(.medium))
+                                .foregroundStyle(file.state == .invalid ? Quiet.alarm : Quiet.muted)
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
-            }
+            } header: { quietHeader("Project Files") }
         }
                 agentSection("Needs You", wire.attention, empty: "Nothing needs you.")
         agentSection("Working", wire.running, empty: "No agent is working.")
         agentSection("Ready", wire.ready, empty: "No agent is waiting for a prompt.", latest: true)
-        Section("Coming Up") {
+        Section {
             if !wire.schedules.available {
                 nothing("Schedules are unavailable.")
             } else {
                 if !wire.schedules.worker_running {
                     Label("The schedule worker is stopped", systemImage: "exclamationmark.triangle")
-                        .font(.subheadline).foregroundStyle(.orange)
+                        .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ask)
                 }
                 if wire.schedules.next.isEmpty && wire.schedules.problems.isEmpty {
                     nothing(
@@ -1241,8 +1246,8 @@ struct OverviewLists: View {
                     nothing("\(wire.schedules.paused) paused.")
                 }
             }
-        }
-        Section("Today") {
+        } header: { quietHeader("Coming Up") }
+        Section {
             if !wire.tasks.available {
                 nothing("Personal tasks are off or unreadable.")
             } else if wire.tasks.items.isEmpty {
@@ -1252,29 +1257,29 @@ struct OverviewLists: View {
                 Button { model.push(.task(task.id)) } label: {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(task.title).font(.body.weight(.medium)).lineLimit(2)
+                            Text(task.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(2)
                             if let project = task.project {
-                                Text(project).font(.subheadline).foregroundStyle(.secondary)
+                                Text(project).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                             }
                         }
                         Spacer(minLength: 8)
                         Text(Overview.due(task, zone: overview.zone))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(task.overdue ? Color.red : Color.secondary)
+                            .font(Quiet.Fonts.meta.weight(.medium))
+                            .foregroundStyle(task.overdue ? Quiet.alarm : Quiet.muted)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-        }
-        Section("Projects") {
+        } header: { quietHeader("Today") }
+        Section {
             if wire.projects.isEmpty {
                 nothing("No agents are running.")
             }
             ForEach(wire.projects, id: \.name) { project in
                 Button { model.push(.project(project.name)) } label: {
                     HStack {
-                        Text(project.name).font(.body.weight(.medium)).lineLimit(1)
+                        Text(project.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
                         Spacer(minLength: 8)
                         if project.attention > 0 { countBadge(project.attention, state: .question) }
                         if project.running > 0 { countBadge(project.running, state: .running) }
@@ -1284,26 +1289,29 @@ struct OverviewLists: View {
                 }
                 .buttonStyle(.plain)
             }
-        }
+        } header: { quietHeader("Projects") }
         agentSection("Recently Ended", wire.ended, empty: "No conversation ended in the last day.")
     }
 
+    /// A section's header in the quiet look: sans semibold, muted, as written.
+    private func quietHeader(_ title: String) -> some View {
+        Text(title).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted).textCase(nil)
+    }
+
     private func nothing(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundStyle(.secondary)
+        Text(text).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
     }
 
     private func countBadge(_ value: UInt32, state: AgentState) -> some View {
-        HStack(spacing: 4) {
-            StateIcon(state: state)
-            Text("\(value)").font(.caption.weight(.semibold)).monospacedDigit()
-        }
-        .accessibilityElement(children: .combine)
+        // Mono numbers by monochrome glyphs; only what needs you is tinted.
+        GlyphCounts(counts: [StateCount(state: state, count: Int(value))])
+            .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     /// `latest`: each agent's peek shows only its last message, so a long list stays short.
     private func agentSection(_ title: String, _ agents: [WireOverviewAgent], empty: String, latest: Bool = false) -> some View {
-        Section(title) {
+        Section {
             if agents.isEmpty {
                 nothing(empty)
             }
@@ -1316,23 +1324,25 @@ struct OverviewLists: View {
                     agentRow(agent, latest: latest)
                 }
             }
-        }
+        } header: { quietHeader(title) }
     }
 
-    /// One message an agent said or was asked: the owner's in their bubble, text between steps muted.
+    /// One message an agent said or was asked: the owner's as a muted quoted line, text between steps muted.
     @ViewBuilder
     private func peekLine(_ message: WireOverviewMessage) -> some View {
         if message.owner {
-            Text(message.text)
-                .font(.subheadline).lineLimit(2)
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Color.app, in: RoundedRectangle(cornerRadius: 12))
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            HStack(spacing: 8) {
+                Rectangle().fill(Quiet.rule2).frame(width: 2)
+                Text(message.text)
+                    .font(Quiet.Fonts.rowSecondary).lineLimit(2)
+                    .foregroundStyle(Quiet.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             Text(message.text)
-                .font(.subheadline).italic(message.response).lineLimit(3)
-                .foregroundStyle(message.response ? Color.secondary : Color.primary)
+                .font(Quiet.Fonts.rowSecondary).lineLimit(3)
+                .foregroundStyle(message.response ? Quiet.muted : Quiet.ink2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -1361,18 +1371,17 @@ struct OverviewLists: View {
             }
         } label: {
             HStack(spacing: 12) {
-                AgentAvatar(
-                    name: agent.title, state: state, picture: agent.topic.flatMap { model.listing.topics[$0]?.picture },
-                    size: 36)
-                    .opacity(exited || machine?.dimmed == true ? 0.55 : 1)
+                RowMark(
+                    state: state, picture: agent.topic.flatMap { model.listing.topics[$0]?.picture },
+                    size: 36, dimmed: exited || machine?.dimmed == true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(agent.title).font(.body.weight(.medium)).lineLimit(1)
+                        Text(agent.title).font(Quiet.Fonts.rowTitle).foregroundStyle(exited ? Quiet.muted : Quiet.ink).lineLimit(1)
                         if let chat { MutedMark(topic: chat) }
                         KeptMark(kept: kept)
                         MachineMark(machine: machine)
                         Spacer(minLength: 4)
-                        Text(Overview.ago(agent.updated_ms)).font(.caption).foregroundStyle(.secondary)
+                        Text(Overview.ago(agent.updated_ms)).font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
                     }
                     DeletesIn(deletesMs: deletes)
                     if state == .starting {
@@ -1382,9 +1391,9 @@ struct OverviewLists: View {
                         TeamTagMark(topic: chat, followed: true)
                         Text(agent.detail.isEmpty || exited ? meta : agent.detail).lineLimit(2)
                     }
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2)
                     if !agent.detail.isEmpty && !exited {
-                        Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(meta).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1)
                     }
                     if let peek = agent.peek, !peek.isEmpty, !exited {
                         VStack(alignment: .leading, spacing: 4) {
@@ -1419,17 +1428,17 @@ struct OverviewLists: View {
         Button { model.push(.schedule(schedule.id)) } label: {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(schedule.prompt.isEmpty ? schedule.id : schedule.prompt).font(.body.weight(.medium)).lineLimit(2)
+                    Text(schedule.prompt.isEmpty ? schedule.id : schedule.prompt).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(2)
                     Text(
                         [schedule.project, schedule.provider.capitalized, schedule.file == true ? "muxscope.toml" : ""]
                             .filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                 }
                 Spacer(minLength: 8)
                 if let problem = schedule.problem {
-                    Text(Overview.label(problem)).font(.caption.weight(.semibold)).foregroundStyle(.red)
+                    Text(Overview.label(problem)).font(Quiet.Fonts.meta.weight(.medium)).foregroundStyle(Quiet.alarm)
                 } else if let next = schedule.next_ms {
-                    Text(Overview.when(next, zone: zone)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text(Overview.when(next, zone: zone)).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).monospacedDigit()
                 }
             }
             .contentShape(Rectangle())
