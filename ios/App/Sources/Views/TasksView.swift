@@ -5,6 +5,7 @@ import SwiftUI
 /// hub's own mutation, so Telegram's task list shows the same thing.
 struct TasksView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Only this project's tasks, when set; new tasks are filed under it.
     var project: String? = nil
     /// A task to open in its editor once the list has it, as the overview asks.
@@ -90,6 +91,10 @@ struct TasksView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Quiet.paper)
+        .environment(\.defaultMinListRowHeight, Quiet.Metrics.taskRow)
         .refreshable {
             model.refreshTasks()
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -99,8 +104,8 @@ struct TasksView: View {
                 ProgressView().controlSize(.small).padding().frame(maxHeight: .infinity, alignment: .top)
             }
         }
-        .animation(.snappy, value: model.tasks)
-        .animation(.snappy, value: finished)
+        .animation(Quiet.motion(reduceMotion), value: model.tasks)
+        .animation(Quiet.motion(reduceMotion), value: finished)
         .accessibilityIdentifier("tasks-list")
     }
 
@@ -126,41 +131,50 @@ struct TasksView: View {
             let unsnoozed = TaskList(available: true, tasks: ordered.filter { !snoozed.contains($0) }, timezone: tasks.timezone)
             ForEach(unsnoozed.grouped(at: now), id: \.project) { group in
                 Section {
-                    rows(group.tasks)
-                } header: {
                     if let name = group.project {
                         Button {
                             model.show(.projectTasks(name))
                         } label: {
-                            HStack(spacing: 4) {
-                                Label(name, systemImage: "folder")
-                                Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                            SectionLabel(title: name) {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Quiet.faint)
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("Shows only this project's tasks")
+                        .quietLabelRow()
                     } else {
-                        Label("Personal", systemImage: "person")
+                        SectionLabel(title: "Personal").quietLabelRow()
                     }
+                    rows(group.tasks)
                 }
             }
         } else {
-            if !overdue.isEmpty { Section("Overdue") { rows(overdue) } }
-            if !dated.isEmpty { Section(overdue.isEmpty ? "Upcoming" : "Later") { rows(dated) } }
-            if !anytime.isEmpty { Section("Anytime") { rows(anytime) } }
+            if !overdue.isEmpty { labelled("Overdue", overdue) }
+            if !dated.isEmpty { labelled(overdue.isEmpty ? "Upcoming" : "Later", dated) }
+            if !anytime.isEmpty { labelled("Anytime", anytime) }
         }
-        if !snoozed.isEmpty { Section("Snoozed") { rows(snoozed) } }
+        if !snoozed.isEmpty { labelled("Snoozed", snoozed) }
         if !finished.isEmpty {
-            Section("Done") {
+            Section {
+                SectionLabel(title: "Done").quietLabelRow()
                 ForEach(finished) { task in
                     HStack(spacing: 12) {
-                        Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
-                        Text(task.title).strikethrough().foregroundStyle(.secondary)
+                        TaskCheck(done: true)
+                            .frame(width: 44, height: 44)
+                        Text(task.title)
+                            .font(Quiet.Fonts.rowTitle)
+                            .strikethrough(color: Quiet.faint)
+                            .foregroundStyle(Quiet.muted)
                         Spacer()
                         Button("Reopen") { reopen(task) }
                             .buttonStyle(.borderless)
+                            .font(Quiet.Fonts.label)
                             .disabled(working.contains(task.id))
                     }
+                    .quietTaskRow()
                 }
             }
         }
@@ -169,23 +183,33 @@ struct TasksView: View {
                 Label(
                     tasks.pending == 1 ? "1 capture is waiting for Master." : "\(tasks.pending) captures are waiting for Master.",
                     systemImage: "tray")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    .padding(.top, Quiet.Metrics.sectionAbove)
+                    .quietLabelRow()
             }
+        }
+    }
+
+    private func labelled(_ title: String, _ tasks: [PersonalTask]) -> some View {
+        Section {
+            SectionLabel(title: title).quietLabelRow()
+            rows(tasks)
         }
     }
 
     private func rows(_ tasks: [PersonalTask]) -> some View {
         ForEach(tasks) { task in
             TaskRow(task: task, busy: working.contains(task.id), complete: { complete(task) }, edit: { editing = .edit(task) })
+                .quietTaskRow()
                 .swipeActions(edge: .leading) {
                     Button { complete(task) } label: { Label("Done", systemImage: "checkmark") }
-                        .tint(.green)
+                        .tint(Quiet.live)
                 }
                 .swipeActions(edge: .trailing) {
                     Button { apply(.snooze(task, until: SnoozeChoice.tomorrowMorning.date(zone: zone))) } label: {
                         Label("Tomorrow", systemImage: "moon.zzz")
                     }
-                    .tint(.indigo)
+                    .tint(Quiet.ink2)
                 }
                 .contextMenu { TaskMenu(task: task, zone: zone, apply: apply, edit: { editing = .edit(task) }) }
                 .accessibilityAction(named: "Done") { complete(task) }
@@ -319,70 +343,120 @@ struct TaskRow: View {
 
     var body: some View {
         let now = Date()
-        let overdue = task.overdue(at: now)
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let snoozed = task.snoozed(at: now) && !task.overdue(at: now)
+        HStack(alignment: .top, spacing: 2) {
             Button(action: complete) {
                 ZStack {
                     if busy {
-                        ProgressView()
+                        ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: "circle")
-                            .font(.title2)
-                            .foregroundStyle(task.priority >= .high ? Color.orange : Color.secondary)
+                        TaskCheck(done: false)
                     }
                 }
-                .frame(width: 28, height: 28)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(width: 44, height: Quiet.Metrics.taskRow)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(busy)
             .accessibilityLabel("Mark \(task.title) done")
             .accessibilityIdentifier("task-done-\(task.id)")
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
             // Its own button, so a tap on the circle never opens the editor.
             Button(action: edit) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(task.title).font(.body).foregroundStyle(Color.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    // The title, then its due date, priority, and state as tinted words on the same line.
+                    TaskWords(task: task, now: now).line
+                        .font(Quiet.Fonts.rowTitle)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !task.details.isEmpty {
-                        Text(task.details).font(.subheadline).foregroundStyle(.secondary).lineLimit(6)
+                        Text(task.details)
+                            .font(Quiet.Fonts.rowSecondary)
+                            .foregroundStyle(Quiet.faint)
+                            .lineLimit(6)
                     }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { details(overdue: overdue, now: now) }
-                        VStack(alignment: .leading, spacing: 3) { details(overdue: overdue, now: now) }
-                    }
-                    .font(.caption)
                 }
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, minHeight: Quiet.Metrics.taskRow, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("task-\(task.id)")
         }
+        // Snoozed tasks step back: ink weight shows they are not for now.
+        .opacity(snoozed ? 0.55 : 1)
         .accessibilityElement(children: .combine)
     }
+}
 
-    @ViewBuilder
-    private func details(overdue: Bool, now: Date) -> some View {
+/// Things' checkbox: a hollow circle, or a filled disc with a check once done.
+struct TaskCheck: View {
+    var done: Bool
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 20
+
+    var body: some View {
+        ZStack {
+            if done {
+                Circle().fill(Quiet.ink2)
+                Image(systemName: "checkmark")
+                    .font(.system(size: size * 0.5, weight: .bold))
+                    .foregroundStyle(Quiet.paper)
+            } else {
+                Circle().strokeBorder(Quiet.rule2, lineWidth: 1.5)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A task's title followed by what matters about it, each a word in its own
+/// tone: due (alarm once overdue, ask today), priority (ask, alarm when urgent),
+/// started or blocked, and when a start or snooze falls.
+struct TaskWords {
+    let task: PersonalTask
+    let now: Date
+
+    var line: Text {
+        var text = Text(task.title).foregroundColor(Quiet.ink)
+        for (word, color) in words {
+            text = text + Text("  ") + Text(word).font(Quiet.Fonts.meta).foregroundColor(color)
+        }
+        return text
+    }
+
+    var words: [(String, Color)] {
+        var words: [(String, Color)] = []
         if let deadline = task.deadline {
-            Label("Due \(HubTimeText.describe(deadline))", systemImage: "flag.fill")
-                .foregroundStyle(overdue ? Color.red : Color.secondary)
-        }
-        if let scheduled = task.scheduled {
-            Label(HubTimeText.describe(scheduled), systemImage: "calendar").foregroundStyle(.secondary)
-        }
-        if let snoozed = task.snoozedUntil, snoozed > now {
-            Label("Until \(HubTimeText.moment(snoozed, zone: task.deadline?.zone ?? task.scheduled?.zone))", systemImage: "moon.zzz")
-                .foregroundStyle(Color.indigo)
-        }
-        if task.status == .inProgress || task.status == .blocked {
-            Label(task.status.label, systemImage: task.status == .blocked ? "hand.raised" : "play.circle")
-                .foregroundStyle(task.status == .blocked ? Color.orange : Color.blue)
+            let calendar = Calendar.gregorian(TimeZone(identifier: deadline.zone) ?? .current)
+            let today = deadline.start.map { calendar.isDateInToday($0) } ?? false
+            words.append(("Due \(HubTimeText.describe(deadline))",
+                          task.overdue(at: now) ? Quiet.alarm : today ? Quiet.ask : Quiet.muted))
         }
         if task.priority >= .high {
-            Label(task.priority.label, systemImage: "exclamationmark").foregroundStyle(.orange)
+            words.append((task.priority.label, task.priority == .urgent ? Quiet.alarm : Quiet.ask))
         }
+        if task.status == .inProgress { words.append((task.status.label, Quiet.live)) }
+        if task.status == .blocked { words.append((task.status.label, Quiet.alarm)) }
+        if let scheduled = task.scheduled { words.append((HubTimeText.describe(scheduled), Quiet.muted)) }
+        if let snoozed = task.snoozedUntil, snoozed > now {
+            words.append(("Until \(HubTimeText.moment(snoozed, zone: task.deadline?.zone ?? task.scheduled?.zone))", Quiet.muted))
+        }
+        return words
+    }
+}
+
+extension View {
+    /// A Things-style task row in the quiet list: the gutter, the page's paper, a hairline.
+    func quietTaskRow() -> some View {
+        listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter - 12, bottom: 0, trailing: Quiet.Metrics.gutter))
+            .listRowBackground(Quiet.paper)
+            .listRowSeparatorTint(Quiet.rule)
+    }
+
+    /// A section label set as a list row of its own: no separator, the label's own hairline.
+    func quietLabelRow() -> some View {
+        listRowInsets(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter))
+            .listRowBackground(Quiet.paper)
+            .listRowSeparator(.hidden)
     }
 }
 
@@ -616,141 +690,81 @@ struct TaskEditor: View {
     }
 }
 
-/// To-dos across a week and through the hours of the chosen day, in the hub's
-/// time zone. Starts are blue, deadlines red; whole-day dates sit on top.
+/// To-dos across a week and on the chosen day, in the hub's time zone: a week
+/// strip of dots on top, then what is overdue, the day's timed items in a soft
+/// block, and its whole-day items beneath.
 struct TaskCalendar: View {
     let tasks: TaskList
     var edit: (PersonalTask) -> Void
     @State private var day = Date()
-    static let hourHeight: CGFloat = 56
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let calendar = tasks.calendar
         let agenda = tasks.agenda(on: day)
         let allDay = agenda.filter { $0.time == nil }
         let timed = agenda.filter { $0.time != nil }
+        let overdue = calendar.isDateInToday(day) ? tasks.ordered(at: Date()).filter { $0.overdue(at: Date()) } : []
         VStack(spacing: 0) {
             WeekStrip(tasks: tasks, day: $day)
-            Divider()
-            // Overdue and whole-day items stay in view above the hours.
-            let overdueCount = calendar.isDateInToday(day) ? tasks.tasks.filter { $0.overdue(at: Date()) }.count : 0
-            if overdueCount > 0 || !allDay.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if calendar.isDateInToday(day) {
-                            let overdue = tasks.ordered(at: Date()).filter { $0.overdue(at: Date()) }
-                            if !overdue.isEmpty {
-                                Label("\(overdue.count) overdue", systemImage: "exclamationmark.circle.fill")
-                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.red)
-                                    .padding(.horizontal, 16).padding(.top, 8)
-                                ForEach(overdue) { task in
-                                    EntryChip(entry: AgendaEntry(task: task, kind: .deadline, time: nil), zone: tasks.timezone) { edit(task) }
-                                        .padding(.horizontal, 16)
-                                }
-                            }
-                        }
-                        if !allDay.isEmpty {
-                            Text("All day").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 16).padding(.top, 8)
-                            ForEach(allDay) { entry in
-                                EntryChip(entry: entry, zone: tasks.timezone) { edit(entry.task) }.padding(.horizontal, 16)
-                            }
+            Hairline()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !overdue.isEmpty {
+                        Label("\(overdue.count) overdue", systemImage: "exclamationmark.circle")
+                            .font(Quiet.Fonts.section)
+                            .foregroundStyle(Quiet.alarm)
+                            .padding(.top, 16)
+                            .padding(.bottom, 4)
+                        ForEach(overdue) { task in
+                            EntryRow(entry: AgendaEntry(task: task, kind: .deadline, time: nil), zone: tasks.timezone) { edit(task) }
                         }
                     }
-                    .padding(.bottom, 8)
+                    if !timed.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(timed) { entry in
+                                EntryRow(entry: entry, zone: tasks.timezone, divider: entry.id != timed.last?.id) { edit(entry.task) }
+                            }
+                        }
+                        .padding(.horizontal, Quiet.Metrics.insetPad)
+                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                        .padding(.top, 16)
+                    }
+                    if !allDay.isEmpty {
+                        SectionLabel(title: "All day")
+                        ForEach(allDay) { entry in
+                            EntryRow(entry: entry, zone: tasks.timezone) { edit(entry.task) }
+                        }
+                    }
+                    if overdue.isEmpty && timed.isEmpty && allDay.isEmpty {
+                        Text("Nothing on this day.")
+                            .font(Quiet.Fonts.rowSecondary)
+                            .foregroundStyle(Quiet.muted)
+                            .padding(.top, 24)
+                    }
                 }
-                .frame(maxHeight: 180)
-                .fixedSize(horizontal: false, vertical: true)
-                Divider()
-            }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    timeline(timed, calendar: calendar)
-                }
-                .onAppear { scroll(proxy, timed, calendar) }
-                .onChange(of: day) { _, _ in scroll(proxy, tasks.agenda(on: day).filter { $0.time != nil }, calendar) }
+                .padding(.horizontal, Quiet.Metrics.gutter)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .background(Quiet.paper)
         .environment(\.timeZone, calendar.timeZone)
         .gesture(
             DragGesture(minimumDistance: 40).onEnded { value in
                 guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
-                withAnimation(.snappy) {
+                withAnimation(Quiet.motion(reduceMotion)) {
                     day = calendar.date(byAdding: .day, value: value.translation.width < 0 ? 1 : -1, to: day) ?? day
                 }
             })
     }
-
-    private func timeline(_ entries: [AgendaEntry], calendar: Calendar) -> some View {
-        let columns = Self.columns(entries, calendar: calendar)
-        return ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                ForEach(0..<24, id: \.self) { hour in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(String(format: "%02d:00", hour))
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            .frame(width: 42, alignment: .trailing)
-                        VStack { Divider() }
-                    }
-                    .frame(height: Self.hourHeight, alignment: .top)
-                    .id(hour)
-                }
-            }
-            if calendar.isDateInToday(day) {
-                let now = Date()
-                Rectangle().fill(Color.red).frame(height: 1.5)
-                    .padding(.leading, 50)
-                    .offset(y: Self.offset(now, calendar))
-                    .accessibilityHidden(true)
-            }
-            GeometryReader { geometry in
-                let width = geometry.size.width - 58
-                ForEach(entries) { entry in
-                    let (column, count) = columns[entry.id] ?? (0, 1)
-                    EntryChip(entry: entry, zone: tasks.timezone, compact: true) { edit(entry.task) }
-                        .frame(width: width / CGFloat(count) - 4, height: Self.hourHeight * 0.8)
-                        .offset(x: 54 + width / CGFloat(count) * CGFloat(column), y: Self.offset(entry.time!, calendar))
-                }
-            }
-        }
-        .frame(height: Self.hourHeight * 24)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-    }
-
-    static func offset(_ time: Date, _ calendar: Calendar) -> CGFloat {
-        let parts = calendar.dateComponents([.hour, .minute], from: time)
-        return (CGFloat(parts.hour ?? 0) + CGFloat(parts.minute ?? 0) / 60) * hourHeight
-    }
-
-    /// Side-by-side columns for entries less than an hour apart.
-    static func columns(_ entries: [AgendaEntry], calendar: Calendar) -> [String: (Int, Int)] {
-        var groups: [[AgendaEntry]] = []
-        for entry in entries {
-            if let last = groups.last?.last, let a = last.time, let b = entry.time, b.timeIntervalSince(a) < 3600 {
-                groups[groups.count - 1].append(entry)
-            } else {
-                groups.append([entry])
-            }
-        }
-        var result: [String: (Int, Int)] = [:]
-        for group in groups {
-            for (index, entry) in group.enumerated() { result[entry.id] = (index, group.count) }
-        }
-        return result
-    }
-
-    private func scroll(_ proxy: ScrollViewProxy, _ timed: [AgendaEntry], _ calendar: Calendar) {
-        let hour = timed.first?.time.map { calendar.component(.hour, from: $0) }
-            ?? (calendar.isDateInToday(day) ? calendar.component(.hour, from: Date()) : 8)
-        proxy.scrollTo(max(0, hour - 1), anchor: .top)
-    }
 }
 
-/// Seven days with how much each holds; arrows and swipes move by week.
+/// Seven days, each with dots for how much it holds; arrows and swipes move by week.
 struct WeekStrip: View {
     let tasks: TaskList
     @Binding var day: Date
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let calendar = tasks.calendar
@@ -760,10 +774,10 @@ struct WeekStrip: View {
             HStack {
                 Button { move(-7) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous week")
                 Spacer()
-                Text(day.formatted(.dateTime.month(.wide).year())).font(.headline)
+                Text(day.formatted(.dateTime.month(.wide).year())).font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
                 Spacer()
                 if !calendar.isDateInToday(day) {
-                    Button("Today") { withAnimation(.snappy) { day = Date() } }.font(.subheadline)
+                    Button("Today") { withAnimation(Quiet.motion(reduceMotion)) { day = Date() } }.font(Quiet.Fonts.label)
                 }
                 Button { move(7) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next week")
             }
@@ -775,18 +789,18 @@ struct WeekStrip: View {
                     let today = calendar.isDateInToday(date)
                     Button {
                         Haptics.select()
-                        withAnimation(.snappy) { day = date }
+                        withAnimation(Quiet.motion(reduceMotion)) { day = date }
                     } label: {
                         VStack(spacing: 4) {
-                            Text(date.formatted(.dateTime.weekday(.narrow))).font(.caption2).foregroundStyle(.secondary)
+                            Text(date.formatted(.dateTime.weekday(.narrow))).font(.caption2).foregroundStyle(Quiet.muted)
                             Text(date.formatted(.dateTime.day()))
-                                .font(.body.weight(today || selected ? .bold : .regular).monospacedDigit())
-                                .foregroundStyle(selected ? Color.white : today ? Color.app : Color.primary)
+                                .font(.body.weight(today || selected ? .semibold : .regular).monospacedDigit())
+                                .foregroundStyle(selected ? Quiet.paper : today ? Quiet.ink : Quiet.ink2)
                                 .frame(width: 36, height: 36)
-                                .background(selected ? Color.app : Color.clear, in: Circle())
+                                .background(selected ? Quiet.ink : Color.clear, in: Circle())
                             HStack(spacing: 2) {
                                 ForEach(0..<min(load[offset], 3), id: \.self) { _ in
-                                    Circle().fill(Color.secondary).frame(width: 4, height: 4)
+                                    Circle().fill(Quiet.muted).frame(width: 4, height: 4)
                                 }
                             }
                             .frame(height: 4)
@@ -806,46 +820,55 @@ struct WeekStrip: View {
 
     private func move(_ days: Int) {
         Haptics.select()
-        withAnimation(.snappy) { day = tasks.calendar.date(byAdding: .day, value: days, to: day) ?? day }
+        withAnimation(Quiet.motion(reduceMotion)) { day = tasks.calendar.date(byAdding: .day, value: days, to: day) ?? day }
     }
 }
 
-/// One task on the calendar: what kind of date it is, its time, and its title.
-struct EntryChip: View {
+/// One task on the calendar: its time in mono, its title, and what kind of
+/// date it is as a word (due in the alarm tone once overdue).
+struct EntryRow: View {
     let entry: AgendaEntry
     let zone: String
-    var compact = false
+    var divider = true
     var action: () -> Void
+    @ScaledMetric(relativeTo: .footnote) private var timeColumn: CGFloat = 68
 
     var body: some View {
-        let color: Color = entry.kind == .deadline ? .red : .app
         Button(action: action) {
-            HStack(alignment: .top, spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 3)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.task.title).font(.subheadline.weight(.medium)).lineLimit(compact ? 2 : 3)
-                        .foregroundStyle(Color.primary)
-                    HStack(spacing: 4) {
-                        Image(systemName: entry.kind == .deadline ? "flag.fill" : "calendar")
-                        if let time = entry.time {
-                            Text(time.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: zone) ?? .current).hour().minute()))
-                        }
-                        if let from = entry.carriedFrom {
-                            Text("Planned \(HubTimeText.describe(from))")
-                        } else {
-                            Text(entry.kind == .deadline ? "Due" : "Start")
-                        }
+            VStack(spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    if let time = entry.time {
+                        Text(time.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: zone) ?? .current).hour().minute()))
+                            .font(Quiet.Fonts.time)
+                            .monospacedDigit()
+                            .foregroundStyle(Quiet.ink2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(width: timeColumn, alignment: .leading)
                     }
-                    .font(.caption2).foregroundStyle(color)
+                    (Text(entry.task.title).foregroundColor(Quiet.ink)
+                        + Text("  ")
+                        + Text(word).font(Quiet.Fonts.meta).foregroundColor(tone))
+                        .font(Quiet.Fonts.rowTitle)
+                        .lineLimit(3)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .padding(.vertical, 11)
+                .frame(minHeight: Quiet.Metrics.taskRow, alignment: .leading)
+                if divider { Hairline() }
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, maxHeight: compact ? .infinity : nil, alignment: .topLeading)
-            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+    }
+
+    private var word: String {
+        if let from = entry.carriedFrom { return "Planned \(HubTimeText.describe(from))" }
+        return entry.kind == .deadline ? "Due" : "Start"
+    }
+
+    private var tone: Color {
+        entry.kind == .deadline && entry.task.overdue(at: Date()) ? Quiet.alarm : Quiet.muted
     }
 }
