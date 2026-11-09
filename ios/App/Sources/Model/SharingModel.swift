@@ -49,12 +49,20 @@ extension AppModel {
 
     // MARK: Reading
 
-    /// The people and shares, asked for on each connection; their events keep them.
+    /// The people, shares, and jobs, asked for on each connection; their events keep them.
     func refreshSharing() async {
         async let people = sharing(.people)
         async let shares = sharing(.shares)
-        let (who, what) = await (people, shares)
+        async let jobs = refreshJobs()
+        let (who, what, _) = await (people, shares, jobs)
         adoptSharing(people: who.value.map(People.init(json:)), shares: what.value.map(WireShares.init(json:)))
+    }
+
+    /// Every job now; a jobs event since it was asked for is newer than the reply.
+    func refreshJobs() async {
+        let before = jobs
+        guard let value = await sharing(.jobs).value, jobs == before else { return }
+        jobs = Jobs(json: value)
     }
 
     func refreshPeople() async {

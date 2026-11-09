@@ -207,6 +207,38 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(WireJob.stepTitle("some_new_step"), "Some new step")
     }
 
+    /// As the worker gives an `instance_add` just started on the admin's own machine.
+    func testAJobWithNoInstanceOrStepIsStartingWithEveryStepWaiting() throws {
+        var state = ChatState()
+        let events = state.apply([
+            "type": "jobs", "seq": 1,
+            "jobs": [
+                [
+                    "id": "j1", "kind": "instance_add", "instance": nil, "target": "mira", "step": nil,
+                    "steps": ["user", "home"], "state": "running", "started_ms": 10,
+                ],
+                // As the plugin sends it: both left out.
+                ["id": "j2", "kind": "instance_add", "target": "ana", "steps": ["user"], "state": "running", "started_ms": 5],
+            ],
+        ])
+        guard case .jobs(let jobs) = events.first else { return XCTFail("no jobs event: \(events)") }
+        XCTAssertEqual(jobs.all.map(\.id), ["j1", "j2"])
+        let job = try XCTUnwrap(jobs["j1"])
+        XCTAssertNil(job.instance)
+        XCTAssertNil(job.step)
+        XCTAssertEqual(job.stepText, "Starting")
+        XCTAssertEqual(job.progress.map(\.status), [.waiting, .waiting])
+        XCTAssertEqual(jobs.latest(.instanceAdd, target: "mira")?.id, "j1")
+    }
+
+    func testJobsAreAskedForAndTheirListSettlesTheRequest() {
+        XCTAssertEqual(SharingRequest.jobs.fields, ["type": "jobs", "action": "list"])
+        var state = ChatState()
+        let done = state.apply(["type": "jobs_result", "request": "r1", "action": "list", "ok": true, "value": ["jobs": []]])
+        guard case .result(let result) = done.first else { return XCTFail("not settled: \(done)") }
+        XCTAssertTrue(result.ok)
+    }
+
     /// Every step the worker names (src/admin, src/machines/container.rs) has its own title.
     func testEveryWorkerStepHasATitleForItsJob() {
         let jobs: [(WireJobKind, [String])] = [

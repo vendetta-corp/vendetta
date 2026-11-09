@@ -282,6 +282,15 @@ struct JobProgressView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if job.running && job.step == nil {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small).frame(width: 20)
+                    Text("Starting…").foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("job-starting")
+            }
             ForEach(job.progress) { step in
                 HStack(spacing: 10) {
                     Group {

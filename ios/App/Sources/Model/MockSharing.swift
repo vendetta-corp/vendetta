@@ -296,8 +296,9 @@ final class MockSharing: @unchecked Sendable {
     }
 
     /// Starts a job whose steps each take `stepSeconds`; `-UITestJobFail` fails the first at a step.
+    /// As the worker's: no `instance` on the admin's own machine, a null `step` before the first.
     func startJob(
-        _ socket: MockSocket, kind: String, instance: String, target: String, steps: [String], done: @escaping () -> Void = {}
+        _ socket: MockSocket, kind: String, instance: String?, target: String, steps: [String], done: @escaping () -> Void = {}
     ) -> String {
         let id = "job-\(nextJob)"
         nextJob += 1
@@ -305,8 +306,8 @@ final class MockSharing: @unchecked Sendable {
         failStep = nil
         jobs.insert(
             [
-                "id": .string(id), "kind": .string(kind), "instance": .string(instance), "target": .string(target),
-                "step": .string(steps[0]), "steps": .array(steps.map(JSON.string)), "state": "running",
+                "id": .string(id), "kind": .string(kind), "instance": instance.flatMap { $0 == "georgi" ? nil : .string($0) } ?? .null,
+                "target": .string(target), "step": .null, "steps": .array(steps.map(JSON.string)), "state": "running",
                 "started_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
             ], at: 0)
         announceJobs(socket)
@@ -357,9 +358,11 @@ final class MockSharing: @unchecked Sendable {
 
     // MARK: Requests
 
-    /// Answers `people`, `projects`, `shares`, and `claude_login`; false for any other frame.
+    /// Answers `people`, `projects`, `shares`, `jobs`, and `claude_login`; false for any other frame.
     func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
-        guard let type = frame["type"].string, ["people", "projects", "shares", "claude_login"].contains(type) else { return false }
+        guard let type = frame["type"].string, ["people", "projects", "shares", "jobs", "claude_login"].contains(type) else {
+            return false
+        }
         let args = frame["args"]
         let action = frame["action"].string
         func reply(_ body: [String: JSON]) {
@@ -383,6 +386,8 @@ final class MockSharing: @unchecked Sendable {
                 ok(["people": [["name": "georgi", "display_name": "Georgi", "admin": false, "me": true, "state": "linked"]]])
             } else if type == "shares" && action == "list" {
                 ok(["given": [], "received": []])
+            } else if type == "jobs" && action == "list" {
+                ok(["jobs": []])
             } else if type == "claude_login" {
                 ok(["source": nil, "targets": [], "plugin": "unavailable"])
             } else {
@@ -394,6 +399,8 @@ final class MockSharing: @unchecked Sendable {
         case "people": people(frame, args, action, ok, fail, socket)
         case "projects": projects(frame, args, action, ok, fail, socket)
         case "shares": shares(args, action, ok, fail, socket)
+        case "jobs":
+            if action == "list" { ok(["jobs": .array(jobs.map(JSON.object))]) } else { fail("invalid", "Unsupported jobs action") }
         default:
             if admin { ok(claudeLogin()) } else { fail("admin_only", "Only the admin's devices can do this.") }
         }
@@ -416,7 +423,7 @@ final class MockSharing: @unchecked Sendable {
             if instance(name) != nil || name == "georgi" { return fail("exists", "\(name) already exists.") }
             if name == "nosudo" { return fail("sudo_password", "Run `muxscope instance add nosudo` in a terminal once: sudo asks for a password.") }
             let display = args["display_name"].string.flatMap { $0.isEmpty ? nil : $0 } ?? name.prefix(1).uppercased() + name.dropFirst()
-            let job = startJob(socket, kind: "instance_add", instance: name, target: name, steps: Self.instanceSteps) {
+            let job = startJob(socket, kind: "instance_add", instance: nil, target: name, steps: Self.instanceSteps) {
                 let port = 8800 + self.instances.count
                 self.instances.append([
                     "name": .string(name), "display_name": .string(display), "uid": .number(Double(1003 + self.instances.count)),
@@ -441,7 +448,7 @@ final class MockSharing: @unchecked Sendable {
         case "update":
             let target = name.isEmpty ? "all" : name
             if !name.isEmpty && instance(name) == nil { return fail("unknown", "No such person.") }
-            let job = startJob(socket, kind: "instance_update", instance: target, target: target, steps: Self.updateSteps) {
+            let job = startJob(socket, kind: "instance_update", instance: nil, target: target, steps: Self.updateSteps) {
                 for index in self.instances.indices where name.isEmpty || self.instances[index]["name"]?.string == name {
                     self.instances[index]["current"] = true
                 }
@@ -463,7 +470,7 @@ final class MockSharing: @unchecked Sendable {
         case "remove":
             let target = (args["plan"].string ?? "").replacingOccurrences(of: "plan-", with: "")
             guard instance(target) != nil else { return fail("changed", "What removing them takes changed; review it again.") }
-            let job = startJob(socket, kind: "instance_remove", instance: target, target: target, steps: Self.removeSteps) {
+            let job = startJob(socket, kind: "instance_remove", instance: nil, target: target, steps: Self.removeSteps) {
                 self.instances.removeAll { $0["name"]?.string == target }
                 self.people.removeAll { $0["name"]?.string == target }
                 self.given.removeAll { $0["person"]?.string == target }
