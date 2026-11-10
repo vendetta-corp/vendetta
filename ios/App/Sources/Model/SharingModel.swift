@@ -61,6 +61,29 @@ extension AppModel {
         Task { await refreshContainerProjects() }
     }
 
+    /// Whether a project is one of this person's container projects, or runs
+    /// in a machine as its group says.
+    func isContainerProject(_ name: String) -> Bool {
+        containerProjects[""]?.contains { $0.name == name } == true
+            || listing.groups.values.contains { $0.name == name && $0.machine != nil }
+    }
+
+    /// Whether to speak of panes and Agents windows for a project: only for
+    /// the admin's own projects on this computer. A container project, or a
+    /// person with only the apps, gets plain words.
+    func speaksTerminal(_ project: String?) -> Bool {
+        guard state.admin else { return false }
+        return project.map { !isContainerProject($0) } ?? true
+    }
+
+    /// What resuming a conversation does, in words for whoever reads it.
+    func resumeWording(_ project: String?) -> String {
+        if speaksTerminal(project) {
+            return "Restores the conversation in a new pane of \(project ?? "its project")'s Agents window."
+        }
+        return "Resumes the conversation in \(project ?? "its project")."
+    }
+
     // MARK: Reading
 
     /// The people, shares, and jobs, asked for on each connection; their events keep them.

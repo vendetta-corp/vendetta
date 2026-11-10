@@ -85,7 +85,9 @@ struct ProjectView: View {
                         }
                         .modifier(QuietHeader())
                     } footer: {
-                        Text("Earlier conversations in this project. Resuming starts a new pane in its Agents window.")
+                        Text(model.speaksTerminal(project)
+                            ? "Earlier conversations in this project. Resuming starts a new pane in its Agents window."
+                            : "Earlier conversations in this project. Resuming one continues it here.")
                             .font(Quiet.Fonts.meta)
                             .foregroundStyle(Quiet.faint)
                             .listRowInsets(TopicRow.insets)
@@ -193,7 +195,7 @@ struct ProjectView: View {
                 Button("Resume") { Task { await model.resume(entry) } }
             }
         } message: {
-            Text("Restores the conversation in a new pane of \(project)'s Agents window.")
+            Text(model.resumeWording(project))
         }
         .refreshable { await model.refreshHistory() }
         .task { await model.refreshHistory() }
