@@ -167,7 +167,7 @@ def scenario(fixture):
     # Fail at several steps; each rerun goes on without repeating what is done.
     # The failed command is retried; the ones that succeeded before it never run again.
     done = []
-    for failing in ('enable-linger', 'instance setup', 'instance git-login', 'enable --now', 'serve --bg'):
+    for failing in ('enable-linger', 'instance setup', 'instance share', 'enable --now', 'serve --bg'):
         fixture.fail_at(failing)
         result = fixture.run('add', 'ana', '--port', str(port), ok=False)
         check('Rerun `muxscope instance add ana`' in result.stderr, result.stderr)
@@ -215,8 +215,16 @@ def scenario(fixture):
     include = 'path = /var/lib/muxscope-claude/ana/host/gitconfig'
     gitconfig = lambda: (home / '.gitconfig').read_text() if (home / '.gitconfig').exists() else ''
     check(gitconfig().count(include) == 1, gitconfig())
-    check(fixture.entry('ana')['git'] == 'proxy' and fixture.entry('ana')['git_applied'] == 'proxy',
-          fixture.entry('ana'))
+    everything = {'claude': 'proxy', 'git': 'proxy', 'voice': 'proxy'}
+    check(fixture.entry('ana')['applied'] == everything, fixture.entry('ana'))
+    # Voice: the marker their worker reads, in their state folder.
+    shared = lambda: json.loads((home / '.local/state/muxscope/shared.json').read_text())
+    check(shared() == everything, shared())
+    capabilities = {c['name']: c for c in fixture.listed()['ana']['capabilities']}
+    check(set(capabilities) == {'claude', 'git', 'voice'}
+          and all(c['on'] and c['applied'] for c in capabilities.values()), capabilities)
+    check('yours: claude, git, voice; their own: nothing' in fixture.run('list').stdout,
+          fixture.run('list').stdout)
 
     listed = fixture.listed()['ana']
     check(listed['state'] == 'ready' and listed['endpoint'] == 'up', listed)
@@ -232,22 +240,35 @@ def scenario(fixture):
     check(fixture.actions() == [], 'a current update ran something')
     # Their own git login, then the admin's again: the include goes, then comes back once.
     (home / '.gitconfig').write_text(gitconfig() + '[user]\n\tname = Ana\n')
-    fixture.run('update', 'ana', '--git', 'own')
+    fixture.run('update', 'ana', '--git', 'own', '--voice', 'own')
     ran = fixture.actions()
-    check(any('instance git-login' in command and command.endswith('--git own') for command in ran), ran)
+    check(any('instance share' in command and command.endswith('--git own --voice own')
+              for command in ran), ran)
     check(include not in gitconfig() and 'name = Ana' in gitconfig(), gitconfig())
-    check(fixture.entry('ana')['git_applied'] == 'own', fixture.entry('ana'))
+    check(fixture.entry('ana')['applied'] == {**everything, 'git': 'own', 'voice': 'own'},
+          fixture.entry('ana'))
+    check(shared()['voice'] == 'own', shared())
+    check('their own: git, voice' in fixture.run('list').stdout, fixture.run('list').stdout)
     check('ana is current' in fixture.run('update').stdout, 'own was set up again')
     check(fixture.actions() == [], 'a current update ran something')
+    # A choice not yet set up shows as due, then the next update sets it up.
+    registry = json.loads(fixture.registry.read_text())
+    registry['instances'][0]['voice'] = 'proxy'
+    fixture.registry.write_text(json.dumps(registry))
+    voice = next(c for c in fixture.listed()['ana']['capabilities'] if c['name'] == 'voice')
+    check(voice['on'] and not voice['applied'], voice)
+    check('voice (at the next update)' in fixture.run('list').stdout, fixture.run('list').stdout)
+    fixture.run('update', 'ana')
+    check(shared()['voice'] == 'proxy', shared())
     # A registry from before the git proxy: the next update sets it up.
     registry = json.loads(fixture.registry.read_text())
     for entry in registry['instances']:
-        entry.pop('git', None)
-        entry.pop('git_applied', None)
+        for key in ('claude', 'git', 'voice', 'applied'):
+            entry.pop(key, None)
     fixture.registry.write_text(json.dumps(registry))
     fixture.run('update', 'ana')
     check(gitconfig().count(include) == 1, gitconfig())
-    check(fixture.entry('ana')['git_applied'] == 'proxy', fixture.entry('ana'))
+    check(fixture.entry('ana')['applied'] == everything, fixture.entry('ana'))
     fixture.run('update', 'ana')
     check(gitconfig().count(include) == 1, f'the include was added twice: {gitconfig()}')
     (fixture.source / 'bin/muxscope-messaging').write_text('messaging 2\n')

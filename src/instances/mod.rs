@@ -31,8 +31,8 @@ const FORBIDDEN: &[&str] = &["wheel", "sudo", "docker", "kvm", "libvirt", "adm",
 pub(crate) struct Shares {
     /// Whose Claude login: the admin's, through the Claude proxy, or their own
     /// account (then `instance login NAME` opens their Claude to /login).
-    #[arg(long = "claude-login", value_enum)]
-    claude: Option<registry::Claude>,
+    #[arg(long, value_enum)]
+    claude_login: Option<registry::Claude>,
     /// Whose git login for the admin's git hosts.
     #[arg(long, value_enum)]
     git: Option<registry::Git>,
@@ -44,7 +44,7 @@ pub(crate) struct Shares {
 impl Shares {
     fn changes(&self) -> Vec<(registry::Capability, registry::Mode)> {
         [
-            (registry::Capability::Claude, self.claude),
+            (registry::Capability::Claude, self.claude_login),
             (registry::Capability::Git, self.git),
             (registry::Capability::Voice, self.voice),
         ]

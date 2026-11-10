@@ -497,3 +497,12 @@ fn main() -> Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod cli_tests {
+    #[test]
+    fn the_command_line_is_consistent() {
+        use clap::CommandFactory;
+        super::Cli::command().debug_assert();
+    }
+}
