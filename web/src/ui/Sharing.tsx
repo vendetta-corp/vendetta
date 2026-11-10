@@ -530,6 +530,11 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
     const started = jobId(outcome);
     if (started) setId(started);
     if (outcome.kind === "done" && (action === "start" || action === "stop")) expect(action === "start" ? "running" : "stopped");
+    // Fetch says what it did, in the worker's words: how many branches, and where.
+    if (outcome.kind === "done" && action === "fetch") {
+      const said = (outcome.value as { said?: unknown } | undefined)?.said;
+      store.showToast(typeof said === "string" && said.trim() ? said.trim() : `Fetched ${project}’s branches`);
+    }
     void store.refreshContainers(instance);
   };
   // As asked while the list catches up: Stop right after Start, Start right after Stop.
@@ -586,7 +591,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
                 Start
               </Button>
             )}
-            <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch", `Fetched ${project}’s branches`)}>
+            <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
               Fetch
             </Button>
             <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
@@ -744,6 +749,8 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
     setRefused(undefined);
     const outcome = await store.sharing("projects", "create", request(makeGit), "create", undefined, 60, true);
     if (outcome.kind === "failed" && outcome.reason === "not_git") return setAskGit(outcome.message);
+    // Said once, in the dialog, not again in a toast over it.
+    if (outcome.kind !== "done") store.dismissToast();
     if (outcome.kind !== "done") return setRefused(outcome.kind === "uncertain" ? `${outcome.message} It may or may not have happened; look before trying again.` : outcome.message);
     setId(jobId(outcome));
   };

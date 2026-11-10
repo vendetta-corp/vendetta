@@ -482,9 +482,12 @@ export function createSharing(d: SharingDeps) {
             return machineAction("running");
           case "stop":
             return machineAction("stopped");
-          case "fetch":
-            if (project) project.unfetched = [];
-            return machineAction();
+          case "fetch": {
+            if (!project) return fail("unknown", "No such container project."), true;
+            const count = project.unfetched?.length ?? 0;
+            project.unfetched = [];
+            return ok({ name: project.name, said: `Fetched ${count} branches into refs/remotes/machine/` }), true;
+          }
           case "update":
             if (project) project.image_current = true;
             return machineAction();
