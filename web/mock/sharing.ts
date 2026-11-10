@@ -463,6 +463,8 @@ export function createSharing(d: SharingDeps) {
             return machineAction();
           case "recreate": {
             if (!project) return fail("unknown", "No such container project."), true;
+            // As the worker: a running machine is recreated only when the person said to stop it.
+            if (project.state === "running" && args.stop !== true) return fail("machine_busy", `${project.name} is running. Recreating it stops it first, which ends its agents.`), true;
             const job = startJob("machine_recreate", owner, project.name, ["image", "create", "ready"], () => {
               project.state = "running";
               project.image_current = true;

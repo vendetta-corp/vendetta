@@ -32,7 +32,7 @@ import {
 } from "../kit/sharing";
 import { relative } from "../kit/time";
 import { type RequestOutcome, store, useApp } from "../model/store";
-import { Button, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
+import { Button, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
 
 // MARK: Marks
@@ -490,6 +490,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   const p = list?.find((x) => x.name === project);
   const [id, setId] = useState<string>();
   const [removing, setRemoving] = useState(false);
+  const [recreating, setRecreating] = useState(false);
   const job = useJob(id);
   useEffect(() => {
     void store.refreshContainers(instance);
@@ -499,7 +500,9 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   }, [job?.state]);
   const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { instance } : {}), ...extra });
   const act = async (action: string, done?: string) => {
-    const outcome = await store.sharing("projects", action, args(), `machine:${action}:${project}`, done, action === "recreate" || action === "update" ? 60 : 45);
+    // Recreate was confirmed, its stopping included.
+    const extra = action === "recreate" ? { stop: true } : {};
+    const outcome = await store.sharing("projects", action, args(extra), `machine:${action}:${project}`, done, action === "recreate" || action === "update" ? 60 : 45);
     const started = jobId(outcome);
     if (started) setId(started);
     void store.refreshContainers(instance);
@@ -557,7 +560,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch", `Fetched ${project}’s branches`)}>
               Fetch
             </Button>
-            <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => void act("recreate")}>
+            <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
               Recreate
             </Button>
             <span className="screen__spacer" />
@@ -566,6 +569,18 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             </Button>
           </div>
         </>
+      )}
+      {recreating && p && (
+        <ConfirmDialog
+          confirmation={{
+            title: `Recreate ${project}?`,
+            message: `${running ? "It stops first, so its agents end. " : ""}It starts again on Muxscope's current image, keeping its login, conversations, and clone.`,
+            confirm: running ? "Stop and recreate" : "Recreate",
+            danger: running,
+            onConfirm: () => void act("recreate"),
+          }}
+          onClose={() => setRecreating(false)}
+        />
       )}
       {removing && p && <RemoveContainerDialog project={p} instance={instance} onClose={() => setRemoving(false)} onRemoved={onClose} />}
     </Dialog>

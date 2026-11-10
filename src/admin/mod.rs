@@ -214,9 +214,18 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         "machine_recreate" => {
             let name = machine_name(args)?.to_owned();
+            let stop = args["stop"].as_bool().unwrap_or(false);
+            // Said before any job, in the apps' words: they confirm and send `stop`.
+            ensure!(
+                stop || !crate::machines::container::running(
+                    crate::master_start::config_path().map(ToOwned::to_owned),
+                    &name
+                )?,
+                "machine_busy: {name} is running. Recreating it stops it first, which ends its agents."
+            );
             let mut argv = vec!["machine", "recreate", "--"];
             argv.push(&name);
-            if args["stop"].as_bool().unwrap_or(false) {
+            if stop {
                 argv.insert(2, "--stop");
             }
             let job = jobs::begin(Kind::MachineRecreate, None, &name, &["recreate"])?;

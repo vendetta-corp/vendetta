@@ -432,9 +432,12 @@ struct MachinePanel: View {
                 Task { await model.refreshContainerProjects(instance: instance) }
             }
             .confirmationDialog("Recreate \(project)?", isPresented: $confirmRecreate, titleVisibility: .visible) {
-                Button("Recreate", role: .destructive) { recreate() }
+                Button(machine?.state == .running ? "Stop and Recreate" : "Recreate", role: .destructive) { recreate() }
             } message: {
-                Text("Its running agents stop; their conversations stay and resume in the new container.")
+                Text(
+                    machine?.state == .running
+                        ? "It stops first, so its agents end; their conversations stay and resume in the new container."
+                        : "It starts again on Muxscope's current image, keeping its login, conversations, and clone.")
             }
             .sheet(item: $plan) { plan in
                 RemovalSheet(
@@ -477,7 +480,7 @@ struct MachinePanel: View {
 
     private func recreate() {
         Task {
-            if case .done(let value) = await model.startJob(.machine("recreate", instance: instance, name: project)) {
+            if case .done(let value) = await model.startJob(.recreate(instance: instance, name: project)) {
                 recreateJob = startedJob(value)
             }
         }
