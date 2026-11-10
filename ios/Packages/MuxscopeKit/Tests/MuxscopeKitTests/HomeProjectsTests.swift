@@ -25,6 +25,18 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertTrue(home.sections.allSatisfy { $0.topics.isEmpty })
     }
 
+    /// Once the create job says done, home says running even while the list,
+    /// read before the machine linked, still says absent.
+    func testAProjectWhoseCreateIsDoneReadsRunningNotBuilding() {
+        let absent = container("soup", .absent)
+        XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .done, "soup")])), .running)
+        XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .running, "soup")])), .building)
+        XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .failed, "soup")])), .failed)
+        XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs()), .building)
+        // Listed states win once the list has them.
+        XCTAssertEqual(ProjectStatus(project: container("soup", .stopped), jobs: Jobs([job("j1", .done, "soup")])), .stopped)
+    }
+
     func testASharedProjectWithoutChatsIsListedAndASearchFilters() {
         let groups = ["g-ana-recipes": ProjectGroup(id: "g-ana-recipes", name: "recipes", sharedBy: "Ana")]
         let tree = Tree(master: nil, sections: [])
