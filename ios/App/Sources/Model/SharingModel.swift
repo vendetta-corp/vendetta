@@ -47,6 +47,20 @@ extension AppModel {
         return outcome
     }
 
+    /// A container project of this person's is gone: its screens close, so
+    /// none is left on "not a container project" or an empty page.
+    func projectRemoved(_ project: String) {
+        let showsIt: (Route) -> Bool = { route in
+            switch route {
+            case .project(let name), .projectTasks(let name), .projectSchedules(let name): name == project
+            default: false
+            }
+        }
+        path.removeAll(where: showsIt)
+        if let selection, showsIt(selection) { self.selection = nil }
+        Task { await refreshContainerProjects() }
+    }
+
     // MARK: Reading
 
     /// The people, shares, and jobs, asked for on each connection; their events keep them.

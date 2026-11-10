@@ -442,6 +442,28 @@ struct MachinePanel: View {
                 // A finished job changed the machine: read it again until it shows.
                 Task { await settle() }
             }
+            .task(id: removeJob) {
+                // Removed: nothing of it is left open, this sheet or its project's page.
+                guard let id = removeJob else { return }
+                while !Task.isCancelled {
+                    if let state = model.jobs[id]?.state, state != .running {
+                        if state == .done {
+                            // The sheet goes first: its project's page presents it.
+                            dismiss()
+                            if instance == nil {
+                                // Not this view's task, which ends with the sheet.
+                                let model = model, project = project
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 500_000_000)
+                                    model.projectRemoved(project)
+                                }
+                            }
+                        }
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+            }
             .confirmationDialog("Recreate \(project)?", isPresented: $confirmRecreate, titleVisibility: .visible) {
                 Button(machine?.state == .running ? "Stop and Recreate" : "Recreate", role: .destructive) { recreate() }
             } message: {
@@ -496,7 +518,7 @@ struct MachinePanel: View {
         .accessibilityIdentifier("machine-\(name)")
     }
 
-    /// What a done action says: Fetch says what it brought over (contract #8).
+    /// What a done action says.
     private func success(_ name: String, _ title: String) -> String {
         switch name {
         case "start": "\(project) is starting"
