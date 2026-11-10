@@ -56,6 +56,8 @@ export interface ChatMenuOptions {
   shared?: SharedFrom;
   /** Simple mode: what a chat needs, without pins, keeping, status, usage, terminals, pictures, voice mode, or teams. */
   simple?: boolean;
+  /** The agent works on a turn (running or starting): in Simple, only then can it be stopped. */
+  working?: boolean;
 }
 
 /** What Simple mode's menus keep: opening it, a voice note, muting, marking it read, renaming, starting, stopping, and deleting. */
@@ -107,7 +109,8 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
     actions = actions.filter((action, i) => action !== RULE || (i > 0 && actions[i - 1] !== RULE && i < actions.length - 1));
     while (actions.at(-1) === RULE) actions.pop();
   }
-  if (options.simple) actions = tidy(actions.filter((action) => action === RULE || SIMPLE.has(action)));
+  // Simple never says whether an agent runs: Stop is there only while it works, as in the composer.
+  if (options.simple) actions = tidy(actions.filter((action) => action === RULE || (SIMPLE.has(action) && (action !== "stop" || !!options.working))));
   return actions;
 }
 

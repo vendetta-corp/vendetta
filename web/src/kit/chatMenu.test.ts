@@ -67,7 +67,14 @@ describe("Simple mode's menus", () => {
     }
   });
   it("keep what a chat needs", () => {
-    expect(chatMenu({ unread: true, simple: true })).toEqual(["voice", "mute", "read", RULE, "rename", RULE, "stop", "delete"]);
+    expect(chatMenu({ unread: true, simple: true, working: true })).toEqual(["voice", "mute", "read", RULE, "rename", RULE, "stop", "delete"]);
     expect(chatMenu({ live: false, simple: true })).toEqual(["voice", "mute", RULE, "rename", RULE, "delete"]);
+  });
+  it("offer Stop only while the agent works, ready or not running alike", () => {
+    expect(chatMenu({ simple: true })).toEqual(["voice", "mute", RULE, "rename", RULE, "delete"]);
+    expect(chatMenu({ simple: true, live: false })).toEqual(chatMenu({ simple: true }));
+    expect(chatMenu({ simple: true, working: true })).toContain("stop");
+    // Advanced is unchanged.
+    expect(chatMenu({})).toContain("stop");
   });
 });
