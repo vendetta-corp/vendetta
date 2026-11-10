@@ -19,6 +19,7 @@ plugin can ask but never decide.
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 | `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
+| `github` | Your own GitHub account, connected from Settings → Connections (or `muxscope providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`muxscope.TAILNET`, `muxscope-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
@@ -130,6 +131,38 @@ never touches another entry. When an instance goes, so do its port and its name.
 untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
 ports work as before. Without the plugin, `instance add` and `remove` run
 `tailscale serve` for the port themselves.
+
+### GitHub
+
+```toml
+[plugins.github]
+client_id = "Ov23li..."   # your GitHub OAuth App's client ID: public, no secret
+```
+
+Make the OAuth App once at github.com/settings/developers → **New OAuth App** (any
+homepage; the callback is unused, such as `http://127.0.0.1/`), then tick **Enable Device
+Flow**. `instance add` and `update` give people the same `client_id`; each person connects
+their own account.
+
+Connect from Settings → Connections, or `muxscope providers connect github`, which prints
+GitHub's code and address. The token, with scope `repo`, stays in your state folder
+(`github.json`, 0600) and the plugin's memory: never in a log, a machine, or anyone else's
+Muxscope. While connected, `https://github.com/`, `ssh://git@github.com/`, and
+`git@github.com:` remotes go through your token for your git and your machines' (the
+worker includes the plugin's `gitconfig`), New project lists your repositories, and a new
+machine's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
+here; GitHub keeps the grant until you revoke it at github.com/settings/applications.
+
+### Providers
+
+A plugin can be a **provider**: something a person connects (an account, a key) or is
+given, which then serves the rest of Muxscope. It declares itself with `set_providers`, and
+the apps show it in Settings → Connections, New project, and People from that data alone:
+no app knows any provider. Calls from devices and `muxscope providers` reach the plugin as
+`provider_call` events it reads with `provider_take` and answers with `provider_reply`;
+a provider with a `git_host` offer serves git on sockets in the folders `provider_targets`
+names, and the worker includes them. See [protocol](protocol.md#providers); the GitHub
+plugin is one.
 
 ## Turning one on
 

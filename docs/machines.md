@@ -122,6 +122,10 @@ Anthropic, streamed. Everything else is refused.
 
 ## Your git login
 
+Git to github.com uses your own GitHub when you connect it ([plugins](plugins.md#github)):
+the machine's `/run/muxscope-providers` holds your providers' sockets and `gitconfig`,
+which the image's `/etc/gitconfig` includes; the token stays on the host.
+
 With `[plugins.claude-proxy.git]` (see [plugins](plugins.md#claude-proxy)), the same
 plugin serves your git login for the hosts it lists. Each machine's folder gets `git.sock`
 and a `gitconfig`, which the image's `/etc/gitconfig` includes. It rewrites each host's

@@ -68,6 +68,8 @@ messaging is explicitly configured.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
 - `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each machine, each instance's host Claude and machines) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `git.rs` is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
+- `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
 - `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each instance's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` for an instance, through `instance set-url` as them).
 - `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
@@ -528,7 +530,14 @@ messaging is explicitly configured.
   off (`instance add/update --claude-login|--git|--voice own`, or the People screen's switch per
   person, the same update as a job). The admin's credentials never leave the admin: the person's
   side gets a socket, a link method, or a marker, never a token or key. A person's own setting,
-  where they have one, wins. `instance list` and the People screen show each person's.
+  where they have one, wins. `instance list` and the People screen show each person's. These are
+  providers with `origin: "admin"`; the apps render every provider from data alone and name none.
+- A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
+  what the admin shares: each person connects their own account, its credential stays in their
+  user (0600, in memory, never logged), and never reaches their worker's other callers, the link,
+  the admin, or a container; there is no `instance` flag for it. The admin sees only its status and
+  account name. A provider call is never resent, and the CLI (`muxscope providers`) drives every
+  flow, agents included.
 - Voice for people: the admin's worker transcribes and narrates only for people its registry gives
   voice, under the link's uid, within bounds per person (one transcription, 16 MiB, two readings
   idle-closed after two minutes, 4,500-character pieces, 40,000 a reading); only a rewrite preset
@@ -628,6 +637,15 @@ supervise the real plugin on stand-in `tailscale` and `curl` (`tests/stand_in_in
 with `muxscope instance` on a fake root: the admin's port taken over and other entries kept,
 a name waiting for approval, the switch once it answers, back after misses, an untagged
 node, a taken port, and removal; never the real tailnet.
+Providers layer changes also run `python3 tests/providers.py`, which has an owned worker supervise a
+scripted provider plugin: listing with only known fields, routing a call to its owner, a timeout never
+resent, one call per action at a time, the CLI driving a secret flow from stdin, and the plugin's end
+taking its providers. GitHub provider changes also run `python3 tests/github.py`, which has an owned
+worker supervise the real plugin against a loopback stand-in GitHub (device flow, API, `git http-backend`):
+connect by device code through `muxscope providers`, clone and push github.com through the person's own
+token, repositories with a search, a refused token, disconnect, and no token in any log;
+`tests/machines.py` pushes to it from inside a machine, and `tests/sharing.py` checks the admin sees a
+person's providers' state.
 Voice for people, instance capability, or narration changes also run `python3 tests/voice_people.py`,
 which has two owned workers on the peer seam: an admin with a stand-in `[transcription] command`
 and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice
