@@ -475,7 +475,7 @@ function RemovePersonDialog({ name, display, plan, onClose }: { name: string; di
   }, [job?.state]);
   return (
     <Dialog
-      title={`Remove ${display}?`}
+      title={job?.state === "done" ? `${display} was removed` : job?.state === "failed" ? `Removing ${display} failed` : job ? `Removing ${display}` : `Remove ${display}?`}
       onClose={onClose}
       footer={
         job ? (
