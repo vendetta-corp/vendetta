@@ -437,7 +437,15 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       const messageId = id(f.id);
       const outcome = str(f.outcome);
       if (!messageId || (outcome !== "accepted" && outcome !== "rejected")) return [state, []];
-      return [update(state, str(f.topic), messageId, (m) => ({ ...m, delivery: outcome })), []];
+      // A refusal's reason follows in a second `outcome`; one without it keeps what was said, and any other outcome drops it.
+      const reason = outcome === "rejected" ? str(f.reason) : undefined;
+      return [
+        update(state, str(f.topic), messageId, ({ reason: kept, ...m }) => {
+          const why = outcome === "rejected" ? (reason ?? kept) : undefined;
+          return { ...m, delivery: outcome, ...(why ? { reason: why } : {}) };
+        }),
+        [],
+      ];
     }
     case "delivered": {
       const messageId = id(f.id);
@@ -557,7 +565,13 @@ export function upsert(state: ChatState, incoming: Message): ChatState {
   }
   const index = list.findIndex((m) => m.id === message.id);
   if (index >= 0) {
-    if (message.from === "owner") message = { ...message, delivery: later(list[index].delivery, message.delivery) };
+    if (message.from === "owner") {
+      const delivery = later(list[index].delivery, message.delivery);
+      // An edit that leaves it refused keeps why, unless it says anew.
+      const reason = delivery === "rejected" ? (message.reason ?? list[index].reason) : undefined;
+      const { reason: _, ...rest } = message;
+      message = { ...rest, delivery, ...(reason ? { reason } : {}) };
+    }
     list[index] = message;
   } else {
     const local = message.from === "owner" && message.clientId ? list.findIndex((m) => m.clientId === message.clientId && m.from === "owner") : -1;

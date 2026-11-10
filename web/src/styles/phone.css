@@ -278,6 +278,11 @@
   .message--owner .message__meta {
     justify-content: flex-end;
   }
+  /* Why a message was refused opens leftward from its mark, on the right. */
+  .message--owner .refused__why {
+    left: auto;
+    right: 0;
+  }
   /* A held message opens its menu; the hover buttons stay away. */
   :root.js .message__actions {
     display: none;

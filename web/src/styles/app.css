@@ -2346,6 +2346,56 @@ button.thinking__label {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/* A refused message's mark, and why above it, in sans as the bubble reads. */
+.refused {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.refused__mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-error);
+  font: inherit;
+  cursor: pointer;
+}
+.refused__retry {
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.refused__mark:focus-visible {
+  border-radius: 4px;
+}
+.refused__why {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: var(--z-dropdown);
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 8px 10px;
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  box-shadow: var(--shadow-card);
+  color: var(--color-ink);
+  font: 400 var(--text-sm) / 1.4 var(--font-body);
+  white-space: pre-line;
+  text-align: left;
+  animation: rise var(--dur-micro) var(--ease-out);
+}
+.refused__title {
+  color: var(--color-error);
+  font: 500 var(--text-xs) / 1.4 var(--font-body);
+}
 .more-button {
   justify-self: start;
   display: inline-flex;

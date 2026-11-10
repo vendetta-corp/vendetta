@@ -110,6 +110,32 @@ test("resends a dropped prompt from the message menu, only while the chat takes 
   await expect.poll(() => frames.filter((f) => f.text === "Shorter please").length).toBe(2);
 });
 
+test("a refused message's mark shows why, and Escape closes it", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/fail?request=prompt&message=${encodeURIComponent("The agent is waiting on an approval in its terminal.")}`);
+  await page.getByLabel("Message", { exact: true }).fill("Ship it");
+  await page.keyboard.press("Enter");
+  const mine = page.locator(".message--owner", { hasText: "Ship it" });
+  const mark = mine.getByRole("button", { name: "Rejected" });
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveAttribute("aria-expanded", "false");
+  await mark.click();
+  const why = mine.getByRole("note");
+  await expect(why).toContainText("The agent is waiting on an approval in its terminal.");
+  await expect(mark).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(why).toHaveCount(0);
+  await expect(mark).toBeFocused();
+  // Escape went to the mark alone: the chat stays open.
+  await expect(page).toHaveURL(/#\/topic\/t4/);
+  // From the keyboard too.
+  await page.keyboard.press("Enter");
+  await expect(why).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(why).toHaveCount(0);
+  await fetch(`${MOCK}/fail?request=prompt&clear`);
+});
+
 /** The `create` arguments the mock took, in order. */
 async function launched(): Promise<Record<string, unknown>[]> {
   return (await fetch(`${MOCK}/launches`)).json();

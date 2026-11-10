@@ -355,6 +355,8 @@ export interface Message {
   /** What became of an accepted owner prompt, as the server last said: live messages only. */
   receipt?: Wire.Receipt;
   error?: string;
+  /** Why the worker refused it, on a `rejected` one; several reasons on their own lines. */
+  reason?: string;
   /** The worker refused it for the agent's project machine: `error` says why, and sending it again would not help. */
   refusal?: Wire.Refusal;
   /** Read back from the agent's transcript: never unread, and a live copy wins. */
@@ -452,6 +454,7 @@ export function fromWire(message: Wire.Message): Message {
     edited: message.edited,
     delivery: origin ? undefined : (message.outcome ?? (own ? "queued" : undefined)),
     receipt: own ? message.receipt : undefined,
+    ...(own && message.outcome === "rejected" && message.reason ? { reason: message.reason } : {}),
     ...(message.marks?.length ? { marks: message.marks, marked: message.marked ?? [] } : {}),
     ...(message.spoken?.length ? { spoken: message.spoken } : {}),
     history: history || undefined,

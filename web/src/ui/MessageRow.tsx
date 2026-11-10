@@ -1,6 +1,6 @@
 // One message in a chat: its bubble, media, question card, and actions.
 import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2 } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, resendText, senderName, spoken, takesInput } from "../kit/models";
 import { isVisual } from "../kit/media";
@@ -94,17 +94,7 @@ export function DeliveryMark({ message }: { message: Message }) {
     case "accepted":
       return <CircleCheck size={13} className="tone-live-text" aria-label="Accepted" />;
     case "rejected":
-      // A refused voice note is not typed again as text is: it offers to go once more.
-      if (message.kind === "voice") {
-        return (
-          <button type="button" className="failed-mark" onClick={() => store.resend(message)} title="Send again">
-            <CircleX size={13} aria-label="Rejected" />
-            Refused
-            <span className="failed-mark__retry">Retry</span>
-          </button>
-        );
-      }
-      return <CircleX size={13} className="tone-alarm-text" aria-label="Rejected" />;
+      return <RejectedMark message={message} />;
     case "failed":
       // Refused for its machine: the worker's sentence says why, and sending again would not help.
       if (message.refusal) {
@@ -119,6 +109,67 @@ export function DeliveryMark({ message }: { message: Message }) {
     default:
       return null;
   }
+}
+
+/** Said for a refusal the worker gave no reason for. */
+export const REFUSED = "The agent didn't take it";
+
+/** A message the worker refused: its mark opens why, and a refused voice note offers to go once more. */
+function RejectedMark({ message }: { message: Message }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const voice = message.kind === "voice";
+  useEffect(() => {
+    if (!open) return;
+    // Escape closes it alone, before the chat's own Escape; a press elsewhere closes it too.
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    };
+    const press = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("keydown", key, true);
+    document.addEventListener("pointerdown", press, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      document.removeEventListener("pointerdown", press, true);
+    };
+  }, [open]);
+  return (
+    <span className="refused" ref={ref} onDoubleClick={(event) => event.stopPropagation()}>
+      <button
+        ref={button}
+        type="button"
+        className="refused__mark"
+        onClick={() => setOpen((was) => !was)}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label="Rejected"
+        title="Why it was refused"
+      >
+        <CircleX size={13} aria-hidden />
+        {voice && "Refused"}
+      </button>
+      {/* A refused voice note is not typed again as text is: it offers to go once more. */}
+      {voice && (
+        <button type="button" className="failed-mark refused__retry" onClick={() => store.resend(message)} title="Send again">
+          Retry
+        </button>
+      )}
+      {open && (
+        <span id={id} className="refused__why" role="note">
+          <span className="refused__title">Refused</span>
+          {message.reason?.trim() || REFUSED}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** A send that failed: one Muxscope may already have asks before it goes again. */
@@ -545,7 +596,7 @@ export const MessageRow = memo(function MessageRow({
           </button>
         )}
         {/* A prompt that did not get through says so even within a run. */}
-        {(lastInRun || (owner && (message.receipt === "dropped" || message.delivery === "failed"))) && (
+        {(lastInRun || (owner && (message.receipt === "dropped" || message.delivery === "failed" || message.delivery === "rejected"))) && (
           <div className="message__meta">
             {message.history && <History size={12} aria-label="From the transcript" />}
             {message.edited !== undefined && message.format !== "progress" && !message.timer && <span>edited</span>}

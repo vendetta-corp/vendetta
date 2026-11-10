@@ -142,6 +142,29 @@ describe("chat state", () => {
     expect(state.messages.t1.filter((m) => m.from === "owner")).toHaveLength(1);
   });
 
+  it("keeps why a message was refused, as the second outcome says, until another outcome", () => {
+    let state = loaded();
+    const sent = wire({ id: "410", topic: "t1", from: "owner", ts: 5000, text: "go", client_id: "c9" });
+    state = step(state, { type: "message", seq: 6, message: sent });
+    state = step(state, { type: "outcome", seq: 7, topic: "t1", id: "410", outcome: "rejected" });
+    expect(state.messages.t1.at(-1)).toMatchObject({ delivery: "rejected" });
+    expect(state.messages.t1.at(-1)?.reason).toBeUndefined();
+    state = step(state, { type: "outcome", seq: 8, topic: "t1", id: "410", outcome: "rejected", reason: "The agent is busy.\nIt exited." });
+    expect(state.messages.t1.at(-1)).toMatchObject({ delivery: "rejected", reason: "The agent is busy.\nIt exited." });
+    // A reason-less refusal after it, or an edit, keeps it.
+    state = step(state, { type: "outcome", seq: 9, topic: "t1", id: "410", outcome: "rejected" });
+    state = step(state, { type: "edit", seq: 10, message: { ...sent, outcome: "rejected" } });
+    expect(state.messages.t1.at(-1)?.reason).toBe("The agent is busy.\nIt exited.");
+    state = step(state, { type: "outcome", seq: 11, topic: "t1", id: "410", outcome: "accepted" });
+    expect(state.messages.t1.at(-1)).toMatchObject({ delivery: "accepted" });
+    expect(state.messages.t1.at(-1)?.reason).toBeUndefined();
+    // A snapshot carries it on the message.
+    const [again] = chat.apply(chat.emptyState(), { ...snapshot, messages: [{ ...sent, outcome: "rejected", reason: "Busy." }] });
+    expect(again.messages.t1.at(-1)).toMatchObject({ delivery: "rejected", reason: "Busy." });
+    // Only a refusal has one.
+    expect(fromWire({ ...sent, outcome: "accepted", reason: "stale" }).reason).toBeUndefined();
+  });
+
   it("replaces the placeholder when the echo arrives before sent", () => {
     let state = loaded();
     state = chat.addOutgoing(state, { clientId: "c2", topic: "t1", text: "fast", kind: "text", blobs: [] });
