@@ -30,13 +30,14 @@ use std::{
 };
 
 /// What a peer may subscribe to.
-const TOPICS: [Topic; 6] = [
+const TOPICS: [Topic; 7] = [
     Topic::Agents,
     Topic::History,
     Topic::Transcripts,
     Topic::Prompts,
     Topic::Shares,
     Topic::People,
+    Topic::Providers,
 ];
 
 /// How long a write to, or a connect to, another person's worker may wait:
@@ -497,7 +498,7 @@ impl Session {
         let subscribe: Subscribe = serde_json::from_value(params)?;
         ensure!(
             subscribe.topics.iter().all(|topic| TOPICS.contains(topic)),
-            "peer_unsupported: a link subscribes to agents, history, transcripts, prompts, shares, and people only"
+            "peer_unsupported: a link subscribes to agents, history, transcripts, prompts, shares, people, and providers only"
         );
         let (events, overflowed) = (self.peers.context.subscribe)(subscribe.topics);
         let stop = Arc::new(AtomicBool::new(false));
@@ -528,6 +529,15 @@ impl Session {
             "create_agent" => self.create(params),
             "directory" => self.take_directory(params),
             "projects" => self.projects(),
+            // The admin sees which of this person's own providers are connected,
+            // and as whom; never a flow, an offer, or a credential.
+            "provider_summaries" => {
+                ensure!(
+                    self.person.admin,
+                    "admin_only: only the admin sees a person's providers"
+                );
+                Ok(json!({"providers": crate::connections::summaries()}))
+            }
             "claude_target" => self.claude_target(params),
             "voice_offer" | "transcribe" | "narrate_start" | "narrate_piece" | "narrate_end" => {
                 ensure!(

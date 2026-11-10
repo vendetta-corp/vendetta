@@ -55,6 +55,8 @@ pub struct Snapshot {
     pub shares: Vec<Value>,
     /// Their overview of what they share: attention, running, ready, ended.
     pub overview: Option<Value>,
+    /// Their own providers' state, for the admin: name, icon, status, account.
+    pub providers: Vec<Value>,
 }
 
 pub struct Link {
@@ -365,6 +367,7 @@ fn linked(
                 Topic::Prompts,
                 Topic::Shares,
                 Topic::People,
+                Topic::Providers,
             ],
         })?,
         REFRESH_CALL,
@@ -479,6 +482,20 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result
         value[field].as_array().cloned().unwrap_or_default()
     };
     let by = shown_by(&link.person.lock().unwrap(), &shares, hello);
+    // The admin keeps each person's own providers' state, for People.
+    let providers = if peers.directory().me.admin && !link.person.lock().unwrap().admin {
+        client
+            .call_timeout("provider_summaries", json!({}), REFRESH_CALL)
+            .ok()
+            .and_then(|value| value["providers"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .take(16)
+            .filter_map(crate::connections::checked_summary)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let next = Snapshot {
         agents: bounded(list(&agents, "agents"), MAX_AGENTS),
         history: bounded(list(&history, "entries"), MAX_HISTORY),
@@ -487,13 +504,15 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result
         overview: overview.filter(|overview| {
             serde_json::to_vec(overview).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64)
         }),
+        providers,
     };
-    let (agents_changed, history_changed, shares_changed) = {
+    let (agents_changed, history_changed, shares_changed, providers_changed) = {
         let snapshot = link.snapshot.lock().unwrap();
         (
             snapshot.agents != next.agents,
             snapshot.history != next.history,
             snapshot.shares != next.shares,
+            snapshot.providers != next.providers,
         )
     };
     *link.snapshot.lock().unwrap() = next;
@@ -505,6 +524,9 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value) -> Result
     }
     if shares_changed {
         (peers.context.publish)(&Event::Shares);
+    }
+    if providers_changed {
+        (peers.context.publish)(&Event::People);
     }
     Ok(())
 }

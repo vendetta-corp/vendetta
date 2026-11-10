@@ -574,6 +574,7 @@ fn serve(
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let mut proxy_reported = false;
+    let mut declared_providers = false;
     let mut tailnet_reported = false;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
@@ -630,6 +631,76 @@ fn serve(
                 "hold_alerts" => hold_alerts(hub, supervision.plugin(peer_pid), connection),
                 "report_shown" => report_shown(hub, supervision.plugin(peer_pid), params),
                 "actions" => Ok(actions(hub)),
+                "set_providers" => {
+                    let plugin = supervision
+                        .plugin(peer_pid)
+                        .context("set_providers is only available to supervised plugins")?;
+                    crate::connections::set(connection, &plugin, &params["providers"])?;
+                    declared_providers = true;
+                    crate::connections::plumb(
+                        &muxscope_protocol::state_directory(),
+                        &crate::connections::machines(),
+                    );
+                    hub.lock().unwrap().publish(&Event::Providers);
+                    Ok(json!({}))
+                }
+                "providers" => Ok(crate::connections::list()),
+                // Any caller of this user's, agents included: the CLI and apps connect
+                // and disconnect through it.
+                "provider_call" => {
+                    let provider = params["provider"].as_str().unwrap_or_default().to_owned();
+                    let action = params["action"].as_str().unwrap_or_default().to_owned();
+                    let (call, answer) =
+                        crate::connections::begin(&provider, &action, params["args"].clone())?;
+                    hub.lock().unwrap().publish(&Event::ProviderCall {
+                        call,
+                        provider: provider.clone(),
+                    });
+                    let time = if action == "list" {
+                        crate::connections::LIST_TIME
+                    } else {
+                        crate::connections::CALL_TIME
+                    };
+                    crate::connections::wait(call, &answer, time)
+                }
+                "provider_take" => {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("provider_take is only available to supervised plugins")?;
+                    crate::connections::take(connection, params["call"].as_u64().unwrap_or(0))
+                }
+                "provider_reply" => {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("provider_reply is only available to supervised plugins")?;
+                    let result = match params["error"].as_str() {
+                        Some(error) => Err(error.chars().take(400).collect()),
+                        None => Ok(params["result"].clone()),
+                    };
+                    crate::connections::reply(
+                        connection,
+                        params["call"].as_u64().unwrap_or(0),
+                        result,
+                    )?;
+                    Ok(json!({}))
+                }
+                "provider_targets" => {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("provider_targets is only available to supervised plugins")?;
+                    let provider = params["provider"].as_str().unwrap_or_default();
+                    ensure!(
+                        crate::connections::git_hosts()
+                            .iter()
+                            .any(|(id, _)| id == provider),
+                        "provider_targets: {provider} serves no git host"
+                    );
+                    Ok(crate::connections::targets(
+                        provider,
+                        &muxscope_protocol::state_directory(),
+                        &crate::connections::machines(),
+                    ))
+                }
                 "claude_proxy_targets" => {
                     proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_targets")?;
                     crate::claude_proxy::targets_value()
@@ -648,7 +719,12 @@ fn serve(
                 // A machine about to start: the proxy reads its targets now,
                 // not at its next pass, so the socket and gitconfig are there.
                 "claude_proxy_sync" => {
+                    crate::connections::plumb(
+                        &muxscope_protocol::state_directory(),
+                        &crate::connections::machines(),
+                    );
                     hub.lock().unwrap().publish(&Event::ClaudeProxyTargets);
+                    hub.lock().unwrap().publish(&Event::Machines);
                     Ok(json!({}))
                 }
                 "tailscale_targets" => {
@@ -730,6 +806,13 @@ fn serve(
         hub.publish(&Event::Tailnet);
     }
     hub.shown.holders.remove(&connection);
+    if declared_providers && crate::connections::forget(connection) {
+        crate::connections::plumb(
+            &muxscope_protocol::state_directory(),
+            &crate::connections::machines(),
+        );
+        hub.publish(&Event::Providers);
+    }
     if hub.actions.remove(&connection).is_some() {
         hub.publish(&Event::Actions);
     }

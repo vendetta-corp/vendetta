@@ -79,10 +79,33 @@ impl Capability {
         }
     }
 
+    /// Its id as a provider, which the apps name it by.
+    pub(crate) fn provider(self) -> &'static str {
+        match self {
+            Self::Claude => "claude-login",
+            Self::Git => "git-proxy",
+            Self::Voice => "voice",
+        }
+    }
+
+    /// The provider as the apps show it: name, what it gives, and its icon.
+    pub(crate) fn shown(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Claude => (
+                "Claude",
+                "Your Claude login, through the Claude proxy",
+                "sparkles",
+            ),
+            Self::Git => ("Git", "Your git login for your git hosts", "git"),
+            Self::Voice => ("Voice", "Your transcription and narration", "mic"),
+        }
+    }
+
+    /// By its name or its provider id.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|capability| capability.name() == name)
+            .find(|capability| capability.name() == name || capability.provider() == name)
     }
 }
 

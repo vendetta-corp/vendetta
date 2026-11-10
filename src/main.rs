@@ -11,6 +11,7 @@ mod claude_install;
 mod claude_proxy;
 mod codex;
 mod config;
+mod connections;
 mod control_server;
 mod deletion;
 mod dialog;

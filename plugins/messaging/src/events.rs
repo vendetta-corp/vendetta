@@ -156,7 +156,9 @@ impl Router {
                 | Event::ClaudeProxyTargets
                 | Event::ClaudeLogin
                 | Event::TailscaleTargets
-                | Event::Tailnet => {}
+                | Event::Tailnet
+                | Event::Providers
+                | Event::ProviderCall { .. } => {}
             }
         }
     }
