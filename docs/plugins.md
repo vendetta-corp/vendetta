@@ -88,16 +88,22 @@ machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-servic
 its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
 that each name answers with an HTTPS request from this machine.
 
-A new name answers only once a tailnet admin approves this machine as its host, once
-per name. Until then the address in use stays the port's, and `muxscope instance list`
-and People in the apps show the step: approve it under
-[Services](https://login.tailscale.com/admin/services) in the admin console, or add it to
-the tailnet policy's `autoApprovers`, with a grant if the policy does not already let
-people reach it:
+A new name answers only once a tailnet admin approves this machine as its host. Until
+then the address in use stays the port's, and `muxscope instance list` and People in the
+apps say so: approve it under [Services](https://login.tailscale.com/admin/services) in
+the admin console, once per name, or add the snippet they show to the tailnet policy,
+once for every current name:
 
 ```json
-"autoApprovers": {"services": {"svc:muxscope-ana": ["tag:server"]}},
-"grants": [{"src": ["autogroup:member"], "dst": ["svc:muxscope-ana"], "ip": ["443"]}]
+"autoApprovers": {
+  "services": {
+    "svc:muxscope": ["tag:server"],
+    "svc:muxscope-ana": ["tag:server"]
+  }
+},
+"grants": [
+  {"src": ["autogroup:member"], "dst": ["svc:muxscope", "svc:muxscope-ana"], "ip": ["tcp:443"]}
+]
 ```
 
 Once a name answers, the worker makes it the address in use: your `public_url`, or the
