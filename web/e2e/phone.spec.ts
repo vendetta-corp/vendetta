@@ -115,15 +115,21 @@ test("New agent on a phone with projects: a sheet listing them, the search waiti
 /** Stands in for Safari's visual viewport, so a test can raise the keyboard: `keyboard(page, 336)` covers that much, `0` lowers it. */
 async function fakeKeyboard(page: Page) {
   await page.addInitScript(() => {
-    const view = new EventTarget() as EventTarget & { height: number; offsetTop: number; width: number };
-    view.height = innerHeight;
-    view.offsetTop = 0;
-    view.width = innerWidth;
+    // As Safari's: always the window's current size, less what the keyboard covers. Read
+    // when asked, never kept from the page's start, before its mobile viewport settles.
+    let covered = 0;
+    let scrolledBy = 0;
+    const view = new EventTarget() as EventTarget & { readonly height: number; readonly offsetTop: number; readonly width: number };
+    Object.defineProperties(view, {
+      height: { get: () => innerHeight - covered },
+      offsetTop: { get: () => scrolledBy },
+      width: { get: () => innerWidth },
+    });
     Object.defineProperty(window, "visualViewport", { value: view });
     (window as unknown as { keyboard: (px: number, scrolled: number) => void }).keyboard = (px, scrolled) => {
-      view.height = innerHeight - px;
+      covered = px;
       // Safari scrolls the page under the keyboard to show the field.
-      view.offsetTop = scrolled;
+      scrolledBy = scrolled;
       view.dispatchEvent(new Event("resize"));
     };
   });
