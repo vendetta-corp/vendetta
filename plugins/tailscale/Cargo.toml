@@ -1,0 +1,22 @@
+[package]
+name = "muxscope-tailscale"
+version = "0.1.0"
+edition = "2024"
+description = "The admin's and each instance's app endpoint on the tailnet: by port, and at its own name"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-tailscale"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+tempfile.workspace = true

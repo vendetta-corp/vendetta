@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "plugins/messaging", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/claude-proxy"]
+default-members = [".", "plugins/messaging", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/claude-proxy", "plugins/tailscale"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"

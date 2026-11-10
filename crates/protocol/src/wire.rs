@@ -84,6 +84,11 @@ pub enum Event {
     ClaudeProxyTargets,
     /// The Claude proxy reported; reread `claude_login`.
     ClaudeLogin,
+    /// The tailnet addresses the Tailscale plugin serves changed; it rereads
+    /// `tailscale_targets`.
+    TailscaleTargets,
+    /// The Tailscale plugin reported; reread `tailnet`.
+    Tailnet,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -110,6 +115,8 @@ impl Event {
             Self::Jobs => Topic::Jobs,
             Self::ClaudeProxyTargets => Topic::ClaudeProxy,
             Self::ClaudeLogin => Topic::ClaudeLogin,
+            Self::TailscaleTargets => Topic::Tailscale,
+            Self::Tailnet => Topic::Tailnet,
             Self::Resync => Topic::Resync,
         }
     }
@@ -137,6 +144,8 @@ pub enum Topic {
     Jobs,
     ClaudeProxy,
     ClaudeLogin,
+    Tailscale,
+    Tailnet,
     Resync,
 }
 

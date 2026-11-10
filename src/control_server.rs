@@ -574,6 +574,7 @@ fn serve(
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let mut proxy_reported = false;
+    let mut tailnet_reported = false;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
             let Frame::Request { id, method, params } = frame else {
@@ -632,6 +633,26 @@ fn serve(
                     hub.lock().unwrap().publish(&Event::ClaudeProxyTargets);
                     Ok(json!({}))
                 }
+                "tailscale_targets" => {
+                    tailscale_plugin(supervision.plugin(peer_pid), "tailscale_targets")?;
+                    crate::tailnet::targets_value()
+                }
+                "tailscale_report" => {
+                    tailscale_plugin(supervision.plugin(peer_pid), "tailscale_report")?;
+                    let changed = crate::tailnet::report(params)?;
+                    tailnet_reported = true;
+                    if changed {
+                        hub.lock().unwrap().publish(&Event::Tailnet);
+                    }
+                    Ok(json!({}))
+                }
+                // Addresses and states only.
+                "tailnet" => Ok(crate::tailnet::status()),
+                // An instance added or removed: the plugin reads its targets now.
+                "tailscale_sync" => {
+                    hub.lock().unwrap().publish(&Event::TailscaleTargets);
+                    Ok(json!({}))
+                }
                 "test_notification" => {
                     notify(
                         hub,
@@ -687,6 +708,9 @@ fn serve(
     if proxy_reported && crate::claude_proxy::forget() {
         hub.publish(&Event::ClaudeLogin);
     }
+    if tailnet_reported && crate::tailnet::forget() {
+        hub.publish(&Event::Tailnet);
+    }
     hub.shown.holders.remove(&connection);
     if hub.actions.remove(&connection).is_some() {
         hub.publish(&Event::Actions);
@@ -700,6 +724,15 @@ fn serve(
         hub.publish(&Event::Dictation);
     }
     result
+}
+
+/// Only the supervised Tailscale plugin reads its targets and reports.
+fn tailscale_plugin(plugin: Option<String>, method: &str) -> Result<()> {
+    ensure!(
+        plugin.as_deref() == Some(crate::tailnet::PLUGIN),
+        "{method} is only available to the supervised tailscale plugin"
+    );
+    Ok(())
 }
 
 /// Only the supervised Claude proxy reads its targets and reports.
