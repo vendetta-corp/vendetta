@@ -221,3 +221,10 @@ test("a tool call with no summary reads its name, then done, with no stray comma
   await expect(line).toHaveText("AskUserQuestion, done");
   await expect(line.locator(".tool-line__detail")).toHaveCount(0);
 });
+
+test("home's project headers keep their machine's mark when they have agents", async ({ page }) => {
+  await open(page, "#/", ["/sharing?on"]);
+  const groceries = page.locator(".sidebar").getByRole("region", { name: "groceries", exact: true });
+  await expect(groceries.locator(".row").first()).toBeVisible();
+  await expect(groceries.locator(".project").getByRole("img", { name: /Machine groceries/ })).toBeVisible();
+});

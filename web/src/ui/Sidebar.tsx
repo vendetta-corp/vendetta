@@ -660,6 +660,8 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && <FileNeedTag need={summary.fileNeed} />}
         {section.status && <ProjectStatusTag status={section.status} />}
+        {/* A container project with agents keeps its machine's mark, as one without them does. */}
+        {!section.status && section.group?.machine && <MachineMark machine={section.group.machine} named={false} className="project__machine" />}
         <StateCounts summary={summary} className="project__counts" fit />
       </a>
       <ProjectLinks project={section.title} />
