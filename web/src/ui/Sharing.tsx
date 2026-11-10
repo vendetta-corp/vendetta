@@ -500,8 +500,9 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   const busy = useApp((s) => s.sharingBusy);
   const p = list?.find((x) => x.name === project);
   const [id, setId] = useState<string>();
-  const [removing, setRemoving] = useState(false);
   const [recreating, setRecreating] = useState(false);
+  /** The project being removed, as it was: once it goes from the list, its removal still shows. */
+  const [removing, setRemoving] = useState<ContainerProject>();
   const job = useJob(id);
   useEffect(() => {
     void store.refreshContainers(instance);
@@ -523,7 +524,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
     <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
       {!list && !error && <SkeletonRows count={2} label="Loading the machine" />}
       {error && !list && <p className="tone-alarm-text small">{error}</p>}
-      {list && !p && <p className="muted">{project} isn’t a container project.</p>}
+      {list && !p && !removing && <p className="muted">{project} isn’t a container project.</p>}
       {p && (
         <>
           <dl className="facts">
@@ -575,7 +576,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               Recreate
             </Button>
             <span className="screen__spacer" />
-            <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setRemoving(true)}>
+            <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setRemoving(p)}>
               Remove
             </Button>
           </div>
@@ -593,7 +594,19 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
           onClose={() => setRecreating(false)}
         />
       )}
-      {removing && p && <RemoveContainerDialog project={p} instance={instance} onClose={() => setRemoving(false)} onRemoved={onClose} />}
+      {removing && (
+        <RemoveContainerDialog
+          project={removing}
+          instance={instance}
+          onClose={() => setRemoving(undefined)}
+          onRemoved={() => {
+            // Nothing of it is left to look at: the sheet closes, and its page goes home.
+            const route = store.route;
+            if (!instance && route.kind !== "home" && "project" in route && route.project === removing.name) store.show({ kind: "home" });
+            onClose();
+          }}
+        />
+      )}
     </Dialog>
   );
 }
@@ -614,6 +627,9 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
     if (job?.state !== "done") return;
     void store.refreshContainers(instance);
     void store.refreshShares();
+    // Done is the end of it: say so and leave what is gone.
+    store.showToast(`Removed ${project.name}`);
+    onRemoved();
   }, [job?.state]);
   const remove = async () => {
     if (!plan) return;

@@ -181,7 +181,8 @@ test.describe("container projects", () => {
     const remove = page.getByRole("dialog", { name: /Remove groceries/ });
     await expect(remove.locator(".confirm__items li", { hasText: "Its conversation Pantry sync, which runs: it stops" })).toBeVisible();
     await remove.getByRole("button", { name: "Remove", exact: true }).click();
-    await expect(remove.getByRole("button", { name: "Done" })).toBeVisible({ timeout: 15_000 });
+    // Once done, nothing of it stays open.
+    await expect(page.locator("dialog[open]")).toHaveCount(0, { timeout: 15_000 });
     // Nothing dead is left listed: its chat went with the machine.
     await expect(row(page, "Pantry sync")).toHaveCount(0);
   });
