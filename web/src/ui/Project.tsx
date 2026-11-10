@@ -85,7 +85,7 @@ export function Project({ project }: { project: string }) {
     ({ topic, depth }: chat.TreeRow) =>
       simple ? (
         // Simple: every chat on its own, an ended one resuming on a tap.
-        <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} onOpen={topic.state === "exited" ? () => resumeEnded(topic) : undefined} />
+        <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} onOpen={topic.state === "exited" ? () => void resumeEnded(topic) : undefined} />
       ) : (
         <TopicRow
           key={topic.id}

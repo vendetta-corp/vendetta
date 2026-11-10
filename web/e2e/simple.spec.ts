@@ -49,5 +49,105 @@ for (const size of sizes) {
       await expect(home.getByText("Manager", { exact: true })).toHaveCount(0);
       await shot(page, "home");
     });
+
+    test(`an ended chat sits greyed in its project and a tap resumes it (${size.name})`, async ({ page }) => {
+      await open(page);
+      const project = page.locator(".sidebar").getByRole("region", { name: "muxscope", exact: true });
+      const ended = project.locator(".row", { hasText: "Health check" });
+      await expect(ended).toBeVisible();
+      await press(ended);
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("heading", { name: "Resume Health check?" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+    });
+
+    test(`New agent asks only for a project and a first message (${size.name})`, async ({ page }) => {
+      const creates: Record<string, unknown>[] = [];
+      page.on("websocket", (ws) =>
+        ws.on("framesent", ({ payload }) => {
+          try {
+            const frame = JSON.parse(String(payload));
+            if (frame.type === "agents" && frame.action === "create") creates.push(frame.args);
+          } catch {}
+        }),
+      );
+      await open(page);
+      await press(page.getByRole("button", { name: "New agent" }).first());
+      const dialog = page.getByRole("dialog", { name: "New agent" });
+      for (const gone of ["Provider", "Model", "Effort", "Type", "Manager"]) await expect(dialog.getByText(gone, { exact: true })).toHaveCount(0);
+      await press(dialog.getByRole("option", { name: /^acme-art\.shop/ }));
+      await dialog.getByRole("textbox", { name: "First message" }).fill("Tidy the checkout copy");
+      await shot(page, "new-agent");
+      await press(dialog.getByRole("button", { name: "Start the agent in acme-art.shop" }));
+      await expect.poll(() => creates[0]).toMatchObject({ project: "acme-art.shop", prompt: "Tidy the checkout copy" });
+      expect(creates[0]).not.toHaveProperty("provider");
+      expect(creates[0]).not.toHaveProperty("model");
+    });
+
+    test(`a running chat shows messages, not tools or thinking; Stop, no Queue (${size.name})`, async ({ page }) => {
+      await open(page, "#/topic/t1");
+      const chat = page.getByRole("main", { name: "Web client parity" });
+      await expect(chat.locator(".message").first()).toBeVisible();
+      await expect(chat.locator(".tool-line")).toHaveCount(0);
+      await expect(chat.locator(".message--thinking, .is-thinking")).toHaveCount(0);
+      await chat.getByRole("textbox").first().fill("And the footer");
+      await expect(chat.getByRole("button", { name: "Stop" })).toBeVisible();
+      await expect(chat.getByRole("button", { name: "Queue for after this turn" })).toHaveCount(0);
+      await shot(page, "chat-running");
+      await press(chat.getByRole("button", { name: "More" }).first());
+      const items = await page.getByRole("menuitem").allInnerTexts();
+      const labels = items.map((t) => t.split("\n")[0].trim());
+      expect(labels).toContain("Search in chat");
+      for (const gone of ["Interrupt", "Voice mode", "Check status", "Usage & Context", "View terminal", "Change picture…", "Keep", "Team model & effort…", "Remove from manager", "Refresh", "Collapse in-between responses"])
+        expect(labels).not.toContain(gone);
+      await shot(page, "chat-menu");
+    });
+
+    test(`New project is a name, or a Git URL (${size.name})`, async ({ page }) => {
+      await open(page, "#/", ["/sharing?on"]);
+      await press(page.locator(".sidebar").getByRole("button", { name: "More" }).first());
+      await press(page.getByRole("menuitem", { name: "New project" }));
+      const sheet = page.locator("dialog[open]").last();
+      await expect(sheet.getByRole("textbox", { name: "Name" })).toBeVisible();
+      await expect(sheet.getByRole("radio", { name: "Existing folder" })).toHaveCount(0);
+      await expect(sheet.getByText("Whose", { exact: true })).toHaveCount(0);
+      await shot(page, "new-project");
+      await press(sheet.getByRole("button", { name: "Copy from a Git URL instead" }));
+      await expect(sheet.getByRole("textbox", { name: /URL/ })).toBeVisible();
+    });
+
+    test(`the Machine sheet is its state, Start or Stop, and Remove (${size.name})`, async ({ page }) => {
+      await open(page, "#/project/groceries", ["/sharing?on"]);
+      const main = page.getByRole("main", { name: "groceries" });
+      await expect(main.getByRole("link", { name: /Tasks|Schedules/ })).toHaveCount(0);
+      await press(page.getByRole("button", { name: "Machine" }));
+      const sheet = page.locator("dialog[open]").last();
+      await expect(sheet.getByRole("button", { name: "Remove project" })).toBeVisible();
+      await expect(sheet.getByRole("button", { name: /Stop|Start/ }).first()).toBeVisible();
+      for (const gone of ["Fetch", "Repository", "Began as", "Memory"]) await expect(sheet.getByText(gone, { exact: true })).toHaveCount(0);
+      await shot(page, "machine");
+    });
+
+    test(`an Advanced screen by link says so and offers the switch (${size.name})`, async ({ page }) => {
+      await open(page, "#/tasks");
+      await expect(page.getByText("This is in Advanced mode.")).toBeVisible();
+      await press(page.getByRole("button", { name: "Switch to Advanced" }));
+      await expect(page.getByText("This is in Advanced mode.")).toHaveCount(0);
+    });
+
+    test(`Settings' first switch brings Advanced back, and it holds after a reload (${size.name})`, async ({ page }) => {
+      await open(page, "#/settings");
+      const toggle = page.getByRole("switch", { name: "Advanced" });
+      await expect(toggle).not.toBeChecked();
+      await expect(page.getByRole("switch", { name: "Show thinking" })).toHaveCount(0);
+      await shot(page, "settings");
+      await press(toggle);
+      await expect(page.getByRole("switch", { name: "Show thinking" })).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole("switch", { name: "Advanced" })).toBeChecked();
+      await page.goto("/#/");
+      await expect(page.locator(".sidebar").getByRole("radio", { name: "History" })).toBeVisible();
+      await shot(page, "advanced-home");
+    });
   });
 }

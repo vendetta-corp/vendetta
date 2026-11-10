@@ -925,14 +925,15 @@ function useSummaries() {
  */
 /** Simple mode's tap on an ended chat: confirm resuming its conversation, else open the chat. */
 export function useResumeEnded(onConfirm: (c: Confirmation) => void) {
-  const history = useApp((s) => s.history);
   const online = useApp((s) => s.link.kind === "online");
   useEffect(() => {
     // Ended chats resume from their history entries.
     if (online && !store.history && !store.historyLoading) store.refreshHistory();
   }, [online]);
-  return (topic: Topic) => {
-    const entry = history?.find((e) => e.topic === topic.id && e.exited);
+  return async (topic: Topic) => {
+    // Tapped before the history came: read it first, never opening the chat by mistake.
+    if (!store.history) await store.refreshHistory();
+    const entry = store.history?.find((e) => e.topic === topic.id && e.exited);
     if (entry) onConfirm(resumeConfirmation(entry));
     else store.show({ kind: "topic", topic: topic.id });
   };
@@ -966,7 +967,7 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
             {!hidden && live.map((topic) => <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} />)}
             {!hidden &&
               shownEnded.map((topic) => (
-                <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} onOpen={() => resume(topic)} />
+                <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} onOpen={() => void resume(topic)} />
               ))}
             {!hidden && shownEnded.length < ended.length && (
               <button type="button" className="see-all" onClick={() => setMore(new Set(more).add(section.id))}>
