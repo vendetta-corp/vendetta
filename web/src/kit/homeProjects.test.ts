@@ -19,6 +19,9 @@ describe("home's projects without agents", () => {
     // A create job that is done is ready, though the list a moment behind still says absent.
     const done = { ...emptyState(), jobs: [job("j3", "done", "soup")] };
     expect(withProjects(tree(done), done, [container("soup", "absent")]).sections.map((s) => s.status)).toEqual(["running"]);
+    // With no create running, as after a restart cut one off, it was never finished: never building for good.
+    const none = emptyState();
+    expect(withProjects(tree(none), none, [container("half", "absent")]).sections.map((s) => s.status)).toEqual(["failed"]);
   });
 
   it("lists a project shared with this person that has no chats yet, and a search filters them", () => {

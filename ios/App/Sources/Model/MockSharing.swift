@@ -107,6 +107,11 @@ final class MockSharing: @unchecked Sendable {
                     "image_current": false, "memory": "4g", "agents": 0, "unfetched": ["watering-v2"],
                     "shares": [["id": "s-garden", "name": "Boris"]],
                 ],
+                // A create a restart cut off, or that failed: recorded, with no machine and no job.
+                [
+                    "name": "half-made", "state": "absent", "repo": "/home/georgi/projects/half-made", "origin": "new",
+                    "image_current": false, "memory": "4g", "agents": 0,
+                ],
             ],
             "ana": [
                 [
@@ -612,6 +617,16 @@ final class MockSharing: @unchecked Sendable {
             ok(["job": .string(job)])
         // As the worker's: a start reads stopped until the machine links, a stop reads
         // its link ended first; each settles a few seconds later.
+        case "finish":
+            guard let index, let name else { return fail("unknown", "No such container project.") }
+            guard list[index]["state"]?.string == "absent" else { return fail("exists", "\(name) is already a container project") }
+            let job = startJob(socket, kind: "project_create", instance: owner, target: name, steps: Self.projectSteps) {
+                for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
+                    self.projects[owner]![at]["state"] = "running"
+                    self.projects[owner]![at]["image_current"] = true
+                }
+            }
+            ok(["job": .string(job)])
         case "start", "stop":
             guard let index else { return fail("unknown", "No such container project.") }
             let target = action == "start" ? "running" : "stopped"

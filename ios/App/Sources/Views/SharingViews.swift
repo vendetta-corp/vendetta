@@ -349,6 +349,9 @@ struct MachinePanel: View {
     @State private var change: MachineChange?
     /// What the worker said a fetch did, shown under the actions.
     @State private var said: String?
+    /// Why the worker refused the removal, shown where it was asked.
+    @State private var removeRefused: String?
+    @State private var finishJob: String?
 
     var body: some View {
         let list = model.containerProjects[instance ?? ""]
@@ -375,7 +378,7 @@ struct MachinePanel: View {
                         LabeledContent("Began", value: machine.originLabel)
                         LabeledContent("Memory", value: machine.memory)
                         LabeledContent("Agents", value: "\(machine.agents)")
-                        if !machine.image_current {
+                        if !machine.image_current && machine.state != .absent {
                             Label("Its image is older than this Muxscope's. Recreate it to rebuild after the update.", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
@@ -395,6 +398,25 @@ struct MachinePanel: View {
                             Text("Branches in the machine not yet fetched into \(machine.repo). Fetch brings them over.")
                         }
                     }
+                    if machine.state == .absent {
+                        // Recorded with no machine: being made while its create runs, else never finished.
+                        let creating = model.jobs.all.contains {
+                            $0.kind == .projectCreate && $0.running && $0.target == project && $0.instance == instance
+                        }
+                        Section {
+                            if let id = finishJob, let job = model.jobs[id] {
+                                JobProgressView(job: job) { finish() }
+                            } else if creating {
+                                HStack { ProgressView(); Text("Its machine is being made.").foregroundStyle(.secondary) }
+                            } else {
+                                Text("Its machine was never finished. Finish creating it, or remove it.")
+                                    .foregroundStyle(.red)
+                                Button { finish() } label: { Label("Finish Creating", systemImage: "play.fill") }
+                                    .disabled(busy != nil)
+                                    .accessibilityIdentifier("machine-finish")
+                            }
+                        }
+                    } else {
                     Section {
                         // While a start or stop settles, neither is offered again.
                         if machine.canStart && change.map({ $0.settled(machine.state) }) ?? true {
@@ -418,6 +440,7 @@ struct MachinePanel: View {
                             Text("Recreating makes a new container from the current image; the volumes and clone stay.")
                         }
                     }
+                    }
                     if let id = recreateJob, let job = model.jobs[id] {
                         Section("Recreating") { JobProgressView(job: job) { recreate() } }
                     }
@@ -432,7 +455,12 @@ struct MachinePanel: View {
                             .disabled(busy != nil)
                             .accessibilityIdentifier("machine-remove")
                         } footer: {
-                            Text("Its shares end first. \(machine.repo) itself is never touched.")
+                            VStack(alignment: .leading, spacing: 6) {
+                                if let removeRefused {
+                                    Text(removeRefused).foregroundStyle(.red).accessibilityIdentifier("machine-remove-refused")
+                                }
+                                Text("Its shares end first. \(machine.repo) itself is never touched.")
+                            }
                         }
                     }
                 } else if let error {
@@ -576,9 +604,20 @@ struct MachinePanel: View {
     }
 
     private func remove(_ plan: RemovalPlan, force: Bool = false) {
+        removeRefused = nil
         Task {
-            if case .done(let value) = await model.startJob(.removeProject(instance: instance, plan: plan.plan, force: force)) {
-                removeJob = startedJob(value)
+            switch await model.startJob(.removeProject(instance: instance, plan: plan.plan, force: force), inline: true) {
+            case .done(let value): removeJob = startedJob(value)
+            case .refused(let message, _): removeRefused = message
+            case .uncertain(let message): removeRefused = "\(message) It may have started; look before trying again."
+            }
+        }
+    }
+
+    private func finish() {
+        Task {
+            if case .done(let value) = await model.startJob(.finish(instance: instance, name: project)) {
+                finishJob = startedJob(value)
             }
         }
     }

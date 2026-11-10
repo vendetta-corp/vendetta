@@ -319,7 +319,7 @@ extension WireContainerState {
         case .stopped: "Stopped"
         case .unreachable: "Not reachable"
         case .unavailable: "Unavailable"
-        case .absent: "Not made yet"
+        case .absent: "Not finished"
         }
     }
 }
@@ -367,7 +367,8 @@ extension WireContainerProject {
     }
 
     /// What the machine panel offers in its state.
-    public var canStart: Bool { state == .stopped || state == .absent }
+    /// One never finished has no machine to start: it is finished instead.
+    public var canStart: Bool { state == .stopped }
     public var canStop: Bool { state == .running || state == .unreachable }
     public var canFetch: Bool { state == .running || state == .stopped }
 
@@ -468,6 +469,8 @@ public enum SharingRequest: Equatable, Sendable {
     case machine(String, instance: String?, name: String)
     /// Recreates a machine, stopping it first when it runs: asked only once the person confirmed that.
     case recreate(instance: String?, name: String)
+    /// Finishes creating a recorded project that has no machine, from its own record.
+    case finish(instance: String?, name: String)
     case removeProjectPlan(instance: String?, name: String, purge: Bool)
     case removeProject(instance: String?, plan: String, force: Bool)
     case shares
@@ -509,6 +512,7 @@ public enum SharingRequest: Equatable, Sendable {
             return frame("projects", "create", args)
         case .machine(let action, let instance, let name): return frame("projects", action, at(instance, ["name": .string(name)]))
         case .recreate(let instance, let name): return frame("projects", "recreate", at(instance, ["name": .string(name), "stop": true]))
+        case .finish(let instance, let name): return frame("projects", "finish", at(instance, ["name": .string(name)]))
         case .removeProjectPlan(let instance, let name, let purge):
             return frame("projects", "remove_plan", at(instance, ["name": .string(name), "purge": .bool(purge)]))
         case .removeProject(let instance, let plan, let force):
@@ -529,7 +533,7 @@ public enum SharingRequest: Equatable, Sendable {
     public var timeout: Double {
         switch self {
         case .pair, .removePersonPlan, .removeProjectPlan, .instances, .projects: 30
-        case .machine, .recreate: 120
+        case .machine, .recreate, .finish: 120
         default: 45
         }
     }

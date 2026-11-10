@@ -682,10 +682,10 @@ const FILE_NEED_TITLE: Record<FileNeed, string> = {
   approval: "Its muxscope.toml added agents or schedules that wait for your approval",
 };
 
-const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building", failed: "failed", running: "running", stopped: "stopped", unreachable: "unreachable", unavailable: "unavailable" };
+const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building", failed: "not finished", running: "running", stopped: "stopped", unreachable: "unreachable", unavailable: "unavailable" };
 const PROJECT_STATUS_TITLE: Record<chat.ProjectStatus, string> = {
   building: "Its machine is being made; agents can start in it once it is ready",
-  failed: "Making its machine failed; New container project shows why and retries",
+  failed: "Its machine was never finished; its Machine sheet finishes creating it, or removes it",
   running: "Its machine runs; no agents in it yet",
   stopped: "Its machine is stopped; starting an agent starts it",
   unreachable: "Its machine cannot be reached",

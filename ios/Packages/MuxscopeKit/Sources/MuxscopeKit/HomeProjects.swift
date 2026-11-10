@@ -5,16 +5,21 @@ import Foundation
 public enum ProjectStatus: String, Equatable, Sendable {
     case building, failed, running, stopped, unreachable, unavailable
 
+    /// As home shows it: one never finished says so.
+    public var label: String { self == .failed ? "not finished" : rawValue }
+
     public init(project: WireContainerProject, jobs: Jobs) {
         let job = jobs.latest(.projectCreate, target: project.name).flatMap { $0.instance == nil ? $0 : nil }
         switch project.state {
         // The job's own end is trusted over a list read before the machine linked:
         // done is running, not building, until the list catches up.
+        // With no create running it was never finished: it failed, or a restart
+        // cut it off (the worker finishes those itself); never building for good.
         case .absent:
             switch job?.state {
-            case .failed: self = .failed
+            case .running: self = .building
             case .done: self = .running
-            default: self = .building
+            default: self = .failed
             }
         case _ where job?.state == .running: self = .building
         case .running: self = .running

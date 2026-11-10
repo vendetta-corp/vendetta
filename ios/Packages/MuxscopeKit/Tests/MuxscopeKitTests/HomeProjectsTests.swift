@@ -32,7 +32,8 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .done, "soup")])), .running)
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .running, "soup")])), .building)
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .failed, "soup")])), .failed)
-        XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs()), .building)
+        // No create running, as after a restart cut one off: never finished, not building for good.
+        XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs()), .failed)
         // Listed states win once the list has them.
         XCTAssertEqual(ProjectStatus(project: container("soup", .stopped), jobs: Jobs([job("j1", .done, "soup")])), .stopped)
     }

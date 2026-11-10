@@ -640,6 +640,9 @@ A paired admin device can cause `sudo` actions: revoke a lost one at once.
   finished (its create failed, or a restart cut it off; the worker finishes the latter itself
   as it starts). Offer Finish creating, which this asks, and Remove; its machine actions are
   refused until then.
+
+A `machines {}` event says a project machine changed state (started, stopped, recreated,
+linked again): read the container projects shown again.
 - `remove_plan {name, purge}` → `{plan, lines}`, then `remove {plan, force?}` → `{job}`. The
   lines name each of the project's conversations, one that runs as stopping; once the
   machine is gone they are deleted as a confirmed deletion, their chats with `topic_deleted`.

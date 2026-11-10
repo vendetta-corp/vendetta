@@ -150,9 +150,16 @@ struct ProjectView: View {
                                 leaving = true
                             }
                             .accessibilityIdentifier("project-leave")
-                        } else if group?.machine != nil {
-                            Button("Share…", systemImage: "person.badge.plus") { sharing = true }
-                                .accessibilityIdentifier("project-share")
+                        } else if group?.machine != nil
+                            || (model.containerProjects[""] ?? []).contains(where: { $0.name == project })
+                        {
+                            // One's own container project, made or not, has its Machine sheet; once made, Share.
+                            if group?.machine != nil
+                                || (model.containerProjects[""] ?? []).contains(where: { $0.name == project && $0.state != .absent })
+                            {
+                                Button("Share…", systemImage: "person.badge.plus") { sharing = true }
+                                    .accessibilityIdentifier("project-share")
+                            }
                             Button("Machine…", systemImage: "shippingbox") { machinePanel = true }
                                 .accessibilityIdentifier("project-machine")
                         } else {
@@ -176,7 +183,13 @@ struct ProjectView: View {
                 .environment(model)
         }
         .modifier(LeaveShareDialog(share: receivedProjectShare, isPresented: $leaving))
-        .task { if group?.machine == nil { await model.refreshProjects() } }
+        .task {
+            if group?.machine == nil {
+                async let containers: Void = model.refreshContainerProjects()
+                await model.refreshProjects()
+                await containers
+            }
+        }
         .confirmationDialog(
             "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible

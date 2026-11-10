@@ -1933,14 +1933,14 @@ struct ProjectStatusTag: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: "shippingbox")
-            Text(status.rawValue)
+            Text(status.label)
         }
         .font(Quiet.Fonts.chip)
         .foregroundStyle(status == .failed ? Quiet.alarm : Quiet.muted)
         .lineLimit(1)
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Machine \(status.rawValue)")
+        .accessibilityLabel("Machine \(status.label)")
         .accessibilityIdentifier("project-status")
     }
 }
