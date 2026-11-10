@@ -267,8 +267,8 @@ export function People() {
                 {!simple && <span className={cx("small", i.current ? "muted" : "tone-ask-text")}>{i.current ? "Current" : "Behind"}</span>}
               </div>
               {i.state && i.state !== "ready" && <p className="small tone-alarm-text">{i.state}</p>}
-              {/* Simple shows a person's address only when it needs the admin. */}
-              {i.address && (!simple || i.address.state !== "ready") && (
+              {/* Simple shows a person's address only while it needs the admin. */}
+              {i.address && (!simple || i.address.state === "waiting" || i.address.state === "unavailable") && (
                 <p className={cx("small person__address", i.address.state === "waiting" ? "tone-ask-text" : i.address.state === "unavailable" ? "tone-alarm-text" : "muted")}>
                   {i.address.state === "waiting" && <strong>Waiting for approval. </strong>}
                   {i.address.note}
