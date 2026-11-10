@@ -7630,3 +7630,17 @@ li.file-info__pending .file-info__detail {
   display: grid;
   place-items: center;
 }
+
+/* A way to the other choice, as a quiet line of text: Simple mode's New project. */
+.link-button {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
