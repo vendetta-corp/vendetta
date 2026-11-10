@@ -402,6 +402,8 @@ struct NewAgentSheet: View {
     @State private var starting: String?
     /// The container project sheet, opened from an empty list.
     @State private var makingProject = false
+    /// A new agent's first message, sent once it takes input.
+    @State private var message = ""
 
     /// Without the server's options, the providers a launch takes.
     static let providers = ["claude", "codex", "omp", "opencode"]
@@ -432,51 +434,24 @@ struct NewAgentSheet: View {
         _team = State(initialValue: members)
     }
 
+    /// Simple mode: a project and a first message, nothing about models or managers.
+    private var simple: Bool { model.simple && kind == .agent }
+
     var body: some View {
         let managing = kind == .manager
         NavigationStack {
             List {
-                Section {
-                    Picker("Type", selection: $kind) {
-                        ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("new-agent-type")
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
-                    launchChoices
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: managing ? 8 : 0, trailing: 0))
-                    if managing {
-                        teamChoices
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets())
-                    }
-                } footer: {
-                    if managing {
-                        Text(
-                            "A manager runs other agents in its project for you, with standing instructions like the Master's and your request. "
-                                + "The agents it starts run on the team model and effort unless it picks others.")
-                    }
-                }
-                projectSection
-                if managing {
+                if simple {
+                    projectSection
                     Section {
-                        TextField("What should it get done? Optional.", text: $request, axis: .vertical)
+                        TextField("What should it do?", text: $message, axis: .vertical)
                             .lineLimit(3...8)
-                            .accessibilityIdentifier("manager-request")
+                            .accessibilityIdentifier("new-agent-message")
                     } header: {
-                        Text("Request")
+                        Text("First message")
                     }
-                    Section {
-                        if team.isEmpty {
-                            Text("No agents yet: it can start its own.").foregroundStyle(.secondary)
-                        }
-                        ForEach(team, id: \.self) { member($0) }
-                            .onDelete { team.remove(atOffsets: $0) }
-                    } header: {
-                        Text("Team · \(team.count)")
-                    }
+                } else {
+                    advanced(managing: managing)
                 }
             }
             .listSectionSpacing(.compact)
@@ -486,8 +461,8 @@ struct NewAgentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                // A manager always waits for Start; an agent does when its project was named.
-                if managing || project != nil {
+                // A manager always waits for Start; an agent does when its project was named, or in Simple mode.
+                if managing || project != nil || simple {
                     ToolbarItem(placement: .confirmationAction) {
                         let session = launchProjects.first { $0.name == chosen }
                         Button {
@@ -541,6 +516,53 @@ struct NewAgentSheet: View {
         }
     }
 
+    /// Advanced mode's sections: type, provider, model and effort, and a manager's request and team.
+    @ViewBuilder
+    private func advanced(managing: Bool) -> some View {
+        Section {
+            Picker("Type", selection: $kind) {
+                ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("new-agent-type")
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+            launchChoices
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: managing ? 8 : 0, trailing: 0))
+            if managing {
+                teamChoices
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            }
+        } footer: {
+            if managing {
+                Text(
+                    "A manager runs other agents in its project for you, with standing instructions like the Master's and your request. "
+                        + "The agents it starts run on the team model and effort unless it picks others.")
+            }
+        }
+        projectSection
+        if managing {
+            Section {
+                TextField("What should it get done? Optional.", text: $request, axis: .vertical)
+                    .lineLimit(3...8)
+                    .accessibilityIdentifier("manager-request")
+            } header: {
+                Text("Request")
+            }
+            Section {
+                if team.isEmpty {
+                    Text("No agents yet: it can start its own.").foregroundStyle(.secondary)
+                }
+                ForEach(team, id: \.self) { member($0) }
+                    .onDelete { team.remove(atOffsets: $0) }
+            } header: {
+                Text("Team · \(team.count)")
+            }
+        }
+    }
+
     /// The server's projects, then this person's own container projects it
     /// does not list yet, so one just made can be picked.
     private var launchProjects: [ProjectSession] {
@@ -567,7 +589,8 @@ struct NewAgentSheet: View {
 
     /// A project in a machine, while another provider than Claude is picked.
     private func claudeOnly(_ session: ProjectSession) -> Bool {
-        effectiveProvider != "claude" && inMachine(session)
+        // Simple mode names no provider: a machine's agent is Claude.
+        !simple && effectiveProvider != "claude" && inMachine(session)
     }
 
     /// The provider a launch in `session` names: Claude in a machine.
@@ -648,8 +671,8 @@ struct NewAgentSheet: View {
     @ViewBuilder
     private var projectSection: some View {
         let managing = kind == .manager
-        // A project is chosen for a manager, and for an agent whose project was named.
-        let picking = managing || project != nil
+        // A project is chosen for a manager, for an agent whose project was named, and in Simple mode.
+        let picking = managing || project != nil || simple
         let state = model.state
         let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
             .mapValues(\.count)
@@ -701,7 +724,7 @@ struct NewAgentSheet: View {
             }
             ForEach(shown) { session in
                 Button {
-                    if managing {
+                    if managing || simple {
                         Haptics.select()
                         chosen = session.name
                     } else {
@@ -731,9 +754,9 @@ struct NewAgentSheet: View {
                         if claudeOnly(session) {
                             // Its machine's image has Claude alone.
                             Text("Claude only").font(.caption).foregroundStyle(.secondary)
-                        } else if starting == session.id && !managing {
+                        } else if starting == session.id && !managing && !simple {
                             ProgressView()
-                        } else if here && !managing && session.name == project {
+                        } else if here && !managing && !simple && session.name == project {
                             Text("Start").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                         } else if picking && chosen == session.name {
                             Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
@@ -743,7 +766,8 @@ struct NewAgentSheet: View {
                 }
                 .disabled(starting != nil || claudeOnly(session))
                 .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
-                .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
+                .accessibilityHint(
+                    managing || simple ? "Chooses this project" : "Starts an agent in this project")
                 .accessibilityIdentifier("new-agent-project-\(session.id)")
             }
             if !otherProjects && query.isEmpty {
@@ -755,6 +779,9 @@ struct NewAgentSheet: View {
                         .font(.subheadline.weight(.medium))
                 }
                 .accessibilityIdentifier("new-agent-other-projects")
+            }
+            if simple && !launchProjects.isEmpty && (otherProjects || !query.isEmpty) {
+                newProjectButton
             }
             if short {
                 Button {
@@ -770,7 +797,7 @@ struct NewAgentSheet: View {
             let named = launchProjects.first { $0.name == chosen }?.name
             if launchProjects.isEmpty {
                 Text("Project")
-            } else if managing {
+            } else if managing || simple {
                 Text("Project · \(named ?? "choose one")")
             } else if !otherProjects && query.isEmpty {
                 Text("Project")
@@ -824,13 +851,26 @@ struct NewAgentSheet: View {
 
     private func start(_ session: ProjectSession) {
         starting = session.id
+        let first = message.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
-            let started = await model.startAgent(in: session, provider: provider(for: session), pick: pick)
+            let started = await model.startAgent(
+                in: session, provider: provider(for: session), pick: pick, prompt: simple ? first : "")
+            // Closed already, the list shows how it went.
+            guard starting == session.id else { return }
             starting = nil
             if started {
                 self.started()
                 dismiss()
             }
+        }
+        // A first message waits for the agent to take input: the list shows it starting meanwhile.
+        guard simple, !first.isEmpty else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard starting == session.id else { return }
+            starting = nil
+            started()
+            dismiss()
         }
     }
 
