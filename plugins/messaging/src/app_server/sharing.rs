@@ -249,6 +249,14 @@ fn jobs(value: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
+        .map(|job| {
+            // What a finished job made that the app shows: an added person's pairing.
+            let mut job = job.clone();
+            if let Some(pairing) = job["result"]["pairing"].as_object().cloned() {
+                job["pairing"] = Value::Object(pairing);
+            }
+            job
+        })
         .filter_map(|job| match serde_json::from_value(job.clone()) {
             Ok(job) => Some(job),
             Err(_) => {
@@ -535,5 +543,27 @@ mod tests {
             ]})
         );
         assert_eq!(call("jobs", "list", &json!({}), false).unwrap().0, "jobs");
+    }
+
+    #[test]
+    fn an_added_person_s_pairing_comes_with_their_job() {
+        let listed = jobs(&json!({"jobs": [
+            {"id": "j-1", "kind": "instance_add", "instance": null, "target": "mira",
+             "step": "ready", "steps": ["user", "ready"], "state": "done", "started_ms": 1,
+             "ended_ms": 2, "result": {"name": "mira", "web_url": "https://w/",
+             "pairing": {"code": "ABCD-EFGH", "qr": "https://w/#pair=ABCD-EFGH",
+                         "web_url": "https://w/", "expires_ms": 9}}},
+            {"id": "j-2", "kind": "instance_add", "instance": null, "target": "ana",
+             "step": "ready", "steps": ["ready"], "state": "done", "started_ms": 1,
+             "result": {"name": "ana", "web_url": "https://w/", "pairing": null}},
+        ]}));
+        assert_eq!(listed["jobs"][0]["pairing"]["code"], "ABCD-EFGH");
+        assert_eq!(
+            listed["jobs"][0]["pairing"]["qr"],
+            "https://w/#pair=ABCD-EFGH"
+        );
+        // Their Muxscope did not link in time: no code, and the app offers a new one.
+        assert!(listed["jobs"][1].get("pairing").is_none());
+        assert!(listed["jobs"][0].get("result").is_none());
     }
 }

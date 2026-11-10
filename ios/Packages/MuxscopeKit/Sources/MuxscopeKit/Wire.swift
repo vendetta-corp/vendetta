@@ -805,6 +805,22 @@ public enum WireJobState: String, Codable, Equatable, Sendable {
 	case failed
 }
 
+/// A new instance's pairing code, to hand over.
+public struct WirePairing: Codable, Equatable, Sendable {
+	public let code: String
+	/// What the QR code holds.
+	public let qr: String
+	public let web_url: String
+	public let expires_ms: Int64
+
+	public init(code: String, qr: String, web_url: String, expires_ms: Int64) {
+		self.code = code
+		self.qr = qr
+		self.web_url = web_url
+		self.expires_ms = expires_ms
+	}
+}
+
 /// A slow step's job: an instance or a container project being made,
 /// updated, or removed.
 public struct WireJob: Codable, Equatable, Sendable {
@@ -824,8 +840,11 @@ public struct WireJob: Codable, Equatable, Sendable {
 	public let error: String?
 	public let started_ms: Int64
 	public let ended_ms: Int64?
+	/// An added person's first pairing code, on their `instance_add` once
+	/// done and their Muxscope linked; `pair` makes a new one.
+	public let pairing: WirePairing?
 
-	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?) {
+	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?, pairing: WirePairing?) {
 		self.id = id
 		self.kind = kind
 		self.instance = instance
@@ -836,6 +855,7 @@ public struct WireJob: Codable, Equatable, Sendable {
 		self.error = error
 		self.started_ms = started_ms
 		self.ended_ms = ended_ms
+		self.pairing = pairing
 	}
 }
 
@@ -879,22 +899,6 @@ public struct WireInstance: Codable, Equatable, Sendable {
 		self.current = current
 		self.link = link
 		self.projects = projects
-	}
-}
-
-/// A new instance's pairing code, to hand over.
-public struct WirePairing: Codable, Equatable, Sendable {
-	public let code: String
-	/// What the QR code holds.
-	public let qr: String
-	public let web_url: String
-	public let expires_ms: Int64
-
-	public init(code: String, qr: String, web_url: String, expires_ms: Int64) {
-		self.code = code
-		self.qr = qr
-		self.web_url = web_url
-		self.expires_ms = expires_ms
 	}
 }
 

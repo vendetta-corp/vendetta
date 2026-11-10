@@ -63,6 +63,8 @@ pub struct Link {
     snapshot: Mutex<Snapshot>,
     pool: Mutex<Vec<Client>>,
     dirty: (Mutex<bool>, Condvar),
+    /// Set to connect again at once rather than after the backoff.
+    retry: (Mutex<bool>, Condvar),
     /// The directory this link's supervisor last sent, so it sends again
     /// only when it changes.
     sent: Mutex<Option<Value>>,
@@ -111,6 +113,7 @@ impl Link {
             snapshot: Mutex::new(Snapshot::default()),
             pool: Mutex::new(Vec::new()),
             dirty: (Mutex::new(true), Condvar::new()),
+            retry: (Mutex::new(false), Condvar::new()),
             sent: Mutex::new(None),
         }
     }
@@ -135,6 +138,24 @@ impl Link {
     /// Refreshes the listings soon, after a call that changes them.
     pub fn wake_now(&self) {
         self.wake();
+    }
+
+    /// Connects again at once, cutting short a backoff, as when this
+    /// person's Muxscope has just been set up.
+    pub fn retry_now(&self) {
+        *self.retry.0.lock().unwrap() = true;
+        self.retry.1.notify_all();
+    }
+
+    /// Waits out the backoff before the next attempt, or less if asked to retry.
+    fn backoff(&self, wait: Duration) {
+        let guard = self.retry.0.lock().unwrap();
+        let (mut asked, _) = self
+            .retry
+            .1
+            .wait_timeout_while(guard, wait, |asked| !*asked)
+            .unwrap();
+        *asked = false;
     }
 
     /// A new connection to this person's worker, checked to be theirs.
@@ -285,7 +306,7 @@ fn run(peers: &Arc<Peers>, link: &Arc<Link>) {
             Err(state) => set_state(peers, link, state),
         }
         set_state(peers, link, link.state().min_down());
-        thread::sleep(backoff);
+        link.backoff(backoff);
         backoff = (backoff * 2).min(Duration::from_secs(30));
     }
 }

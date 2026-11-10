@@ -113,6 +113,7 @@ export function parseJobs(value: unknown): Job[] {
     const steps = arr(j.steps).filter((s): s is string => typeof s === "string");
     const error = str(j.error);
     const ended = num(j.ended_ms);
+    const pairing = parsePairing(j.pairing);
     // No instance: the admin's own machine. No step: starting.
     const instance = str(j.instance);
     const step = str(j.step);
@@ -128,6 +129,7 @@ export function parseJobs(value: unknown): Job[] {
         ...(error ? { error } : {}),
         started_ms: num(j.started_ms) ?? 0,
         ...(ended !== undefined ? { ended_ms: ended } : {}),
+        ...(pairing ? { pairing } : {}),
       },
     ];
   });

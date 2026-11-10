@@ -469,6 +469,22 @@ extension SharingTests {
     }
 }
 
+extension SharingTests {
+    /// An added person's first code comes with their job; without one, a code is asked for.
+    func testAnAddedPersonsJobCarriesTheirPairing() throws {
+        let added: JSON = [
+            "id": "j1", "kind": "instance_add", "target": "mira", "steps": ["ready"], "step": "ready", "state": "done",
+            "started_ms": 1,
+            "pairing": ["code": "ABCD", "qr": "https://w/#pair=ABCD", "web_url": "https://w/", "expires_ms": 9],
+        ]
+        let job = try added.decode(WireJob.self)
+        XCTAssertEqual(job.pairing, WirePairing(code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9))
+        let plain: JSON = ["id": "j2", "kind": "instance_add", "target": "ana", "steps": [], "state": "done", "started_ms": 1]
+        let without = try plain.decode(WireJob.self)
+        XCTAssertNil(without.pairing)
+    }
+}
+
 private struct NameCase: Decodable {
     let typed: String
     let name: String?

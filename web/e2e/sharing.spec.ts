@@ -64,6 +64,17 @@ test.describe("people", () => {
     await expect(page.getByRole("region", { name: "Cara" })).toBeVisible();
   });
 
+  test("adding a person whose Muxscope is slow to link offers a new code, never a refusal", async ({ page }) => {
+    await open(page, "#/people");
+    await page.getByRole("button", { name: "Add person" }).click();
+    await dialog(page).getByLabel("Name", { exact: true }).fill("slowstart");
+    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog(page).getByText("Muxscope is still starting")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("cannot be reached")).toHaveCount(0);
+    await dialog(page).getByRole("button", { name: "New pairing code" }).click();
+    await expect(dialog(page).getByText("Pairing code for Slowstart")).toBeVisible();
+  });
+
   test("a sudo that needs a password refuses with the worker's sentence", async ({ page }) => {
     await open(page, "#/people");
     await page.getByRole("button", { name: "Add person" }).click();

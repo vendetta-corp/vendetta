@@ -607,8 +607,9 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
 - `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
   worker_running, endpoint_up, current, link, projects: [{name, machine?}]}]}`: each
   person's projects and machines, never their chats.
-- `add {name, display_name?}` → `{job}`; then `jobs` events until it is `done`, then
-  `pair`.
+- `add {name, display_name?}` → `{job}`; then `jobs` events until it is `done`, which
+  waits for their Muxscope to link and carries its first `pairing` (as `pair` gives it):
+  show it at once. A job done without one (their Muxscope was slow to start) offers `pair`.
 - `pair {name}` → `{code, qr, web_url, expires_ms}`: show the code and a QR of `qr` to
   hand over, with the web address and that their phone needs tailnet access.
 - `update {name?}` → `{job}`.
@@ -637,7 +638,7 @@ A paired admin device can cause `sudo` actions: revoke a lost one at once.
   machine is gone they are deleted as a confirmed deletion, their chats with `topic_deleted`.
 
 `jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
-steps, state, error?, started_ms, ended_ms?}]`: show each step, the failing one's
+steps, state, error?, started_ms, ended_ms?, pairing?}]`: show each step, the failing one's
 `error`, and offer Retry, the same request again. A job with no `instance` acts on the
 admin's own machine (adding a person is one); one with no `step` is starting. Events
 are not replayed: a device asks `jobs {request, action: "list"}` when it connects, as it

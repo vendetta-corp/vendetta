@@ -229,7 +229,8 @@ struct AddPersonSheet: View {
                         JobProgressView(job: added) { start() }
                     }
                     if added.state == .done {
-                        PairingSection(name: name, displayName: shownName)
+                        PairingSection(
+                            name: name, displayName: shownName, given: added.pairing, waitForTap: added.pairing == nil)
                     }
                 } else if job != nil {
                     Section { HStack { ProgressView(); Text("Starting…").foregroundStyle(.secondary) } }
@@ -318,6 +319,10 @@ struct PairingSection: View {
     @Environment(AppModel.self) private var model
     var name: String
     var displayName: String
+    /// The code an added person's job brought; without one, their Muxscope
+    /// was still starting, and a code is made when asked.
+    var given: WirePairing?
+    var waitForTap = false
     @State private var pairing: WirePairing?
     @State private var error: String?
     @State private var loading = false
@@ -355,6 +360,11 @@ struct PairingSection: View {
             } else if let error {
                 Text(error).foregroundStyle(.red)
                 Button("Try Again") { Task { await load() } }
+            } else if waitForTap && !loading {
+                Text("\(displayName)'s Muxscope is still starting. Make a pairing code once it is up.")
+                    .foregroundStyle(.secondary)
+                Button("New Pairing Code", systemImage: "qrcode") { Task { await load() } }
+                    .accessibilityIdentifier("pairing-new")
             } else {
                 HStack { ProgressView(); Text("Making a pairing code…").foregroundStyle(.secondary) }
             }
@@ -363,7 +373,10 @@ struct PairingSection: View {
         } footer: {
             Text("They scan the code in the Muxscope app or type it in the web client. Their phone needs access to this computer's tailnet.")
         }
-        .task { if pairing == nil { await load() } }
+        .task {
+            if let given, pairing == nil { pairing = given }
+            if pairing == nil && !waitForTap { await load() }
+        }
     }
 
     private func load() async {
