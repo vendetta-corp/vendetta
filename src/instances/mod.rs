@@ -229,6 +229,9 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     let system = System::from_environment()?;
     let directory = muxscope_protocol::state_directory();
     if let Command::List { json } = command {
+        if let Ok(loaded) = crate::config::Config::load(config.clone()) {
+            crate::capabilities::configure(&loaded);
+        }
         return list(&system, &directory, json);
     }
     let safety = system.safety()?;
@@ -2080,6 +2083,7 @@ fn capabilities(instance: &Instance) -> serde_json::Value {
                 let mode = modes.get(capability);
                 serde_json::json!({
                     "name": capability.name(),
+                    "available": crate::capabilities::available(capability),
                     "on": mode == registry::Mode::Proxy,
                     "applied": instance
                         .applied

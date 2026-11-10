@@ -551,6 +551,22 @@ export interface InstanceAddress {
 	policy?: string;
 }
 
+export type CapabilityName = "claude" | "git" | "voice";
+
+/**
+ * One of the admin's capabilities a person can take through the admin, on
+ * unless turned off (`people` action `share`, admin only).
+ */
+export interface InstanceCapability {
+	name: CapabilityName;
+	/** They take it from the admin; off, they use their own. */
+	on: boolean;
+	/** The choice is set up on their side; until then an update is due. */
+	applied: boolean;
+	/** The admin has it configured to give. */
+	available: boolean;
+}
+
 /** One person's instance, as the admin's People screen lists it. */
 export interface Instance {
 	name: string;
@@ -570,6 +586,8 @@ export interface Instance {
 	projects: InstanceProject[];
 	/** Their tailnet address, while the Tailscale plugin serves it. */
 	address?: InstanceAddress;
+	/** What they take from the admin, one entry per capability, in order. */
+	capabilities: InstanceCapability[];
 }
 
 export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";

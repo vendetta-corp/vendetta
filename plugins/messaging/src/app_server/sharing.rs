@@ -94,6 +94,14 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 "add" => ("instance_add", picked(&["name", "display_name", "port"])),
                 "pair" => ("instance_pair", json!({"name": text("name")?})),
                 "update" => ("instance_update", picked(&["name"])),
+                "share" => (
+                    "instance_share",
+                    json!({
+                        "name": text("name")?,
+                        "capability": text("capability")?,
+                        "on": args["on"].as_bool().context("Missing on")?,
+                    }),
+                ),
                 "remove_plan" => ("instance_remove_plan", json!({"name": text("name")?})),
                 "remove" => ("instance_remove", json!({"plan": plan()?})),
                 "rename" => (

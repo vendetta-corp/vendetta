@@ -314,13 +314,15 @@ Supervised plugins only:
 |---|---|
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `answer_agent_approval {id, approval_id, allow}` | The owner's answer, from an app device, to the dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again within two minutes, when it runs once. `{id, answered: true, allow}` once the call ended; `rejected: true` when that dialog is no longer open. Never for an agent, the Master, or a schedule. |
-| `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service. |
+| `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service, or, for a person who takes voice from the admin and has none of their own, whether the admin offers one (`provider: "admin"`). |
 | `trigger_schedule {id, hook, run, data?}` | A webhook's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `hook` and `run` (1–128 letters, digits, `-`, `_`, `.`) make its history occurrence `webhook:HOOK:RUN`. `data`, up to 64 KiB, follows the prompt for this run only, fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. Personal hub schedules refuse. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error` with `kept`, the name of a recording kept to send again, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
 | `set_actions {actions}` | What this plugin can do for desktop-wide keys, replacing what it offered before: up to 32 `{name, run, description}`, `name` as `namespace:action` (lowercase letters, digits, and hyphens), `run` the argv started, without a shell, when the action's key is pressed, with any word `{key}` replaced by that key, and `description` up to 80 characters for the desktop's list. `[]` offers none. They end with the connection. The plugin never names a key: the shortcuts plugin gives keys to the names its config lists. |
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
-| `transcribe {audio, max_seconds?}` | Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A up to 32 MiB, to `{text, seconds, cut}`. Only the first `max_seconds` (1–1800, default 1800) are transcribed: `seconds` is how much was, and `cut` says the audio went on. It goes to the service in parts of about two minutes, in order, within 600 s; any part failing fails the call. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own and wait at least 630 s; closing that connection stops the service. |
+| `transcribe {audio, max_seconds?}` | Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A up to 32 MiB, to `{text, seconds, cut}`. Only the first `max_seconds` (1–1800, default 1800) are transcribed: `seconds` is how much was, and `cut` says the audio went on. It goes to the service in parts of about two minutes, in order, within 600 s; any part failing fails the call. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own and wait at least 630 s; closing that connection stops the service. Through the admin, recordings are at most 16 MiB. |
+| `narration` | Supervised plugins: `{available: false}`, or, for a person who takes voice from the admin and the admin narrates, `{available: true, provider: "admin", rewrite}`, `rewrite` the admin's preset (`{provider, model, effort?, timeout_seconds?}`) or null. Waits up to 10 s for the link to the admin. |
+| `narrate_start`, `narrate_piece {reading, text}`, `narrate_end {reading}` | Supervised plugins: the admin's [voice](#voice-for-people), passed on as they are. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
 | `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
 
@@ -519,13 +521,34 @@ only these, with the caller's shares applied:
   `jobs {}`, and the [container project](#container-projects) methods; to the
   admin only, from an instance: `claude_target {machine}`, which makes that machine a
   [Claude proxy](#claude-proxy) target for the instance's uid before its container
-  exists, `{dir}`. The
+  exists, `{dir}`; and [voice](#voice-for-people) (`voice_offer`, `transcribe`,
+  `narrate_start`, `narrate_piece`, `narrate_end`) to people who take it. The
   instance runs them as itself; they take names, URLs, and choices, never commands.
 
 Everything a link says is untrusted input, as a machine's is: keys wrapped with the
 link's person, sizes bounded, events only rereads. A request written when a link ends is
 uncertain: the worker ends its caller's connection unanswered, as for a machine, and
 never repeats it.
+
+### Voice for people
+
+A person who takes voice from the admin (`instance --voice proxy`, the default; their
+worker reads `shared.json` in its state folder) and has no `[transcription]` or
+narration of their own uses the admin's, through the admin's worker, whose credentials
+never leave it. The admin answers only people its registry gives voice, under the uid
+the link came from (the seam's people under `MUXSCOPE_PEER_TEST`):
+
+| Link method | Result |
+|---|---|
+| `voice_offer {}` | `{transcription, narration, rewrite}`: what the admin has configured; `rewrite` is its rewrite preset, never a command. |
+| `transcribe {audio, max_seconds}` | As the worker's own `transcribe`; base64 up to 16 MiB of audio. One at a time per person and four in all (`voice_busy`). Closing the connection stops the service. |
+| `narrate_start {}` | `{reading}`: a reading with the admin's narration voice, its key loaded now and held only while the reading lasts. Two open per person; one unused for two minutes ends. |
+| `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to 4,500 characters a piece and 40,000 a reading, each piece carrying on from those before. |
+| `narrate_end {reading}` | `{}`. |
+
+Failures are `voice_unavailable` (not shared, not configured, or the admin cannot be
+reached), `voice_busy`, `voice_too_large`, and `voice_unknown_reading`. Neither side keeps
+or logs audio or text, and nothing is retried.
 
 ### Keys and entries
 
@@ -635,10 +658,11 @@ otherwise, changing nothing). A paired app device of the admin can therefore cau
 
 | Method | Notes |
 |---|---|
-| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?}]}`: the registry, with each person's project names and machine states over the link; never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
+| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?, capabilities: [{name, on, applied, available}]}]}`: the registry, with each person's project names and machine states over the link; never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
 | `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
+| `instance_share {name, capability: "claude"\|"git"\|"voice", on}` | A job (`instance_update`): `instance update NAME --claude-login\|--git\|--voice proxy\|own`. `unknown_capability` for another name. |
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
 | `instance_remove {plan}` | A job, only while the plan is unchanged. |
 | `instance_rename {name, display_name}` | |

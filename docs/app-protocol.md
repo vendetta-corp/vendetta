@@ -606,8 +606,12 @@ message?, reason?, uncertain?}` as `schedule` does. `list` (every device) replie
 elsewhere), the worker's [instance methods](protocol.md#instances):
 
 - `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
-  worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?}]}`: each
-  person's projects and machines, never their chats. `address`, while the
+  worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?,
+  capabilities: [{name: "claude"|"git"|"voice", on, applied, available}]}]}`: each
+  person's projects and machines, never their chats. `capabilities` says which of the
+  admin's capabilities they take through the admin (`on`, the default) or not, whether
+  that choice is set up on their side yet (`applied`; until then an update is due), and
+  whether the admin has it configured to give (`available`); show one switch each. `address`, while the
   [Tailscale plugin](plugins.md#tailscale) runs: `{state: "answering"|"waiting"|"unavailable"|"off",
   service?, web_url?, port_web_url?, service_web_url?, note, policy?}`; show `note` as is,
   say "Waiting for approval" while `waiting`, and `policy` as code.
@@ -617,6 +621,10 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
 - `pair {name}` → `{code, qr, web_url, expires_ms}`: show the code and a QR of `qr` to
   hand over, with the web address and that their phone needs tailnet access.
 - `update {name?}` → `{job}`.
+- `share {name, capability, on}` → `{job}`: turns one capability on or off for them, as
+  `muxscope instance update NAME --claude-login|--git|--voice proxy|own` does; follow its
+  job, then `instances` again. A refusal (`unknown_capability`, `sudo_password`) is shown as
+  its message; the switch stays as `instances` says.
 - `remove_plan {name}` → `{plan, lines}`; show the lines (their home goes: their
   conversations, chats, paired devices, and container projects), have the name typed,
   then `remove {plan}` → `{job}`.

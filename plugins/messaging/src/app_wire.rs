@@ -840,6 +840,38 @@ pub struct Instance {
     /// Their tailnet address, while the Tailscale plugin serves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<InstanceAddress>,
+    /// What they take from the admin, one entry per capability, in order.
+    pub capabilities: Vec<InstanceCapability>,
+}
+
+/// One of the admin's capabilities a person can take through the admin, on
+/// unless turned off (`people` action `share`, admin only).
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceCapability {
+    pub name: CapabilityName,
+    /// They take it from the admin; off, they use their own.
+    pub on: bool,
+    /// The choice is set up on their side; until then an update is due.
+    pub applied: bool,
+    /// The admin has it configured to give.
+    pub available: bool,
+}
+
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-sharing.md).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityName {
+    /// The admin's Claude login, through the Claude proxy.
+    Claude,
+    /// The admin's git login for its git hosts.
+    Git,
+    /// The admin's transcription and narration.
+    Voice,
 }
 
 /// Where the Tailscale plugin serves an instance: by port, and at its own
