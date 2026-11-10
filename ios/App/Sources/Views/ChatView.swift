@@ -151,7 +151,7 @@ struct ChatView: View {
                 Text(line).accessibilityIdentifier("chat-shared-with")
             }
             // A stopped chat auto-delete will remove says when.
-            if state == .exited, info.deletesMs != nil {
+            if state == .exited, info.deletesMs != nil, !model.simple {
                 Text("·")
                 DeletesIn(deletesMs: info.deletesMs)
             }

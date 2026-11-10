@@ -365,6 +365,20 @@ struct StateIcon: View {
 /// or a manager: an agent with a team of others and the owner's request.
 /// What it runs with comes first, then the projects, most recently used
 /// first and searched from the bar that always shows.
+/// The New Agent sheet's project search, left out once Simple mode has its project.
+private struct ProjectSearch: ViewModifier {
+    var enabled: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search projects")
+        } else {
+            content
+        }
+    }
+}
+
 struct NewAgentSheet: View {
     enum Kind: String, CaseIterable, Identifiable {
         case agent = "Agent", manager = "Manager"
@@ -404,6 +418,7 @@ struct NewAgentSheet: View {
     @State private var makingProject = false
     /// A new agent's first message, sent once it takes input.
     @State private var message = ""
+    @FocusState private var writing: Bool
 
     /// Without the server's options, the providers a launch takes.
     static let providers = ["claude", "codex", "omp", "opencode"]
@@ -441,15 +456,34 @@ struct NewAgentSheet: View {
         let managing = kind == .manager
         NavigationStack {
             List {
-                if simple {
-                    // The message first: the project list can be long.
+                if simple, let session = launchProjects.first(where: { $0.name == chosen }) {
+                    // Simple, in two steps: the project, then what to say to the agent there.
+                    Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: "folder.fill").foregroundStyle(.tint).frame(width: 28)
+                            Text(session.name).font(.body.weight(.medium)).lineLimit(2)
+                            Spacer(minLength: 4)
+                            Button("Change") {
+                                Haptics.select()
+                                withAnimation(.snappy) { chosen = nil }
+                            }
+                            .disabled(starting != nil)
+                            .accessibilityIdentifier("new-agent-change-project")
+                        }
+                    } header: {
+                        Text("Project")
+                    }
                     Section {
                         TextField("What should it do?", text: $message, axis: .vertical)
-                            .lineLimit(2...6)
+                            .lineLimit(3...8)
+                            .focused($writing)
                             .accessibilityIdentifier("new-agent-message")
                     } header: {
                         Text("First message")
+                    } footer: {
+                        Text("Optional. It gets your message once it is ready.")
                     }
+                } else if simple {
                     projectSection
                 } else {
                     advanced(managing: managing)
@@ -457,7 +491,7 @@ struct NewAgentSheet: View {
             }
             .listSectionSpacing(.compact)
             .scrollDismissesKeyboard(.interactively)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search projects")
+            .modifier(ProjectSearch(enabled: !(simple && chosen != nil), query: $query))
             .navigationTitle(managing ? "New Manager" : "New Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -727,7 +761,13 @@ struct NewAgentSheet: View {
                 Button {
                     if managing || simple {
                         Haptics.select()
-                        chosen = session.name
+                        if simple {
+                            withAnimation(.snappy) { chosen = session.name }
+                            query = ""
+                            writing = true
+                        } else {
+                            chosen = session.name
+                        }
                     } else {
                         start(session)
                     }
@@ -738,7 +778,8 @@ struct NewAgentSheet: View {
                             Text(session.name).font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
                             if let by = session.sharedBy {
                                 Text("Shared by \(by)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            } else {
+                            } else if !simple || launchProjects.filter({ $0.name == session.name }).count > 1 {
+                                // Simple shows a folder only to tell two projects of one name apart.
                                 Text(session.shortPath)
                                     .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             }
@@ -798,7 +839,9 @@ struct NewAgentSheet: View {
             let named = launchProjects.first { $0.name == chosen }?.name
             if launchProjects.isEmpty {
                 Text("Project")
-            } else if managing || simple {
+            } else if simple {
+                Text("Choose a project")
+            } else if managing {
                 Text("Project · \(named ?? "choose one")")
             } else if !otherProjects && query.isEmpty {
                 Text("Project")
