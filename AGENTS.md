@@ -68,6 +68,7 @@ messaging is explicitly configured.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
 - `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each machine, each instance's host Claude and machines) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `git.rs` is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each instance's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` for an instance, through `instance set-url` as them).
 - `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -509,6 +510,15 @@ messaging is explicitly configured.
   host's cookies, and never answers `401`. An instance's git config includes the proxy's
   `gitconfig` once (`--git proxy`, the default) or not at all (`--git own`); a machine's
   `/etc/gitconfig` includes the mounted one.
+- Tailscale serve entries are the `tailscale` plugin's while it runs; the core and
+  `muxscope instance` never run `tailscale` then, and without it work by port as before.
+  It changes only entries it made or took over for a target (`tailscale/owned.json`),
+  never another, and never changes the tailnet's policy or approves anything. A name
+  becomes the address in use only once it answers from this machine, and goes back to
+  the port after three misses; only a `public_url` that is a target's own port or name
+  address changes. The port entry stays while the target lives, so no paired device
+  loses its address. A name waiting for approval says so, with the one-time step, in
+  `instance list` and the apps' People.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,
@@ -596,6 +606,11 @@ ssh remotes, a `push = false` host, refusals that never reach the host, the host
 a rotated token loaded again, a failing token command, the status, the target's removal, and no
 token in any log; `tests/machines.py` pushes from inside a machine, and `tests/instances.py`
 checks the git step.
+Tailscale plugin changes also run `python3 tests/tailscale.py`, which has an owned worker
+supervise the real plugin on stand-in `tailscale` and `curl` (`tests/stand_in_instances.py`)
+with `muxscope instance` on a fake root: the admin's port taken over and other entries kept,
+a name waiting for approval, the switch once it answers, back after misses, an untagged
+node, a taken port, and removal; never the real tailnet.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.

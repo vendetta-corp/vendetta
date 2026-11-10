@@ -19,6 +19,7 @@ plugin can ask but never decide.
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 | `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
+| `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`muxscope.TAILNET`, `muxscope-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
@@ -70,6 +71,48 @@ cookies and challenges from the client. Each target has at most 8 git connection
 uid 24, and the plugin 64. Each request is logged with its target, host, repo, status,
 and size, never a header or body. See [machines](machines.md#your-git-login) and
 [instances](instances.md#git).
+
+### Tailscale
+
+```toml
+[plugins.tailscale]
+# admin = "muxscope"            # your name: svc:muxscope; "" serves you by port only
+# prefix = "muxscope-"          # each person's: svc:muxscope-ana; "" serves them by port only
+# tailscale = ["sudo", "-n", "tailscale"]  # what may change what tailscale serves
+# curl = "curl"                 # checks a name answers
+```
+
+The plugin serves your app endpoint (`[plugins.messaging.app] listen`) and each
+[instance](instances.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
+machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
+its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
+that each name answers with an HTTPS request from this machine.
+
+A new name answers only once a tailnet admin approves this machine as its host, once
+per name. Until then the address in use stays the port's, and `muxscope instance list`
+and People in the apps show the step: approve it under
+[Services](https://login.tailscale.com/admin/services) in the admin console, or add it to
+the tailnet policy's `autoApprovers`, with a grant if the policy does not already let
+people reach it:
+
+```json
+"autoApprovers": {"services": {"svc:muxscope-ana": ["tag:server"]}},
+"grants": [{"src": ["autogroup:member"], "dst": ["svc:muxscope-ana"], "ip": ["443"]}]
+```
+
+Once a name answers, the worker makes it the address in use: your `public_url`, or the
+instance's (in its registry entry and its own config). New pairing codes, QR links,
+and web addresses use the name from then on. The port entry stays, so devices paired at
+it keep working. A name that misses three checks in a row goes back to the port. Only a
+`public_url` that is a target's own port or name address changes; one you set to
+anything else stays.
+
+The plugin changes only what it serves for a target (`tailscale/owned.json` in the state
+directory), takes over an existing port entry that already proxies to the target, and
+never touches another entry. When an instance goes, so do its port and its name. An
+untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
+ports work as before. Without the plugin, `instance add` and `remove` run
+`tailscale serve` for the port themselves.
 
 ## Turning one on
 

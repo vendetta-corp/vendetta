@@ -605,8 +605,11 @@ message?, reason?, uncertain?}` as `schedule` does. `list` (every device) replie
 elsewhere), the worker's [instance methods](protocol.md#instances):
 
 - `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
-  worker_running, endpoint_up, current, link, projects: [{name, machine?}]}]}`: each
-  person's projects and machines, never their chats.
+  worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?}]}`: each
+  person's projects and machines, never their chats. `address`, while the
+  [Tailscale plugin](plugins.md#tailscale) runs: `{state: "answering"|"waiting"|"unavailable"|"off",
+  service?, web_url?, port_web_url?, service_web_url?, note}`; show `note` as is, and say
+  "Waiting for approval" while `waiting`.
 - `add {name, display_name?}` → `{job}`; then `jobs` events until it is `done`, which
   waits for their Muxscope to link and carries its first `pairing` (as `pair` gives it):
   show it at once. A job done without one (their Muxscope was slow to start) offers `pair`.
