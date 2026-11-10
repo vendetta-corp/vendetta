@@ -48,6 +48,16 @@ struct SettingsView: View {
             }
             .quietSettingsRow()
 
+            if model.providersShown {
+                SectionLabel(title: "Connections").quietSettingsRow(separator: false)
+                NavigationLink(value: Route.connections) {
+                    SettingsLabel("Connections", symbol: "link", color: .blue)
+                }
+                .accessibilityIdentifier("settings-connections")
+                .quietSettingsRow()
+                note("Accounts and services you connect to Muxscope, and those the admin gives you.")
+            }
+
             SectionLabel(title: "Sharing").quietSettingsRow(separator: false)
             NavigationLink(value: Route.sharing) {
                 SettingsLabel("Sharing", symbol: "person.2", color: .teal)

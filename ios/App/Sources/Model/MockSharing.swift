@@ -13,7 +13,7 @@ import MuxscopeKit
 ///   -UITestJobFail image          the next job fails at that step
 ///   -UITestRevokeAfter 4          Ana ends the recipes share after 4 seconds
 ///   -UITestPromptAfter 4          Ana prompts Grocery list after 4 seconds
-///   -UITestShareRefuse            switching a capability needs sudo's password (MUX_SHARE_REFUSE)
+///   -UITestShareRefuse            switching a provider needs sudo's password (MUX_SHARE_REFUSE)
 final class MockSharing: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockSharing()
 
@@ -55,15 +55,6 @@ final class MockSharing: @unchecked Sendable {
 
     init() { world() }
 
-    /// What a person takes from the admin: Claude and git it gives, voice it has not set up.
-    static func capabilities(claude: Bool = true, git: Bool = true, gitApplied: Bool = true) -> JSON {
-        [
-            ["name": "claude", "on": .bool(claude), "applied": true, "available": true],
-            ["name": "git", "on": .bool(git), "applied": .bool(gitApplied), "available": true],
-            ["name": "voice", "on": true, "applied": true, "available": false],
-        ]
-    }
-
     /// A launch argument's value, else the environment's (isim passes only the environment).
     static func option(_ argument: String, _ variable: String) -> String? {
         UITestScenario.argument(argument) ?? ProcessInfo.processInfo.environment[variable]
@@ -93,7 +84,7 @@ final class MockSharing: @unchecked Sendable {
                 "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8798, "web_url": "https://host.tailnet.ts.net:8798",
                 "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                 "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
-                "capabilities": Self.capabilities(gitApplied: false),
+                "providers": MockProviders.peopleProviders(gitApplied: false, own: "ana-lee"),
                 "address": [
                     "state": "waiting", "service": "svc:muxscope-ana", "web_url": "https://host.tailnet.ts.net:8798/",
                     "note": "muxscope-ana.tailnet.ts.net is waiting for approval. First define svc:muxscope-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name muxscope-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
@@ -103,7 +94,7 @@ final class MockSharing: @unchecked Sendable {
             [
                 "name": "boris", "display_name": "Boris", "uid": 1002, "port": 8799, "web_url": "https://host.tailnet.ts.net:8799",
                 "state": "ready", "worker_running": false, "endpoint_up": false, "current": false, "link": "unreachable",
-                "projects": [], "capabilities": Self.capabilities(claude: false),
+                "projects": [], "providers": MockProviders.peopleProviders(model: false),
             ],
         ]
         projects = [
@@ -470,7 +461,7 @@ final class MockSharing: @unchecked Sendable {
                     "name": .string(name), "display_name": .string(display), "uid": .number(Double(1003 + self.instances.count)),
                     "port": .number(Double(port)), "web_url": .string("https://host.tailnet.ts.net:\(port)"), "state": "ready",
                     "worker_running": true, "endpoint_up": true, "current": true, "link": "linked", "projects": [],
-                    "capabilities": Self.capabilities(),
+                    "providers": MockProviders.peopleProviders(),
                 ])
                 self.people.append(["name": .string(name), "display_name": .string(display), "admin": false, "me": false, "state": "linked"])
                 self.projects[name] = []
@@ -510,9 +501,10 @@ final class MockSharing: @unchecked Sendable {
             ok(["job": .string(job)])
         case "share":
             guard instance(name) != nil else { return fail("unknown", "No such person.") }
-            let capability = args["capability"].string ?? ""
-            guard WireCapabilityName(rawValue: capability) != nil else {
-                return fail("unknown_capability", "\(capability) is not one people take.")
+            let provider = args["provider"].string ?? ""
+            let given = instance(name)?["providers"]?.array ?? []
+            guard given.contains(where: { $0["id"].string == provider && $0["origin"].string == "admin" }) else {
+                return fail("unknown_capability", "\(provider) is not one people take.")
             }
             let on = args["on"].bool ?? true
             if MockSharing.option("-UITestShareRefuse", "MUX_SHARE_REFUSE") != nil {
@@ -520,11 +512,11 @@ final class MockSharing: @unchecked Sendable {
             }
             let job = startJob(socket, kind: "instance_update", instance: nil, target: name, steps: Self.updateSteps) {
                 for index in self.instances.indices where self.instances[index]["name"]?.string == name {
-                    let list = self.instances[index]["capabilities"]?.array ?? []
-                    self.instances[index]["capabilities"] = .array(list.map { entry in
-                        guard entry["name"].string == capability, case .object(var fields) = entry else { return entry }
-                        fields["on"] = .bool(on)
-                        fields["applied"] = true
+                    let list = self.instances[index]["providers"]?.array ?? []
+                    self.instances[index]["providers"] = .array(list.map { entry in
+                        guard entry["id"].string == provider, case .object(var fields) = entry else { return entry }
+                        fields["state"] = ["status": .string(on ? "shared" : "off")]
+                        fields["actions"] = [.string(on ? "unshare" : "share")]
                         return .object(fields)
                     })
                 }

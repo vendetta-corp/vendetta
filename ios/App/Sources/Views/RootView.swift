@@ -117,6 +117,7 @@ struct RouteDestination: View {
         case .people: PeopleView()
         case .sharing: SharesView()
         case .claudeLogin: ClaudeLoginView().modifier(AdvancedNote())
+        case .connections: ConnectionsView()
         case .overview: CanvasScreen().modifier(AdvancedNote())
         }
     }

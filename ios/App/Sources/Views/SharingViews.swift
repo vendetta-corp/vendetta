@@ -783,6 +783,8 @@ struct NewContainerProjectSheet: View {
     @State private var starting = false
     /// Why the worker refused the last Create, shown under the fields until something changes.
     @State private var refused: String?
+    /// A provider's project source whose items are being picked from.
+    @State private var picking: ProviderSource?
 
     var body: some View {
         NavigationStack {
@@ -821,6 +823,17 @@ struct NewContainerProjectSheet: View {
             }
             .onChange(of: [name, url, path, instance, source.rawValue]) { refused = nil }
             .task { if model.state.admin { await model.refreshPeople() } }
+            .task { if model.providers == nil { await model.refreshProviders() } }
+            .sheet(item: $picking) { offer in
+                ProviderItemsPicker(source: offer) { item in
+                    // As the URL path does: a clone named after its URL.
+                    source = .clone
+                    url = item.clone_url
+                    name = ""
+                    create(item.source, makeGit: false)
+                }
+                .environment(model)
+            }
             .alert("Make it a git repository?", isPresented: $askGit) {
                 Button("Make it a git repository") { if let sent { create(sent, makeGit: true) } }
                 Button("Cancel", role: .cancel) {}
@@ -896,6 +909,17 @@ struct NewContainerProjectSheet: View {
                 case .clone:
                     Text("\(folded.map { "Makes ~/projects/\($0)" } ?? "Cloned into ~/projects"), with \(instance.isEmpty ? "your" : "their") git credentials.")
                         .accessibilityIdentifier("container-name-preview")
+                }
+            }
+        }
+        // Each connected provider's project source, beside the URL: this person's own projects only.
+        if folder == nil, instance.isEmpty, source != .existing, let sources = model.providers?.projectSources, !sources.isEmpty {
+            Section {
+                ForEach(sources) { provider in
+                    ProjectSourceButton(source: provider) {
+                        Haptics.select()
+                        picking = provider
+                    }
                 }
             }
         }

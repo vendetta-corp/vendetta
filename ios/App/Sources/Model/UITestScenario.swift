@@ -214,6 +214,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     private func handle(_ frame: JSON) {
         if MockSharing.shared.handle(frame, self) { return }
+        if MockProviders.shared.handle(frame, self) { return }
         switch frame["type"].string {
         case "hello":
             if Self.resumes, frame["token"].string == MockServer.token, frame["epoch"] == "mock",
@@ -1533,6 +1534,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
         })
         snapshot["seq"] = .number(Double(seq))
+        if MockProviders.on, case .object(var features) = snapshot["features"] {
+            features["providers"] = 1
+            snapshot["features"] = .object(features)
+        }
         if MockSharing.on, case .object(var features) = snapshot["features"] {
             features["admin"] = .bool(MockSharing.shared.admin)
             snapshot["features"] = .object(features)
