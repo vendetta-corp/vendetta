@@ -357,7 +357,8 @@ struct MachinePanel: View {
     var instance: String?
     var project: String
     @State private var busy: String?
-    @State private var purge = false
+    /// For a folder the person brought: whether it goes too; one Muxscope made always does.
+    @State private var deleteFolder = false
     @State private var plan: RemovalPlan?
     @State private var removeJob: String?
     @State private var recreateJob: String?
@@ -487,8 +488,10 @@ struct MachinePanel: View {
                         Section("Removing") { JobProgressView(job: job) { if let plan { remove(plan) } } }
                     } else {
                         Section {
-                            if !model.simple {
-                                Toggle("Also delete volumes and clone", isOn: $purge)
+                            // A folder the person brought is theirs to keep.
+                            if machine.origin == .existing {
+                                Toggle("Also delete \(ProjectSession(name: project, cwd: machine.repo).shortPath)", isOn: $deleteFolder)
+                                    .accessibilityIdentifier("machine-delete-folder")
                             }
                             Button(role: .destructive) { Task { await planRemoval() } } label: {
                                 Label(model.simple ? "Remove Project…" : "Remove Container Project…", systemImage: "trash")
@@ -500,7 +503,10 @@ struct MachinePanel: View {
                                 if let removeRefused {
                                     Text(removeRefused).foregroundStyle(.red).accessibilityIdentifier("machine-remove-refused")
                                 }
-                                Text(model.simple ? "Anyone it is shared with loses it first." : "Its shares end first. \(machine.repo) itself is never touched.")
+                                Text(
+                                    machine.origin == .existing
+                                        ? "Its machine, volumes, and clone go; your folder stays unless you say so. Anyone it is shared with loses it first."
+                                        : "Its machine, volumes, clone, and folder go. Anyone it is shared with loses it first.")
                             }
                         }
                     }
@@ -563,11 +569,11 @@ struct MachinePanel: View {
             }
             .sheet(item: $plan) { plan in
                 RemovalSheet(
-                    title: "Remove \(project)?", warning: nil, lines: plan.lines, confirmName: nil,
-                    force: !(machine?.unfetched ?? []).isEmpty, action: "Remove"
-                ) { force in
+                    title: "Remove \(project)?", warning: nil, lines: plan.plainLines, confirmName: nil,
+                    losses: plan.warnings, action: plan.warnings.isEmpty ? "Remove" : "Remove and Lose It"
+                ) {
                     self.plan = plan
-                    remove(plan, force: force)
+                    remove(plan)
                 }
             }
         }
@@ -644,7 +650,7 @@ struct MachinePanel: View {
     private func planRemoval() async {
         busy = "remove"
         defer { busy = nil }
-        switch await model.sharing(.removeProjectPlan(instance: instance, name: project, purge: purge)) {
+        switch await model.sharing(.removeProjectPlan(instance: instance, name: project, deleteFolder: deleteFolder)) {
         case .done(let value):
             if let plan = RemovalPlan(value) { self.plan = plan } else {
                 model.toast = .init(text: "Muxscope sent a plan this app cannot read", isError: true)
@@ -654,10 +660,10 @@ struct MachinePanel: View {
         }
     }
 
-    private func remove(_ plan: RemovalPlan, force: Bool = false) {
+    private func remove(_ plan: RemovalPlan) {
         removeRefused = nil
         Task {
-            switch await model.startJob(.removeProject(instance: instance, plan: plan.plan, force: force), inline: true) {
+            switch await model.startJob(.removeProject(instance: instance, plan: plan.plan), inline: true) {
             case .done(let value): removeJob = startedJob(value)
             case .refused(let message, _): removeRefused = message
             case .uncertain(let message): removeRefused = "\(message) It may have started; look before trying again."
@@ -686,11 +692,11 @@ struct RemovalSheet: View {
     var warning: String?
     var lines: [String]
     var confirmName: String?
-    var force = false
+    /// What would be lost, said plainly before the button.
+    var losses: [String] = []
     var action: String
-    var remove: (_ force: Bool) -> Void
+    var remove: () -> Void
     @State private var typed = ""
-    @State private var dropBranches = false
 
     var body: some View {
         NavigationStack {
@@ -703,13 +709,18 @@ struct RemovalSheet: View {
                         Text(line).font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if force {
+                if !losses.isEmpty {
                     Section {
-                        Toggle("Drop the unfetched branches", isOn: $dropBranches)
-                            .accessibilityIdentifier("removal-force")
-                    } footer: {
-                        Text("Fetch them first to keep them.")
+                        ForEach(Array(losses.enumerated()), id: \.offset) { _, loss in
+                            Label(loss, systemImage: "exclamationmark.triangle.fill")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } header: {
+                        Text("Will Be Lost")
                     }
+                    .accessibilityIdentifier("removal-losses")
                 }
                 if let confirmName {
                     Section {
@@ -723,10 +734,10 @@ struct RemovalSheet: View {
                 }
                 Section {
                     Button(action, role: .destructive) {
-                        remove(dropBranches)
+                        remove()
                         dismiss()
                     }
-                    .disabled((confirmName != nil && typed != confirmName) || (force && !dropBranches))
+                    .disabled(confirmName != nil && typed != confirmName)
                     .accessibilityIdentifier("removal-confirm")
                 }
             }
