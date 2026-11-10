@@ -169,6 +169,18 @@ struct ChatView: View {
     /// opens there. Reading earlier messages never follows new ones.
     private var atBottom: Bool { puller.nearEnd }
 
+    /// The shown messages an "Interrupted" mark goes under, from every message
+    /// the turn has (its status included), and whether the newest shown has one.
+    private static func interruptMarks(_ all: [Message], _ rows: [ChatRow]) -> (Set<String>, Bool) {
+        let shown = rows.flatMap(\.messages)
+        let marks = Message.interruptedAt(all: all, shown: shown)
+        return (marks, shown.last.map { marks.contains($0.id) } ?? false)
+    }
+
+    private static func marked(_ row: ChatRow, _ marks: Set<String>) -> Bool {
+        row.messages.contains { marks.contains($0.id) }
+    }
+
     var body: some View {
         let all = messages
         let start = max(0, all.count - shown)
@@ -190,6 +202,8 @@ struct ChatView: View {
         // The running turn's run: nothing the owner or a final reply said follows it.
         let turn = rows.lastIndex { row in row.messages.contains { $0.from == .owner || $0.isFinal } } ?? -1
         let working = running ? rows.indices.last { $0 > turn && rows[$0].isFolded } : nil
+        // Where an app interrupted a turn: under the last shown message at or before it.
+        let (interruptMarks, lastMarked) = Self.interruptMarks(expanded, rows)
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
@@ -222,9 +236,6 @@ struct ChatView: View {
                             .padding(.top, 80)
                     }
                     let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    // Where an app interrupted a turn: under the last shown message at or before it.
-                    let shown = rows.flatMap(\.messages)
-                    let interruptMarks = Message.interruptedAt(all: messages, shown: shown)
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         let start = row.messages[0]
                         if index == 0 || !Calendar.current.isDate(rows[index - 1].messages.last!.date, inSameDayAs: start.date) {
@@ -262,14 +273,14 @@ struct ChatView: View {
                             }
                         }
                         // Where an app interrupted the turn, kept with the chat for every device.
-                        if row.messages.contains(where: { interruptMarks.contains($0.id) }) {
+                        if Self.marked(row, interruptMarks) {
                             InterruptedMark()
                         }
                     }
                     // This device ended the turn: said under its last message, until a newer one
                     // or until the server marks that message itself.
                     if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }),
-                        !(shown.last.map { interruptMarks.contains($0.id) } ?? false)
+                        !lastMarked
                     {
                         InterruptedMark()
                     }
@@ -389,7 +400,7 @@ struct ChatView: View {
                         // The bar reads the tool calls itself: they change all through a turn.
                         WorkingBar(
                             status: status, tool: { showTools ? feed.currentTool : nil },
-                            queued: feed.queued ? topic : nil
+                            queued: feed.queued ? topic : nil, turn: { feed.messages }
                         ) {
                             if model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, compact: true)
