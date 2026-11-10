@@ -48,13 +48,16 @@ export function Pairing() {
           <Logo size={20} />
           muxscope
         </h1>
-        <p className="lead">Pair this browser with your workstation to see and talk to your agents.</p>
+        <p className="lead">Pair this browser with Muxscope to see and talk to your agents.</p>
         <ol className="pairing__steps">
-          <li>
-            On the workstation run <code>muxscope-messaging app pair</code>.
-          </li>
-          <li>Paste the link it prints, or enter the server and code.</li>
+          <li>Ask whoever set up Muxscope for you for a pairing link or code.</li>
+          <li>Paste the link, or enter the server and code.</li>
         </ol>
+        {/* The command is for whoever runs Muxscope themselves, not the person they pair. */}
+        <details className="pairing__self small muted">
+          <summary>Set it up yourself</summary>
+          On the computer Muxscope runs on, run <code>muxscope-messaging app pair</code> and paste the link it prints.
+        </details>
         <form
           className="form"
           onSubmit={(e) => {

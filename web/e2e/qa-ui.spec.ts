@@ -159,3 +159,12 @@ test("the pairing code's QR sits in the middle of its sheet", async ({ page }) =
   const frame = (await sheet(page).locator(".dialog__body").boundingBox())!;
   expect(Math.abs(code.x + code.width / 2 - (frame.x + frame.width / 2))).toBeLessThanOrEqual(2);
 });
+
+test("the pairing page asks a person for a link or code, the command only behind Set it up yourself", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await expect(page.getByText("Ask whoever set up Muxscope for you for a pairing link or code.")).toBeVisible();
+  await expect(page.getByText("muxscope-messaging app pair")).toBeHidden();
+  await page.getByText("Set it up yourself").tap();
+  await expect(page.getByText("muxscope-messaging app pair")).toBeVisible();
+});
