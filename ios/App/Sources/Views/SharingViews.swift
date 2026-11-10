@@ -345,6 +345,8 @@ struct MachinePanel: View {
     @State private var removeJob: String?
     @State private var recreateJob: String?
     @State private var confirmRecreate = false
+    /// A start or stop asked for here, until the listed state shows it.
+    @State private var change: MachineChange?
 
     var body: some View {
         let list = model.containerProjects[instance ?? ""]
@@ -356,8 +358,12 @@ struct MachinePanel: View {
                     Section {
                         LabeledContent {
                             HStack(spacing: 6) {
-                                Circle().fill(color(machine.state)).frame(width: 8, height: 8)
-                                Text(machine.state.label)
+                                if let change, !change.settled(machine.state) {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Circle().fill(color(machine.state)).frame(width: 8, height: 8)
+                                }
+                                Text(machine.shownState(change))
                             }
                         } label: {
                             Text("State")
@@ -372,7 +378,7 @@ struct MachinePanel: View {
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
                         }
-                        if let error = machine.error {
+                        if let error = machine.shownError(change) {
                             Text(error).font(.footnote).foregroundStyle(.red)
                         }
                     } header: {
@@ -388,8 +394,13 @@ struct MachinePanel: View {
                         }
                     }
                     Section {
-                        if machine.canStart { action("Start", "play.fill", "start") }
-                        if machine.canStop { action("Stop", "stop.fill", "stop") }
+                        // While a start or stop settles, neither is offered again.
+                        if machine.canStart && change.map({ $0.settled(machine.state) }) ?? true {
+                            action("Start", "play.fill", "start")
+                        }
+                        if machine.canStop && change.map({ $0.settled(machine.state) }) ?? true {
+                            action("Stop", "stop.fill", "stop")
+                        }
                         if machine.canFetch { action("Fetch Branches", "arrow.down.circle", "fetch") }
                         action("Update Muxscope Inside", "arrow.up.circle", "update")
                         Button { confirmRecreate = true } label: { Label("Recreate…", systemImage: "arrow.triangle.2.circlepath") }
@@ -428,8 +439,8 @@ struct MachinePanel: View {
             .refreshable { await model.refreshContainerProjects(instance: instance) }
             .task { await model.refreshContainerProjects(instance: instance) }
             .onChange(of: model.jobs.all.filter { !$0.running }.count) {
-                // A finished job changed the machine: read it again.
-                Task { await model.refreshContainerProjects(instance: instance) }
+                // A finished job changed the machine: read it again until it shows.
+                Task { await settle() }
             }
             .confirmationDialog("Recreate \(project)?", isPresented: $confirmRecreate, titleVisibility: .visible) {
                 Button(machine?.state == .running ? "Stop and Recreate" : "Recreate", role: .destructive) { recreate() }
@@ -464,9 +475,16 @@ struct MachinePanel: View {
         Button {
             Task {
                 busy = name
-                await model.change(.machine(name, instance: instance, name: project), success: "\(project): \(title.lowercased()) done")
+                let asked: MachineChange? = name == "start" ? .starting : name == "stop" ? .stopping : nil
+                if asked != nil { change = asked }
+                let outcome = await model.change(.machine(name, instance: instance, name: project), success: success(name, title))
                 busy = nil
-                await model.refreshContainerProjects(instance: instance)
+                if case .done = outcome {
+                    await settle()
+                } else {
+                    change = nil
+                    await model.refreshContainerProjects(instance: instance)
+                }
             }
         } label: {
             HStack {
@@ -476,6 +494,27 @@ struct MachinePanel: View {
         }
         .disabled(busy != nil)
         .accessibilityIdentifier("machine-\(name)")
+    }
+
+    /// What a done action says: Fetch says what it brought over (contract #8).
+    private func success(_ name: String, _ title: String) -> String {
+        switch name {
+        case "start": "\(project) is starting"
+        case "stop": "\(project) is stopping"
+        default: "\(project): \(title.lowercased()) done"
+        }
+    }
+
+    /// Reads the machine again until a start or stop asked for shows, the
+    /// worker relinking it within seconds; at most about 30 seconds.
+    private func settle() async {
+        for _ in 0..<20 {
+            await model.refreshContainerProjects(instance: instance)
+            let state = model.containerProjects[instance ?? ""]?.first { $0.name == project }?.state
+            guard let wanted = change, let state, !wanted.settled(state) else { break }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+        change = nil
     }
 
     private func recreate() {

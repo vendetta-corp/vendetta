@@ -605,9 +605,29 @@ final class MockSharing: @unchecked Sendable {
                 }
             }
             ok(["job": .string(job)])
-        case "start": machine { $0["state"] = "running" }
-        case "stop": machine { $0["state"] = "stopped" }
-        case "fetch": machine { $0["unfetched"] = [] }
+        // As the worker's: a start reads stopped until the machine links, a stop reads
+        // its link ended first; each settles a few seconds later.
+        case "start", "stop":
+            guard let index else { return fail("unknown", "No such container project.") }
+            let target = action == "start" ? "running" : "stopped"
+            if action == "stop" {
+                projects[owner]![index]["state"] = "unreachable"
+                projects[owner]![index]["error"] = "The machine's event channel closed"
+            }
+            ok(["name": .string(name ?? ""), "said": .string(action == "start" ? "Started \(name ?? "")" : "Stopped \(name ?? "")")])
+            let settled = name
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == settled {
+                    self.projects[owner]![at]["state"] = .string(target)
+                    self.projects[owner]![at]["error"] = nil
+                }
+            }
+        case "fetch":
+            guard let index else { return fail("unknown", "No such container project.") }
+            let count = projects[owner]![index]["unfetched"]?.array?.count ?? 0
+            projects[owner]![index]["unfetched"] = []
+            ok(["name": .string(name ?? ""), "said": .string("Fetched \(count) branches into the machine/ remote")])
         case "update": machine { $0["image_current"] = true }
         case "recreate":
             guard let index, let name else { return fail("unknown", "No such container project.") }

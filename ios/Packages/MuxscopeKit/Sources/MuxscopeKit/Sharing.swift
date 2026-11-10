@@ -298,8 +298,30 @@ extension WireContainerState {
         case .running: "Running"
         case .stopped: "Stopped"
         case .unreachable: "Not reachable"
-        case .unavailable: "Runtime unavailable"
+        case .unavailable: "Unavailable"
         case .absent: "Not made yet"
+        }
+    }
+}
+
+/// A start or stop the machine panel asked for, until the machine's listed
+/// state shows it done.
+public enum MachineChange: Equatable, Sendable {
+    case starting, stopping
+
+    public var label: String {
+        switch self {
+        case .starting: "Starting…"
+        case .stopping: "Stopping…"
+        }
+    }
+
+    /// Whether the listed state shows it done. A machine being stopped reads
+    /// unreachable first, as its link ends: still stopping.
+    public func settled(_ state: WireContainerState) -> Bool {
+        switch self {
+        case .starting: state == .running || state == .unavailable
+        case .stopping: state == .stopped || state == .absent || state == .unavailable
         }
     }
 }
@@ -307,6 +329,21 @@ extension WireContainerState {
 extension WireContainerProject {
     public static func list(_ value: JSON) -> [WireContainerProject] {
         ChatState.each(value["projects"], WireContainerProject.self)
+    }
+
+    /// The state the machine panel shows: a change it asked for until it
+    /// settles, else the listed state, never the link's own error.
+    public func shownState(_ change: MachineChange?) -> String {
+        if let change, !change.settled(state) { return change.label }
+        return state.label
+    }
+
+    /// The error worth showing beside the state: none while a change settles,
+    /// and none for a link that merely ended, which the state already says.
+    public func shownError(_ change: MachineChange?) -> String? {
+        guard let error, !error.isEmpty, change.map({ $0.settled(state) }) ?? true else { return nil }
+        if state == .unreachable && error.localizedCaseInsensitiveContains("channel closed") { return nil }
+        return error
     }
 
     /// What the machine panel offers in its state.
