@@ -923,6 +923,21 @@ function useSummaries() {
  * views, or history. A project's ended chats follow its live ones, greyed,
  * the newest few shown; tapping one resumes it.
  */
+/** Simple mode's tap on an ended chat: confirm resuming its conversation, else open the chat. */
+export function useResumeEnded(onConfirm: (c: Confirmation) => void) {
+  const history = useApp((s) => s.history);
+  const online = useApp((s) => s.link.kind === "online");
+  useEffect(() => {
+    // Ended chats resume from their history entries.
+    if (online && !store.history && !store.historyLoading) store.refreshHistory();
+  }, [online]);
+  return (topic: Topic) => {
+    const entry = history?.find((e) => e.topic === topic.id && e.exited);
+    if (entry) onConfirm(resumeConfirmation(entry));
+    else store.show({ kind: "topic", topic: topic.id });
+  };
+}
+
 function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgent: (p?: string) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
   const state = s.view;
@@ -935,15 +950,7 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
   );
   /** Projects whose every ended chat shows. */
   const [more, setMore] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    // Ended chats resume from their history entries.
-    if (s.isOnline && !s.history && !s.historyLoading) store.refreshHistory();
-  }, [s.isOnline]);
-  const resume = (topic: Topic) => {
-    const entry = s.history?.find((e) => e.topic === topic.id && e.exited);
-    if (entry) onConfirm(resumeConfirmation(entry));
-    else store.show({ kind: "topic", topic: topic.id });
-  };
+  const resume = useResumeEnded(onConfirm);
   const empty = !tree.master && !tree.sections.length;
   return (
     <div className="list" aria-label="Chats">

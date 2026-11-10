@@ -10,7 +10,7 @@ import { foldTeams } from "../kit/teams";
 import { filesOf } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, ProjectTile, SkeletonRows } from "./common";
-import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
+import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps, useResumeEnded } from "./Sidebar";
 import { ProjectFileCard } from "./ProjectFiles";
 import { ProjectSharing, useSharedStart } from "./Sharing";
 import { usePullToRefresh } from "./touch";
@@ -28,6 +28,7 @@ export function Project({ project }: { project: string }) {
   const tasks = useApp((s) => countIn(s.tasks, project));
   const schedules = useApp((s) => s.schedules?.schedules.filter((x) => x.tmuxSession === project).length ?? 0);
   const online = useApp((s) => s.link.kind === "online");
+  const simple = useApp((s) => s.simple);
   const allFiles = useApp((s) => s.projectFiles);
   const files = useMemo(() => filesOf(allFiles, project), [allFiles, project]);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -74,23 +75,30 @@ export function Project({ project }: { project: string }) {
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
   // Folded teams show only their managers, as in the chat list.
-  const shownLive = foldTeams(live, foldedTeams);
-  const shownExited = foldTeams(exited, foldedTeams);
+  // Simple has no teams: members are ordinary chats, newest first.
+  const flat = (list: chat.TreeRow[]) => ({ rows: [...list].sort((a, b) => chat.activity(state, b.topic) - chat.activity(state, a.topic)).map((r) => ({ ...r, depth: 0 })), teams: new Map() as ReturnType<typeof foldTeams>["teams"] });
+  const shownLive = simple ? flat(live) : foldTeams(live, foldedTeams);
+  const shownExited = simple ? flat(exited) : foldTeams(exited, foldedTeams);
+  const resumeEnded = useResumeEnded(setConfirm);
   const row =
     (teams: typeof shownLive.teams) =>
-    ({ topic, depth }: chat.TreeRow) => (
-      <TopicRow
-        key={topic.id}
-        topic={topic}
-        title={topic.title}
-        pinned={pins.chats.includes(topic.id)}
-        selected={selected === topic.id}
-        onConfirm={setConfirm}
-        query={query}
-        depth={depth}
-        {...teamProps(teams.get(topic.id), true)}
-      />
-    );
+    ({ topic, depth }: chat.TreeRow) =>
+      simple ? (
+        // Simple: every chat on its own, an ended one resuming on a tap.
+        <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} onOpen={topic.state === "exited" ? () => resumeEnded(topic) : undefined} />
+      ) : (
+        <TopicRow
+          key={topic.id}
+          topic={topic}
+          title={topic.title}
+          pinned={pins.chats.includes(topic.id)}
+          selected={selected === topic.id}
+          onConfirm={setConfirm}
+          query={query}
+          depth={depth}
+          {...teamProps(teams.get(topic.id), true)}
+        />
+      );
   // The title's tile wears the project's board colour.
   useEffect(() => store.readBoardColors(), []);
   return (
@@ -100,9 +108,11 @@ export function Project({ project }: { project: string }) {
         <h1>{project}</h1>
         <span className="screen__spacer" />
         <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
-        <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
-          {pinned ? "Unpin project" : "Pin project"}
-        </Button>
+        {!simple && (
+          <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
+            {pinned ? "Unpin project" : "Pin project"}
+          </Button>
+        )}
       </header>
       <div className="screen__body" ref={pull.ref}>
         {pull.indicator}
@@ -112,7 +122,7 @@ export function Project({ project }: { project: string }) {
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))} placeholder={`Search ${project}`} aria-label={`Search ${project}`} />
           </span>
           <nav className="shortcuts-row" aria-label="Project shortcuts">
-            {state.personalHub && (
+            {state.personalHub && !simple && (
               <a className="shortcut" href={`#/tasks/${encodeURIComponent(project)}`}>
                 <ListChecks size={18} aria-hidden />
                 <span>
@@ -120,7 +130,7 @@ export function Project({ project }: { project: string }) {
                 </span>
               </a>
             )}
-            {!sharedBy && (
+            {!sharedBy && !simple && (
               <a className="shortcut" href={`#/schedules/${encodeURIComponent(project)}`}>
                 <CalendarClock size={18} aria-hidden />
                 <span>
@@ -135,7 +145,7 @@ export function Project({ project }: { project: string }) {
               </button>
             )}
           </nav>
-          {!searching && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
+          {!searching && !simple && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
           {live.length + launches.length > 0 && (
             <section className="project-group" aria-label="Agents">
               <h2>
@@ -150,14 +160,14 @@ export function Project({ project }: { project: string }) {
             </section>
           )}
           {exited.length > 0 && (
-            <section className="project-group" aria-label="Exited">
+            <section className="project-group" aria-label={simple ? "Ended" : "Exited"}>
               <h2>
-                Exited <span className="num muted">{exited.length}</span>
+                {simple ? "Ended" : "Exited"} <span className="num muted">{exited.length}</span>
               </h2>
               <div className="list">{shownExited.rows.map(row(shownExited.teams))}</div>
             </section>
           )}
-          {resumable.length > 0 && (
+          {resumable.length > 0 && !simple && (
             <section className="project-group" aria-label="Resume">
               <h2>Resume</h2>
               <p className="muted small">
@@ -170,18 +180,18 @@ export function Project({ project }: { project: string }) {
               </div>
             </section>
           )}
-          {loadingHistory && (
+          {loadingHistory && !simple && (
             <section className="project-group" aria-label="Resume">
               <h2>Resume</h2>
               <SkeletonRows count={2} label="Loading earlier conversations" />
             </section>
           )}
-          {searching && !topics.length && !resumable.length && !loadingHistory && (
+          {searching && !topics.length && (simple || (!resumable.length && !loadingHistory)) && (
             <Empty title="No matches">
               No agent in {project} matches “{query.trim()}”.
             </Empty>
           )}
-          {!searching && !topics.length && !resumable.length && !launches.length && !loadingHistory && !files.some((f) => f.agents.length) && (
+          {!searching && !topics.length && !launches.length && (simple || (!resumable.length && !loadingHistory && !files.some((f) => f.agents.length))) && (
             <Empty title="No agents" action={newHere && <Button variant="primary" icon={<Plus size={16} />} onClick={newHere}>New agent</Button>}>
               Nothing is running in {project} right now.
             </Empty>
