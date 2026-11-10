@@ -673,9 +673,12 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
       {recreating && p && (
         <ConfirmDialog
           confirmation={{
-            title: `Recreate ${project}?`,
-            message: `${running ? "It stops first, so its agents end. " : ""}It starts again on Muxscope's current image, keeping its login, conversations, and clone.`,
-            confirm: running ? "Stop and recreate" : "Recreate",
+            // Simple calls it what it is for: updating the machine.
+            title: simple ? `Update ${project}?` : `Recreate ${project}?`,
+            message: simple
+              ? `${running ? "It stops first, so its agents end. " : ""}It starts again with the new version, keeping its conversations and files.`
+              : `${running ? "It stops first, so its agents end. " : ""}It starts again on Muxscope's current image, keeping its login, conversations, and clone.`,
+            confirm: simple ? (running ? "Stop and update" : "Update") : running ? "Stop and recreate" : "Recreate",
             danger: running,
             onConfirm: () => void act("recreate"),
           }}
