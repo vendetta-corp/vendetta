@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
@@ -493,12 +493,12 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       }}
     >
       <header className="chat__head">
-        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={machineDown(info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
+        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={machineDown(simple ? simpleMachine(info?.machine) : info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>
             {!tagBelow && <TeamTags topic={topic} link className="chat__tag" />}
-            <MachineMark machine={info?.machine} />
+            <MachineMark machine={simple ? simpleMachine(info?.machine) : info?.machine} />
             <SharedMark shared={shared} />
             <DeclaredMark declared={info?.declared} />
             {info?.muted && (

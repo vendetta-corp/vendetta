@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, keepChoice, launchKey, launchNote, launchPlace, launchProjects, modelProblem, providerChoices, rankProjects, resumeNote, shortPath, teamArg } from "../kit/launch";
-import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, simpleState, startable, stateLabel, toolText } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, simpleMachine, simpleState, startable, stateLabel, toolText } from "../kit/models";
 import { groupingQuestions, isResolvedMenu } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
@@ -396,7 +396,7 @@ export const TopicRow = memo(function TopicRow({
 }) {
   // Simple never tells a ready agent from one that is not running.
   const simpleMode = useApp((s) => s.simple);
-  const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state) } : given), [simpleMode, given]);
+  const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), machine: simpleMachine(given.machine) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
