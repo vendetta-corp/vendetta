@@ -869,6 +869,32 @@ public struct WireInstanceProject: Codable, Equatable, Sendable {
 	}
 }
 
+/// Where the Tailscale plugin serves an instance: by port, and at its own
+/// name once a tailnet admin approved it.
+public struct WireInstanceAddress: Codable, Equatable, Sendable {
+	/// `answering` (at its name), `waiting` (for approval), `unavailable`
+	/// (its name cannot be served), or `off` (by port only).
+	public let state: String
+	/// `svc:muxscope-NAME`.
+	public let service: String?
+	/// The address in use.
+	public let web_url: String?
+	public let port_web_url: String?
+	public let service_web_url: String?
+	/// A sentence to show as is: the address, or the one step the owner
+	/// takes for an approval.
+	public let note: String
+
+	public init(state: String, service: String?, web_url: String?, port_web_url: String?, service_web_url: String?, note: String) {
+		self.state = state
+		self.service = service
+		self.web_url = web_url
+		self.port_web_url = port_web_url
+		self.service_web_url = service_web_url
+		self.note = note
+	}
+}
+
 /// One person's instance, as the admin's People screen lists it.
 public struct WireInstance: Codable, Equatable, Sendable {
 	public let name: String
@@ -886,8 +912,10 @@ public struct WireInstance: Codable, Equatable, Sendable {
 	public let link: WirePeerState
 	/// Their projects' names and machines; never their chats.
 	public let projects: [WireInstanceProject]
+	/// Their tailnet address, while the Tailscale plugin serves it.
+	public let address: WireInstanceAddress?
 
-	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject]) {
+	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?) {
 		self.name = name
 		self.display_name = display_name
 		self.uid = uid
@@ -899,6 +927,7 @@ public struct WireInstance: Codable, Equatable, Sendable {
 		self.current = current
 		self.link = link
 		self.projects = projects
+		self.address = address
 	}
 }
 

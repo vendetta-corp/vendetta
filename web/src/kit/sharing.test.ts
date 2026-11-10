@@ -184,6 +184,9 @@ describe("parsers", () => {
 
   test("instances list each person's projects with their machines, never chats", () => {
     const [ana] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", uid: 1001, port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: false, link: "linked", projects: [{ name: "garden", machine: { name: "garden", state: "stopped" } }, { name: "notes" }] }] });
+    const [named] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], address: { state: "waiting", service: "svc:muxscope-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", service_web_url: null, note: "muxscope-ana.t.ts.net is waiting for approval." } }] });
+    expect(named.address).toEqual({ state: "waiting", service: "svc:muxscope-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", note: "muxscope-ana.t.ts.net is waiting for approval." });
+    expect(parseInstances({ instances: [{ name: "b", address: { state: "off" } }] })[0].address).toBeUndefined();
     expect(ana.current).toBe(false);
     expect(ana.projects).toEqual([{ name: "garden", machine: { name: "garden", state: "stopped" } }, { name: "notes" }]);
     expect(parsePairing({ code: "123-456", qr: "muxscope://pair?x", web_url: "https://x", expires_ms: 7 })?.code).toBe("123-456");
