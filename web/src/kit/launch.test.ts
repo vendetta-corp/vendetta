@@ -141,5 +141,8 @@ describe("launchProjects", () => {
   });
   it("leaves out one still being made", () => {
     expect(launchProjects([], [container("soup", "absent")])).toEqual([]);
+    // Unless its create job is done: the list is a moment behind.
+    const done = { id: "j", kind: "project_create", target: "soup", steps: [], state: "done", started_ms: 1 } as unknown as NonNullable<Parameters<typeof launchProjects>[2]>[number];
+    expect(launchProjects([], [container("soup", "absent")], [done]).map((p) => p.name)).toEqual(["soup"]);
   });
 });

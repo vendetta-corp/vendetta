@@ -16,6 +16,9 @@ describe("home's projects without agents", () => {
       ["shop", "running", 0],
     ]);
     expect(home.sections[0].group?.machine).toEqual({ name: "garden", state: "stopped" });
+    // A create job that is done is ready, though the list a moment behind still says absent.
+    const done = { ...emptyState(), jobs: [job("j3", "done", "soup")] };
+    expect(withProjects(tree(done), done, [container("soup", "absent")]).sections.map((s) => s.status)).toEqual(["running"]);
   });
 
   it("lists a project shared with this person that has no chats yet, and a search filters them", () => {

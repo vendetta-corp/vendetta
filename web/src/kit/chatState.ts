@@ -769,7 +769,9 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
   }
   for (const project of containers) {
     const job = state.jobs?.find((j) => j.kind === "project_create" && !j.instance && j.target === project.name);
-    const status: ProjectStatus = job?.state === "running" || (project.state === "absent" && job?.state !== "failed") ? "building" : project.state === "absent" ? "failed" : project.state;
+    // The job is the word on it: done is ready even while the list, a moment behind, still says absent.
+    const status: ProjectStatus =
+      job?.state === "running" ? "building" : project.state !== "absent" ? project.state : job?.state === "done" ? "running" : job?.state === "failed" ? "failed" : "building";
     const group = Object.values(state.groups).find((g) => !g.sharedBy && g.name === project.name);
     const machine = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
     add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });

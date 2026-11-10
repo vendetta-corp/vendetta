@@ -469,7 +469,10 @@ export function createSharing(d: SharingDeps) {
             if (!earlier) list.push(entry);
             const steps = PROJECT_STEPS.filter((s) => s !== "clone" || origin === "clone");
             const job = startJob("project_create", owner, name, steps, () => {
-              entry.state = "running";
+              // As the worker's list: a moment behind the job.
+              d.later(() => {
+                entry.state = "running";
+              }, 4000);
               const instance = instanceOf(owner);
               if (instance) instance.projects.push({ name, machine: { name, state: "running" } });
             });
