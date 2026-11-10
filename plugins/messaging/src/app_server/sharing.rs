@@ -50,7 +50,7 @@ pub(super) fn request(
             planned => planned,
         };
         let (method, arguments) = planned?;
-        let timeout = if matches!(method, "people" | "shares" | "claude_login") {
+        let timeout = if matches!(method, "people" | "shares" | "claude_login" | "providers") {
             CALL_TIMEOUT
         } else {
             PEER_TIMEOUT
@@ -94,11 +94,13 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 "add" => ("instance_add", picked(&["name", "display_name", "port"])),
                 "pair" => ("instance_pair", json!({"name": text("name")?})),
                 "update" => ("instance_update", picked(&["name"])),
+                // A provider the admin gives a person, switched on or off.
                 "share" => (
                     "instance_share",
                     json!({
                         "name": text("name")?,
-                        "capability": text("capability")?,
+                        "capability": args.get("provider").or(args.get("capability"))
+                            .and_then(Value::as_str).context("Missing provider")?,
                         "on": args["on"].as_bool().context("Missing on")?,
                     }),
                 ),
@@ -152,6 +154,19 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             "unshare" => ("unshare", json!({"id": text("id")?})),
             "leave" => ("leave_share", json!({"id": text("id")?})),
             _ => bail!("Unsupported shares action"),
+        }),
+        // Every device of this person: their own providers, connected here.
+        "providers" => Ok(match action {
+            "list" => ("providers", json!({})),
+            "call" => (
+                "provider_call",
+                json!({
+                    "provider": text("provider")?,
+                    "action": text("action")?,
+                    "args": args.get("args").cloned().unwrap_or(json!({})),
+                }),
+            ),
+            _ => bail!("Unsupported providers action"),
         }),
         "jobs" => match action {
             "list" => Ok(("jobs", json!({}))),

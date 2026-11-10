@@ -551,20 +551,73 @@ export interface InstanceAddress {
 	policy?: string;
 }
 
-export type CapabilityName = "claude" | "git" | "voice";
+/**
+ * A symbol from the fixed set (`code`, `git`, `cloud`, `key`, `mic`,
+ * `sparkles`, `server`, `person`, `box`; any other is drawn as `box`), or a
+ * small PNG or SVG data URL.
+ */
+export interface ProviderIcon {
+	symbol?: string;
+	image?: string;
+}
 
 /**
- * One of the admin's capabilities a person can take through the admin, on
- * unless turned off (`people` action `share`, admin only).
+ * How to connect: `device_code` (show `code`, open `url`), `open_url`, or
+ * `secret` (a field labelled `label`, sent with `submit`).
  */
-export interface InstanceCapability {
-	name: CapabilityName;
-	/** They take it from the admin; off, they use their own. */
-	on: boolean;
-	/** The choice is set up on their side; until then an update is due. */
-	applied: boolean;
-	/** The admin has it configured to give. */
-	available: boolean;
+export interface ProviderFlow {
+	kind: string;
+	code?: string;
+	url?: string;
+	expires_ms?: number;
+	label?: string;
+	placeholder?: string;
+	help_url?: string;
+}
+
+export interface ProviderState {
+	/**
+	 * `not_connected`, `connecting`, `connected`, `error`, `shared`, `off`,
+	 * `unavailable`, or one a newer client knows.
+	 */
+	status: string;
+	/** The account's name only. */
+	account?: string;
+	detail?: string;
+	/** While `connecting`. */
+	flow?: ProviderFlow;
+}
+
+/**
+ * What a provider serves: `project_source` (New project lists its items,
+ * `label`), `git_host` (`hosts`), or a kind a newer client knows.
+ */
+export interface ProviderOffer {
+	kind: string;
+	label?: string;
+	hosts?: string[];
+}
+
+/**
+ * Something a person can connect or is given (docs/app-protocol.md,
+ * "Providers"), rendered from this data alone. Clients skip offer kinds,
+ * actions, and flow kinds they do not know, and show an unknown status as
+ * its `detail`.
+ */
+export interface Provider {
+	id: string;
+	name: string;
+	description?: string;
+	icon: ProviderIcon;
+	/** `own`: this person connects it; `admin`: the admin gives it. */
+	origin: string;
+	state: ProviderState;
+	/**
+	 * What a device may do now: `connect`, `disconnect`, `cancel`, `submit`,
+	 * `share`, `unshare`, or ones a newer client knows.
+	 */
+	actions: string[];
+	offers: ProviderOffer[];
 }
 
 /** One person's instance, as the admin's People screen lists it. */
@@ -586,8 +639,28 @@ export interface Instance {
 	projects: InstanceProject[];
 	/** Their tailnet address, while the Tailscale plugin serves it. */
 	address?: InstanceAddress;
-	/** What they take from the admin, one entry per capability, in order. */
-	capabilities: InstanceCapability[];
+	/**
+	 * What the admin gives them (`origin: "admin"`, each with its switch,
+	 * `share` or `unshare`), then their own providers' state, as their
+	 * worker last said (`origin: "own"`, no actions).
+	 */
+	providers: Provider[];
+}
+
+/** `providers` → `list`, and the `providers` event. */
+export interface Providers {
+	version: number;
+	providers: Provider[];
+}
+
+/** One item of a project source, from `call` with action `list`. */
+export interface ProviderItem {
+	id: string;
+	title: string;
+	subtitle?: string;
+	private?: boolean;
+	updated_ms?: number;
+	clone_url: string;
 }
 
 export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";
@@ -873,6 +946,11 @@ export interface Features {
 	web_push_key?: string;
 	/** This device's person is the admin: it manages instances (People). */
 	admin?: boolean;
+	/**
+	 * The providers layer's version (Settings → Connections, project
+	 * sources); absent from a server without it.
+	 */
+	providers?: number;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */

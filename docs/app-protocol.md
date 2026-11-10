@@ -609,11 +609,13 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
 
 - `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
   worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?,
-  capabilities: [{name: "claude"|"git"|"voice", on, applied, available}]}]}`: each
-  person's projects and machines, never their chats. `capabilities` says which of the
-  admin's capabilities they take through the admin (`on`, the default) or not, whether
-  that choice is set up on their side yet (`applied`; until then an update is due), and
-  whether the admin has it configured to give (`available`); show one switch each. `address`, while the
+  providers: [Provider]}]}`: each person's projects and machines, never their chats.
+  `providers` are first what the admin gives them ([providers](#providers) with
+  `origin: "admin"`, `status` `shared` or `off`, a `detail` such as "Pending update" or
+  "Not set up on your side", and the switch's action, `share` or `unshare`), then their own
+  providers' state as their Muxscope last said (`origin: "own"`, no actions): show a switch
+  for each with `share`/`unshare`, and a status line ("GitHub: connected as octocat") for
+  the rest. `address`, while the
   [Tailscale plugin](plugins.md#tailscale) runs: `{state: "answering"|"waiting"|"unavailable"|"off",
   service?, web_url?, port_web_url?, service_web_url?, note, policy?}`; show `note` as is,
   say "Waiting for approval" while `waiting`, and `policy` as code.
@@ -623,10 +625,10 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
 - `pair {name}` → `{code, qr, web_url, expires_ms}`: show the code and a QR of `qr` to
   hand over, with the web address and that their phone needs tailnet access.
 - `update {name?}` → `{job}`.
-- `share {name, capability, on}` → `{job}`: turns one capability on or off for them, as
-  `muxscope instance update NAME --claude-login|--git|--voice proxy|own` does; follow its
-  job, then `instances` again. A refusal (`unknown_capability`, `sudo_password`) is shown as
-  its message; the switch stays as `instances` says.
+- `share {name, provider, on}` → `{job}`: turns a provider the admin gives on or off for
+  them, as `muxscope instance update NAME --claude-login|--git|--voice proxy|own` does;
+  follow its job, then `instances` again. A refusal (`unknown_capability`, `sudo_password`)
+  is shown as its message; the switch stays as `instances` says.
 - `remove_plan {name}` → `{plan, lines}`; show the lines (their home goes: their
   conversations, chats, paired devices, and container projects), have the name typed,
   then `remove {plan}` → `{job}`.
@@ -694,6 +696,47 @@ history copies stay with them.
 A page a shared reply links is copied here as `PERSON--MACHINE--PAGE`, its state this
 person's own; its images come inline, kept in this person's media store. A shared chat
 alerts this person's devices as their own chats do, with their own mutes.
+
+### Providers
+
+What this person can connect or is given, declared by plugins and the worker
+([protocol](protocol.md#providers)) and rendered from this data alone: no client names a
+provider. `features.providers` is the layer's version (1); without it, hide these screens.
+
+`providers {request, action, args?}` replies `providers_result {request, action, ok,
+value?, message?}` as `people` does; every device of the person may use it:
+
+- `list` → `{version, providers: [Provider]}`.
+- `call {provider, action, args?}` → the provider's answer: `connect`, `cancel`,
+  `disconnect` (`{}`), `submit {secret}` for a `secret` flow (the secret is passed to the
+  plugin and kept nowhere else), and `list {offer: "project_source", query?, cursor?}` →
+  `{items: [{id, title, subtitle?, private, updated_ms?, clone_url}], cursor?}`. Errors
+  such as `provider_busy`, `provider_timeout` (never resent), and `provider_unknown` are
+  shown as their message.
+
+A `providers {version, providers}` event follows each change, such as a code to show, a
+connection made, or what the admin gives changing: never poll.
+
+`Provider`: `{id, name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
+state: {status, account?, detail?, flow?}, actions, offers}`.
+
+- `icon.symbol` is one of `code`, `git`, `cloud`, `key`, `mic`, `sparkles`, `server`,
+  `person`, `box` (draw any other as `box`); `icon.image` a PNG or SVG data URL.
+- `status`: `not_connected`, `connecting`, `connected` (with `account`), `error`,
+  `shared` (given by the admin), `off`, `unavailable`. Show an unknown one as its `detail`.
+- `flow`, while `connecting`: `device_code {code, url, expires_ms}` (show the code with
+  Copy and open `url`), `open_url {url, expires_ms}` (open it), `secret {label,
+  placeholder?, help_url?}` (a password field, sent with `submit`). Each has Cancel. An
+  unknown kind says "Update the app to connect this".
+- `actions`: show a button for each known one (`connect`, `disconnect`, `cancel`); skip
+  the rest. Providers from the admin have none on a person's devices.
+- `offers`: `project_source {label}`: New project shows "label" for each connected one,
+  listing its items with a search box (`call` with `list`) and creating the project from
+  the picked item's `clone_url` (`projects create {from: {clone}}`), in Simple and Advanced.
+  `git_host {hosts}` needs nothing from clients. Skip unknown kinds.
+
+Settings → **Connections** (Simple and Advanced) lists every provider: icon, name, status
+line, its actions, or its flow.
 
 ### Claude login
 
