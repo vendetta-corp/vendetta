@@ -790,12 +790,13 @@ test("a voice note from the list closed without Send or Delete waits unsent in i
 test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
   await open(page, "#/topic/t1");
   await expect(page.locator(".working")).toBeVisible();
-  await page.locator(".working").getByRole("button", { name: "Queue" }).click();
-  const field = page.getByLabel("Queue for after this turn");
+  // Not a mode: Queue keeps this one message for after the turn; Ctrl+Enter does too.
+  const field = page.getByLabel("Message", { exact: true });
   await field.fill("first queued");
-  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Queue for after this turn" }).click();
+  await expect(field).toHaveValue("");
   await field.fill("second queued");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+Enter");
   await expect(page.locator(".queue-bar")).toContainText("2 queued");
   await page.locator(".queue-bar").click();
   const dialog = page.getByRole("dialog");

@@ -35,7 +35,6 @@ test("a chat's header buttons, composer buttons, and placeholder are centred", a
   await expectCentred(page.locator(".chat__head").getByRole("button", { name: "More" }), "more");
   const row = page.locator(".composer__row");
   await expectCentred(row.getByRole("button", { name: "Attach" }), "attach");
-  await expectCentred(row.getByRole("button", { name: /^Queue/ }), "queue");
   await expectCentred(row.getByRole("button", { name: /^Voice/ }), "voice mode");
   await expectCentred(row.getByRole("button", { name: "Record a voice message" }), "mic");
   // The one line of the empty field: its line box in the middle of the field, level with the buttons.
@@ -55,6 +54,14 @@ test("a chat's header buttons, composer buttons, and placeholder are centred", a
   // With text, the send button takes the mic's place.
   await field.fill("hello");
   await expectCentred(row.getByRole("button", { name: "Send", exact: true }), "send");
+});
+
+test("a running chat's Stop and one-shot Queue buttons are centred", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const row = page.locator(".composer__row");
+  await expectCentred(row.getByRole("button", { name: "Stop" }), "stop");
+  await row.locator("textarea").fill("after this");
+  await expectCentred(row.getByRole("button", { name: "Queue for after this turn" }), "queue");
 });
 
 test("the dock's buttons are centred", async ({ page }) => {

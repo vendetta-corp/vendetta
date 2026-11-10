@@ -1,5 +1,5 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
-import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Trash2, X } from "lucide-react";
+import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
 import { displayName } from "../kit/chatState";
@@ -79,30 +79,15 @@ function AttachmentTray({ attachments, onRemove }: { attachments: Outgoing[]; on
   );
 }
 
-/** Talk instead of typing, and, in agent chats, queue sends for after the agent's turn. */
-export function ComposerModes({ topic, queueMode, setQueueMode, compact }: { topic?: string; queueMode: boolean; setQueueMode: (value: boolean) => void; compact?: boolean }) {
+/** Talk instead of typing: voice mode, beside the field. */
+export function ComposerModes({ topic, compact }: { topic?: string; compact?: boolean }) {
   const voiceOn = useApp((s) => s.state.transcription);
+  if (!voiceOn) return null;
   return (
     <div className={cx("modes", compact && "modes--compact")}>
-      {voiceOn && (
-        <Button size="sm" variant="ghost" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)} title="Talk with the agent and hear its replies" label={compact ? "Voice mode" : undefined}>
-          {compact ? undefined : "Voice"}
-        </Button>
-      )}
-      {topic && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className={cx("mode-queue", queueMode && "is-on")}
-          pressed={queueMode}
-          icon={<ListPlus size={15} />}
-          onClick={() => setQueueMode(!queueMode)}
-          title="Sends wait until the agent’s turn ends"
-          label={compact ? (queueMode ? "Queue on" : "Queue") : undefined}
-        >
-          {compact ? undefined : queueMode ? "Queue on" : "Queue"}
-        </Button>
-      )}
+      <Button size="sm" variant="ghost" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)} title="Talk with the agent and hear its replies" label={compact ? "Voice mode" : undefined}>
+        {compact ? undefined : "Voice"}
+      </Button>
     </div>
   );
 }
@@ -402,18 +387,15 @@ export function Composer({
   topic,
   replyTo,
   setReplyTo,
-  queueMode,
-  setQueueMode,
-  showsModes,
+  running,
   pending,
   clearPending,
 }: {
   topic?: string;
   replyTo?: Message;
   setReplyTo: (m?: Message) => void;
-  queueMode: boolean;
-  setQueueMode: (v: boolean) => void;
-  showsModes: boolean;
+  /** The agent's turn runs: Send still sends now; Queue keeps a message for after the turn, and Stop ends it. */
+  running: boolean;
   pending: Outgoing[];
   clearPending: () => void;
 }) {
@@ -531,7 +513,9 @@ export function Composer({
   }, [limit, recorder, sendNote]);
 
   const canSend = !!text.trim() || attachments.length > 0;
-  const queues = queueMode && !attachments.length && !!topic;
+  // One message for after this turn, never a mode: only while the turn runs, and only text.
+  const queues = running && !!topic && !attachments.length && !!text.trim();
+  const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
 
   const send = () => {
     if (!canSend) return;
@@ -551,7 +535,7 @@ export function Composer({
     if (!(await store.queue("add", topic, { text: typed, mentions }))) setText(typed);
   };
 
-  const placeholder = replyTo?.replyPrompt ? "Your answer" : queueMode ? "Queue for after this turn" : topic ? "Message" : "Message Muxscope";
+  const placeholder = replyTo?.replyPrompt ? "Your answer" : topic ? "Message" : "Message Muxscope";
 
   return (
     <div className="composer">
@@ -638,7 +622,7 @@ export function Composer({
                 }
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  if (queues || ((event.ctrlKey || event.metaKey) && topic)) enqueue();
+                  if ((event.ctrlKey || event.metaKey) && topic) enqueue();
                   else send();
                 }
                 if (event.key === "Escape" && replyTo) setReplyTo(undefined);
@@ -651,19 +635,27 @@ export function Composer({
                 setAttachments((a) => [...a, ...prepared]);
               }}
             />
-            {showsModes && <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} />}
+            {!running && <ComposerModes topic={topic} />}
+            {queues && (
+              <Button variant="ghost" className="composer__queue" icon={<ListPlus size={18} />} label="Queue for after this turn" title={`Queue for after this turn (${mod}+Enter)`} onClick={() => void enqueue()} />
+            )}
+            {running && topic && !recording && (
+              <button type="button" className="stop-button" onClick={() => void store.interruptAgent(topic)} disabled={interrupting} aria-label="Stop" title="Stop: end the agent’s turn">
+                <Square size={14} fill="currentColor" />
+              </button>
+            )}
           </>
         )}
         {canSend && !recording ? (
           <button
             type="button"
-            className={cx("send-button", queues && "is-queue")}
-            onClick={queues ? enqueue : send}
+            className="send-button"
+            onClick={send}
             onContextMenu={topic && !attachments.length ? sendMenu.fromContext : undefined}
-            aria-label={queues ? "Add to queue" : "Send"}
-            title={queues ? "Add to queue (Enter)" : `Send (Enter). ${topic ? `Queue with ${mod}+Enter` : ""}`}
+            aria-label="Send"
+            title={`Send (Enter). ${topic ? `Queue for after the turn with ${mod}+Enter` : ""}`}
           >
-            {queues ? <ListPlus size={18} /> : <ArrowUp size={18} />}
+            <ArrowUp size={18} />
           </button>
         ) : voiceOn || recording ? (
           <VoiceButton recorder={recorder} onNote={sendNote} cancelling={cancelling} setCancelling={setCancelling} />
@@ -713,7 +705,7 @@ export function Composer({
           onClose={sendMenu.close}
           items={[
             { label: "Send now", icon: <ArrowUp size={15} />, onSelect: send },
-            { label: "Add to queue", icon: <ListPlus size={15} />, onSelect: enqueue },
+            { label: "Queue for after this turn", icon: <ListPlus size={15} />, onSelect: enqueue },
           ]}
         />
       )}
