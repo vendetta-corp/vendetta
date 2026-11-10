@@ -84,6 +84,10 @@ messaging is explicitly configured.
   by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
   (shared entries merged into listings, calls forwarded, `people` and share methods),
   and `cli.rs` (`muxscope share`).
+- `src/voice_share.rs`: voice for people: the admin's worker serves its `[transcription]` and its
+  messaging narration voice (`crates/voice`, the ElevenLabs reading both share) over the instance
+  link to people who take it; a person's worker without its own forwards its plugins' calls there.
+  `src/capabilities.rs`: what the admin has configured to share.
 - `src/instances/`: `muxscope instance`, another person's Muxscope under their own Linux user: checked
   steps through `sudo` (`system.rs` is the runner and what it observes), `instances.json`, and `setup.rs`,
   what runs as them. `docs/instances.md` is its guide.
@@ -519,6 +523,16 @@ messaging is explicitly configured.
   address changes. The port entry stays while the target lives, so no paired device
   loses its address. A name waiting for approval says so, with the one-time step, in
   `instance list` and the apps' People.
+- A person (instance) has the admin's capabilities through the admin by default: Claude, git,
+  voice (transcription and narration), and any added later, each on unless the admin turns it
+  off (`instance add/update --claude-login|--git|--voice own`, or the People screen's switch per
+  person, the same update as a job). The admin's credentials never leave the admin: the person's
+  side gets a socket, a link method, or a marker, never a token or key. A person's own setting,
+  where they have one, wins. `instance list` and the People screen show each person's.
+- Voice for people: the admin's worker transcribes and narrates only for people its registry gives
+  voice, under the link's uid, within bounds per person (one transcription, 16 MiB, two readings
+  idle-closed after two minutes, 4,500-character pieces, 40,000 a reading); only a rewrite preset
+  crosses, never a command. Neither side keeps or logs audio or text, and nothing is retried.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,
@@ -611,6 +625,11 @@ supervise the real plugin on stand-in `tailscale` and `curl` (`tests/stand_in_in
 with `muxscope instance` on a fake root: the admin's port taken over and other entries kept,
 a name waiting for approval, the switch once it answers, back after misses, an untagged
 node, a taken port, and removal; never the real tailnet.
+Voice for people, instance capability, or narration changes also run `python3 tests/voice_people.py`,
+which has two owned workers on the peer seam: an admin with a stand-in `[transcription] command`
+and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice
+from it. A recording is transcribed and pieces are read through the admin, the person's app device
+gets the voice features and a reading, limits refuse, and either side turning voice off gives none.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.

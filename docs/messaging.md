@@ -189,7 +189,8 @@ unknown state, or has been replaced by a new process. A refused message is never
 replayed later; send it again.
 
 **Voice transcription** uses the worker's [transcription](voice.md#transcription)
-service. Without `[transcription]`, voice notes are refused.
+service. Without `[transcription]`, voice notes are refused, unless this is a person's
+Muxscope that takes voice from the admin ([voice for people](voice.md#for-people)).
 
 ```toml
 [plugins.messaging.voice]
