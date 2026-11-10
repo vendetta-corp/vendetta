@@ -832,8 +832,8 @@ struct NewAgentSheet: View {
                 }
                 .accessibilityIdentifier("new-agent-all-projects")
             }
-            // Simple: a new project is always the list's last row.
-            if simple && !launchProjects.isEmpty {
+            // A new project is always the list's last row (a manager picks among existing ones).
+            if !managing && !launchProjects.isEmpty {
                 newProjectButton
             }
         } header: {

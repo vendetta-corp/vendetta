@@ -801,7 +801,7 @@ struct NewContainerProjectSheet: View {
                     form
                 }
             }
-            .navigationTitle(folder != nil ? "Run in a Container" : model.simple ? "New Project" : "New Container Project")
+            .navigationTitle(folder != nil ? "Run in a Container" : "New Project")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(job == nil ? "Cancel" : "Done") { dismiss() } }
