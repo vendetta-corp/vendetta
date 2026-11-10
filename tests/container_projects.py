@@ -219,10 +219,13 @@ checkouts = "{checkouts}"
             assert json.loads((machines / 'image.json').read_text())['tag'] == tag
             fresh = checkouts / 'fresh-start'
             assert run(['git', '-C', str(fresh), 'log', '--format=%s']).stdout.strip() == 'Start fresh-start'
-            # The same request again finishes nothing new.
-            ended, _ = wait_job(control, control.call('container_project_create',
-                                                      {'from': {'new': 'fresh-start'}})['job'])
-            assert ended['state'] == 'done', ended
+            # Once it has its machine the name is taken, typed either way: nothing runs.
+            jobs_before = len(control.call('jobs')['jobs'])
+            refused = control.call('container_project_create', {'from': {'new': 'fresh-start'}}, error=True)
+            assert refused == 'fresh-start is already a container project', refused
+            refused = control.call('container_project_create', {'from': {'new': 'Fresh Start'}}, error=True)
+            assert refused == '“Fresh Start” becomes fresh-start, which is already a container project', refused
+            assert len(control.call('jobs')['jobs']) == jobs_before, 'a refused create started a job'
             assert listed('fresh-start')['origin'] == 'new'
             # Another folder whose name folds the same is taken, and says by what.
             other = scratch / 'Fresh Start'

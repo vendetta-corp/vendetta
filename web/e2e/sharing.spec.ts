@@ -170,6 +170,20 @@ test.describe("container projects", () => {
     await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
   });
 
+  test("a name that is taken once folded is refused in the dialog, saying what it became", async ({ page }) => {
+    await open(page);
+    await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "New container project" }).click();
+    await dialog(page).getByLabel("Project name").fill("Groceries");
+    await expect(dialog(page).getByText("Makes ~/projects/groceries")).toBeVisible();
+    await dialog(page).getByRole("button", { name: "Create" }).click();
+    await expect(dialog(page).getByRole("alert")).toHaveText("“Groceries” becomes groceries, which is already a container project");
+    await expect(dialog(page).locator(".job")).toHaveCount(0);
+    // Changing the name clears it.
+    await dialog(page).getByLabel("Project name").fill("Groceries 2");
+    await expect(dialog(page).getByRole("alert")).toHaveCount(0);
+  });
+
   test("the admin picks whose new project it is", async ({ page }) => {
     await open(page);
     await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();

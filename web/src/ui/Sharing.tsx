@@ -675,10 +675,15 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
     ...(makeGit ? { make_git: true } : {}),
   });
+  /** Why the worker refused the last Create, shown in the dialog until something changes. */
+  const [refused, setRefused] = useState<string>();
+  useEffect(() => setRefused(undefined), [from, name, url, path, instance]);
   const create = async (makeGit = false) => {
     setAskGit(undefined);
-    const outcome = await store.sharing("projects", "create", request(makeGit), "create", undefined, 60);
+    setRefused(undefined);
+    const outcome = await store.sharing("projects", "create", request(makeGit), "create", undefined, 60, true);
     if (outcome.kind === "failed" && outcome.reason === "not_git") return setAskGit(outcome.message);
+    if (outcome.kind === "failed") return setRefused(outcome.message);
     setId(jobId(outcome));
   };
   useEffect(() => {
@@ -780,6 +785,11 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
                 {typed && !folded ? "Use some letters or digits." : folded ? `Makes ~/projects/${folded}` : "In ~/projects, under the name you type."}
               </span>
             </label>
+          )}
+          {refused && (
+            <p className="field__help is-error" role="alert">
+              {refused}
+            </p>
           )}
         </>
       )}

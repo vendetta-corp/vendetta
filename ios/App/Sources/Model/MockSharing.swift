@@ -561,11 +561,16 @@ final class MockSharing: @unchecked Sendable {
             guard let folded = ProjectSource.machineName(project) else {
                 return fail("invalid", "“\(project.trimmingCharacters(in: .whitespaces))” has no letters or digits a project name can use")
             }
+            let typed = project.trimmingCharacters(in: .whitespaces)
             project = folded
             // A Retry reruns a create that never finished: each step checks before it acts.
             let unfinished = list.contains { $0["name"]?.string == project && $0["state"]?.string == "absent" }
             if !unfinished && list.contains(where: { $0["name"]?.string == project }) {
-                return fail("exists", "\(project) is already a container project.")
+                return fail(
+                    "exists",
+                    typed == project
+                        ? "\(project) is already a container project"
+                        : "“\(typed)” becomes \(project), which is already a container project")
             }
             if !unfinished { projects[owner, default: []].append([
                 "name": .string(project), "state": "absent", "repo": .string("/home/\(owner)/projects/\(project)"),

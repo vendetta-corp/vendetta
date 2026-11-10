@@ -149,7 +149,7 @@ pub fn resolve(
         "machine_unsupported: a machine has no container projects of its own"
     );
     let home = home()?;
-    let config_loaded = crate::config::Config::load(config)?;
+    let config_loaded = crate::config::Config::load(config.clone())?;
     let projects = super::expand_home(&config_loaded.machines.checkouts);
     let (typed, name, repo, origin, make_git) = match &source {
         Source::Existing(folder) => {
@@ -226,11 +226,22 @@ pub fn resolve(
     );
     super::validate(&settings, &config_loaded.master.project)?;
     let state = muxscope_protocol::state_directory();
+    let taken = || {
+        if typed == name {
+            format!("{name} is already a container project")
+        } else {
+            format!("{became} is already a container project")
+        }
+    };
     match projects::read(&state)?.get(&name) {
-        // The same request again finishes it.
-        Some(entry) if entry.repo == repo && entry.origin == origin => {}
-        Some(_) if typed == name => bail!("{name} is already a container project"),
-        Some(_) => bail!("{became} is already a container project"),
+        // The same request again finishes one that never got its machine;
+        // once it has one, the name is taken.
+        Some(entry) if entry.repo == repo && entry.origin == origin => {
+            let context = Machines::load(config)?;
+            let made = context.owned(&context.machine(&name)?)?.is_some();
+            ensure!(!made, taken());
+        }
+        Some(_) => bail!(taken()),
         None => {
             if origin != Origin::Existing {
                 ensure!(

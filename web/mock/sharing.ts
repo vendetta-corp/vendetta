@@ -440,7 +440,7 @@ export function createSharing(d: SharingDeps) {
             if (!name) return fail("invalid", `“${typed.trim()}” has no letters or digits a project name can use`), true;
             // Retry reruns a create whose job failed: each step checks before it acts.
             const earlier = list.find((p) => p.name === name);
-            if (earlier && earlier.state !== "absent") return fail("exists", `${name} is already a container project.`), true;
+            if (earlier && earlier.state !== "absent") return fail("exists", typed.trim() === name ? `${name} is already a container project` : `“${typed.trim()}” becomes ${name}, which is already a container project`), true;
             const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0 };
             if (!earlier) list.push(entry);
             const steps = PROJECT_STEPS.filter((s) => s !== "clone" || origin === "clone");

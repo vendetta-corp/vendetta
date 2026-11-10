@@ -601,6 +601,8 @@ struct NewContainerProjectSheet: View {
     @State private var sent: ProjectSource?
     @State private var askGit = false
     @State private var starting = false
+    /// Why the worker refused the last Create, shown under the fields until something changes.
+    @State private var refused: String?
 
     var body: some View {
         NavigationStack {
@@ -637,6 +639,7 @@ struct NewContainerProjectSheet: View {
                     path = folder
                 }
             }
+            .onChange(of: [name, url, path, instance, source.rawValue]) { refused = nil }
             .task { if model.state.admin { await model.refreshPeople() } }
             .alert("Make it a git repository?", isPresented: $askGit) {
                 Button("Make it a git repository") { if let sent { create(sent, makeGit: true) } }
@@ -708,6 +711,13 @@ struct NewContainerProjectSheet: View {
                 }
             }
         }
+        if let refused {
+            Section {
+                Text(refused)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("container-refused")
+            }
+        }
         Section {
             EmptyView()
         } footer: {
@@ -727,16 +737,20 @@ struct NewContainerProjectSheet: View {
     }
 
     private func create(_ from: ProjectSource, makeGit: Bool) {
+        refused = nil
         // The keyboard goes, so the progress, or the git question, shows whole.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         sent = from
         starting = true
         Task {
             defer { starting = false }
-            switch await model.startJob(.createProject(instance: instance.isEmpty ? nil : instance, from: from, makeGit: makeGit)) {
+            switch await model.startJob(
+                .createProject(instance: instance.isEmpty ? nil : instance, from: from, makeGit: makeGit), inline: true)
+            {
             case .done(let value): job = startedJob(value) ?? ""
             case .refused(_, let refusal) where refusal == .notGit: askGit = true
-            default: break
+            case .refused(let message, _): refused = message
+            case .uncertain: break
             }
         }
     }

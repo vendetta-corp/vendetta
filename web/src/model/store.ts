@@ -1845,7 +1845,8 @@ export class AppStore {
    * uncertain one is never sent again, and says to look before trying. `busy`
    * names what it acts on, so its button waits.
    */
-  async sharing(kind: "people" | "projects" | "shares", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45): Promise<RequestOutcome> {
+  /** `inline`: the caller shows a refusal where it was asked, so it is not toasted too. */
+  async sharing(kind: "people" | "projects" | "shares", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
     this.sharingBusy = new Set(this.sharingBusy).add(busy);
     this.changed();
     const outcome = await this.call(kind, action, args, timeout);
@@ -1857,7 +1858,7 @@ export class AppStore {
       this.trackJob(outcome.value);
     } else if (outcome.kind === "failed") {
       // `not_git` is a question for the person, asked where they started it.
-      if (outcome.reason !== "not_git") this.showToast(outcome.message, true);
+      if (outcome.reason !== "not_git" && !inline) this.showToast(outcome.message, true);
     } else {
       this.showToast(`${outcome.message} It may or may not have happened; look before trying again.`, true);
     }
