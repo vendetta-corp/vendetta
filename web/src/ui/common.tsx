@@ -252,8 +252,10 @@ export function DeclaredMark({ declared, state, reason, className }: { declared?
 
 /** When auto-delete removes a stopped conversation, where its state shows; nothing for one it keeps. */
 export function DeletesIn({ deletesMs, className }: { deletesMs?: number; className?: string }) {
+  const simple = useApp((s) => s.simple);
   const text = deletesIn(deletesMs);
-  if (!text) return null;
+  // Simple mode leaves auto-delete's countdown to Advanced.
+  if (!text || simple) return null;
   return (
     <span className={cx("deletes-in", className)} title={`Muxscope deletes this stopped conversation ${new Date(deletesMs!).toLocaleString()}; its files stay. Keep it to stop that.`}>
       {text}

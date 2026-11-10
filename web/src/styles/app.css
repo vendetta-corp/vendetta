@@ -7644,3 +7644,16 @@ li.file-info__pending .file-info__detail {
   text-underline-offset: 0.18em;
   cursor: pointer;
 }
+
+/* Simple: a project's name shows whole, wrapping before it is cut. */
+.project.is-simple .project__name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+}
+.chosen-project {
+  cursor: default;
+}
+.chosen-project .link-button {
+  margin-left: auto;
+}
