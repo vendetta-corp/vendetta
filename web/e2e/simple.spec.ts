@@ -47,6 +47,13 @@ for (const size of sizes) {
       // A manager's members are chats of their own in their project: no team tags or nesting.
       await expect(home.locator(".row--member, .team-tag--manager, .manager-mark")).toHaveCount(0);
       await expect(home.getByText("Manager", { exact: true })).toHaveCount(0);
+      // A container project always wears its machine's mark; its state is named only when not running.
+      const groceries = home.getByRole("region", { name: "groceries", exact: true }).locator(".project");
+      await expect(groceries.getByRole("img", { name: "Machine groceries" })).toBeVisible();
+      await expect(groceries).not.toContainText("running");
+      const garden = home.getByRole("region", { name: "garden", exact: true }).locator(".project");
+      await expect(garden.getByRole("img", { name: /^Machine garden/ })).toBeVisible();
+      await expect(garden).toContainText("stopped");
       // Every project's name shows whole.
       const cut = await home.locator(".project__name").evaluateAll((names) => names.filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent));
       expect(cut).toEqual([]);

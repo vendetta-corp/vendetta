@@ -679,10 +679,10 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && !simple && <FileNeedTag need={summary.fileNeed} />}
-        {/* Simple names a machine's state only when it is not running. */}
-        {section.status && !(simple && section.status === "running") && <ProjectStatusTag status={section.status} />}
+        {/* Simple marks a container project always, naming its machine's state only when it is not running. */}
+        {section.status && (simple && section.status === "running" ? <MachineMark machine={{ name: section.title, state: "running" }} named={false} className="project__machine" /> : <ProjectStatusTag status={section.status} />)}
         {/* A container project with agents keeps its machine's mark, as one without them does. */}
-        {!section.status && section.group?.machine && !(simple && section.group.machine.state === "running") && <MachineMark machine={section.group.machine} named={false} className="project__machine" />}
+        {!section.status && section.group?.machine && <MachineMark machine={section.group.machine} named={false} className="project__machine" />}
         {!simple && <StateCounts summary={summary} className="project__counts" fit />}
       </a>
       {!simple && <ProjectLinks project={section.title} />}
