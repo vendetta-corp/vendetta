@@ -30,7 +30,7 @@ export default defineConfig({
     },
     // iOS Safari and Brave draw with WebKit, whose font metrics differ: layout checks run there too.
     // Playwright's WebKit needs `bunx playwright install webkit`; on a host it does not support, its missing libraries.
-    { name: "webkit", testMatch: /centring\.spec\.ts/, use: { browserName: "webkit", permissions: [] } },
+    { name: "webkit", testMatch: /(centring|qa-ui)\.spec\.ts/, use: { browserName: "webkit", permissions: [] } },
   ],
   webServer: [
     { command: `bun mock/server.ts --port ${mock}`, port: mock, reuseExistingServer: false, env: { MOCK_QUIET: "1" } },

@@ -683,9 +683,13 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const [url, setUrl] = useState("");
   const [path, setPath] = useState(folder ?? existing ?? "");
   const [askGit, setAskGit] = useState<string>();
+  /** Why the worker refused it, said where the person is: a toast sits under an open dialog. */
+  const [refused, setRefused] = useState<string>();
   const [id, setId] = useState<string>();
   const job = useJob(id);
   const busy = useApp((s) => s.sharingBusy.has("create"));
+  // Changing what to make clears an earlier refusal.
+  useEffect(() => setRefused(undefined), [from, path, name, url, instance]);
   useEffect(() => {
     if (admin && !instances) void store.refreshInstances();
   }, [admin]);
@@ -702,15 +706,12 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
     ...(makeGit ? { make_git: true } : {}),
   });
-  /** Why the worker refused the last Create, shown in the dialog until something changes. */
-  const [refused, setRefused] = useState<string>();
-  useEffect(() => setRefused(undefined), [from, name, url, path, instance]);
   const create = async (makeGit = false) => {
     setAskGit(undefined);
     setRefused(undefined);
     const outcome = await store.sharing("projects", "create", request(makeGit), "create", undefined, 60, true);
     if (outcome.kind === "failed" && outcome.reason === "not_git") return setAskGit(outcome.message);
-    if (outcome.kind === "failed") return setRefused(outcome.message);
+    if (outcome.kind !== "done") return setRefused(outcome.kind === "uncertain" ? `${outcome.message} It may or may not have happened; look before trying again.` : outcome.message);
     setId(jobId(outcome));
   };
   useEffect(() => {
@@ -814,7 +815,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
             </label>
           )}
           {refused && (
-            <p className="field__help is-error" role="alert">
+            <p className="field__help is-error container-refused" role="alert">
               {refused}
             </p>
           )}
