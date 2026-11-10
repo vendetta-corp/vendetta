@@ -52,6 +52,16 @@ test("refuses a wrong pairing code", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("not valid");
 });
 
+test("asks only for the code on its own endpoint; another server is one press away", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await expect(page.getByLabel("Pairing code")).toBeVisible();
+  await expect(page.getByLabel("Server", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Another server…" }).click();
+  const origin = new URL(page.url());
+  await expect(page.getByLabel("Server", { exact: true })).toHaveValue(`ws://${origin.host}/v1`);
+});
+
 test("orders Master first, attention before running, and badges unread", async ({ page }) => {
   await open(page);
   const titles = await page.locator(".sidebar .row__title").allTextContents();

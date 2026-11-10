@@ -39,6 +39,17 @@ public struct PairingLink: Equatable, Sendable {
     public static func normalize(_ code: String) -> String {
         code.uppercased().filter { !$0.isWhitespace && $0 != "-" }
     }
+
+    /// What the owner entered by hand: a whole pairing link in the code field
+    /// (it carries its server), else the code with the server typed under
+    /// "Another server", else with the server this device last used.
+    public static func entered(code: String, server: String, last: URL?) -> PairingLink? {
+        if let link = PairingLink(code) { return link }
+        let typed = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return PairingLink(server: typed, code: code) }
+        guard let last else { return nil }
+        return PairingLink(server: last.absoluteString, code: code)
+    }
 }
 
 /// Reconnect delays with jitter, reset after a stable connection.

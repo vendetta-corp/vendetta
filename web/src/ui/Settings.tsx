@@ -22,6 +22,9 @@ export function Pairing() {
   const [paste, setPaste] = useState("");
   /** The form whose pairing is underway. */
   const [busy, setBusy] = useState<"link" | "code" | null>(null);
+  // Served from a Muxscope endpoint, the page is its own server: only the code is asked.
+  const servedHere = location.protocol === "https:" || location.protocol === "http:";
+  const [otherServer, setOtherServer] = useState(!servedHere);
   useEffect(() => {
     if (error) setBusy(null);
   }, [error]);
@@ -33,6 +36,7 @@ export function Pairing() {
     if (parsed) {
       setServer(parsed.url);
       setCode(parsed.code);
+      if (parsed.url !== sameOriginServer(location)) setOtherServer(true);
     }
   }, []);
   const manual = pairing(server, code);
@@ -51,7 +55,7 @@ export function Pairing() {
         <p className="lead">Pair this browser with Muxscope to see and talk to your agents.</p>
         <ol className="pairing__steps">
           <li>Ask whoever set up Muxscope for you for a pairing link or code.</li>
-          <li>Paste the link, or enter the server and code.</li>
+          <li>Paste the link, or enter the code.</li>
         </ol>
         {/* The command is for whoever runs Muxscope themselves, not the person they pair. */}
         <details className="pairing__self small muted">
@@ -87,13 +91,19 @@ export function Pairing() {
           }}
         >
           <label className="field">
-            <span className="field__label">Server</span>
-            <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="wss://workstation.tailnet.ts.net:8743/v1" spellCheck={false} autoComplete="url" inputMode="url" />
-          </label>
-          <label className="field">
             <span className="field__label">Pairing code</span>
             <input className="mono" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCDE-FGHJK-LMNPQ-RSTUV" spellCheck={false} autoComplete="one-time-code" />
           </label>
+          {otherServer ? (
+            <label className="field">
+              <span className="field__label">Server</span>
+              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="wss://muxscope.tailnet.ts.net/v1" spellCheck={false} autoComplete="url" inputMode="url" />
+            </label>
+          ) : (
+            <Button size="sm" variant="ghost" className="pairing__other" onClick={() => setOtherServer(true)}>
+              Another server…
+            </Button>
+          )}
           <Button type="submit" variant="primary" disabled={!manual || !!busy} busy={busy === "code" && link.kind !== "refused"}>
             Pair
           </Button>

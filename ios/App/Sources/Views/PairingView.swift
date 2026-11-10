@@ -9,6 +9,16 @@ struct PairingView: View {
     @State private var server = ""
     @State private var code = ""
     @State private var connecting = false
+    /// The server field, under "Another server…": open on its own when this
+    /// device has paired with none, since a code alone names no server.
+    @State private var otherServer = false
+
+    private var showServer: Bool { otherServer || model.server == nil }
+
+    /// A pasted link carries its server; a bare code takes the typed one, or this device's last.
+    private var entered: PairingLink? {
+        PairingLink.entered(code: code, server: showServer ? server : "", last: model.server)
+    }
 
     var body: some View {
         NavigationStack {
@@ -50,19 +60,25 @@ struct PairingView: View {
                     .accessibilityIdentifier("scan")
                 }
                 Section("Or enter it") {
-                    TextField("Server, e.g. arch.tailnet.ts.net:8743", text: $server)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .accessibilityIdentifier("server")
-                    TextField("Pairing code", text: $code)
+                    TextField("Pairing code or link", text: $code)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .font(.body.monospaced())
                         .accessibilityIdentifier("code")
-                    Button("Pair") { pair(PairingLink(server: server, code: code)) }
-                        .disabled(PairingLink(server: server, code: code) == nil || connecting)
+                    DisclosureGroup(isExpanded: Binding(get: { showServer }, set: { otherServer = $0 })) {
+                        TextField("Server, e.g. muxscope.tailnet.ts.net", text: $server)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .accessibilityIdentifier("server")
+                    } label: {
+                        Text(model.server.map { "Another server… (now \($0.host() ?? ""))" } ?? "Server")
+                            .foregroundStyle(Quiet.muted)
+                    }
+                    .accessibilityIdentifier("another-server")
+                    Button("Pair") { pair(entered) }
+                        .disabled(entered == nil || connecting)
                         .accessibilityIdentifier("pair")
                 }
                 if let error = model.pairingError {
