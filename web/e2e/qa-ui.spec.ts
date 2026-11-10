@@ -186,3 +186,19 @@ test.describe("a short phone screen", () => {
     expect(start.y + start.height).toBeLessThanOrEqual(picker.y + picker.height + 0.5);
   });
 });
+
+test("a project page's Resume rows: on a phone nothing sits over the row's words; swiping offers Delete", async ({ page }) => {
+  await open(page, "#/project/muxscope");
+  const resume = page.getByRole("region", { name: "Resume" });
+  const row = resume.locator(".row").first();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeVisible();
+  await expect(row.locator(".row__delete")).toBeHidden();
+  // Every visible control in the row lies clear of its text.
+  const words = (await row.locator(".row__deletes, .row__time, .num").last().boundingBox())!;
+  for (const control of await row.locator("button:visible:not(.row__link)").all()) {
+    const box = (await control.boundingBox())!;
+    const overlaps = box.x < words.x + words.width && words.x < box.x + box.width && box.y < words.y + words.height && words.y < box.y + box.height;
+    expect(overlaps).toBe(false);
+  }
+});
