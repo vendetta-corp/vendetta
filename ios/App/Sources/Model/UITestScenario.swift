@@ -1006,6 +1006,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 topics([id] + members)
                 var value: [String: JSON] = ["conversation_key": key(id), "briefed": .bool(manager && briefed)]
                 if manager && !briefed { value["brief_error"] = "The agent did not take input within 30 seconds" }
+                // A first message goes once the agent takes input, as the worker sends it.
+                if !manager, args["prompt"].string?.isEmpty == false { value["prompted"] = true }
                 answer(.object(value))
             }
         case "assign":

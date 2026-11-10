@@ -1782,11 +1782,12 @@ final class AppModel {
     /// take minutes, so it shows as starting from the moment it is asked for.
     /// A model or effort left out is the provider's own. A manager's `team`
     /// is what the agents it creates of its provider run with; a part left
-    /// out is the config's.
+    /// out is the config's. An agent's `prompt` is its first message, sent
+    /// once it takes input.
     @discardableResult
     func startAgent(
         in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
-        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick()
+        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = ""
     ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
         // A received shared project starts it at its sharer's, by its group.
@@ -1799,6 +1800,8 @@ final class AppModel {
         if let model = pick.model { args["model"] = .string(model) }
         if let effort = pick.effort { args["effort"] = .string(effort) }
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !manager && !prompt.isEmpty { args["prompt"] = .string(prompt) }
         if manager {
             args["manager"] = true
             if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
@@ -1810,7 +1813,7 @@ final class AppModel {
         // Its chat opens once it appears; a manager shows as starting at once.
         let pending = launches.start(
             project: project.name, provider: provider, manager: manager, chats: state.topics.keys, opens: chatsOpened,
-            shown: manager)
+            shown: manager || !prompt.isEmpty)
         // Its chat appears once the agent names its conversation, if ever.
         func expire(after seconds: UInt64) {
             Task { @MainActor [weak self] in
@@ -1818,12 +1821,15 @@ final class AppModel {
                 self?.launches.remove(pending)
             }
         }
-        switch await request("agents", "create", .object(args), timeout: manager ? 210 : 90) {
+        switch await request("agents", "create", .object(args), timeout: manager ? 210 : prompt.isEmpty ? 90 : 120) {
         case .done(let value):
             Haptics.success()
             if manager, value["briefed"].bool == false {
                 let reason = value["brief_error"].string ?? "it did not take input in time"
                 toast = Toast(text: "The manager started in \(project.name) without its brief: \(reason)", isWarning: true)
+            } else if !manager, !prompt.isEmpty, value["prompted"].bool == false {
+                let reason = value["prompt_error"].string ?? "it did not take input in time"
+                toast = Toast(text: "The agent started in \(project.name) without your message: \(reason)", isWarning: true)
             } else {
                 toast = Toast(text: manager ? "Started a manager in \(project.name)" : "Starting an agent in \(project.name)")
             }
