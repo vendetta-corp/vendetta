@@ -251,7 +251,7 @@ muxscope machine project add --existing DIR --make-git        # not one yet: onl
 muxscope machine project add --new NAME                       # an empty repository; any name, folded for the machine
 muxscope machine project add --clone URL                      # cloned with their git
 muxscope machine project list
-muxscope machine project remove NAME --confirm NAME           # the checkout stays
+muxscope machine project remove NAME --confirm NAME           # its folder goes if Muxscope made it
 ```
 
 Each prints its steps; running a failed one again finishes it. The owner's

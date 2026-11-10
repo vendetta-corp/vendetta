@@ -210,13 +210,16 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "container_project_remove_plan" => {
             require_owner(control, name)?;
             let name = machine_name(args)?;
-            let purge = args["purge"].as_bool().unwrap_or(false);
+            let delete_folder = args["delete_folder"].as_bool().unwrap_or(false);
             let removal = crate::machines::container::removal(
                 crate::master_start::config_path().map(ToOwned::to_owned),
                 name,
-                purge,
+                delete_folder,
             )?;
-            Ok(json!({"plan": removal.plan, "lines": removal.lines}))
+            Ok(json!({"plan": removal.plan, "lines": removal.lines,
+                "warnings": removal.warnings, "folder": removal.folder,
+                "folder_optional": removal.folder_optional,
+                "delete_folder": removal.delete_folder}))
         }
         "container_project_remove" => {
             require_owner(control, name)?;
@@ -532,12 +535,11 @@ fn create_job(
 
 fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
     let plan = text(args, "plan")?;
-    let (name, purge) = crate::machines::container::parse_plan(plan)?;
-    let force = args["force"].as_bool().unwrap_or(false);
+    let (name, delete_folder) = crate::machines::container::parse_plan(plan)?;
     // The conversations the owner confirmed: the plan lists them, so it
     // still being the same plan means they are the same ones.
     let config = crate::master_start::config_path().map(ToOwned::to_owned);
-    let current = crate::machines::container::removal(config.clone(), &name, purge)?;
+    let current = crate::machines::container::removal(config.clone(), &name, delete_folder)?;
     ensure!(
         current.plan == plan,
         "The plan changed: look at it again before removing {name}"
@@ -558,11 +560,8 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
         "--expect",
         plan,
     ];
-    if purge {
-        argv.push("--purge");
-    }
-    if force {
-        argv.push("--force");
+    if delete_folder {
+        argv.push("--delete-folder");
     }
     argv.extend(["--", &name]);
     let job = jobs::begin(Kind::ProjectRemove, None, &name, &REMOVE_STEPS)?;

@@ -7,8 +7,10 @@ machine's (an existing folder keeps its own name, a new one takes the folded
 one), refused only when nothing is left, reserved, or taken; a folder that is not a git repository is refused `not_git` until the
 person says to make it one; existing, new, and cloned projects are jobs whose
 steps the worker follows, the image built once; a clone URL that would run a
-command is refused; removal goes as planned, keeps unfetched work unless forced,
-and never touches the checkout. Everything it creates is removed by exact name.
+command is refused; removal goes as planned: the container, its volumes and clone,
+and the folder of a project Muxscope made; one the person brought only when asked;
+the plan first says what work would be lost. Everything it creates is removed by
+exact name.
 
 Usage: tests/container_projects.py [--runtime docker|podman] [--keep]
 """
@@ -149,7 +151,7 @@ checkouts = "{checkouts}"
                                  ('machine_recreate', {'name': 'retry', 'stop': True})):
                 refused = control.call(method, args, error=True)
                 assert refused == 'retry was never finished: finish creating it, or remove it', refused
-            plan = control.call('container_project_remove_plan', {'name': 'retry', 'purge': False})
+            plan = control.call('container_project_remove_plan', {'name': 'retry'})
             assert plan['lines'][0].startswith('No container'), plan
             fail_build.unlink()
             # Finish creating: from its own record, as the apps' Retry asks it.
@@ -160,7 +162,7 @@ checkouts = "{checkouts}"
             tag = json.loads((machines / 'image.json').read_text())['tag']
             assert run(['git', '-C', str(checkouts / 'retry'), 'log', '--format=%s']).stdout.strip() \
                 == 'Start retry'
-            plan = control.call('container_project_remove_plan', {'name': 'retry', 'purge': True})
+            plan = control.call('container_project_remove_plan', {'name': 'retry'})
             ended, _ = wait_job(control, control.call('container_project_remove',
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
@@ -226,9 +228,14 @@ checkouts = "{checkouts}"
                 assert restart == '', restart
             print('PASS make_git makes it a repository with one commit, then a running machine')
 
-            plan = control.call('container_project_remove_plan', {'name': 'plain', 'purge': True})
+            # A folder the person brought stays unless they ask; asked, its unpushed work is named.
+            asked = control.call('container_project_remove_plan', {'name': 'plain', 'delete_folder': True})
+            assert asked['delete_folder'] and asked['folder_optional'], asked
+            assert asked['warnings'] == [f"1 commit in {plain} isn't pushed anywhere and will be lost"], asked
+            assert f'Your folder {plain}, as you asked' in asked['lines'], asked
+            plan = control.call('container_project_remove_plan', {'name': 'plain'})
             assert plan['lines'][0].startswith(f'The container {prefix}plain'), plan
-            assert plan['lines'][-1] == f'Your checkout {plain} stays', plan
+            assert f'Your folder {plain} stays' in plan['lines'] and not plan['warnings'], plan
             ended, seen = wait_job(control, control.call('container_project_remove',
                                                          {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done' and seen[-1] == 'forget', (ended, seen)
@@ -238,7 +245,7 @@ checkouts = "{checkouts}"
                            check=False).returncode != 0, f'purge left the {volume} volume'
             assert (plain / 'notes.txt').exists() and (plain / '.git').exists(), 'the checkout went'
             assert listed('plain') is None
-            print('PASS removal as planned keeps the checkout')
+            print('PASS removing a folder the person brought keeps it unless asked; asked, its unpushed work is named')
 
             # Names: only nothing left, a reserved name, or a taken one is refused.
             for typed, says in (('!!!', 'no letters or digits'),
@@ -276,10 +283,15 @@ checkouts = "{checkouts}"
                                    error=True)
             assert '“Fresh Start” becomes fresh-start, which is already a container project' in refused, \
                 refused
-            plan = control.call('container_project_remove_plan', {'name': 'fresh-start', 'purge': True})
+            # One Muxscope made goes with its folder, its unpushed work said first.
+            plan = control.call('container_project_remove_plan', {'name': 'fresh-start'})
+            assert plan['delete_folder'] and not plan['folder_optional'], plan
+            assert f'Its folder {fresh}, which Muxscope made' in plan['lines'], plan
+            assert f"1 commit in {fresh} isn't pushed anywhere and will be lost" in plan['warnings'], plan
             ended, _ = wait_job(control, control.call('container_project_remove',
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
+            assert not fresh.exists(), 'the folder Muxscope made stayed'
             print('PASS a typed name folds; nothing left, reserved, and taken are refused; the image is reused')
 
             # Clone: a local URL; one that would run a command is refused.
@@ -304,33 +316,32 @@ checkouts = "{checkouts}"
             assert listed('origin')['origin'] == 'clone'
             print('PASS a clone is made from its URL; command-running URLs are refused')
 
-            # Removal with work not fetched: refused, then forced.
+            # Removal with work only in the machine: the plan says so, and confirming it removes all.
             wait(lambda: (listed('origin') or {}).get('state') == 'running', 'origin running')
             clone = machines / 'origin/origin'
             inside = [runtime, 'exec', f'{prefix}origin', 'git', '-C', str(clone), '-c', 'user.name=a',
                       '-c', 'user.email=a@x']
             run([*inside, 'switch', '-q', '-c', 'agent/work'])
             run([*inside, 'commit', '-q', '--allow-empty', '-m', 'unfetched'])
-            plan = control.call('container_project_remove_plan', {'name': 'origin', 'purge': True})
-            assert any('agent/work' in line for line in plan['lines']), plan
-            ended, _ = wait_job(control, control.call('container_project_remove',
-                                                      {'plan': plan['plan']})['job'])
-            assert ended['state'] == 'failed' and 'Not fetched yet' in ended['error'], ended
-            assert listed('origin') is not None and clone.exists(), 'a refused removal removed'
+            run([runtime, 'exec', f'{prefix}origin', 'sh', '-c', f'echo draft > {clone}/draft.txt'])
+            plan = control.call('container_project_remove_plan', {'name': 'origin'})
+            # Its clone's folder was pushed upstream; the machine's work was not.
+            assert plan['warnings'] == ["In the machine, 1 change not committed and 1 branch not fetched "
+                                        "(agent/work) aren't pushed anywhere and will be lost"], plan
             stale = plan['plan'].rsplit(':', 1)[0] + ':0000000000000000'
             # A plan that is not the current one is refused before any job starts.
-            refused = control.call('container_project_remove', {'plan': stale, 'force': True}, error=True)
+            refused = control.call('container_project_remove', {'plan': stale}, error=True)
             assert 'plan changed' in refused, refused
             assert listed('origin') is not None and clone.exists(), 'a stale plan removed'
             ended, _ = wait_job(control, control.call('container_project_remove',
-                                                      {'plan': plan['plan'], 'force': True})['job'])
+                                                      {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
             assert not clone.exists() and listed('origin') is None
             for volume in ('claude', 'state'):
                 assert run([runtime, 'volume', 'inspect', f'{prefix}origin-{volume}'],
                            check=False).returncode != 0, f'purge left the {volume} volume'
-            assert (cloned / '.git').exists(), 'the checkout went'
-            print('PASS removal keeps unfetched work unless forced, and only as planned')
+            assert not cloned.exists(), 'the clone Muxscope made stayed'
+            print('PASS removing a clone warns of the machine\'s work, then removes it all, and only as planned')
 
             listing = json.loads(run([str(BINARY), '--config', str(config), 'machine', 'project',
                                       'list'], env=env).stdout)
@@ -371,7 +382,7 @@ checkouts = "{checkouts}"
             stored = json.loads((machines / 'projects.json').read_text())
             assert 'creating' not in stored['cut-off'], stored
             print('PASS a create cut off by the worker\'s restart is finished by the next worker')
-            plan = control.call('container_project_remove_plan', {'name': 'cut-off', 'purge': True})
+            plan = control.call('container_project_remove_plan', {'name': 'cut-off'})
             ended, _ = wait_job(control, control.call('container_project_remove',
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended

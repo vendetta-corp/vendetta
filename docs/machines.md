@@ -45,7 +45,7 @@ state directory, changed only through `muxscope machine project` and the apps:
 | `muxscope machine project add --existing DIR` | DIR's git repository. A folder that is not one is refused unless `--make-git`, which runs `git init` and commits what is there. |
 | `muxscope machine project add --new NAME` | An empty repository with one commit in `[machines] checkouts`/NAME. |
 | `muxscope machine project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
-| `muxscope machine project remove NAME [--purge [--force]]` | Lists what goes, then the container; with `--purge` its volumes and clone. Shares of it end first. Your checkout stays. From the apps, its conversations, each listed, go too, with their chats and topics. |
+| `muxscope machine project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Muxscope made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of work that would be lost: uncommitted changes and commits on no remote in a folder that goes, and the machine's uncommitted changes and unfetched branches. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
 | `muxscope machine project list` | The container projects as JSON. |
 
 The admin adds `--instance PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and

@@ -127,15 +127,14 @@ pub enum ProjectCommand {
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
-    /// Stop running a project in a container. Your checkout stays.
+    /// Remove a container project: its container, volumes, and clone, and its
+    /// folder when Muxscope made it (new or cloned). The plan says first what
+    /// would be lost.
     Remove {
         name: String,
-        /// Also delete its volumes (login, transcripts, history) and its clone.
+        /// For a folder you brought (--existing), delete it too.
         #[arg(long)]
-        purge: bool,
-        /// With --purge, even when branches were not fetched.
-        #[arg(long, requires = "purge")]
-        force: bool,
+        delete_folder: bool,
         /// Print the plan as JSON and remove nothing.
         #[arg(long)]
         plan: bool,
@@ -345,26 +344,29 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
         }
         ProjectCommand::Remove {
             name,
-            purge,
-            force,
+            delete_folder,
             plan,
             expect,
             confirm,
             ..
         } => {
-            let removal = container::removal(config.clone(), &name, purge)?;
+            let removal = container::removal(config.clone(), &name, delete_folder)?;
             if plan {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(
-                        &json!({"plan": removal.plan, "lines": removal.lines})
-                    )?
+                    serde_json::to_string_pretty(&json!({"plan": removal.plan, "lines": removal.lines,
+                        "warnings": removal.warnings, "folder": removal.folder,
+                        "folder_optional": removal.folder_optional,
+                        "delete_folder": removal.delete_folder}))?
                 );
                 return Ok(());
             }
             println!("Removing container project {name}:");
-            for line in &removal.lines {
+            for line in removal.lines.iter().filter(|line| !removal.warnings.contains(line)) {
                 println!("  {line}");
+            }
+            for warning in &removal.warnings {
+                println!("Warning: {warning}");
             }
             match confirm {
                 Some(typed) => ensure!(typed == name, "--confirm must be {name}"),
@@ -381,7 +383,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
                     ensure!(line.trim() == name, "Not removed");
                 }
             }
-            container::remove(config, expect.as_deref().unwrap_or(&removal.plan), force)
+            container::remove(config, expect.as_deref().unwrap_or(&removal.plan))
         }
         ProjectCommand::List { .. } => {
             let context = Machines::load(config)?;
