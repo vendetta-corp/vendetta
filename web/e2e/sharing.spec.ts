@@ -199,18 +199,32 @@ test.describe("container projects", () => {
     await expect(page.getByText(/pass --stop|stop it first/)).toHaveCount(0);
   });
 
-  test("removing a machine plans first; purging with unfetched branches names them", async ({ page }) => {
+  test("removing a project Muxscope made takes its folder, and says first what would be lost", async ({ page }) => {
     await open(page, "#/project/garden");
     await page.getByRole("button", { name: "Machine" }).click();
     await expect(dialog(page).getByText("watering-v2")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove garden/ });
-    await expect(remove.locator(".confirm__items li").first()).toBeVisible();
-    // Its words toggle it, as the switch does; the plan follows, purge and all.
-    await remove.getByText("Purge", { exact: true }).click();
-    await expect(remove.getByRole("switch", { name: "Purge" })).toHaveAttribute("aria-checked", "true");
-    await expect(remove.getByText("Branches not fetched yet are dropped")).toBeVisible();
-    await expect(remove.getByRole("button", { name: "Remove and drop branches" })).toBeEnabled();
+    await expect(remove.getByText("Its folder /home/georgi/projects/garden, which Muxscope made")).toBeVisible();
+    // Nothing to choose about a folder Muxscope made.
+    await expect(remove.getByRole("switch")).toHaveCount(0);
+    await expect(remove.getByRole("alert").filter({ hasText: "2 changes and 1 commit in /home/georgi/projects/garden aren't pushed anywhere and will be lost" })).toBeVisible();
+    await expect(remove.getByRole("alert").filter({ hasText: "watering-v2" })).toBeVisible();
+    await expect(remove.getByRole("button", { name: "Remove and lose it" })).toBeEnabled();
+  });
+
+  test("removing a project in a folder the person brought keeps it unless they say so", async ({ page }) => {
+    await open(page, "#/project/groceries");
+    await page.getByRole("button", { name: "Machine" }).click();
+    await dialog(page).getByRole("button", { name: "Remove" }).click();
+    const remove = page.getByRole("dialog", { name: /Remove groceries/ });
+    await expect(remove.getByText("Your folder /home/georgi/projects/groceries stays")).toBeVisible();
+    const keep = remove.getByRole("switch", { name: "Also delete ~/projects/groceries" });
+    await expect(keep).toHaveAttribute("aria-checked", "false");
+    // Its words toggle it, as the switch does; the plan follows.
+    await remove.getByText("Also delete ~/projects/groceries", { exact: true }).click();
+    await expect(keep).toHaveAttribute("aria-checked", "true");
+    await expect(remove.getByText("Your folder /home/georgi/projects/groceries, as you asked")).toBeVisible();
   });
 
   test("removing a machine lists its conversations, the running one as stopping, and deletes them with their chats", async ({ page }) => {

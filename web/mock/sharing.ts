@@ -44,7 +44,7 @@ const INSTANCE_STEPS = ["record", "user", "groups", "home", "linger", "subids", 
 const UPDATE_STEPS = ["copy", "setup", "claude_socket", "worker", "ready"];
 const REMOVE_STEPS = ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"];
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
-const PROJECT_REMOVE_STEPS = ["shares", "container", "volumes", "clone"];
+const PROJECT_REMOVE_STEPS = ["shares", "container", "folder", "forget"];
 const STEP_MS = 600;
 
 /** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
@@ -527,12 +527,19 @@ export function createSharing(d: SharingDeps) {
               const t = d.topics[id];
               lines.push(t.state === "exited" ? `Its conversation ${t.title}, with its chats and topics` : `Its conversation ${t.title}, which runs: it stops, then goes with its chats and topics`);
             }
-            if (args.purge) lines.push(`Its volumes and its clone of ${project.repo}`);
-            if (project.unfetched?.length) lines.push(`Branches not fetched yet, which go with it: ${project.unfetched.join(", ")}`);
+            // As the worker's: its volumes and clone always go; the folder Muxscope made goes too,
+            // one the person brought only when asked; what would be lost is said first.
+            lines.push(`Its volumes and its clone`);
             const ending = given.filter((s) => s.project === project.name);
             if (ending.length) lines.push(`Shares that end: ${ending.map((s) => s.name).join(", ")}`);
-            lines.push(`${project.repo} stays as it is.`);
-            return ok({ plan: JSON.stringify({ owner, name: project.name, purge: !!args.purge, unfetched: project.unfetched ?? [] }), lines }), true;
+            const folderOptional = project.origin === "existing";
+            const deleteFolder = !folderOptional || args.delete_folder === true;
+            lines.push(deleteFolder ? (folderOptional ? `Your folder ${project.repo}, as you asked` : `Its folder ${project.repo}, which Muxscope made`) : `Your folder ${project.repo} stays`);
+            const warnings: string[] = [];
+            if (deleteFolder && project.name === "garden") warnings.push(`2 changes and 1 commit in ${project.repo} aren't pushed anywhere and will be lost`);
+            if (project.unfetched?.length) warnings.push(`In the machine, ${project.unfetched.length} ${project.unfetched.length === 1 ? "branch" : "branches"} not fetched (${project.unfetched.join(", ")}) aren't pushed anywhere and will be lost`);
+            lines.push(...warnings);
+            return ok({ plan: JSON.stringify({ owner, name: project.name, deleteFolder }), lines, warnings, folder: project.repo, folder_optional: folderOptional, delete_folder: deleteFolder }), true;
           }
           case "remove": {
             let plan: J;
@@ -543,8 +550,7 @@ export function createSharing(d: SharingDeps) {
             }
             const target = list.find((p) => p.name === plan.name);
             if (!target || plan.owner !== owner) return fail("changed", "This project changed; review the removal again."), true;
-            if (target.unfetched?.length && !args.force) return fail("unfetched", `Branches not fetched yet: ${target.unfetched.join(", ")}. Fetch them, or remove with force.`), true;
-            const job = startJob("project_remove", owner, target.name, PROJECT_REMOVE_STEPS.filter((s) => plan.purge || (s !== "volumes" && s !== "clone")), () => {
+            const job = startJob("project_remove", owner, target.name, PROJECT_REMOVE_STEPS, () => {
               projects[owner] = list.filter((p) => p !== target);
               given = given.filter((s) => s.project !== target.name);
               // Its conversations go as a confirmed deletion: their chats too.
