@@ -212,3 +212,12 @@ test("the Overview's Lists sheet starts its heading at the sheet's edge, as its 
   const section = (await page.locator(".lists-sheet .overview__section h2, .lists-sheet .overview__section").first().boundingBox())!;
   expect(Math.abs(title.x - section.x)).toBeLessThanOrEqual(2);
 });
+
+test("a tool call with no summary reads its name, then done, with no stray comma or brackets", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const tools = encodeURIComponent(JSON.stringify([{ name: "AskUserQuestion", detail: "", done: true }]));
+  expect((await fetch(`${MOCK}/tools?topic=t1&tools=${tools}`)).ok).toBe(true);
+  const line = page.locator(".working .tool-line").first();
+  await expect(line).toHaveText("AskUserQuestion, done");
+  await expect(line.locator(".tool-line__detail")).toHaveCount(0);
+});

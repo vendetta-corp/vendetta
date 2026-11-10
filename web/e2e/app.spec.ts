@@ -303,7 +303,7 @@ test("dims the turn's last tool call while none is open, without a count", async
   // Finished with none open, it stays, dimmed, as the last thing the agent did.
   await inFlight("t1", [{ name: "Read", detail: "src/app.ts", done: true }]);
   await expect(name).toHaveText("Read");
-  await expect(detail).toHaveText("(src/app.ts)");
+  await expect(detail).toHaveText(/^\(src\/app\.ts\)/);
   await expect(tool).toHaveClass(/is-done/);
   await expect(name).toHaveCSS("color", muted);
   await expect(name).toHaveCSS("font-weight", "400");
