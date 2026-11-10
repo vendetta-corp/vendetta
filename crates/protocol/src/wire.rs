@@ -89,6 +89,11 @@ pub enum Event {
     TailscaleTargets,
     /// The Tailscale plugin reported; reread `tailnet`.
     Tailnet,
+    /// A provider appeared, went, or changed state; reread `providers`.
+    Providers,
+    /// A call waits for the plugin that owns `provider`, which reads it with
+    /// `provider_take` and answers with `provider_reply`.
+    ProviderCall { call: u64, provider: String },
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -117,6 +122,8 @@ impl Event {
             Self::ClaudeLogin => Topic::ClaudeLogin,
             Self::TailscaleTargets => Topic::Tailscale,
             Self::Tailnet => Topic::Tailnet,
+            Self::Providers => Topic::Providers,
+            Self::ProviderCall { .. } => Topic::ProviderCalls,
             Self::Resync => Topic::Resync,
         }
     }
@@ -146,6 +153,8 @@ pub enum Topic {
     ClaudeLogin,
     Tailscale,
     Tailnet,
+    Providers,
+    ProviderCalls,
     Resync,
 }
 

@@ -299,6 +299,12 @@ fn instances() -> Result<Value> {
         map.insert("endpoint_up".into(), json!(map["endpoint"] == "up"));
         map.insert("link".into(), json!(state));
         map.insert("projects".into(), projects);
+        // Their own providers, as their worker last said: status only.
+        if let Some(link) = &link
+            && let Some(providers) = map.get_mut("providers").and_then(Value::as_array_mut)
+        {
+            providers.extend(link.snapshot().providers);
+        }
     }
     Ok(json!({ "instances": rows }))
 }

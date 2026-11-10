@@ -1868,7 +1868,32 @@ fn none_if_empty(text: String) -> String {
 }
 
 fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> {
-    let rows = rows(system, directory)?;
+    let mut rows = rows(system, directory)?;
+    // Their own providers come from the worker, which links to them.
+    if let Ok(linked) = muxscope_protocol::socket_path()
+        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "instance-list"))
+        .and_then(|client| client.call("instances", serde_json::json!({})))
+    {
+        for row in &mut rows {
+            let theirs = linked["instances"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|other| other["name"] == row["name"])
+                .and_then(|other| other["providers"].as_array())
+                .map(|providers| {
+                    providers
+                        .iter()
+                        .filter(|provider| provider["origin"] == "own")
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if let Some(providers) = row["providers"].as_array_mut() {
+                providers.extend(theirs);
+            }
+        }
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(());
@@ -1897,17 +1922,18 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             row["version"].as_str().unwrap_or_default(),
         );
         let listed = |on: bool| {
-            row["capabilities"]
+            row["providers"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|capability| capability["on"] == on)
-                .map(|capability| {
-                    let name = capability["name"].as_str().unwrap_or_default();
-                    if capability["applied"] == true {
-                        name.to_owned()
-                    } else {
+                .filter(|provider| provider["origin"] == "admin")
+                .filter(|provider| (provider["state"]["status"] == "shared") == on)
+                .map(|provider| {
+                    let name = provider["id"].as_str().unwrap_or_default();
+                    if provider["state"]["detail"] == "Pending update" {
                         format!("{name} (at the next update)")
+                    } else {
+                        name.to_owned()
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1926,6 +1952,30 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
                 own.join(", ")
             },
         );
+        let connected: Vec<String> = row["providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|provider| provider["origin"] == "own")
+            .map(|provider| {
+                let name = provider["name"].as_str().unwrap_or_default();
+                match provider["state"]["account"].as_str() {
+                    Some(account) if provider["state"]["status"] == "connected" => {
+                        format!("{name}: {account}")
+                    }
+                    _ => format!(
+                        "{name}: {}",
+                        provider["state"]["status"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .replace('_', " ")
+                    ),
+                }
+            })
+            .collect();
+        if !connected.is_empty() {
+            println!("    connected: {}", connected.join(", "));
+        }
         if let Some(note) = row["address"]["note"].as_str() {
             print!("{}", wrapped("    ", "    ", note));
         }
@@ -2066,28 +2116,42 @@ fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::
             "version": version,
             "current": current,
             "address": address,
-            "capabilities": capabilities(instance),
+            "providers": providers(instance),
         }));
     }
     Ok(rows)
 }
 
-/// Each of the admin's capabilities: whether they take it from the admin,
-/// and whether that choice is the one set up on their side yet.
-fn capabilities(instance: &Instance) -> serde_json::Value {
+/// Each of the admin's capabilities as a provider the admin gives this
+/// person: `shared` or `off`, a quiet detail while it is not set up on their
+/// side yet or the admin has none to give, and the switch (`share`, `unshare`).
+fn providers(instance: &Instance) -> serde_json::Value {
     let modes = instance.modes();
     serde_json::Value::Array(
         registry::Capability::ALL
             .into_iter()
             .map(|capability| {
                 let mode = modes.get(capability);
+                let on = mode == registry::Mode::Proxy;
+                let applied = instance
+                    .applied
+                    .is_some_and(|applied| applied.get(capability) == mode);
+                let (name, description, symbol) = capability.shown();
+                let mut state = serde_json::json!({"status": if on { "shared" } else { "off" }});
+                if !crate::capabilities::available(capability) {
+                    state["detail"] = "Not set up on your side".into();
+                } else if !applied {
+                    state["detail"] = "Pending update".into();
+                }
                 serde_json::json!({
-                    "name": capability.name(),
-                    "available": crate::capabilities::available(capability),
-                    "on": mode == registry::Mode::Proxy,
-                    "applied": instance
-                        .applied
-                        .is_some_and(|applied| applied.get(capability) == mode),
+                    "id": capability.provider(),
+                    "name": name,
+                    "description": description,
+                    "icon": {"symbol": symbol},
+                    "origin": "admin",
+                    "state": state,
+                    "actions": [if on { "unshare" } else { "share" }],
+                    "offers": [],
                 })
             })
             .collect(),
