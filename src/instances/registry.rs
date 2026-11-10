@@ -21,31 +21,88 @@ pub(crate) enum State {
     Removing,
 }
 
-/// Whose Claude login the instance uses: the admin's, through the proxy, or
-/// its own account (`instance login`).
+/// Whether a person takes one of the admin's capabilities through the admin
+/// (`proxy`, the default: their credentials never leave the admin) or uses
+/// their own (`own`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Claude {
+pub(crate) enum Mode {
     #[default]
     Proxy,
     Own,
 }
 
-/// Whose git login the instance uses for the admin's git hosts: the admin's,
-/// through the proxy, or its own.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Git {
-    #[default]
-    Proxy,
-    Own,
-}
-
-impl Git {
+impl Mode {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Proxy => "proxy",
             Self::Own => "own",
+        }
+    }
+}
+
+/// Whose Claude login: the admin's, through the Claude proxy, or their own
+/// account (`instance login`).
+pub(crate) type Claude = Mode;
+/// Whose git login for the admin's git hosts.
+pub(crate) type Git = Mode;
+/// Whose transcription and narration: the admin's, through the admin's worker.
+pub(crate) type Voice = Mode;
+
+/// The admin's capabilities a person can take. Each is on (`proxy`) unless
+/// turned off; a new one joins here, with its flag and its setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Capability {
+    Claude,
+    Git,
+    Voice,
+}
+
+impl Capability {
+    pub(crate) const ALL: [Capability; 3] = [Self::Claude, Self::Git, Self::Voice];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Git => "git",
+            Self::Voice => "voice",
+        }
+    }
+
+    /// The `instance add`/`update` flag that sets it.
+    pub(crate) fn flag(self) -> &'static str {
+        match self {
+            Self::Claude => "--claude-login",
+            Self::Git => "--git",
+            Self::Voice => "--voice",
+        }
+    }
+
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|capability| capability.name() == name)
+    }
+}
+
+/// Which capabilities a person takes from the admin, each `proxy` or `own`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Modes {
+    #[serde(default)]
+    pub(crate) claude: Mode,
+    #[serde(default)]
+    pub(crate) git: Mode,
+    #[serde(default)]
+    pub(crate) voice: Mode,
+}
+
+impl Modes {
+    pub(crate) fn get(&self, capability: Capability) -> Mode {
+        match capability {
+            Capability::Claude => self.claude,
+            Capability::Git => self.git,
+            Capability::Voice => self.voice,
         }
     }
 }
@@ -70,10 +127,31 @@ pub(crate) struct Instance {
     pub(crate) claude: Claude,
     #[serde(default)]
     pub(crate) git: Git,
-    /// The git choice last set up in their own git config; a different one
-    /// is set up by the next add or update.
+    #[serde(default)]
+    pub(crate) voice: Voice,
+    /// The choices last set up on their side; different ones are set up by
+    /// the next add or update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) git_applied: Option<Git>,
+    pub(crate) applied: Option<Modes>,
+}
+
+impl Instance {
+    /// What the registry says they take from the admin.
+    pub(crate) fn modes(&self) -> Modes {
+        Modes {
+            claude: self.claude,
+            git: self.git,
+            voice: self.voice,
+        }
+    }
+
+    pub(crate) fn set(&mut self, capability: Capability, mode: Mode) {
+        match capability {
+            Capability::Claude => self.claude = mode,
+            Capability::Git => self.git = mode,
+            Capability::Voice => self.voice = mode,
+        }
+    }
 }
 
 pub(crate) struct Store {

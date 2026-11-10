@@ -14,11 +14,11 @@ use muxscope_protocol::Event;
 use serde_json::{Value, json};
 use std::{ffi::OsString, time::Duration};
 
-const ADD_STEPS: [&str; 11] = [
-    "record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve",
-    "ready",
+const ADD_STEPS: [&str; 12] = [
+    "record", "user", "groups", "home", "subids", "linger", "copy", "setup", "share", "worker",
+    "serve", "ready",
 ];
-const UPDATE_STEPS: [&str; 4] = ["copy", "setup", "restart", "installed"];
+const UPDATE_STEPS: [&str; 5] = ["copy", "setup", "share", "restart", "installed"];
 const INSTANCE_REMOVE_STEPS: [&str; 10] = [
     "removing",
     "serve",
@@ -40,6 +40,7 @@ const METHODS: &[&str] = &[
     "instance_add",
     "instance_pair",
     "instance_update",
+    "instance_share",
     "instance_remove_plan",
     "instance_remove",
     "instance_rename",
@@ -166,6 +167,11 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             require_owner(control, name)?;
             require_admin(name)?;
             instance_update(args)
+        }
+        "instance_share" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_share(args)
         }
         "instance_remove_plan" => {
             require_owner(control, name)?;
@@ -367,6 +373,37 @@ fn instance_update(args: &Value) -> Result<Value> {
         name.as_deref().unwrap_or("all"),
         &UPDATE_STEPS,
     )?;
+    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+        publish(Event::People);
+        None
+    })?;
+    Ok(json!({ "job": job }))
+}
+
+/// Turns one of the admin's capabilities on or off for a person: the same
+/// `instance update NAME --FLAG proxy|own` a terminal runs, as a job.
+fn instance_share(args: &Value) -> Result<Value> {
+    use crate::instances::registry::Capability;
+    let name = instance_name(args)?.to_owned();
+    let capability = text(args, "capability")?;
+    let capability = Capability::parse(capability)
+        .with_context(|| format!("unknown_capability: {capability} is not one people take"))?;
+    let on = args["on"].as_bool().context("on is true or false")?;
+    let known = crate::instances::list_rows()?
+        .iter()
+        .any(|row| row["name"] == name.as_str());
+    ensure!(known, "{name} is not an instance Muxscope added");
+    require_sudo()?;
+    let mode = if on { "proxy" } else { "own" };
+    let argv = [
+        "instance",
+        "update",
+        capability.flag(),
+        mode,
+        "--",
+        name.as_str(),
+    ];
+    let job = jobs::begin(Kind::InstanceUpdate, None, &name, &UPDATE_STEPS)?;
     jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
         publish(Event::People);
         None

@@ -25,6 +25,41 @@ const FIRST_PORT: u16 = 8744;
 const SUBIDS: u64 = 65536;
 const FORBIDDEN: &[&str] = &["wheel", "sudo", "docker", "kvm", "libvirt", "adm", "root"];
 
+/// What a person takes from the admin, from now on: each of the admin's
+/// capabilities through the admin (`proxy`, the default) or their own (`own`).
+#[derive(clap::Args, Clone, Copy, Debug, Default)]
+pub(crate) struct Shares {
+    /// Whose Claude login: the admin's, through the Claude proxy, or their own
+    /// account (then `instance login NAME` opens their Claude to /login).
+    #[arg(long = "claude-login", value_enum)]
+    claude: Option<registry::Claude>,
+    /// Whose git login for the admin's git hosts.
+    #[arg(long, value_enum)]
+    git: Option<registry::Git>,
+    /// Whose transcription and narration: the admin's, through the admin's worker.
+    #[arg(long, value_enum)]
+    voice: Option<registry::Voice>,
+}
+
+impl Shares {
+    fn changes(&self) -> Vec<(registry::Capability, registry::Mode)> {
+        [
+            (registry::Capability::Claude, self.claude),
+            (registry::Capability::Git, self.git),
+            (registry::Capability::Voice, self.voice),
+        ]
+        .into_iter()
+        .filter_map(|(capability, mode)| Some((capability, mode?)))
+        .collect()
+    }
+
+    fn apply(&self, entry: &mut Instance) {
+        for (capability, mode) in self.changes() {
+            entry.set(capability, mode);
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Add a full, isolated Muxscope for another person under a new Linux user.
@@ -39,10 +74,8 @@ pub(crate) enum Command {
         /// What people see them called (default: NAME).
         #[arg(long)]
         display_name: Option<String>,
-        /// Whose git login for the admin's git hosts: the admin's through the
-        /// proxy (the default), or their own.
-        #[arg(long, value_enum)]
-        git: Option<registry::Git>,
+        #[command(flatten)]
+        shares: Shares,
         /// Do not show a pairing code at the end.
         #[arg(long)]
         no_pair: bool,
@@ -70,10 +103,8 @@ pub(crate) enum Command {
         /// Also copy your current Claude Code version.
         #[arg(long)]
         claude: bool,
-        /// Whose git login for the admin's git hosts, from now on: the
-        /// admin's through the proxy, or their own.
-        #[arg(long, value_enum)]
-        git: Option<registry::Git>,
+        #[command(flatten)]
+        shares: Shares,
         /// Print every step and run nothing.
         #[arg(long)]
         dry_run: bool,
@@ -128,13 +159,18 @@ pub(crate) enum Command {
         #[arg(long, value_enum)]
         claude: registry::Claude,
     },
-    /// Run as the person: point their git at the admin's git proxy, or not.
+    /// Run as the person: set up what they take from the admin (Claude, git,
+    /// voice), each through the admin or their own.
     #[command(hide = true)]
-    GitLogin {
+    Share {
         #[arg(long)]
         home: PathBuf,
         #[arg(long, value_enum)]
+        claude: registry::Claude,
+        #[arg(long, value_enum)]
         git: registry::Git,
+        #[arg(long, value_enum)]
+        voice: registry::Voice,
     },
     /// Run as the person: set their app endpoint's address.
     #[command(hide = true)]
@@ -179,7 +215,14 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::Place { home, stamp } => return setup::place(&home, &stamp),
         Command::ClaudeLogin { home, claude } => return setup::claude_login(&home, claude),
-        Command::GitLogin { home, git } => return setup::git_login(&home, git),
+        Command::Share {
+            home,
+            claude,
+            git,
+            voice,
+        } => {
+            return setup::share(&home, registry::Modes { claude, git, voice });
+        }
         Command::SetUrl { home, public_url } => return setup::set_url(&home, &public_url),
         _ => {}
     }
@@ -207,7 +250,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             port,
             tailnet_host,
             display_name,
-            git,
+            shares,
             no_pair,
             dry_run,
         } => {
@@ -225,7 +268,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 port,
                 tailnet_host.as_deref(),
                 display_name,
-                git,
+                shares,
                 no_pair,
                 dry_run,
             )
@@ -280,9 +323,9 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Update {
             name,
             claude,
-            git,
+            shares,
             dry_run,
-        } => update(&system, &store, name.as_deref(), claude, git, dry_run),
+        } => update(&system, &store, name.as_deref(), claude, shares, dry_run),
         Command::Remove {
             name,
             keep_home,
@@ -303,7 +346,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         | Command::Setup { .. }
         | Command::Place { .. }
         | Command::ClaudeLogin { .. }
-        | Command::GitLogin { .. }
+        | Command::Share { .. }
         | Command::SetUrl { .. } => unreachable!(),
     }
 }
@@ -355,7 +398,7 @@ enum Internal {
     RecordUid,
     Ready,
     Installed,
-    GitApplied,
+    SharesApplied,
     Removing,
     Forget,
 }
@@ -656,38 +699,38 @@ impl Plan<'_> {
         )
     }
 
-    /// Their git: the admin's git proxy's `gitconfig` included in their own
-    /// git config, or not, as the registry says; done once that choice is
-    /// the one last set up.
-    fn git(&self, seen: &Seen) -> Step {
+    /// What they take from the admin, set up on their side as the registry
+    /// says (their Claude's variables, their git's include, their voice
+    /// marker); done once those choices are the ones last set up.
+    fn shares(&self, seen: &Seen) -> Step {
         let home = self.home();
-        let git = seen
-            .entry
-            .as_ref()
-            .map(|entry| entry.git)
-            .unwrap_or_default();
+        let modes = seen.entry.as_ref().map(Instance::modes).unwrap_or_default();
         let status = match &seen.entry {
             _ if seen.user.is_none() => Status::Unknown,
             None => Status::Unknown,
-            Some(entry) => done_if(entry.git_applied == Some(entry.git)),
+            Some(entry) => done_if(entry.applied == Some(entry.modes())),
         };
         Step::new(
-            "git",
+            "share",
             status,
             vec![self.user(
                 seen,
                 &[
                     format!("{home}/.local/bin/muxscope"),
                     "instance".into(),
-                    "git-login".into(),
+                    "share".into(),
                     "--home".into(),
                     home,
+                    "--claude".into(),
+                    modes.claude.name().into(),
                     "--git".into(),
-                    git.name().into(),
+                    modes.git.name().into(),
+                    "--voice".into(),
+                    modes.voice.name().into(),
                 ],
             )],
         )
-        .internal(Internal::GitApplied)
+        .internal(Internal::SharesApplied)
     }
 
     /// Every step but the user's creation stops on a uid no step may name.
@@ -810,7 +853,7 @@ impl Plan<'_> {
             setup.status = Status::Done;
         }
         steps.push(setup);
-        steps.push(self.git(seen));
+        steps.push(self.shares(seen));
         let worker = match seen.active {
             None => Status::Unknown,
             Some(active) => done_if(active && seen.endpoint),
@@ -858,7 +901,7 @@ impl Plan<'_> {
             claude_socket_step(seen, self.name),
             self.copy(seen, ran),
             self.setup(seen, ran),
-            self.git(seen),
+            self.shares(seen),
             Step::new(
                 "restart",
                 ran_once(ran, "restart"),
@@ -1294,7 +1337,7 @@ fn describe(internal: Internal) -> &'static str {
         Internal::RecordUid => "record the new uid",
         Internal::Ready => "mark the instance ready",
         Internal::Installed => "record the installed version",
-        Internal::GitApplied => "record the git login set up",
+        Internal::SharesApplied => "record what they take from the admin, as set up",
         Internal::Removing => "mark the instance as being removed",
         Internal::Forget => "drop the instance from instances.json",
     }
@@ -1309,7 +1352,7 @@ fn add(
     port: Option<u16>,
     tailnet_host: Option<&str>,
     display_name: Option<String>,
-    git: Option<registry::Git>,
+    shares: Shares,
     no_pair: bool,
     dry: bool,
 ) -> Result<()> {
@@ -1374,9 +1417,9 @@ fn add(
         return Ok(());
     }
     system.validate_sudo()?;
-    if let (Some(git), Some(_)) = (git, &entry) {
+    if entry.is_some() && !shares.changes().is_empty() {
         store.update(name, |entry| {
-            entry.git = git;
+            shares.apply(entry);
             true
         })?;
     }
@@ -1400,13 +1443,15 @@ fn add(
                     installed: Default::default(),
                     display_name: display_name.clone(),
                     claude: Default::default(),
-                    git: git.unwrap_or_default(),
-                    git_applied: None,
+                    git: Default::default(),
+                    voice: Default::default(),
+                    applied: None,
                 });
+                shares.apply(registry.instances.last_mut().expect("just pushed"));
                 store.save(&registry)
             }
-            Internal::GitApplied => store.update(name, |entry| {
-                entry.git_applied = Some(entry.git);
+            Internal::SharesApplied => store.update(name, |entry| {
+                entry.applied = Some(entry.modes());
                 true
             }),
             Internal::RecordUid => {
@@ -1449,7 +1494,7 @@ fn update(
     store: &Store,
     only: Option<&str>,
     claude: bool,
-    git: Option<registry::Git>,
+    shares: Shares,
     dry: bool,
 ) -> Result<()> {
     let artifacts = Artifacts::find(&system.source)?;
@@ -1481,11 +1526,9 @@ fn update(
                 "{name} is not ready; finish it with `muxscope instance add {name}`"
             );
             registered(system, store, name)?;
-            if let Some(git) = git
-                && !dry
-            {
+            if !shares.changes().is_empty() && !dry {
                 store.update(name, |entry| {
-                    entry.git = git;
+                    shares.apply(entry);
                     true
                 })?;
             }
@@ -1506,7 +1549,7 @@ fn update(
                 return Ok(());
             }
             let current = plan.copy(&seen, &HashSet::new()).status == Status::Done
-                && plan.git(&seen).status == Status::Done;
+                && plan.shares(&seen).status == Status::Done;
             if current && seen.active == Some(true) && seen.endpoint {
                 println!("{name} is current ({})", artifacts.build());
                 return Ok(());
@@ -1523,8 +1566,8 @@ fn update(
                         entry.failed_step = None;
                         true
                     }),
-                    Internal::GitApplied => store.update(name, |entry| {
-                        entry.git_applied = Some(entry.git);
+                    Internal::SharesApplied => store.update(name, |entry| {
+                        entry.applied = Some(entry.modes());
                         true
                     }),
                     _ => Ok(()),
@@ -1850,6 +1893,36 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             row["endpoint"].as_str().unwrap_or_default(),
             row["version"].as_str().unwrap_or_default(),
         );
+        let listed = |on: bool| {
+            row["capabilities"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|capability| capability["on"] == on)
+                .map(|capability| {
+                    let name = capability["name"].as_str().unwrap_or_default();
+                    if capability["applied"] == true {
+                        name.to_owned()
+                    } else {
+                        format!("{name} (at the next update)")
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let (shared, own) = (listed(true), listed(false));
+        println!(
+            "    yours: {}; their own: {}",
+            if shared.is_empty() {
+                "nothing".into()
+            } else {
+                shared.join(", ")
+            },
+            if own.is_empty() {
+                "nothing".into()
+            } else {
+                own.join(", ")
+            },
+        );
         if let Some(note) = row["address"]["note"].as_str() {
             print!("{}", wrapped("    ", "    ", note));
         }
@@ -1990,9 +2063,31 @@ fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::
             "version": version,
             "current": current,
             "address": address,
+            "capabilities": capabilities(instance),
         }));
     }
     Ok(rows)
+}
+
+/// Each of the admin's capabilities: whether they take it from the admin,
+/// and whether that choice is the one set up on their side yet.
+fn capabilities(instance: &Instance) -> serde_json::Value {
+    let modes = instance.modes();
+    serde_json::Value::Array(
+        registry::Capability::ALL
+            .into_iter()
+            .map(|capability| {
+                let mode = modes.get(capability);
+                serde_json::json!({
+                    "name": capability.name(),
+                    "on": mode == registry::Mode::Proxy,
+                    "applied": instance
+                        .applied
+                        .is_some_and(|applied| applied.get(capability) == mode),
+                })
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -2142,7 +2237,8 @@ mod tests {
             display_name: None,
             claude: Default::default(),
             git: Default::default(),
-            git_applied: None,
+            voice: Default::default(),
+            applied: None,
         }
     }
 
@@ -2257,7 +2353,7 @@ mod tests {
                 "claude_socket",
                 "copy",
                 "setup",
-                "git",
+                "share",
                 "worker",
                 "serve",
                 "ready",
@@ -2294,7 +2390,7 @@ mod tests {
         let mut seen = made(&artifacts);
         seen.entry.as_mut().unwrap().state = State::Ready;
         seen.entry.as_mut().unwrap().installed = artifacts.hashes.clone();
-        seen.entry.as_mut().unwrap().git_applied = Some(registry::Git::Proxy);
+        seen.entry.as_mut().unwrap().applied = Some(registry::Modes::default());
         let steps = plan(&artifacts).add(&seen, &HashSet::from(["setup"]));
         let todo: Vec<_> = steps
             .iter()
@@ -2436,29 +2532,46 @@ mod tests {
     }
 
     #[test]
-    fn the_git_step_runs_until_the_registrys_choice_is_the_one_set_up() {
+    fn the_share_step_runs_until_the_registrys_choices_are_the_ones_set_up() {
         let artifacts = artifacts();
         let plan = plan(&artifacts);
         let mut seen = made(&artifacts);
-        let step = plan.git(&seen);
+        let step = plan.shares(&seen);
         assert_eq!(step.status, Status::Todo);
-        assert_eq!(step.internal, Some(Internal::GitApplied));
+        assert_eq!(step.internal, Some(Internal::SharesApplied));
         let command = step.cmds[0].to_string();
         assert!(
             command.ends_with(
-                "/home/ana/.local/bin/muxscope instance git-login --home /home/ana --git proxy"
+                "/home/ana/.local/bin/muxscope instance share --home /home/ana --claude proxy --git proxy --voice proxy"
             ),
             "{command}"
         );
-        seen.entry.as_mut().unwrap().git_applied = Some(registry::Git::Proxy);
-        assert_eq!(plan.git(&seen).status, Status::Done);
-        // Their own login from now on: set up again, the other way.
-        seen.entry.as_mut().unwrap().git = registry::Git::Own;
-        let step = plan.git(&seen);
+        seen.entry.as_mut().unwrap().applied = Some(registry::Modes::default());
+        assert_eq!(plan.shares(&seen).status, Status::Done);
+        // Their own voice from now on: set up again, that one the other way.
+        let entry = seen.entry.as_mut().unwrap();
+        Shares {
+            voice: Some(registry::Mode::Own),
+            ..Shares::default()
+        }
+        .apply(entry);
+        assert_eq!(
+            (entry.claude, entry.git, entry.voice),
+            (
+                registry::Mode::Proxy,
+                registry::Mode::Proxy,
+                registry::Mode::Own
+            )
+        );
+        let step = plan.shares(&seen);
         assert_eq!(step.status, Status::Todo);
-        assert!(step.cmds[0].to_string().ends_with("--git own"));
+        assert!(
+            step.cmds[0]
+                .to_string()
+                .ends_with("--git proxy --voice own")
+        );
         seen.user = None;
-        assert_eq!(plan.git(&seen).status, Status::Unknown);
+        assert_eq!(plan.shares(&seen).status, Status::Unknown);
     }
 
     #[test]
@@ -2472,7 +2585,7 @@ mod tests {
                 "claude_socket",
                 "copy",
                 "setup",
-                "git",
+                "share",
                 "restart",
                 "installed"
             ]

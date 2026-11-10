@@ -354,6 +354,29 @@ fn git_config(home: &Path, file: &Path, args: &[&str]) -> Result<std::process::O
         .context("Run git config")
 }
 
+/// Where a person's worker reads what it takes from the admin: in its state
+/// folder, `~/.local/state/muxscope`.
+pub(crate) const SHARED: &str = "shared.json";
+
+/// What a person takes from the admin, as their worker reads it: absent for
+/// the admin and anyone else, so nothing is taken.
+pub(crate) fn shared(state: &Path) -> Option<super::registry::Modes> {
+    let bytes = fs::read(state.join(SHARED)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Sets up on the person's side what they take from the admin: their
+/// Claude's variables, their git's include, and the marker their worker
+/// reads for voice. Each is idempotent.
+pub(crate) fn share(home: &Path, modes: super::registry::Modes) -> Result<()> {
+    claude_login(home, modes.claude)?;
+    git_login(home, modes.git)?;
+    let state = home.join(".local/state/muxscope");
+    fs::create_dir_all(&state)?;
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+    write_replacing(&state.join(SHARED), &serde_json::to_string(&modes)?, 0o600)
+}
+
 /// The person's git with the admin's git proxy: their git config includes
 /// the `gitconfig` the proxy keeps in their folder, once, which sends the
 /// admin's git hosts through it (git skips an include whose file is
@@ -852,5 +875,36 @@ mod tests {
                 .unwrap()
                 .contains("/var/lib/muxscope-claude/bo/host/gitconfig")
         );
+    }
+
+    #[test]
+    fn share_sets_up_each_capability_and_the_marker_the_worker_reads() {
+        use super::super::registry::{Mode, Modes};
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().join("ana");
+        fs::create_dir(&home).unwrap();
+        let state = home.join(".local/state/muxscope");
+        assert!(shared(&state).is_none());
+        share(&home, Modes::default()).unwrap();
+        assert_eq!(shared(&state), Some(Modes::default()));
+        assert!(home.join(CLAUDE_ENVIRONMENT).exists());
+        assert!(
+            fs::read_to_string(home.join(".gitconfig"))
+                .unwrap()
+                .contains("/var/lib/muxscope-claude/ana/host/gitconfig")
+        );
+        let own_voice = Modes {
+            voice: Mode::Own,
+            ..Modes::default()
+        };
+        share(&home, own_voice).unwrap();
+        share(&home, own_voice).unwrap();
+        assert_eq!(shared(&state), Some(own_voice));
+        let mode = fs::metadata(state.join(SHARED))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }
