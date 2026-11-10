@@ -157,13 +157,16 @@ extension AppModel {
     // MARK: Jobs
 
     /// Starts a job; its `jobs` events report each step. Returns its ID.
-    func startJob(_ request: SharingRequest) async -> SharingOutcome {
+    /// `inline`: the caller shows a refusal where it was asked, so it is not toasted too.
+    func startJob(_ request: SharingRequest, inline: Bool = false) async -> SharingOutcome {
         let outcome = await sharing(request)
         switch outcome {
         case .done: Haptics.success()
         case .refused(let message, let refusal):
             // A folder that is not a git repository is asked about, not toasted.
-            if refusal != .notGit {
+            if inline {
+                Haptics.error()
+            } else if refusal != .notGit {
                 Haptics.error()
                 toast = Toast(text: message, isError: true)
             }
