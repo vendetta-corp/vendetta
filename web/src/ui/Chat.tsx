@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
@@ -240,7 +240,10 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   // Open at the bottom, and follow new content while the reader is there or just sent something.
   const lastId = messages[messages.length - 1]?.id;
   // This device ended the turn: marked under it until a newer message.
-  const interrupted = useApp((s) => !!topic && !!lastId && s.interrupted.get(topic) === lastId) && !running;
+  const interruptedHere = useApp((s) => !!topic && !!lastId && s.interrupted.get(topic) === lastId) && !running;
+  // Muxscope marks the message too, for every device and a reload: the mark then sits under it.
+  const marked = useMemo(() => interruptedAt(expanded, messages), [expanded, messages]);
+  const interrupted = interruptedHere && !(lastId && marked.has(lastId));
   const lastText = messages[messages.length - 1]?.text;
   const lastFromOwner = messages[messages.length - 1]?.from === "owner";
   useLayoutEffect(() => {
@@ -627,14 +630,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                       })}
                   </>
                 )}
+                {rowMessages(row).some((m) => marked.has(m.id)) && <InterruptedMark />}
               </div>
             );
           })}
-          {interrupted && (
-            <p className="interrupted-mark" role="status">
-              <Square size={10} fill="currentColor" aria-hidden /> Interrupted
-            </p>
-          )}
+          {interrupted && <InterruptedMark />}
         </div>
       </div>
       {!atBottom && (
@@ -682,5 +682,14 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
       {sharing && topic && project && <ShareSheet project={project} shareable={shareableChat(info)} onClose={() => setSharing(false)} />}
     </main>
+  );
+}
+
+/** Where the owner cut an agent's turn short. */
+function InterruptedMark() {
+  return (
+    <p className="interrupted-mark" role="status">
+      <Square size={10} fill="currentColor" aria-hidden /> Interrupted
+    </p>
   );
 }

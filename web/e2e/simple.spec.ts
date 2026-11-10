@@ -144,6 +144,18 @@ for (const size of sizes) {
       await shot(page, "chat-menu");
     });
 
+    test(`Stop leaves "Interrupted" under the turn, there after a reload too (${size.name})`, async ({ page }) => {
+      await open(page, "#/topic/t1");
+      const chat = page.getByRole("main", { name: "Web client parity" });
+      await press(chat.getByRole("button", { name: "Stop" }));
+      const mark = chat.getByRole("status").filter({ hasText: "Interrupted" });
+      await expect(mark).toHaveCount(1);
+      await page.reload();
+      await expect(page.locator(".link-dot.link-online")).toBeAttached();
+      await expect(page.getByRole("main", { name: "Web client parity" }).getByRole("status").filter({ hasText: "Interrupted" })).toHaveCount(1);
+      await shot(page, "interrupted");
+    });
+
     test(`New project is a name, or a Git URL (${size.name})`, async ({ page }) => {
       await open(page, "#/", ["/sharing?on"]);
       await press(page.locator(".sidebar").getByRole("button", { name: "More" }).first());

@@ -287,6 +287,8 @@ export interface Message {
 	edited?: number;
 	/** What an owner voice note said, once transcribed and submitted. */
 	transcript?: string;
+	/** The owner interrupted the turn from an app after this message, the chat's newest then. */
+	interrupted?: boolean;
 	/** Read back from the agent's transcript: never unread, and a live copy wins. */
 	history?: boolean;
 	/** Web links in the text, in order and without repeats. */
