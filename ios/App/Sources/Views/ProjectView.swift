@@ -18,6 +18,8 @@ struct ProjectView: View {
     @State private var query = ""
     /// Managers whose teams are folded, as the chat list keeps them.
     @AppStorage(FoldedTeams.storageKey) private var foldedRaw = ""
+    /// Simple mode shows every ended chat once asked.
+    @State private var allEnded = false
 
     var body: some View {
         let listed = model.pins.arrange(model.listing.tree(starting: model.resumingTopics, project: project)).sections
@@ -54,6 +56,9 @@ struct ProjectView: View {
             shortcuts
                 .listRowInsets(EdgeInsets(top: 8, leading: Quiet.Metrics.gutter, bottom: 4, trailing: Quiet.Metrics.gutter))
                 .quietListRows()
+            if model.simple {
+                simpleChats(pending: pending)
+            } else {
             ForEach(files) { ProjectFileSection(file: $0) }
                 .listRowBackground(Color.clear)
             Group {
@@ -95,9 +100,10 @@ struct ProjectView: View {
                 }
             }
             .quietListRows()
-            if topics.isEmpty && resumable.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            }
+            if topics.isEmpty && (resumable.isEmpty || model.simple) && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
-            } else if topics.isEmpty && resumable.isEmpty && pending.isEmpty {
+            } else if topics.isEmpty && (resumable.isEmpty || model.simple) && pending.isEmpty {
                 ContentUnavailableView {
                     Label("No Agents", systemImage: "terminal")
                 } description: {
@@ -132,6 +138,7 @@ struct ProjectView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
             }
+            if !model.simple {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Haptics.select()
@@ -142,7 +149,9 @@ struct ProjectView: View {
                 .accessibilityLabel(pinned ? "Unpin Project" : "Pin Project")
                 .accessibilityIdentifier("project-pin")
             }
-            if !isMaster {
+            }
+            // Simple mode offers only what a container project has: Share and its Machine.
+            if !isMaster && !(model.simple && group?.sharedBy == nil && group?.machine == nil) {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         if group?.sharedBy != nil {
@@ -268,16 +277,71 @@ struct ProjectView: View {
         .modifier(QuietHeader())
     }
 
-    /// Tasks, schedules, and a new agent for this project, one tap away.
+    /// Simple mode's chats: every chat in the project flat, live first, then
+    /// the ended ones greyed, newest first, a tap asking to resume one.
+    @ViewBuilder
+    private func simpleChats(pending: [AppModel.PendingAgent]) -> some View {
+        let filter = query.trimmingCharacters(in: .whitespaces)
+        let tree = model.listing.tree(filter: filter, exited: true, starting: model.resumingTopics, project: project)
+        let section = SimpleHome.sections(tree, activity: model.listing.lastActive).first { $0.title == project }
+        let expanded = allEnded || !filter.isEmpty
+        Group {
+            if let section, !section.live.isEmpty || !pending.isEmpty {
+                Section {
+                    ForEach(section.live) { topic in
+                        ChatListRow(topic: topic, title: topic.title) { stopping = $0 }
+                    }
+                    ForEach(pending) { PendingAgentRow(agent: $0) }
+                } header: {
+                    SectionLabel(title: "Chats") {
+                        Text("\(section.live.count + pending.count)").font(Quiet.Fonts.count).monospacedDigit()
+                            .foregroundStyle(Quiet.muted)
+                    }
+                    .modifier(QuietHeader())
+                }
+            }
+            if let section, !section.ended.isEmpty {
+                Section {
+                    ForEach(section.shownEnded(expanded: expanded)) { topic in
+                        EndedChatRow(topic: topic, resume: { resuming = $0 }, stop: { stopping = $0 })
+                    }
+                    let more = section.hiddenEnded(expanded: expanded)
+                    if more > 0 {
+                        Button {
+                            Haptics.select()
+                            withAnimation(.quietMotion) { allEnded = true }
+                        } label: {
+                            Text("Show \(more) more")
+                                .font(Quiet.Fonts.rowSecondary.weight(.medium))
+                                .foregroundStyle(Quiet.muted)
+                                .frame(minHeight: 36)
+                                .padding(.leading, Quiet.Metrics.mark + Quiet.Metrics.markGap)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowInsets(TopicRow.insets)
+                        .accessibilityIdentifier("ended-more-\(project)")
+                    }
+                } header: {
+                    SectionLabel(title: "Ended") {
+                        Text("\(section.ended.count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+                    }
+                    .modifier(QuietHeader())
+                }
+            }
+        }
+        .quietListRows()
+    }
+
+    /// Tasks, schedules, and a new agent for this project, one tap away; Simple mode keeps New Agent.
     private var shortcuts: some View {
         let tasks = model.tasks?.count(in: project) ?? 0
         let schedules = model.schedules?.schedules.filter { $0.tmuxSession == project }.count ?? 0
         return HStack(spacing: 8) {
-            if model.listing.personalHub {
+            if model.listing.personalHub && !model.simple {
                 shortcut("Tasks", count: tasks, symbol: "checklist") { model.show(.projectTasks(project)) }
             }
             // Schedules stay with their owner.
-            if group?.sharedBy == nil {
+            if group?.sharedBy == nil && !model.simple {
                 shortcut("Schedules", count: schedules, symbol: "calendar.badge.clock") { model.show(.projectSchedules(project)) }
             }
             if creates { shortcut("New Agent", count: nil, symbol: "plus.bubble") { newAgent = true } }

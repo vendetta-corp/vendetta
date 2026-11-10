@@ -492,21 +492,7 @@ struct TopicListView: View {
 
     /// An ended chat in Simple mode: greyed, and a tap asks to resume it.
     private func endedRow(_ topic: Topic) -> some View {
-        Button {
-            Haptics.select()
-            if let entry = model.history.first(where: { $0.topic == topic.id && $0.exited }) {
-                resuming = entry
-            } else {
-                model.show(.topic(topic.id))
-            }
-        } label: {
-            TopicRow(topic: topic, title: topic.title).opacity(0.55)
-        }
-        .buttonStyle(.plain)
-        .listRowInsets(TopicRow.insets)
-        .modifier(ChatActions(topic: topic, title: topic.title, stop: { stopping = $0 }))
-        .accessibilityHint("Resumes this conversation")
-        .accessibilityIdentifier("ended-\(topic.id)")
+        EndedChatRow(topic: topic, resume: { resuming = $0 }, stop: { stopping = $0 })
     }
 
     /// A project's header in Simple mode: fold, its name and machine, and a new agent there.
@@ -2370,6 +2356,33 @@ struct QuickActions: View {
     }
 }
 
+
+/// An ended chat in Simple mode: greyed, and a tap asks to resume it, or
+/// opens it while its conversation is not in the history yet.
+struct EndedChatRow: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    var resume: (HistoryEntry) -> Void
+    var stop: (Topic) -> Void
+
+    var body: some View {
+        Button {
+            Haptics.select()
+            if let entry = model.history.first(where: { $0.topic == topic.id && $0.exited }) {
+                resume(entry)
+            } else {
+                model.show(.topic(topic.id))
+            }
+        } label: {
+            TopicRow(topic: topic, title: topic.title).opacity(0.55)
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(TopicRow.insets)
+        .modifier(ChatActions(topic: topic, title: topic.title, stop: stop))
+        .accessibilityHint("Resumes this conversation")
+        .accessibilityIdentifier("ended-\(topic.id)")
+    }
+}
 
 /// How the Chats list shows the agents: as the tree of projects and their
 /// chats, or as projects alone, each opening onto its agents.
