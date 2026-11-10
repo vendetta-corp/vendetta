@@ -7603,3 +7603,30 @@ li.file-info__pending .file-info__detail {
   font-size: var(--text-xs);
   color: var(--color-muted);
 }
+
+/* Simple mode: an Advanced screen reached by a link says so above it, with the switch. */
+.advanced-only {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.advanced-only > :last-child {
+  flex: 1;
+  min-height: 0;
+}
+.advanced-only__note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+}
+.screen--empty {
+  display: grid;
+  place-items: center;
+}

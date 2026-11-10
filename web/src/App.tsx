@@ -9,7 +9,7 @@ import { store, useApp } from "./model/store";
 import { AlertBanner } from "./ui/AlertBanner";
 import { Home } from "./ui/Canvas";
 import { Chat } from "./ui/Chat";
-import { cx } from "./ui/common";
+import { Button, Empty, cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
@@ -49,6 +49,33 @@ function useTopDialog(): HTMLDialogElement | null {
   return top;
 }
 
+/** Screens only Advanced mode leads to. */
+const ADVANCED_ONLY: ReadonlySet<string> = new Set(["overview", "tasks", "schedules", "schedule", "history"]);
+
+/** Simple mode's main area on a desktop, before a chat is picked. */
+function PickAChat() {
+  return (
+    <main className="screen screen--empty" aria-label="Chats">
+      <Empty title="Pick a chat">Or start one with New agent.</Empty>
+    </main>
+  );
+}
+
+/** An Advanced screen opened in Simple mode, by a link: it says so, with the switch. */
+function AdvancedOnly({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="advanced-only">
+      <p className="advanced-only__note" role="note">
+        This is in Advanced mode.
+        <Button size="sm" onClick={() => store.setSimple(false)}>
+          Switch to Advanced
+        </Button>
+      </p>
+      {children}
+    </div>
+  );
+}
+
 function Toast() {
   const toast = useApp((s) => s.toast);
   // Inside the topmost open dialog, if any: a modal dialog's backdrop covers, and makes inert, all else.
@@ -77,6 +104,7 @@ export function App() {
   const inspection = useApp((s) => s.inspection);
   const linkedPage = useApp((s) => s.linkedPage);
   const width = useWidth();
+  const simple = useApp((s) => s.simple);
   const inspector = width >= 1500 && route.kind === "topic";
   const narrow = width < 900;
 
@@ -130,8 +158,11 @@ export function App() {
       screen = <People />;
       break;
     default:
-      screen = <Home narrow={narrow} />;
+      // Simple mode has no overview: the desktop's main area waits for a chat.
+      screen = simple && route.kind === "home" && !narrow ? <PickAChat /> : <Home narrow={narrow} />;
   }
+  // A screen of Advanced mode, reached by a link in Simple: shown, with a way to switch.
+  if (simple && ADVANCED_ONLY.has(route.kind)) screen = <AdvancedOnly>{screen}</AdvancedOnly>;
   const showingVoiceChat = voiceTopic !== null && route.kind === "topic";
   const inspectionHere = inspector && inspection?.topic === (route.kind === "topic" ? route.topic : undefined);
   return (
