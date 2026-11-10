@@ -69,4 +69,10 @@ final class SimpleModeTests: XCTestCase {
         // A listed status says more than the group's last machine report.
         XCTAssertEqual(SimpleHome.machineMark(status: .stopped, machine: running)?.word, "stopped")
     }
+
+    func testEndedChatsSayEndedFirst() {
+        XCTAssertEqual(SimpleHome.endedLine(preview: nil), "Ended")
+        XCTAssertEqual(SimpleHome.endedLine(preview: "  "), "Ended")
+        XCTAssertEqual(SimpleHome.endedLine(preview: "All nodes are healthy."), "Ended · All nodes are healthy.")
+    }
 }

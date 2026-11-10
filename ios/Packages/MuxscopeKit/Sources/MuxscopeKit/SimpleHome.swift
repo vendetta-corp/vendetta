@@ -39,6 +39,12 @@ public struct SimpleMachineMark: Equatable, Sendable {
 
 /// Simple mode's home: one list of chats grouped by project.
 public enum SimpleHome {
+    /// An ended chat's second line in Simple mode: "Ended", then what it last said.
+    public static func endedLine(preview: String?) -> String {
+        let preview = preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return preview.isEmpty ? "Ended" : "Ended · \(preview)"
+    }
+
     /// A project's machine mark: from its listed status (a container project
     /// with no chats yet), else its group's machine; nil for a project with none.
     public static func machineMark(status: ProjectStatus?, machine: WireAgentMachine?) -> SimpleMachineMark? {
