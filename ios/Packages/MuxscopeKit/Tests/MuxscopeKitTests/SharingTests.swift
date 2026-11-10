@@ -481,7 +481,7 @@ final class SharingTests: XCTestCase {
         let instances = [
             WireInstance(
                 name: "nora", display_name: "Nora", uid: 1001, port: 8744, web_url: "https://h:8744", state: "ready",
-                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [])
+                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil)
         ]
         for taken in ["test", "TEST", "Nora", " nora ", "Test"] {
             XCTAssertTrue(personNameTaken(taken, people: people, instances: instances), taken)
