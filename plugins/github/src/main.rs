@@ -195,6 +195,10 @@ impl Shared {
                 json!({"status": "connected", "account": login}),
                 json!(["disconnect"]),
             ),
+            Status::Error(text) if login.is_some() => (
+                json!({"status": "error", "detail": text}),
+                json!(["connect", "disconnect"]),
+            ),
             Status::Error(text) => (
                 json!({"status": "error", "detail": text}),
                 json!(["connect"]),
