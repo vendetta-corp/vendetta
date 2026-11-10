@@ -212,7 +212,9 @@ prefix = "muxscope-test-gitproxy-"
 ''')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
-        env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), MUXSCOPE_CONFIG=str(config))
+        env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), MUXSCOPE_CONFIG=str(config),
+                   # A refused token reloads after 15 s here, not 5 minutes.
+                   MUXSCOPE_TEST_GIT_RELOAD_SECONDS='15')
         owned_worker.container_projects(env, {'fixture': repo})
         target = state / 'muxscope/machines/fixture/claude'
         socket = target / 'git.sock'
