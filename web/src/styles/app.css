@@ -7551,3 +7551,37 @@ li.file-info__pending .file-info__detail {
 .row .q-mark.is-plain {
   height: calc(var(--q-row-title) * 1.35);
 }
+
+/* The composer's Stop while the agent's turn runs: a square, as the iOS app's. */
+.stop-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control);
+  height: var(--control);
+  flex: none;
+  border: var(--rule-hair) solid var(--q-rule-2, var(--color-rule-2));
+  border-radius: var(--radius-control);
+  background: var(--q-paper-2, var(--color-paper-2));
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.stop-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.stop-button > svg {
+  display: block;
+}
+.composer__queue {
+  flex: none;
+}
+/* A turn this device interrupted: said under it, quietly. */
+.interrupted-mark {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: var(--space-2xs) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}

@@ -295,6 +295,11 @@ export class AppStore {
   stopping: ReadonlySet<string> = new Set();
   /** Chats whose agents' turns are being interrupted, until Muxscope answers. */
   interrupting: ReadonlySet<string> = new Set();
+  /**
+   * Chats whose turn this device interrupted, with the newest message then: the
+   * server adds nothing for an interrupt, so the chat marks it here until a newer message.
+   */
+  interrupted: ReadonlyMap<string, string> = new Map();
   /** Chats whose agents are being muted or unmuted, until Muxscope answers. */
   muting: ReadonlySet<string> = new Set();
   /** Chats, or history entries without one by conversation key, being kept or no longer, until Muxscope answers. */
@@ -2574,6 +2579,10 @@ export class AppStore {
     this.interrupting = interrupting;
     if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The turn may have ended; check its chat before trying again.`, true);
+    else {
+      const last = this.state.messages[topic]?.at(-1);
+      if (last) this.interrupted = new Map(this.interrupted).set(topic, last.id);
+    }
     this.changed();
     return outcome;
   }

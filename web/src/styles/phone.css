@@ -304,6 +304,7 @@
   /* The composer's one line is as tall as its buttons, so the placeholder and every icon share a middle. */
   .composer__row > .btn,
   .composer__row > .send-button,
+  .composer__row > .stop-button,
   .composer__row .modes .btn,
   .composer .btn--icon,
   .composer .icon-button {

@@ -1179,7 +1179,6 @@ function Prompt({ window: w, rect, size, onConfirm }: { window: CanvasWindow; re
   const opened = useRef(Date.now());
   // What was last sent from here, so its delivery shows.
   const sent = useApp((s) => (w.topic ? lastSent(s.state.messages[w.topic], opened.current) : undefined));
-  const [queueMode, setQueueMode] = useState(false);
   const noReply = useCallback(() => {}, []);
   const clearPending = useCallback(() => {}, []);
   const width = Math.min(Math.max(rect.w, 380), 620, size.w - 32);
@@ -1218,7 +1217,7 @@ function Prompt({ window: w, rect, size, onConfirm }: { window: CanvasWindow; re
           )}
         </div>
       ) : topic && topic.state !== "exited" ? (
-        <Composer topic={topic.id} setReplyTo={noReply} queueMode={queueMode} setQueueMode={setQueueMode} showsModes={topic.state === "running"} pending={NO_FILES} clearPending={clearPending} />
+        <Composer topic={topic.id} setReplyTo={noReply} running={topic.state === "running"} pending={NO_FILES} clearPending={clearPending} />
       ) : (
         <p className="canvas-prompt__none muted small">{w.topic ? "This agent has exited." : "This agent has no chat yet, so it can’t take a prompt from here."}</p>
       )}

@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel } from "../kit/models";
@@ -139,7 +139,6 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [picture, setPicture] = useState(false);
   const [usage, setUsage] = useState(false);
   const [teamChoices, setTeamChoices] = useState(false);
-  const [queueMode, setQueueMode] = useState(false);
   const [finding, setFinding] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -195,7 +194,6 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     setReplyTo(undefined);
     setShown(PAGE);
     setFinding(null);
-    setQueueMode(false);
     setUsage(false);
     setTeamChoices(false);
     bottom.current = true;
@@ -216,6 +214,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
 
   // Open at the bottom, and follow new content while the reader is there or just sent something.
   const lastId = messages[messages.length - 1]?.id;
+  // This device ended the turn: marked under it until a newer message.
+  const interrupted = useApp((s) => !!topic && !!lastId && s.interrupted.get(topic) === lastId) && !running;
   const lastText = messages[messages.length - 1]?.text;
   const lastFromOwner = messages[messages.length - 1]?.from === "owner";
   useLayoutEffect(() => {
@@ -602,6 +602,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               </div>
             );
           })}
+          {interrupted && (
+            <p className="interrupted-mark" role="status">
+              <Square size={10} fill="currentColor" aria-hidden /> Interrupted
+            </p>
+          )}
         </div>
       </div>
       {!atBottom && (
@@ -623,7 +628,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && <QueueBar topic={topic} />}
-        {running && <WorkingBar status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked ? <ComposerModes topic={topic} queueMode={queueMode} setQueueMode={setQueueMode} compact /> : undefined} />}
+        {running && <WorkingBar status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked ? <ComposerModes topic={topic} compact /> : undefined} />}
         {shared && blocked ? (
           <SharedInputLine shared={shared} />
         ) : voiceHere ? (
@@ -633,9 +638,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             topic={topic}
             replyTo={replyTo}
             setReplyTo={setReplyTo}
-            queueMode={queueMode}
-            setQueueMode={setQueueMode}
-            showsModes={!running}
+            running={running}
             pending={pending}
             clearPending={clearPending}
           />

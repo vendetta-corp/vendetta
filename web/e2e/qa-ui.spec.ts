@@ -74,3 +74,22 @@ test("#13 a new project reads ready on home once its job is done, not building",
   await expect(project.getByLabel("Machine running")).toBeVisible({ timeout: 1500 });
   await expect(project.getByLabel("Machine building")).toHaveCount(0);
 });
+
+test("#14 #15 a running chat: Send sends, Queue keeps one message for after the turn, Stop ends it and the chat says so", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const row = page.locator(".composer__row");
+  // No mode to turn on: idle chats have no Queue at all.
+  await expect(page.getByRole("button", { name: /Queue on/ })).toHaveCount(0);
+  const field = row.locator("textarea");
+  await field.fill("later, please");
+  await row.getByRole("button", { name: "Queue for after this turn" }).tap();
+  await expect(field).toHaveValue("");
+  await expect(page.locator(".queue-bar")).toContainText("1 queued");
+  // Send while it runs sends at once, as before.
+  await field.fill("now, please");
+  await row.getByRole("button", { name: "Send" }).tap();
+  await expect(page.locator(".message--owner").last()).toContainText("now, please");
+  await row.getByRole("button", { name: "Stop" }).tap();
+  await expect(page.getByRole("status").filter({ hasText: "Interrupted" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Stop" })).toHaveCount(0);
+});
