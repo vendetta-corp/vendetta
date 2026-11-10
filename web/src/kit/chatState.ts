@@ -978,15 +978,20 @@ export function displayName(state: ChatState, topic?: string): string {
   return (topic && state.topics[topic]?.title) || "Muxscope";
 }
 
-/** The ended chats a Simple project shows before "Show N more". */
-export const SIMPLE_ENDED = 3;
+/** The chats a Simple project shows before "Show N more". */
+export const SIMPLE_SHOWN = 6;
 
 /**
- * A project's chats as Simple mode lists them: no teams, every chat on its own,
- * the live ones by latest activity, then the ended ones, newest first.
+ * A project's chats as Simple mode lists them: no teams, every chat on its
+ * own, newest activity first, whether its agent runs or not. `shown` holds
+ * every chat that works or needs the owner, then the newest others up to
+ * `limit`; `hidden` the rest, for "Show N more".
  */
-export function simpleChats(state: ChatState, section: TreeSection): { live: Topic[]; ended: Topic[] } {
+export function simpleChats(state: ChatState, section: TreeSection, limit = SIMPLE_SHOWN): { shown: Topic[]; hidden: Topic[] } {
   const newest = (left: Topic, right: Topic) => activity(state, right) - activity(state, left) || (left.id < right.id ? -1 : 1);
-  const topics = section.topics.filter((t) => !t.master);
-  return { live: topics.filter((t) => t.state !== "exited").sort(newest), ended: topics.filter((t) => t.state === "exited").sort(newest) };
+  const chats = section.topics.filter((t) => !t.master).sort(newest);
+  const always = (t: Topic) => t.state === "running" || t.state === "starting" || t.state === "question" || t.state === "approval";
+  const room = Math.max(0, limit - chats.filter(always).length);
+  const others = new Set(chats.filter((t) => !always(t)).slice(0, room));
+  return { shown: chats.filter((t) => always(t) || others.has(t)), hidden: chats.filter((t) => !always(t) && !others.has(t)) };
 }
