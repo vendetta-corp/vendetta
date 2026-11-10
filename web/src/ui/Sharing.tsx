@@ -518,7 +518,7 @@ const CONTAINER_STATE: Record<ContainerProject["state"], string> = {
   stopped: "Stopped",
   unreachable: "Not reachable",
   unavailable: "Unavailable",
-  absent: "No machine",
+  absent: "Not finished",
 };
 
 /** A container project's machine: its state and what can be done to it. Another person's opens from People, never their chats. */
@@ -567,6 +567,9 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   };
   // As asked while the list catches up: Stop right after Start, Start right after Stop.
   const running = expecting ? expecting.state === "running" : p?.state === "running";
+  // A recorded project with no machine is being made while its create runs; else it was never finished.
+  const creating = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "project_create" && j.state === "running" && j.target === project && (j.instance ?? "") === (instance ?? "")));
+  const absent = p?.state === "absent";
   return (
     <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
       {!list && !error && <SkeletonRows count={2} label="Loading the machine" />}
@@ -600,7 +603,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               </div>
             )}
           </dl>
-          {!p.image_current && <p className="small tone-ask-text">Muxscope was updated: recreate the machine to run its new image.</p>}
+          {!p.image_current && !absent && <p className="small tone-ask-text">Muxscope was updated: recreate the machine to run its new image.</p>}
           {p.unfetched?.length ? (
             <p className="small muted">
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
@@ -608,9 +611,16 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
           ) : null}
           {/* A runtime's own error helps; a link's ("event channel closed") is how it reads while it stops. */}
           {p.error && !expecting && p.state === "unavailable" && <p className="small tone-alarm-text">{p.error}</p>}
-          {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : "update")} />}
+          {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
+          {absent && !job && (creating ? <p className="small muted">Its machine is being made.</p> : <p className="small tone-alarm-text">Its machine was never finished. Finish creating it, or remove it.</p>)}
           <div className="machine-panel__actions">
-            {running ? (
+            {absent ? (
+              !creating && (
+                <Button size="sm" variant="primary" icon={<Play size={14} />} busy={busy.has(`machine:finish:${project}`)} onClick={() => void act("finish")}>
+                  Finish creating
+                </Button>
+              )
+            ) : running ? (
               <Button size="sm" icon={<Square size={14} />} busy={busy.has(`machine:stop:${project}`)} onClick={() => void act("stop", `Stopped ${project}`)}>
                 Stop
               </Button>
@@ -619,12 +629,16 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
                 Start
               </Button>
             )}
-            <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
-              Fetch
-            </Button>
-            <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
-              Recreate
-            </Button>
+            {!absent && (
+              <>
+                <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
+                  Fetch
+                </Button>
+                <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
+                  Recreate
+                </Button>
+              </>
+            )}
             <span className="screen__spacer" />
             <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setRemoving(p)}>
               Remove
@@ -681,9 +695,13 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
     store.showToast(`Removed ${project.name}`);
     onRemoved();
   }, [job?.state]);
+  /** Why the worker refused the removal, shown in the dialog. */
+  const [refused, setRefused] = useState<string>();
   const remove = async () => {
     if (!plan) return;
-    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(force ? { force: true } : {}), ...(instance ? { instance } : {}) }, key, undefined, 60);
+    setRefused(undefined);
+    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(force ? { force: true } : {}), ...(instance ? { instance } : {}) }, key, undefined, 60, true);
+    if (outcome.kind !== "done") return setRefused(outcome.kind === "uncertain" ? `${outcome.message} It may have started; look before trying again.` : outcome.message);
     setId(jobId(outcome));
   };
   return (
@@ -724,6 +742,11 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
             </ul>
           )}
           {force && <p className="small tone-alarm-text">Branches not fetched yet are dropped: {project.unfetched!.join(", ")}.</p>}
+          {refused && (
+            <p className="small tone-alarm-text" role="alert">
+              {refused}
+            </p>
+          )}
         </>
       )}
     </Dialog>
@@ -747,7 +770,8 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const [instance, setInstance] = useState("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [path, setPath] = useState(folder ?? existing ?? "");
+  // A project's own folder, as people type it, when its page knows no other.
+  const [path, setPath] = useState(folder ?? (existing ? `~/projects/${existing}` : ""));
   const [askGit, setAskGit] = useState<string>();
   /** Why the worker refused it, said where the person is: a toast sits under an open dialog. */
   const [refused, setRefused] = useState<string>();
@@ -1084,6 +1108,8 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
   const [sheet, setSheet] = useState(false);
   const [container, setContainer] = useState(false);
   const received = useReceived(group);
+  // One's own container project has its Machine sheet, made or not.
+  const recorded = useApp((s) => s.containers[""]?.find((p) => p.name === project)?.state);
   if (sharedBy) {
     return (
       <>
@@ -1094,14 +1120,16 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
   }
   return (
     <>
-      {machine ? (
+      {machine || recorded ? (
         <>
           <Button variant="ghost" icon={<Container size={16} />} onClick={() => setPanel(true)}>
             Machine
           </Button>
-          <Button variant="ghost" icon={<Share2 size={16} />} onClick={() => setSheet(true)}>
-            Share
-          </Button>
+          {(machine || recorded !== "absent") && (
+            <Button variant="ghost" icon={<Share2 size={16} />} onClick={() => setSheet(true)}>
+              Share
+            </Button>
+          )}
         </>
       ) : (
         <Button variant="ghost" icon={<Container size={16} />} onClick={() => setContainer(true)}>

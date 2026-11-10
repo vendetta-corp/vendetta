@@ -114,6 +114,8 @@ export function createSharing(d: SharingDeps) {
       georgi: [
         { name: "groceries", state: "running", repo: "/home/georgi/projects/groceries", origin: "existing", image_current: true, memory: "4g", agents: 1, shares: [{ id: "s-groceries", name: "Ana" }] },
         { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"], shares: [{ id: "s-garden", name: "Boris" }] },
+        // A create a restart cut off, or that failed: recorded, with no machine and no job.
+        { name: "half-made", state: "absent", repo: "/home/georgi/projects/half-made", origin: "new", image_current: false, memory: "4g", agents: 0 },
       ],
       ana: [{ name: "recipes", state: "running", repo: "/home/ana/projects/recipes", origin: "clone", image_current: true, memory: "4g", agents: 2 }],
       boris: [],
@@ -496,6 +498,17 @@ export function createSharing(d: SharingDeps) {
           case "update":
             if (project) project.image_current = true;
             return machineAction();
+          case "finish": {
+            // As the worker: a recorded project with no machine, finished from its record.
+            if (!project) return fail("unknown", "No such container project."), true;
+            if (project.state !== "absent") return fail("exists", `${project.name} is already a container project`), true;
+            const steps = PROJECT_STEPS.filter((s) => s !== "clone" || project.origin === "clone");
+            const job = startJob("project_create", owner, project.name, steps, () => {
+              project.state = "running";
+              project.image_current = true;
+            });
+            return ok({ job: job.id }), true;
+          }
           case "recreate": {
             if (!project) return fail("unknown", "No such container project."), true;
             // As the worker: a running machine is recreated only when the person said to stop it.

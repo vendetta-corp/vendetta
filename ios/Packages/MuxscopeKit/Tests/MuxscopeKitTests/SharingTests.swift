@@ -545,6 +545,21 @@ extension SharingTests {
     }
 }
 
+extension SharingTests {
+    /// A recorded project with no machine is finished, not started; its home tag says so.
+    func testAProjectNeverFinishedIsFinishedNotStarted() {
+        XCTAssertEqual(
+            SharingRequest.finish(instance: "qa2", name: "qa2-proj").fields,
+            ["type": "projects", "action": "finish", "args": ["name": "qa2-proj", "instance": "qa2"]])
+        let absent = WireContainerProject(
+            name: "half", state: .absent, repo: "/home/x/projects/half", origin: .new, image_current: false, memory: "4g",
+            agents: 0, unfetched: nil, shares: nil, error: nil)
+        XCTAssertFalse(absent.canStart)
+        XCTAssertEqual(ProjectStatus.failed.label, "not finished")
+        XCTAssertEqual(ProjectStatus.running.label, "running")
+    }
+}
+
 private struct NameCase: Decodable {
     let typed: String
     let name: String?

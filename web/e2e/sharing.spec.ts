@@ -144,6 +144,37 @@ test.describe("a project shared before any agent ran in it", () => {
   });
 });
 
+test.describe("a container project never finished", () => {
+  test("reads not finished, and Finish creating makes its machine", async ({ page }) => {
+    await open(page, "#/project/half-made");
+    await page.getByRole("button", { name: "Machine" }).click();
+    await expect(dialog(page).getByText("Not finished")).toBeVisible();
+    await expect(dialog(page).getByText("Its machine was never finished")).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Start" })).toHaveCount(0);
+    await expect(dialog(page).getByRole("button", { name: "Recreate" })).toHaveCount(0);
+    await dialog(page).getByRole("button", { name: "Finish creating" }).click();
+    await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
+    await expect(dialog(page).getByText("Running")).toBeVisible();
+  });
+
+  test("a refused removal says why in its dialog", async ({ page }) => {
+    await open(page, "#/project/half-made", ["/fail?request=projects.remove&message=half-made%20is%20busy%20right%20now"]);
+    await page.getByRole("button", { name: "Machine" }).click();
+    await dialog(page).getByRole("button", { name: "Remove" }).click();
+    const remove = page.getByRole("dialog", { name: /Remove half-made/ });
+    await expect(remove.locator(".confirm__items li").first()).toBeVisible();
+    await remove.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(remove.getByRole("alert")).toHaveText("half-made is busy right now");
+  });
+
+  test("Run in a container starts from the project's folder, as people type it", async ({ page }) => {
+    await open(page, "#/project/shop");
+    await page.getByRole("button", { name: "Run in a container" }).click();
+    await expect(dialog(page).getByLabel("Folder")).toHaveValue(/\/shop$/);
+    await expect(dialog(page).getByLabel("Folder")).not.toHaveValue("shop");
+  });
+});
+
 test.describe("container projects", () => {
   test("a container project's machine panel stops and starts it", async ({ page }) => {
     await open(page, "#/project/groceries");
