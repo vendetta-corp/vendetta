@@ -35,6 +35,11 @@ public struct Listing: Equatable, Sendable {
             exited: exited, starting: starting, project: project)
     }
 
+    /// When a chat was last active, as the list orders it.
+    public func lastActive(_ topic: Topic) -> Int64 {
+        activity[topic.id] ?? topic.createdMs
+    }
+
     /// The project a chat runs in, as its section is titled.
     public func projectName(_ topic: Topic) -> String {
         Tree.projectName(topic, groups: groups)

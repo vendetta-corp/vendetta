@@ -96,17 +96,16 @@ struct HomeDock: View {
     var newAgent: () -> Void
 
     var body: some View {
-        var items = [
-            DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats"),
-            DockItem(id: "overview", symbol: "square.grid.2x2", label: "Overview", identifier: "overview"),
-        ]
-        if model.listing.personalHub {
-            items.append(DockItem(id: "tasks", symbol: "checkmark.circle", label: "Tasks", identifier: "tasks"))
+        var items = [DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats")]
+        // Simple: the chats and Settings; the overview, tasks, and schedules are Advanced's.
+        if !model.simple {
+            items.append(DockItem(id: "overview", symbol: "square.grid.2x2", label: "Overview", identifier: "overview"))
+            if model.listing.personalHub {
+                items.append(DockItem(id: "tasks", symbol: "checkmark.circle", label: "Tasks", identifier: "tasks"))
+            }
+            items.append(DockItem(id: "schedules", symbol: "clock", label: "Schedules"))
         }
-        items += [
-            DockItem(id: "schedules", symbol: "clock", label: "Schedules"),
-            DockItem(id: "settings", symbol: "gearshape", label: "Settings"),
-        ]
+        items.append(DockItem(id: "settings", symbol: "gearshape", label: "Settings", identifier: "dock-settings"))
         return QuietDock(
             items: items, selected: "chats", select: open,
             action: DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "new-agent"),
