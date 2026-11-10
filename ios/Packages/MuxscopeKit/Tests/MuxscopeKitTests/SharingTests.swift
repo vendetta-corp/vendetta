@@ -455,6 +455,30 @@ final class SharingTests: XCTestCase {
             XCTAssertEqual(ProjectSource.machineName(item.typed), item.name, item.typed)
         }
     }
+
+    /// The machine panel says Starting… or Stopping… until the listed state
+    /// shows it, and never shows an ended link's error as the state.
+    func testTheMachinePanelSaysWhatItAskedForUntilItSettles() {
+        func machine(_ state: WireContainerState, error: String? = nil) -> WireContainerProject {
+            WireContainerProject(
+                name: "shop", state: state, repo: "/r", origin: .new, image_current: true, memory: "4g", agents: 0,
+                unfetched: nil, shares: nil, error: error)
+        }
+        let closed = "The machine's event channel closed"
+        // Stop: the link ends first (unreachable), then the list says stopped.
+        XCTAssertEqual(machine(.unreachable, error: closed).shownState(.stopping), "Stopping…")
+        XCTAssertNil(machine(.unreachable, error: closed).shownError(.stopping))
+        XCTAssertEqual(machine(.running).shownState(.stopping), "Stopping…")
+        XCTAssertEqual(machine(.stopped).shownState(.stopping), "Stopped")
+        // Start: stopped until the worker relinks it.
+        XCTAssertEqual(machine(.stopped).shownState(.starting), "Starting…")
+        XCTAssertEqual(machine(.running).shownState(.starting), "Running")
+        // With nothing asked: the listed state; an ended link's error is not shown.
+        XCTAssertEqual(machine(.unreachable, error: closed).shownState(nil), "Not reachable")
+        XCTAssertNil(machine(.unreachable, error: closed).shownError(nil))
+        XCTAssertEqual(machine(.unavailable, error: "podman: permission denied").shownError(nil), "podman: permission denied")
+        XCTAssertEqual(machine(.unavailable).shownState(nil), "Unavailable")
+    }
 }
 
 extension SharingTests {
