@@ -185,6 +185,7 @@ export function PairingHandover({ pairing, person }: { pairing: Pairing; person:
 /** The admin's People screen: each person's Muxscope, their projects' machines, and what the admin does for them. */
 export function People() {
   const admin = useApp((s) => s.state.admin);
+  const simple = useApp((s) => s.simple);
   const instances = useApp((s) => s.instances);
   const error = useApp((s) => s.instancesError);
   const online = useApp((s) => s.link.kind === "online");
@@ -230,7 +231,7 @@ export function People() {
       <header className="screen__head">
         <h1>People</h1>
         <span className="screen__spacer" />
-        {behind > 0 && (
+        {behind > 0 && !simple && (
           <Button size="sm" icon={<Download size={14} />} busy={busy.has("update")} onClick={() => void update()}>
             Update all
           </Button>
@@ -260,26 +261,27 @@ export function People() {
                 <UserRound size={18} aria-hidden />
                 <div className="setting__text">
                   <strong>{i.display_name}</strong>
-                  <span className="small muted mono">{i.name}</span>
+                  {simple ? <span className="small muted">{i.projects.length === 1 ? "1 project" : `${i.projects.length} projects`}</span> : <span className="small muted mono">{i.name}</span>}
                 </div>
                 <span className={cx("person__state small", i.worker_running && i.link === "linked" ? "tone-live-text" : "tone-alarm-text")}>{i.worker_running && i.link === "linked" ? "Up" : i.worker_running ? "Not linked" : "Down"}</span>
-                <span className={cx("small", i.current ? "muted" : "tone-ask-text")}>{i.current ? "Current" : "Behind"}</span>
+                {!simple && <span className={cx("small", i.current ? "muted" : "tone-ask-text")}>{i.current ? "Current" : "Behind"}</span>}
               </div>
               {i.state && i.state !== "ready" && <p className="small tone-alarm-text">{i.state}</p>}
-              {i.address && (
+              {/* Simple shows a person's address only when it needs the admin. */}
+              {i.address && (!simple || i.address.state !== "ready") && (
                 <p className={cx("small person__address", i.address.state === "waiting" ? "tone-ask-text" : i.address.state === "unavailable" ? "tone-alarm-text" : "muted")}>
                   {i.address.state === "waiting" && <strong>Waiting for approval. </strong>}
                   {i.address.note}
                 </p>
               )}
-              {i.address?.policy && (
+              {i.address?.policy && !simple && (
                 <details className="person__policy small">
                   <summary>Policy snippet for every name</summary>
                   <pre className="mono">{i.address.policy}</pre>
                   <Button size="sm" variant="ghost" label="Copy policy snippet" icon={<Copy size={14} />} onClick={() => void navigator.clipboard?.writeText(i.address!.policy!).then(() => store.showToast("Policy snippet copied"))} />
                 </details>
               )}
-              <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
+              {!simple && <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
                 {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
                 {i.projects.map((p) =>
                   p.machine ? (
@@ -295,12 +297,12 @@ export function People() {
                     </li>
                   ),
                 )}
-              </ul>
+              </ul>}
               <div className="person__actions">
                 <Button size="sm" icon={<QrIcon size={14} />} busy={busy.has(`pair:${i.name}`)} onClick={() => void pair(i.name, i.display_name)}>
                   New pairing code
                 </Button>
-                {!i.current && (
+                {!i.current && !simple && (
                   <Button size="sm" icon={<Download size={14} />} busy={busy.has(`update:${i.name}`)} onClick={() => void update(i.name)}>
                     Update
                   </Button>
