@@ -167,7 +167,7 @@ def scenario(fixture):
     # Fail at several steps; each rerun goes on without repeating what is done.
     # The failed command is retried; the ones that succeeded before it never run again.
     done = []
-    for failing in ('enable-linger', 'instance setup', 'enable --now', 'serve --bg'):
+    for failing in ('enable-linger', 'instance setup', 'instance git-login', 'enable --now', 'serve --bg'):
         fixture.fail_at(failing)
         result = fixture.run('add', 'ana', '--port', str(port), ok=False)
         check('Rerun `muxscope instance add ana`' in result.stderr, result.stderr)
@@ -211,6 +211,12 @@ def scenario(fixture):
           and 'CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder' in variables
           and 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1' in variables, variables)
     check(not (home / '.claude/.credentials.json').exists(), 'a credentials file stayed')
+    # The admin's git proxy: their git config includes its gitconfig, once.
+    include = 'path = /var/lib/muxscope-claude/ana/host/gitconfig'
+    gitconfig = lambda: (home / '.gitconfig').read_text() if (home / '.gitconfig').exists() else ''
+    check(gitconfig().count(include) == 1, gitconfig())
+    check(fixture.entry('ana')['git'] == 'proxy' and fixture.entry('ana')['git_applied'] == 'proxy',
+          fixture.entry('ana'))
 
     listed = fixture.listed()['ana']
     check(listed['state'] == 'ready' and listed['endpoint'] == 'up', listed)
@@ -224,6 +230,26 @@ def scenario(fixture):
     result = fixture.run('update')
     check('ana is current' in result.stdout, result.stdout)
     check(fixture.actions() == [], 'a current update ran something')
+    # Their own git login, then the admin's again: the include goes, then comes back once.
+    (home / '.gitconfig').write_text(gitconfig() + '[user]\n\tname = Ana\n')
+    fixture.run('update', 'ana', '--git', 'own')
+    ran = fixture.actions()
+    check(any('instance git-login' in command and command.endswith('--git own') for command in ran), ran)
+    check(include not in gitconfig() and 'name = Ana' in gitconfig(), gitconfig())
+    check(fixture.entry('ana')['git_applied'] == 'own', fixture.entry('ana'))
+    check('ana is current' in fixture.run('update').stdout, 'own was set up again')
+    check(fixture.actions() == [], 'a current update ran something')
+    # A registry from before the git proxy: the next update sets it up.
+    registry = json.loads(fixture.registry.read_text())
+    for entry in registry['instances']:
+        entry.pop('git', None)
+        entry.pop('git_applied', None)
+    fixture.registry.write_text(json.dumps(registry))
+    fixture.run('update', 'ana')
+    check(gitconfig().count(include) == 1, gitconfig())
+    check(fixture.entry('ana')['git_applied'] == 'proxy', fixture.entry('ana'))
+    fixture.run('update', 'ana')
+    check(gitconfig().count(include) == 1, f'the include was added twice: {gitconfig()}')
     (fixture.source / 'bin/muxscope-messaging').write_text('messaging 2\n')
     check(fixture.listed()['ana']['version'].endswith('behind'), fixture.listed())
     fixture.run('update', 'ana')
