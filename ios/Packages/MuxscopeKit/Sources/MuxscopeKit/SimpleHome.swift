@@ -1,30 +1,59 @@
 import Foundation
 
+/// What Simple mode shows of a chat's state: working, or needing the
+/// person, or nothing. Whether its agent is still running or has exited is
+/// not the person's concern: idle and exited look the same.
+public enum SimpleState {
+    public static func shown(_ state: AgentState) -> AgentState {
+        switch state {
+        case .running, .starting: return .running
+        case .question, .approval: return state
+        case .idle, .exited, .unknown: return .idle
+        }
+    }
+
+    /// Simple's working line shows while the agent works or starts, or while
+    /// a message just sent into a chat whose agent had exited resumes it: an
+    /// owner message within the last two minutes with nothing from the agent after it.
+    public static func working(state: AgentState, messages: [Message], now: Date) -> Bool {
+        if state == .running || state == .starting { return true }
+        guard state == .exited, let last = messages.last, last.from == .owner else { return false }
+        return now.timeIntervalSince(last.date) < 120
+    }
+}
+
 /// A project in Simple mode's home: its chats, flat (a team's members are
-/// ordinary chats in their project), the live ones first in the list's
-/// order, then the ended ones, newest first, greyed and resumed by a tap.
+/// ordinary chats in their project), newest activity first, whether their
+/// agents run or not.
 public struct SimpleSection: Equatable, Sendable, Identifiable {
     public var section: TreeSection
-    public var live: [Topic]
     /// Newest first.
-    public var ended: [Topic]
+    public var chats: [Topic]
     public var id: String { section.id }
     public var title: String { section.title }
 
-    public init(section: TreeSection, live: [Topic], ended: [Topic]) {
+    public init(section: TreeSection, chats: [Topic]) {
         self.section = section
-        self.live = live
-        self.ended = ended
+        self.chats = chats
     }
 
-    /// The ended chats shown: the newest `limit` until the owner asks for more.
-    public func shownEnded(expanded: Bool, limit: Int = SimpleHome.endedLimit) -> [Topic] {
-        expanded ? ended : Array(ended.prefix(limit))
+    /// The chats shown: every one working or needing the person, then the
+    /// newest others up to `limit`, in the list's order, until asked for more.
+    public func shown(expanded: Bool, limit: Int = SimpleHome.limit) -> [Topic] {
+        guard !expanded else { return chats }
+        let kept = Set(chats.filter { SimpleState.shown($0.state) != .idle }.map(\.id))
+        var room = max(0, limit - kept.count)
+        return chats.filter { chat in
+            if kept.contains(chat.id) { return true }
+            guard room > 0 else { return false }
+            room -= 1
+            return true
+        }
     }
 
-    /// How many ended chats "Show N more" reveals.
-    public func hiddenEnded(expanded: Bool, limit: Int = SimpleHome.endedLimit) -> Int {
-        expanded ? 0 : max(0, ended.count - limit)
+    /// How many chats "Show N more" reveals.
+    public func hidden(expanded: Bool, limit: Int = SimpleHome.limit) -> Int {
+        chats.count - shown(expanded: expanded, limit: limit).count
     }
 }
 
@@ -39,12 +68,6 @@ public struct SimpleMachineMark: Equatable, Sendable {
 
 /// Simple mode's home: one list of chats grouped by project.
 public enum SimpleHome {
-    /// An ended chat's second line in Simple mode: "Ended", then what it last said.
-    public static func endedLine(preview: String?) -> String {
-        let preview = preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return preview.isEmpty ? "Ended" : "Ended · \(preview)"
-    }
-
     /// A project's machine mark: from its listed status (a container project
     /// with no chats yet), else its group's machine; nil for a project with none.
     public static func machineMark(status: ProjectStatus?, machine: WireAgentMachine?) -> SimpleMachineMark? {
@@ -53,20 +76,18 @@ public enum SimpleHome {
         return nil
     }
 
-    /// Ended chats shown in a project before "Show N more".
-    public static let endedLimit = 3
+    /// Chats a project shows before "Show N more", besides those working or needing the person.
+    public static let limit = 6
 
-    /// Each of the tree's sections, flattened: no team nesting, ended chats
-    /// after the live ones, newest first by `activity`. Projects with no chats
-    /// (container projects, shared ones) stay, empty, as `withProjects` adds them.
+    /// Each of the tree's sections, flattened: no team nesting, every chat
+    /// newest first by `activity`. Projects with no chats (container projects,
+    /// shared ones) stay, empty, as `withProjects` adds them.
     public static func sections(_ tree: Tree, activity: (Topic) -> Int64) -> [SimpleSection] {
         tree.sections.map { section in
             let chats = section.rows.flatMap { [$0.topic] + $0.members }
             var seen = Set<String>()
             let unique = chats.filter { seen.insert($0.id).inserted }
-            let live = unique.filter { $0.state != .exited }
-            let ended = unique.filter { $0.state == .exited }.sorted { activity($0) > activity($1) }
-            return SimpleSection(section: section, live: live, ended: ended)
+            return SimpleSection(section: section, chats: unique.sorted { activity($0) > activity($1) })
         }
     }
 }

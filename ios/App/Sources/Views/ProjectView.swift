@@ -19,7 +19,7 @@ struct ProjectView: View {
     /// Managers whose teams are folded, as the chat list keeps them.
     @AppStorage(FoldedTeams.storageKey) private var foldedRaw = ""
     /// Simple mode shows every ended chat once asked.
-    @State private var allEnded = false
+    @State private var allChats = false
 
     var body: some View {
         let listed = model.pins.arrange(model.listing.tree(starting: model.resumingTopics, project: project)).sections
@@ -277,39 +277,27 @@ struct ProjectView: View {
         .modifier(QuietHeader())
     }
 
-    /// Simple mode's chats: every chat in the project flat, live first, then
-    /// the ended ones greyed, newest first, a tap asking to resume one.
+    /// Simple mode's chats: every chat in the project flat, newest first,
+    /// whether their agents run or not; the newest six and every one working
+    /// or needing the person until Show more.
     @ViewBuilder
     private func simpleChats(pending: [AppModel.PendingAgent]) -> some View {
         let filter = query.trimmingCharacters(in: .whitespaces)
         let tree = model.listing.tree(filter: filter, exited: true, starting: model.resumingTopics, project: project)
         let section = SimpleHome.sections(tree, activity: model.listing.lastActive).first { $0.title == project }
-        let expanded = allEnded || !filter.isEmpty
+        let expanded = allChats || !filter.isEmpty
         Group {
-            if let section, !section.live.isEmpty || !pending.isEmpty {
+            if let section, !section.chats.isEmpty || !pending.isEmpty {
                 Section {
-                    ForEach(section.live) { topic in
+                    ForEach(pending) { PendingAgentRow(agent: $0) }
+                    ForEach(section.shown(expanded: expanded)) { topic in
                         ChatListRow(topic: topic, title: topic.title) { stopping = $0 }
                     }
-                    ForEach(pending) { PendingAgentRow(agent: $0) }
-                } header: {
-                    SectionLabel(title: "Chats") {
-                        Text("\(section.live.count + pending.count)").font(Quiet.Fonts.count).monospacedDigit()
-                            .foregroundStyle(Quiet.muted)
-                    }
-                    .modifier(QuietHeader())
-                }
-            }
-            if let section, !section.ended.isEmpty {
-                Section {
-                    ForEach(section.shownEnded(expanded: expanded)) { topic in
-                        EndedChatRow(topic: topic, resume: { resuming = $0 }, stop: { stopping = $0 })
-                    }
-                    let more = section.hiddenEnded(expanded: expanded)
+                    let more = section.hidden(expanded: expanded)
                     if more > 0 {
                         Button {
                             Haptics.select()
-                            withAnimation(.quietMotion) { allEnded = true }
+                            withAnimation(.quietMotion) { allChats = true }
                         } label: {
                             Text("Show \(more) more")
                                 .font(Quiet.Fonts.rowSecondary.weight(.medium))
@@ -319,11 +307,12 @@ struct ProjectView: View {
                         }
                         .buttonStyle(.plain)
                         .listRowInsets(TopicRow.insets)
-                        .accessibilityIdentifier("ended-more-\(project)")
+                        .accessibilityIdentifier("chats-more-\(project)")
                     }
                 } header: {
-                    SectionLabel(title: "Ended") {
-                        Text("\(section.ended.count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+                    SectionLabel(title: "Chats") {
+                        Text("\(section.chats.count + pending.count)").font(Quiet.Fonts.count).monospacedDigit()
+                            .foregroundStyle(Quiet.muted)
                     }
                     .modifier(QuietHeader())
                 }

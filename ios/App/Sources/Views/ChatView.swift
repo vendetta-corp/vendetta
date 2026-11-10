@@ -114,7 +114,12 @@ struct ChatView: View {
     /// Below the chat's name: its state, where it runs, team tags, machine,
     /// and when auto-delete removes it; the state's name only with `label`.
     private func stateLine(_ info: Topic, managerInline: Bool, label: Bool, meta: Bool) -> some View {
-        let state = model.shownState(info)
+        let raw = model.shownState(info)
+        // Simple: working, or needing the person, or nothing; idle and exited alike.
+        let state = model.simple ? SimpleState.shown(raw) : raw
+        let quiet = model.simple && state == .idle
+        let word = model.simple ? (raw == .starting ? AgentState.starting.label : state == .running ? "Working" : state.label)
+            : info.declared?.stateLabel ?? state.label
         let line = meta ? MetaLine(runsIn(info, provider: false)).text : ""
         let provider = meta ? model.history.first { $0.topic == info.id }?.provider ?? "" : ""
         return HStack(spacing: 4) {
@@ -123,21 +128,23 @@ struct ChatView: View {
                 ManagerLink(topic: info, part: .manager)
                 Text("·")
             }
-            StateGlyph(state: state, size: 8)
-                .accessibilityHidden(label)
-            if label { Text(info.declared?.stateLabel ?? state.label) }
+            if !quiet {
+                StateGlyph(state: state, size: 8)
+                    .accessibilityHidden(label)
+                if label { Text(word) }
+            }
             if !line.isEmpty {
-                Text("·")
+                if !quiet { Text("·") }
                 Text(line)
             }
             // The provider as its icon, its name for VoiceOver.
             if !provider.isEmpty {
-                if !line.isEmpty || label { Text("·") }
+                if !line.isEmpty || (label && !quiet) { Text("·") }
                 ProviderIcon(provider: provider)
             }
             // A sub-manager names its own manager here too.
             if info.managedBy != nil { ManagerLink(topic: info, separated: true, part: .member) }
-            if let machine = info.machine, machine.dimmed {
+            if let machine = info.machine, machine.dimmed, !model.simple {
                 Text("·")
                 MachineMark(machine: machine, name: false)
             }
@@ -188,6 +195,9 @@ struct ChatView: View {
         // ready yet renders here first on every core.
         let _ = Prerender.now(all[start...])
         let running = info?.state == .running
+        // Simple: a message sent into a chat whose agent had exited resumes it, quietly "Starting…".
+        let resuming = !running && model.simple
+            && info.map { SimpleState.working(state: model.shownState($0), messages: feed.messages, now: Date()) } == true
         let title = feed.title
         let expanded = all[start...].flatMap(\.displayed).filter { showThinking || $0.isThinking != true }
         // A finished turn's empty status says nothing; a running one shows it is working.
@@ -396,11 +406,12 @@ struct ChatView: View {
                         QueueBar(topic: topic)
                             .transition(.opacity)
                     }
-                    if running {
+                    if running || resuming {
                         // The bar reads the tool calls itself: they change all through a turn.
                         WorkingBar(
-                            status: status, tool: { showTools ? feed.currentTool : nil },
-                            queued: feed.queued ? topic : nil, turn: { feed.messages }
+                            status: status, tool: { showTools && running ? feed.currentTool : nil },
+                            queued: feed.queued ? topic : nil, turn: { feed.messages },
+                            label: running ? "Working" : AgentState.starting.label
                         ) {
                             if model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, compact: true)
@@ -418,7 +429,7 @@ struct ChatView: View {
                         Composer(topic: topic, replyTo: $replyTo, running: running, showsModes: !running)
                     }
                 }
-                .animation(.quietMotion, value: running)
+                .animation(.quietMotion, value: running || resuming)
                 .animation(.quietMotion, value: model.speaker.current?.id)
                 .animation(.quietMotion, value: model.voiceMode?.topic)
                 // The bars and message box growing must not cover the newest message.
@@ -526,7 +537,7 @@ struct ChatView: View {
                         if !model.simple {
                             Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
                         }
-                        if let declared = info?.declared, declared.startable {
+                        if let declared = info?.declared, declared.startable, !model.simple {
                             Button {
                                 Task { await model.startDeclared(folder: declared.folder, id: declared.id) }
                             } label: {
@@ -534,7 +545,11 @@ struct ChatView: View {
                             }
                             .accessibilityIdentifier("chat-start-declared")
                         }
-                        if info?.state != .exited || info?.declared == nil {
+                        // Simple stops an agent only while it works, as the composer's Stop.
+                        if model.simple
+                            ? info.map { $0.state == .running || $0.state == .starting } ?? false
+                            : info?.state != .exited || info?.declared == nil
+                        {
                             Button(role: .destructive) { confirmStop = true } label: {
                                 info?.declared != nil
                                     ? Label("Pause agent", systemImage: "pause.circle") : Label("Stop agent", systemImage: "stop.circle")
@@ -1267,6 +1282,8 @@ struct WorkingBar<Accessory: View>: View {
     var queued: String? = nil
     /// The chat's messages, read as the elapsed time is drawn: the owner's prompt starts the turn.
     var turn: () -> [Message] = { [] }
+    /// What the line says without a tool call in flight: "Starting…" while a conversation resumes.
+    var label = "Working"
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
@@ -1379,7 +1396,7 @@ struct WorkingBar<Accessory: View>: View {
                             call: tool.call, others: counts == .full || counts == .noWord ? tool.others : 0, argument: argument)
                     } else {
                         // The words never break; the current step gives way first.
-                        Text("Working").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
+                        Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
                             .fixedSize()
                     }
                     // How long the turn has taken, each second.
