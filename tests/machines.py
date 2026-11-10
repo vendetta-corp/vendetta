@@ -11,6 +11,10 @@ stop and resume through the link, the reporter's restart, deletion with the plan
 as planned, fetch and update, and that the clone's git config never runs on the
 host. Everything it creates is removed by exact name; nothing is pruned.
 
+A second machine, created while the worker runs, has its clone's origin on a
+stand-in git host (tests/git_proxy.py's) and pushes there from inside through
+the admin's git proxy, on a synthetic token.
+
 Usage: tests/machines.py [--runtime docker|podman] [--keep]
 """
 import argparse
@@ -28,12 +32,14 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import git_proxy  # noqa: E402
 import owned_worker  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
 MODEL = Path(__file__).resolve().parent / 'machine_model.py'
 TOKEN = 'sk-ant-oat01-SYNTHETIC-machines-' + 'x' * 60
+GIT_TOKEN = 'SYNTHETIC-machines-git-token-' + 'y' * 30
 
 # A supervised plugin that relays the test's connections to the worker, so the
 # test may call what only the owner's chooser and plugins may.
@@ -166,6 +172,25 @@ upstream = "http://127.0.0.1:{port}"
 '''
 
 
+def git_fixture(scratch):
+    """A stand-in git host on loopback, its bare repo for `gitdemo`, and the
+    `[plugins.claude-proxy.git]` hosts table with a synthetic token command."""
+    git_proxy.forge['root'] = scratch / 'forge'
+    git_proxy.expected['token'] = GIT_TOKEN
+    forge = git_proxy.http.server.ThreadingHTTPServer(('127.0.0.1', 0), git_proxy.Forge)
+    threading.Thread(target=forge.serve_forever, daemon=True).start()
+    command = scratch / 'git-token'
+    command.write_text(f'#!/bin/sh\n[ "$MUXSCOPE_TEST_REASON" = machines ] || exit 4\necho {GIT_TOKEN}\n')
+    command.chmod(0o700)
+    return forge, f'''
+[plugins.claude-proxy.git.hosts."{git_proxy.HOST}"]
+username = "owner"
+token = {{ command = ["{command}"] }}
+env = {{ MUXSCOPE_TEST_REASON = "machines" }}
+upstream = "http://127.0.0.1:{forge.server_address[1]}"
+'''
+
+
 def machine_agents(control):
     return [agent for agent in control.call('list_agents')['agents'] if agent.get('machine')]
 
@@ -195,8 +220,9 @@ def main():
     relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
     model, proxy_table = proxy_fixture(scratch)
+    forge, git_table = git_fixture(scratch)
     config = scratch / 'config.toml'
-    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
+    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + git_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -503,6 +529,45 @@ print(",".join(reached))
                 assert probe == '', f'the machine reached a host loopback port through {probe}'
             print('PASS host loopback ports are unreachable from the machine')
 
+            # The admin's git proxy: a machine made now clones with its repo's
+            # own remote as origin, and pushes there from inside.
+            includes = run([*inside, 'git', 'config', '--system', '--get-all', 'include.path']).stdout
+            assert includes.split() == ['/run/muxscope-claude/gitconfig'], includes
+            bare = git_proxy.forge['root'] / 'owner/gitdemo.git'
+            quiet = {**env, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+            run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], env=quiet)
+            second = scratch / 'gitdemo'
+            run(['git', 'clone', '-q', str(repo), str(second)], env=quiet)
+            run(['git', '-C', str(second), 'push', '-q', str(bare), 'HEAD:refs/heads/main'], env=quiet)
+            origin = f'https://{git_proxy.HOST}/owner/gitdemo.git'
+            run(['git', '-C', str(second), 'remote', 'set-url', 'origin', origin], env=quiet)
+            owned_worker.container_projects(env, {name: repo, 'gitdemo': second})
+            git_container = prefix + 'gitdemo'
+            try:
+                run([*cli, 'create', 'gitdemo'], env=env, timeout=300)
+                git_clone = scratch / 'state/muxscope/machines/gitdemo/gitdemo'
+                git_inside = [runtime, 'exec', git_container]
+                assert run(['git', '-C', str(git_clone), 'config', 'remote.origin.url'],
+                           env=quiet).stdout.strip() == origin
+                as_agent = ['git', '-C', str(git_clone), '-c', 'user.name=a', '-c', 'user.email=a@x']
+                run([*git_inside, *as_agent, 'commit', '-q', '--allow-empty', '-m', 'from the machine'])
+                pushed = run([*git_inside, *as_agent, 'push', '-q', 'origin', 'HEAD:refs/heads/from-machine'],
+                             check=False)
+                assert pushed.returncode == 0, (pushed.stdout, pushed.stderr, git_proxy.seen[-3:])
+                listed = run([*git_inside, 'git', '-C', str(git_clone), 'ls-remote', 'origin']).stdout
+                assert 'refs/heads/from-machine' in listed, listed
+                assert run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'from-machine'],
+                           env=quiet).stdout.strip() == 'from the machine'
+                assert git_proxy.seen and all(seen['ok'] for seen in git_proxy.seen), git_proxy.seen
+                assert GIT_TOKEN not in run([*git_inside, 'env']).stdout + pushed.stdout + pushed.stderr
+            finally:
+                run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, check=False)
+                run([runtime, 'rm', '--force', git_container], check=False)
+                for volume in (f'{git_container}-claude', f'{git_container}-state'):
+                    run([runtime, 'volume', 'rm', volume], check=False)
+                owned_worker.container_projects(env, {name: repo})
+            print('PASS a new machine\'s clone has its repo\'s remote as origin and pushes there through the git proxy')
+
             # The attach pane's runtime flags must let Ctrl+P through to the machine.
             pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],
                             '#{pane_pid}'], env=env).stdout.strip()
@@ -610,6 +675,7 @@ print(",".join(reached))
     finally:
         model.terminate()
         model.wait()
+        forge.shutdown()
         run([runtime, 'rm', '--force', container], check=False)
         for volume in (f'{container}-claude', f'{container}-state'):
             run([runtime, 'volume', 'rm', volume], check=False)
@@ -623,6 +689,7 @@ print(",".join(reached))
             shutil.rmtree(scratch, ignore_errors=True)
         left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
         assert container not in left, f'{container} was left behind'
+        assert prefix + 'gitdemo' not in left, 'the git machine was left behind'
 
 
 if __name__ == '__main__':

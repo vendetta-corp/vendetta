@@ -35,7 +35,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from machines import RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
+from machines import RELAY, Owner, git_fixture, proxy_fixture, run, wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -103,8 +103,9 @@ def main():
     relay_socket = runtime_dirs[0] / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
     model, proxy_table = proxy_fixture(scratch)
+    forge, git_table = git_fixture(scratch)
     configs['georgi'] = scratch / 'georgi.toml'
-    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table + f'''
+    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table + git_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -416,9 +417,17 @@ sys.exit(1)
                        'the instance machine as a target', timeout=60)
         assert any(t['id'] == f'machine:{name}' for t in targets), targets
         assert owner.call('claude_target', {'machine': 'shop'}, error=True).startswith('claude_unavailable')
-        print('PASS an instance\'s machine becomes a Claude proxy target at the admin through claude_target')
+        # It takes the admin's git login too: the proxy tried its git socket
+        # (/var/lib does not exist here), and georgi's own machine has one.
+        shop = next(t for t in targets if t['id'] == 'instance:ana/machine:shop')
+        assert 'git: ' in (shop['error'] or ''), shop
+        own_target = scratch / 'georgi/state/muxscope/machines' / name / 'claude'
+        assert (own_target / 'git.sock').exists() and (own_target / 'gitconfig').exists(), \
+            list(own_target.iterdir())
+        print('PASS an instance\'s machine becomes a Claude and git proxy target at the admin through claude_target')
     finally:
         model.terminate()
+        forge.shutdown()
         model.wait()
         georgi_worker.close()
         workers.close()
