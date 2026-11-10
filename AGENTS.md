@@ -533,6 +533,9 @@ messaging is explicitly configured.
   voice, under the link's uid, within bounds per person (one transcription, 16 MiB, two readings
   idle-closed after two minutes, 4,500-character pieces, 40,000 a reading); only a rewrite preset
   crosses, never a command. Neither side keeps or logs audio or text, and nothing is retried.
+  A person's voice follows the link: their messaging plugin asks again every 10 s and tells
+  connected devices with a `features` event, so it comes whichever worker started first and goes
+  when the admin stops giving it, with no restart.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,

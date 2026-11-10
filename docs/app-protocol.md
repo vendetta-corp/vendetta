@@ -48,7 +48,9 @@ together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people)), `groups`, `topics`, recent
 `messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
-`seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`.
+`seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
+a `features {features}` event replaces the features while connected, as when a person's
+voice comes from the admin once their link is up, or goes when the admin stops giving it.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by

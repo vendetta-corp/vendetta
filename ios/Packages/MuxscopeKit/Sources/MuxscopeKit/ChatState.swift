@@ -354,6 +354,15 @@ public struct ChatState: Codable, Equatable, Sendable {
                         message: ok ? nil : frame["message"].string ?? "Request failed",
                         uncertain: frame["uncertain"].bool == true, refusal: WireRefusal(frame: frame)))
             ]
+        case "features":
+            // What the server can do changed while connected, such as a
+            // person's voice coming from the admin.
+            if let seq = frame["seq"].number.map({ UInt64($0) }) {
+                if seq <= self.seq { return [] }
+                self.seq = seq
+            }
+            if let features = try? frame["features"].decode(WireFeatures.self) { apply(features) }
+            return []
         case "jobs", "shares", "people", "claude_login", "machines":
             // Pushed whole, so a replayed one only repeats what is held.
             if let seq = frame["seq"].number.map({ UInt64($0) }) {

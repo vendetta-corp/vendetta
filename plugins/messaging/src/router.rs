@@ -3469,6 +3469,20 @@ impl Router {
     }
 
     /// Polling and draining are bounded. Failed discovery never authorizes closing topics.
+    /// The worker's transcription as it answers now: a person's comes and goes
+    /// with their link to the admin and the admin's offer. A transcription
+    /// already running keeps the service it started with.
+    pub(crate) fn offer_worker_transcription(
+        &mut self,
+        transcriber: Option<Box<dyn muxscope_transcription::Transcriber>>,
+    ) {
+        if transcriber.is_some() == self.transcriber.is_some() {
+            return;
+        }
+        self.transport.offer_transcription(transcriber.is_some());
+        self.transcriber = transcriber.map(Arc::from);
+    }
+
     pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
         self.transport.new_tick();

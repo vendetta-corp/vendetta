@@ -70,9 +70,11 @@ pub(crate) struct Options {
 
 struct Shared {
     hub: Arc<Hub>,
-    narrator: Option<crate::narration::Narrator>,
-    /// Narration rewrites replies for listening, so the app sends them whole.
-    rewrites: bool,
+    /// The voice that reads replies aloud: the configured one, or, for a
+    /// person without one, the admin's while it offers it.
+    narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
+    /// Narration is configured here, never the admin's.
+    narration_own: bool,
     directory: PathBuf,
     store: Store,
     control: PathBuf,
@@ -100,11 +102,15 @@ struct Shared {
 static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
 
 impl Shared {
+    fn narrator(&self) -> Option<Arc<crate::narration::Narrator>> {
+        self.narrator.lock().unwrap().clone()
+    }
+
     fn features(&self) -> wire::Features {
         wire::Features {
             personal_hub: self.personal_hub,
-            narration: self.narrator.is_some(),
-            narration_rewrite: self.rewrites,
+            narration: self.narrator().is_some(),
+            narration_rewrite: self.narrator().is_some_and(|narrator| narrator.rewrites()),
             transcription: self
                 .hub
                 .transcription
@@ -155,24 +161,30 @@ pub(crate) fn start(
     } else {
         None
     };
+    // A person with none of their own reads with the admin's voice, when they
+    // take it: asked now, and again by `watch_voice`.
     let narrator = match &options.narration {
-        Some(settings) => Some(crate::narration::create(settings, &options.directory)?),
-        // A person with none of their own reads with the admin's voice, when
-        // they take it.
-        None => crate::narration::admin(&options.control, &options.directory),
+        Some(settings) => Some(Arc::new(crate::narration::create(
+            settings,
+            &options.directory,
+        )?)),
+        None => crate::narration::admin_offer(&options.control).map(|offer| {
+            Arc::new(crate::narration::admin(
+                &offer,
+                &options.control,
+                &options.directory,
+            ))
+        }),
     };
     let web = crate::app_web::root(settings.web.as_deref())?;
-    let rewrites = narrator
-        .as_ref()
-        .is_some_and(crate::narration::Narrator::rewrites);
     hub.voice_max_seconds.store(
         options.voice_max_seconds,
         std::sync::atomic::Ordering::Relaxed,
     );
     let shared = Arc::new(Shared {
         hub,
-        narrator,
-        rewrites,
+        narrator: Mutex::new(narrator),
+        narration_own: options.narration.is_some(),
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
@@ -193,6 +205,7 @@ pub(crate) fn start(
     // Unit tests' stand-in workers record every call; the watcher's would be among them.
     #[cfg(not(test))]
     sharing::watch(shared.clone())?;
+    watch_voice(shared.clone())?;
     if shared.personal_hub {
         watch_tasks(shared.clone())?;
     }
@@ -1279,9 +1292,11 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .context("Missing request ID")?
                     .to_owned();
                 let text = value["text"].as_str().context("Missing text")?;
-                ensure!(shared.narrator.is_some(), "No voice service is configured");
+                let narrator = shared
+                    .narrator()
+                    .context("No voice service is configured")?;
                 // A rewrite reads the reply whole; otherwise only its prose is read.
-                let text = if shared.rewrites {
+                let text = if narrator.rewrites() {
                     text.to_owned()
                 } else {
                     crate::narration::speakable(text)
@@ -1294,7 +1309,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     text.chars().count() <= crate::narration::MAX_TEXT_CHARS,
                     "This reply is too long to read aloud"
                 );
-                spawn_narration(shared, connection, request, text)?;
+                spawn_narration(shared, narrator, connection, request, text)?;
                 Ok(None)
             }
             "queue" => {
@@ -2868,11 +2883,56 @@ fn projects(sessions: &Value) -> Vec<wire::Project> {
     projects
 }
 
+/// Keeps the features devices see current: a person's narration comes and
+/// goes with the admin's offer, asked every [`crate::VOICE_RECHECK`], and
+/// transcription with the router's answer; any change reaches every device
+/// as a `features` event, so none reconnects for it.
+fn watch_voice(shared: Arc<Shared>) -> Result<()> {
+    thread::Builder::new()
+        .name("app-voice".into())
+        .spawn(move || {
+            let mut shown = serde_json::to_string(&shared.features()).unwrap_or_default();
+            let mut checked = Instant::now();
+            while !shared.stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_secs(1));
+                if !shared.narration_own && checked.elapsed() >= crate::VOICE_RECHECK {
+                    checked = Instant::now();
+                    let offer = crate::narration::admin_offer(&shared.control);
+                    let mut narrator = shared.narrator.lock().unwrap();
+                    match (&offer, narrator.is_some()) {
+                        (Some(offer), false) => {
+                            *narrator = Some(Arc::new(crate::narration::admin(
+                                offer,
+                                &shared.control,
+                                &shared.directory,
+                            )));
+                        }
+                        // A reading under way keeps the narrator it started with.
+                        (None, true) => *narrator = None,
+                        _ => {}
+                    }
+                }
+                let features = shared.features();
+                let text = serde_json::to_string(&features).unwrap_or_default();
+                if text != shown {
+                    shown = text;
+                    shared
+                        .hub
+                        .lock()
+                        .emit(json!({"type": "features", "features": features}));
+                    shared.hub.changed.notify_all();
+                }
+            }
+        })?;
+    Ok(())
+}
+
 /// Reads text aloud with the configured voice service, off the connection
 /// thread, and answers that connection alone with each piece's audio as it
 /// is ready; a closed connection ends the reading.
 fn spawn_narration(
     shared: &Arc<Shared>,
+    narrator: Arc<crate::narration::Narrator>,
     connection: u64,
     request: String,
     text: String,
@@ -2885,7 +2945,6 @@ fn spawn_narration(
     let spawned = thread::Builder::new()
         .name("app-narration".into())
         .spawn(move || {
-            let narrator = worker.narrator.as_ref().expect("checked before spawning");
             let mut parts = 0;
             let result = narrator.narrate(&text, &worker.stop, &mut |audio, length| {
                 let part = json!({"type":"narration_part","request":request,"index":parts,

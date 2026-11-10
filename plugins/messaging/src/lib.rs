@@ -35,6 +35,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// How often a running messaging plugin asks its worker again whether it can
+/// transcribe and narrate: a person's voice comes from the admin, over a link
+/// that may come and go.
+pub(crate) const VOICE_RECHECK: Duration = Duration::from_secs(10);
+
 const QUESTION_REPLY_PREFIX: &str = "Muxscope question reply:\n";
 const QUESTION_PREFIX: &str = "Muxscope question:\n";
 
@@ -1132,6 +1137,9 @@ impl Runtime {
                                 router.set_inbox(inbox.clone());
                                 // When ticks began failing, to say how long once they pass.
                                 let mut blocked: Option<Instant> = None;
+                                // The worker's transcription is asked again now and then: a
+                                // person's comes with their link to the admin, and goes.
+                                let mut voice_checked = Instant::now();
                                 // A lost control connection cannot recover: reconnect with
                                 // a fresh router, which reloads its durable checkpoint.
                                 while !shutdown.load(Ordering::Acquire) && !backend.closed() {
@@ -1140,6 +1148,17 @@ impl Runtime {
                                     // may be taken after the step that acts on it, and must
                                     // still start the next tick at once.
                                     let seen = inbox.generation();
+                                    if voice_checked.elapsed() >= VOICE_RECHECK {
+                                        voice_checked = Instant::now();
+                                        if let Ok(client) = muxscope_protocol::Client::connect(&control, "messaging") {
+                                            if let Ok(offered) = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging") {
+                                                router.offer_worker_transcription(offered.map(|worker| {
+                                                    Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>
+                                                }));
+                                            }
+                                            client.close();
+                                        }
+                                    }
                                     let ticked = router.tick();
                                     let next = if ticked.is_ok() { 1 } else { 2 };
                                     let previous = status.swap(next, Ordering::Release);

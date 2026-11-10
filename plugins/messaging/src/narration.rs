@@ -458,27 +458,34 @@ const ADMIN_PIECE: Duration = Duration::from_secs(330);
 /// The admin's narration, for a person who takes voice from the admin and
 /// has none of their own: the admin's voice reads each piece through this
 /// person's worker, and the admin's rewrite preset runs here, with this
-/// person's own provider CLI. `None` while the admin offers none.
-pub(crate) fn admin(control: &std::path::Path, directory: &std::path::Path) -> Option<Narrator> {
+/// person's own provider CLI. The offer, or `None` while the admin offers
+/// none or cannot be reached.
+pub(crate) fn admin_offer(control: &std::path::Path) -> Option<serde_json::Value> {
     let client = muxscope_protocol::Client::connect(control, "messaging").ok()?;
     let offer = client
         .call_timeout("narration", serde_json::json!({}), ADMIN_OFFER)
-        .ok()?;
+        .ok();
     client.close();
-    if offer["available"] != true {
-        return None;
-    }
+    offer.filter(|offer| offer["available"] == true)
+}
+
+/// A narrator with the admin's voice, as `offer` describes it.
+pub(crate) fn admin(
+    offer: &serde_json::Value,
+    control: &std::path::Path,
+    directory: &std::path::Path,
+) -> Narrator {
     let rewrite = serde_json::from_value::<Option<RewriteSettings>>(offer["rewrite"].clone())
         .ok()
         .flatten()
         .filter(|rewrite| validate_rewrite(rewrite).is_ok())
         .and_then(|rewrite| Rewrite::new(&rewrite, directory.join("narration-rewrite")).ok());
-    Some(Narrator::new(
+    Narrator::new(
         Box::new(AdminVoice {
             control: control.to_owned(),
         }),
         rewrite,
-    ))
+    )
 }
 
 /// Whether a narrator rewrites replies for listening.

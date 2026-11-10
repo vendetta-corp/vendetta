@@ -392,6 +392,11 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       return [{ ...state, shares: parseShares(f) }, []];
     case "jobs":
       return [{ ...state, jobs: parseJobs(f) }, []];
+    case "features":
+      // What the server can do changed while connected, such as a person's
+      // voice coming from the admin.
+      if (!f.features || typeof f.features !== "object") return [state, []];
+      return [{ ...state, ...features(f.features as unknown as Wire.Features) }, []];
     case "claude_login":
       return [state, [{ type: "claudeLogin" }]];
     case "machines":

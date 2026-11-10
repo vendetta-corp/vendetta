@@ -245,6 +245,21 @@ final class SpokenTests: XCTestCase {
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
         XCTAssertTrue(saved.transcription)
     }
+
+    func testAFeaturesEventChangesVoiceWhileConnected() throws {
+        var state = ChatState()
+        _ = state.apply(try JSON.parse(#"{"type":"snapshot","seq":1,"device":"d","epoch":"a","features":{"personal_hub":false,"narration":false,"narration_rewrite":false,"transcription":false,"voice_max_seconds":900},"groups":[],"topics":[],"messages":[]}"#))
+        XCTAssertFalse(state.transcription)
+        _ = state.apply(try JSON.parse(#"{"type":"features","seq":2,"features":{"personal_hub":false,"narration":true,"narration_rewrite":false,"transcription":true,"voice_max_seconds":900}}"#))
+        XCTAssertTrue(state.transcription)
+        XCTAssertTrue(state.narration)
+        // A replayed one changes nothing.
+        _ = state.apply(try JSON.parse(#"{"type":"features","seq":2,"features":{"personal_hub":false,"narration":false,"narration_rewrite":false,"transcription":false,"voice_max_seconds":900}}"#))
+        XCTAssertTrue(state.transcription)
+        _ = state.apply(try JSON.parse(#"{"type":"features","seq":3,"features":{"personal_hub":false,"narration":false,"narration_rewrite":false,"transcription":false,"voice_max_seconds":900}}"#))
+        XCTAssertFalse(state.transcription)
+        XCTAssertFalse(state.narration)
+    }
 }
 
 final class VoiceLimitTests: XCTestCase {
