@@ -168,3 +168,21 @@ test("the pairing page asks a person for a link or code, the command only behind
   await page.getByText("Set it up yourself").tap();
   await expect(page.getByText("muxscope-messaging app pair")).toBeVisible();
 });
+
+test.describe("a short phone screen", () => {
+  // Safari's bars leave about this much of an iPhone's height.
+  test.use({ viewport: { width: 390, height: 600 } });
+  test("New agent from a project shows that project's whole row, Start and all", async ({ page }) => {
+    await open(page, "#/project/groceries", ["/sharing?on"]);
+    await page.getByRole("button", { name: "New agent" }).first().tap();
+    const option = sheet(page).getByRole("option", { name: /groceries/ });
+    await option.scrollIntoViewIfNeeded();
+    const row = (await option.boundingBox())!;
+    const picker = (await sheet(page).locator(".project-picker").boundingBox())!;
+    expect(row.height).toBeGreaterThanOrEqual(40);
+    expect(picker.height).toBeGreaterThanOrEqual(row.height);
+    const start = (await option.getByText("Start").boundingBox())!;
+    expect(start.y).toBeGreaterThanOrEqual(picker.y - 0.5);
+    expect(start.y + start.height).toBeLessThanOrEqual(picker.y + picker.height + 0.5);
+  });
+});
