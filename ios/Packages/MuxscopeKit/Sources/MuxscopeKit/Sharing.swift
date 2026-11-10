@@ -271,6 +271,18 @@ public func instanceNameProblem(_ name: String) -> String? {
     return nil
 }
 
+/// Whether a name typed for a new person is someone's already: a Linux name
+/// or a display name of a person or an instance, ignoring case.
+public func personNameTaken(_ typed: String, people: [WirePerson], instances: [WireInstance]) -> Bool {
+    let name = typed.trimmingCharacters(in: .whitespaces)
+    guard !name.isEmpty else { return false }
+    let taken = people.flatMap { [$0.name, $0.display_name] } + instances.flatMap { [$0.name, $0.display_name] }
+    return taken.contains { $0.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+}
+
+/// What Add Person says of a name someone has already.
+public let personNameTakenProblem = "Someone is already called that."
+
 /// A plan the owner confirms, as `remove_plan` gives it: the lines to show,
 /// then the plan sent back unchanged.
 public struct RemovalPlan: Equatable, Sendable {
