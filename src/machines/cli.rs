@@ -755,6 +755,13 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
     let admin = std::env::var_os("HOME")
         .is_none_or(|home| !crate::claude_proxy::is_instance(std::path::Path::new(&home)));
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
+    if admin {
+        // Best effort: without a worker, the proxy finds the target itself.
+        let _ = muxscope_protocol::socket_path().and_then(|socket| {
+            muxscope_protocol::Client::connect(&socket, "machines")?
+                .call("claude_proxy_sync", serde_json::json!({}))
+        });
+    }
     if !admin && !dir.is_dir() {
         // The admin's proxy makes an instance's machine folders: ask it, through
         // this instance's worker and its link to the admin.
