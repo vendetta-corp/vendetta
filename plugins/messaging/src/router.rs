@@ -2274,9 +2274,19 @@ impl Router {
         let mut matching = entries
             .iter()
             .filter(|entry| entry["conversation_key"] == key);
-        let entry = matching.next().context(
-            "Saved conversation is missing; resume its exact transcript locally before sending a new prompt"
-        )?;
+        let Some(entry) = matching.next() else {
+            // Said plainly: what the person can do from here.
+            let process_key = self.state.topics[index].process_key.clone();
+            let sentence = match self.control.process_gone(&process_key) {
+                (true, true) => {
+                    "This conversation's project was removed; delete it or start a new chat"
+                }
+                _ => {
+                    "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
+                }
+            };
+            return Err(machines::MachineRefused::new(sentence).into());
+        };
         ensure!(
             matching.next().is_none(),
             "Saved conversation is ambiguous; select its exact transcript locally"
@@ -6875,15 +6885,18 @@ impl Router {
                 .any(|agent| agent.process_key == process_key && !agent.session_id.is_empty())
             {
                 let history = self.call("list_history", json!({"conversation_key": key}))?;
+                let recorded = history["entries"].as_array().is_some_and(|entries| {
+                    entries.iter().any(|entry| {
+                        entry["conversation_key"] == key
+                            && entry["process_key"] == process_key
+                            && entry["provider"] == provider
+                            && entry["exited"] == true
+                    })
+                });
+                // A conversation its history no longer has, as one whose project
+                // was removed: the core still has to prove its exact process gone.
                 ensure!(
-                    history["entries"]
-                        .as_array()
-                        .is_some_and(|entries| entries.iter().any(|entry| {
-                            entry["conversation_key"] == key
-                                && entry["process_key"] == process_key
-                                && entry["provider"] == provider
-                                && entry["exited"] == true
-                        })),
+                    recorded || self.control.process_gone(&process_key).0,
                     "Exact process exit could not be established; the topic was preserved"
                 );
             }
@@ -9762,6 +9775,8 @@ mod tests {
         calls: Vec<(String, Value)>,
         /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
         refuse_history_plan: bool,
+        /// What `process_gone` answers: proven gone, and because its project was removed.
+        gone: (bool, bool),
         documents: HashMap<String, Vec<u8>>,
         document_downloads: usize,
         after_document: Option<Vec<Value>>,
@@ -11772,6 +11787,70 @@ mod tests {
         update
     }
 
+    /// A chat whose agent, history, and project are gone, as one made before
+    /// removing a project ended its chats.
+    fn orphan(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
+        router.tick().unwrap();
+        {
+            let mut h = harness.lock();
+            h.agents.clear();
+            h.history.clear();
+        }
+        router.state.topics[0].closed = true;
+        router.save().unwrap();
+    }
+
+    #[test]
+    fn an_orphan_chat_whose_process_the_core_proves_gone_is_deleted() {
+        let (_directory, harness, mut router) = fixture("idle");
+        orphan(&harness, &mut router);
+        harness.lock().gone = (true, true);
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        router.handle(&delete_click(&router, true)).unwrap();
+        // Nothing to stop: its chat goes, through the confirmed path.
+        assert!(!harness.lock().lifecycle.contains(&"terminated"));
+        assert_eq!(harness.lock().deleted_topics, [destination]);
+        assert!(router.state.topics[0].deleted);
+    }
+
+    #[test]
+    fn an_orphan_chat_whose_process_is_not_proven_gone_is_kept() {
+        let (_directory, harness, mut router) = fixture("idle");
+        orphan(&harness, &mut router);
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        assert!(router.handle(&delete_click(&router, true)).is_err());
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert!(!router.state.topics[0].deleted);
+    }
+
+    #[test]
+    fn a_prompt_to_an_orphan_chat_says_plainly_it_cannot_continue() {
+        let (_directory, harness, mut router) = fixture("idle");
+        orphan(&harness, &mut router);
+        harness.lock().gone = (true, true);
+        update(&mut router, &harness, 1, "hello", false);
+        router.tick().unwrap();
+        let texts = sent_texts(&harness);
+        assert_eq!(
+            texts,
+            [
+                "Nothing was submitted and this prompt will not be replayed. This conversation's project was removed; delete it or start a new chat"
+            ]
+        );
+        // Without a project removed, the same plain way out.
+        harness.lock().gone = (false, false);
+        update(&mut router, &harness, 2, "again", false);
+        router.tick().unwrap();
+        assert!(
+            sent_texts(&harness)
+                .iter()
+                .any(|text| text.contains("its saved conversation is gone"))
+        );
+    }
+
     #[test]
     fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_history() {
         let (_directory, harness, mut router) = fixture("running");
@@ -12837,6 +12916,9 @@ mod tests {
                     "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
                 })),
                 "list_history" => Ok(json!({"entries":harness.history})),
+                "process_gone" => {
+                    Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))
+                }
                 "plan_history_deletion" => {
                     ensure!(!harness.refuse_history_plan, "Refuses a live agent");
                     let entry = harness

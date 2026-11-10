@@ -64,6 +64,19 @@ impl Backend {
             .ok_or_else(|| anyhow::anyhow!("Invalid final text response"))
     }
 
+    /// Whether the core proves this exact process exited, and whether because
+    /// its project was removed. Any failure is "no proof".
+    pub(crate) fn process_gone(&self, process_key: &str) -> (bool, bool) {
+        self.call("process_gone", json!({"process_key": process_key}))
+            .map(|reply| {
+                (
+                    reply["gone"].as_bool().unwrap_or(false),
+                    reply["project_removed"].as_bool().unwrap_or(false),
+                )
+            })
+            .unwrap_or((false, false))
+    }
+
     /// Whether the core proves the earlier process exited and the later one is
     /// its live replacement. Any failure is "no proof".
     pub(crate) fn process_replaced(&self, previous: &str, current: &str) -> bool {

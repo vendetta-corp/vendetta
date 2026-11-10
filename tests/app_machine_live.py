@@ -365,6 +365,56 @@ public_url = "wss://example.invalid:{port}/v1"
             assert not left, left
             assert not [a for a in owner.call('list_agents')['agents'] if a.get('machine')]
             print('PASS removing the project deletes its conversations\' history and app chats, the running one stopped')
+
+            # A chat a project removed out of band left behind, as removals did before they
+            # took their chats (QA #4, #9): its agent, history, and machine are gone.
+            job = owner.call('container_project_create', {'from': {'existing': str(repo)}})['job']
+            made = wait(lambda: next((j for j in owner.call('jobs')['jobs']
+                                      if j['id'] == job['id'] and j['state'] != 'running'), None),
+                        'the project made again', timeout=300)
+            assert made['state'] == 'done', made
+            wait(lambda: [m for m in owner.call('list_machines')['machines'] if m['state'] == 'running'],
+                 'the machine to link again', timeout=120)
+            known = set(device.topics)
+            owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
+            third = wait(lambda: next((a for a in owner.call('list_agents')['agents']
+                                       if a.get('machine') and a['state'] == 'idle'), None),
+                         'the third machine agent to idle', timeout=120)
+            orphan = device.until(lambda: next((t['id'] for t in device.topics.values()
+                                                if (t.get('machine') or {}).get('name') == name
+                                                and t['id'] not in known), None), 'its chat', timeout=120)
+            since = device.send(orphan, 'hello third')
+            device.until(lambda: next((m for m in device.agent_messages(orphan, since)
+                                       if 'SYNTHETIC REPLY' in m['text']), None), 'the third reply', timeout=180)
+            third = wait(lambda: next((a for a in owner.call('list_agents')['agents']
+                                       if a['process_key'] == third['process_key'] and a['state'] == 'idle'), None),
+                         'the third agent idle again', timeout=120)
+            owner.call('close_agent', {'id': third['id']}, timeout=120)
+            wait(lambda: not any(a['process_key'] == third['process_key']
+                                 for a in owner.call('list_agents')['agents']), 'the third agent to exit', timeout=90)
+            run([runtime, 'rm', '--force', container])
+            owned_worker.container_projects(env, {})
+            wait(lambda: not owner.call('list_machines')['machines'], 'the machine to be forgotten', timeout=60)
+            frames = len(device.frames)
+            device.send(orphan, 'still there?')
+            refused = device.until(lambda: next((f['reason'] for f in device.frames[frames:]
+                                                 if f['type'] == 'outcome' and f['outcome'] == 'rejected'
+                                                 and f.get('reason')), None),
+                                   'the plain refusal', timeout=120)
+            assert "This conversation's project was removed; delete it or start a new chat" in refused, refused
+            print(f'PASS a prompt to a chat whose project was removed says so plainly: {refused!r}')
+            device.send(orphan, '/delete')
+            confirm = device.until(lambda: next((m for m in device.messages
+                                                 if m.get('topic') == orphan and m.get('buttons')), None),
+                                   'the delete confirmation', timeout=60)
+            yes = next(b for row in confirm['buttons'] for b in row if b['text'].startswith('Yes'))
+            device.client.send({'type': 'press', 'topic': orphan, 'message': confirm['id'], 'data': yes['data']})
+            device.until(lambda: any(f['type'] == 'topic_deleted' and f['topic'] == orphan for f in device.frames),
+                         'the orphan chat deleted', timeout=60)
+            assert not any('could not be completed' in (m.get('text') or '') for m in device.messages
+                           if m.get('topic') == orphan), 'the delete failed as uncertain'
+            assert not [e for e in owner.call('list_history')['entries'] if e.get('machine')]
+            print('PASS deleting that chat deletes it, with nothing to stop and nothing uncertain')
             device.client.close()
         print('app machine live test passed')
     except BaseException:

@@ -53,6 +53,25 @@ impl std::error::Error for Stale {}
 
 /// A new handle or disappearing discovery result is not proof of process exit.
 /// Both keys must name the same provider, and the replacement must be live.
+/// Whether the exact process `key` names is proven exited: a host process
+/// from another boot, or whose pid no longer runs with its start time; a
+/// machine's process once its project is no longer a container project (its
+/// container went with it). Also whether that is why. Never a peer's.
+pub(crate) fn process_gone(key: &str) -> Result<(bool, bool)> {
+    if let Some((machine, _)) = muxscope_protocol::machine_identity(key) {
+        let state = muxscope_protocol::state_directory();
+        let recorded = crate::machines::projects::read(&state)?.contains_key(machine);
+        return Ok((!recorded, !recorded));
+    }
+    let Some((boot, _, pid, start)) = process_identity(key) else {
+        return Ok((false, false));
+    };
+    Ok((
+        boot != muxscope_ui_common::process::boot_id() || history::process_exited(pid, start),
+        false,
+    ))
+}
+
 pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
     let Some((old_boot, old_provider, old_pid, old_start)) = process_identity(previous) else {
         return false;
@@ -3498,6 +3517,15 @@ impl Control {
                 let args: ProcessReplaced = serde_json::from_value(arguments)?;
                 Ok(json!({"replaced":replaced_process_exited(&args.previous, &args.current)}))
             }
+            // Whether an exact process is proven gone, for a chat whose agent
+            // and history are: never inferred from its absence from listings.
+            "process_gone" => {
+                let process_key = arguments["process_key"]
+                    .as_str()
+                    .context("Missing process_key")?;
+                let (gone, project_removed) = process_gone(process_key)?;
+                Ok(json!({"gone": gone, "project_removed": project_removed}))
+            }
             "deletions_list" => {
                 self.require_supervised(name)?;
                 empty(&arguments)?;
@@ -5784,6 +5812,45 @@ mod tests {
             control
                 .call("process_replaced", json!({"previous":"only"}))
                 .is_err()
+        );
+        // Proven gone: a process of another boot, or a machine's whose project
+        // is no longer recorded; never a key it cannot read.
+        let earlier = muxscope_protocol::process_key(
+            "00000000-0000-0000-0000-000000000000",
+            "claude",
+            1,
+            "1",
+        );
+        assert_eq!(
+            control
+                .call("process_gone", json!({"process_key": earlier}))
+                .unwrap(),
+            json!({"gone": true, "project_removed": false})
+        );
+        let own = muxscope_protocol::process_key(
+            muxscope_ui_common::process::boot_id(),
+            "claude",
+            std::process::id(),
+            &crate::codex::process_start(std::process::id()),
+        );
+        assert_eq!(
+            control
+                .call("process_gone", json!({"process_key": own}))
+                .unwrap(),
+            json!({"gone": false, "project_removed": false})
+        );
+        let machine = muxscope_protocol::machine_key("muxscope-test-removed", &earlier).unwrap();
+        assert_eq!(
+            control
+                .call("process_gone", json!({"process_key": machine}))
+                .unwrap(),
+            json!({"gone": true, "project_removed": true})
+        );
+        assert_eq!(
+            control
+                .call("process_gone", json!({"process_key": "not a key"}))
+                .unwrap(),
+            json!({"gone": false, "project_removed": false})
         );
     }
 
