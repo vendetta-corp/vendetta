@@ -23,7 +23,7 @@ struct Composer: View {
     /// Agents and tasks picked with @, referenced when the message goes.
     @State private var mentioned: [Mention] = []
     @FocusState private var focused: Bool
-    /// The agent's turn runs: Queue keeps what is typed for after it.
+    /// The agent's turn runs: Stop ends it, and Queue keeps what is typed for after it.
     var running = false
     /// The modes row shows above the field unless the working line carries it.
     var showsModes = true
@@ -119,6 +119,21 @@ struct Composer: View {
                     }
                     .accessibilityLabel("Queue for after this turn")
                     .accessibilityIdentifier("queue-\(topic)")
+                    .transition(.scale.combined(with: .opacity))
+                }
+                // And Stop ends it, as the chat menu's Interrupt.
+                if running, let topic, !recorder.active {
+                    Button { Task { await model.interrupt(topic: topic) } } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: min(iconSize * 1.25, 50)))
+                            .symbolRenderingMode(.hierarchical)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(model.interrupting.contains(topic))
+                    .accessibilityLabel("Stop")
+                    .accessibilityHint("Ends the agent's turn; it keeps running")
+                    .accessibilityIdentifier("stop-turn")
                     .transition(.scale.combined(with: .opacity))
                 }
                 // Where Muxscope transcribes nothing, Send stands in for the voice button.

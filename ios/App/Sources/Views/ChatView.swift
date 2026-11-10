@@ -254,6 +254,16 @@ struct ChatView: View {
                             }
                         }
                     }
+                    // This device ended the turn: said under its last message, until a newer one.
+                    if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }) {
+                        Label("Interrupted", systemImage: "stop.circle")
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(Quiet.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .accessibilityIdentifier("interrupted")
+                    }
                     Color.clear.frame(height: 1).id("bottom")
                         .background(ScrollViewProbe { puller.attach($0) })
                 }
