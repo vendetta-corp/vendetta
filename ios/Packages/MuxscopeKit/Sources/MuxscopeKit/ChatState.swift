@@ -39,6 +39,8 @@ public enum Effect: Equatable, Sendable {
     case people(People)
     case shares(WireShares)
     case jobs(Jobs)
+    /// This person's providers, pushed whole after each change.
+    case providers(Providers)
 }
 
 /// The reply to a schedule or task request.
@@ -180,6 +182,9 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var projectFiles = ProjectFiles()
     /// This device's person is the admin, whose devices manage people.
     public var admin = false
+    /// The providers layer's version; 0 when the server has none, and the
+    /// provider screens hide.
+    public var providersVersion = 0
 
     /// Messages whose copy was asked for with `get_message`, by `awaitingKey`,
     /// with the `progress` events held back meanwhile. Only for this connection.
@@ -344,7 +349,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                         refusal: WireRefusal(frame: frame)))
             ]
         case "schedule_result", "task_result", "agents_result", "people_result", "projects_result", "shares_result",
-            "jobs_result", "claude_login_result":
+            "jobs_result", "claude_login_result", "providers_result":
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true
             return [
@@ -363,7 +368,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             }
             if let features = try? frame["features"].decode(WireFeatures.self) { apply(features) }
             return []
-        case "jobs", "shares", "people", "claude_login", "machines":
+        case "jobs", "shares", "people", "claude_login", "machines", "providers":
             // Pushed whole, so a replayed one only repeats what is held.
             if let seq = frame["seq"].number.map({ UInt64($0) }) {
                 if seq <= self.seq { return [] }
@@ -395,6 +400,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         transcription = features.transcription ?? false
         if features.voice_max_seconds > 0 { voiceMaxSeconds = Int(features.voice_max_seconds) }
         admin = features.admin ?? false
+        providersVersion = Int(features.providers ?? 0)
     }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
@@ -528,6 +534,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "people": [.people(People(json: frame))]
         case "claude_login": [.claudeLoginChanged]
         case "machines": [.machinesChanged]
+        case "providers": [.providers(Providers(json: frame))]
         default: []
         }
     }
