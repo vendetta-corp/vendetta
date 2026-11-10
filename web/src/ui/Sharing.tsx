@@ -341,12 +341,17 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
     const outcome = await store.sharing("people", "add", { name, ...(display.trim() ? { display_name: display.trim() } : {}) }, "add", undefined, 60);
     setId(jobId(outcome));
   };
-  // Once their Muxscope is up, the code to hand over.
+  // Done brings the code to hand over, once their Muxscope linked; if it was
+  // still starting, a new code is a tap away rather than a refusal.
   useEffect(() => {
     if (job?.state !== "done" || pairing) return;
     void store.refreshInstances();
-    void store.pairPerson(name).then((p) => p && setPairing(p));
-  }, [job?.state]);
+    if (job.pairing) setPairing(job.pairing);
+  }, [job?.state, job?.pairing]);
+  const newCode = async () => {
+    const p = await store.pairPerson(name);
+    if (p) setPairing(p);
+  };
   return (
     <Dialog
       title={pairing ? `Pair ${shownName}` : "Add person"}
@@ -381,6 +386,14 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
         </>
       )}
       {job && !pairing && <JobProgress job={job} onRetry={() => void start()} retrying={busy} />}
+      {job?.state === "done" && !pairing && (
+        <div className="pair-later">
+          <p className="small muted">{shownName}’s Muxscope is still starting. Make a pairing code once it is up.</p>
+          <Button variant="primary" busy={busy} onClick={() => void newCode()}>
+            New pairing code
+          </Button>
+        </div>
+      )}
       {pairing && <PairingHandover pairing={pairing} person={shownName} />}
     </Dialog>
   );

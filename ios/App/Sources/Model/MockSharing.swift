@@ -449,6 +449,18 @@ final class MockSharing: @unchecked Sendable {
                 ])
                 self.people.append(["name": .string(name), "display_name": .string(display), "admin": false, "me": false, "state": "linked"])
                 self.projects[name] = []
+                // As the worker: Done carries the first code once their Muxscope linked;
+                // "slowstart" stands for one that did not link in time.
+                if name != "slowstart",
+                    let at = self.jobs.firstIndex(where: { $0["kind"]?.string == "instance_add" && $0["target"]?.string == name })
+                {
+                    let code = String(("PAIR" + name.uppercased() + String(repeating: "X", count: 16)).prefix(20))
+                    let url = "https://host.tailnet.ts.net:\(port)"
+                    self.jobs[at]["pairing"] = [
+                        "code": .string(code), "qr": .string("\(url)/#pair=\(code)"), "web_url": .string(url),
+                        "expires_ms": .number((Date().timeIntervalSince1970 * 1000 + 600_000).rounded()),
+                    ]
+                }
                 self.announcePeople(socket)
             }
             ok(["job": .string(job)])

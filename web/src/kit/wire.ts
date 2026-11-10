@@ -475,6 +475,15 @@ export type JobKind = "instance_add" | "instance_update" | "instance_remove" | "
 
 export type JobState = "running" | "done" | "failed";
 
+/** A new instance's pairing code, to hand over. */
+export interface Pairing {
+	code: string;
+	/** What the QR code holds. */
+	qr: string;
+	web_url: string;
+	expires_ms: number;
+}
+
 /**
  * A slow step's job: an instance or a container project being made,
  * updated, or removed.
@@ -500,6 +509,11 @@ export interface Job {
 	error?: string;
 	started_ms: number;
 	ended_ms?: number;
+	/**
+	 * An added person's first pairing code, on their `instance_add` once
+	 * done and their Muxscope linked; `pair` makes a new one.
+	 */
+	pairing?: Pairing;
 }
 
 export interface InstanceProject {
@@ -524,15 +538,6 @@ export interface Instance {
 	link: PeerState;
 	/** Their projects' names and machines; never their chats. */
 	projects: InstanceProject[];
-}
-
-/** A new instance's pairing code, to hand over. */
-export interface Pairing {
-	code: string;
-	/** What the QR code holds. */
-	qr: string;
-	web_url: string;
-	expires_ms: number;
 }
 
 export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";

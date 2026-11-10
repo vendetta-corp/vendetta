@@ -251,6 +251,12 @@ describe("parsers", () => {
     expect(machineName(folderName("~/projects/MyApp/"))).toBe("myapp");
   });
 
+  test("an added person's job carries their first pairing code", () => {
+    const [job] = parseJobs({ jobs: [{ id: "j1", kind: "instance_add", target: "mira", steps: ["ready"], step: "ready", state: "done", started_ms: 1, pairing: { code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9 } }] });
+    expect(job.pairing).toEqual({ code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9 });
+    expect(parseJobs({ jobs: [{ id: "j2", kind: "instance_add", target: "ana", steps: [], state: "done", started_ms: 1 }] })[0].pairing).toBeUndefined();
+  });
+
   test("removing a person's steps say what goes, never how they were added", () => {
     for (const step of ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]) {
       const label = stepLabel(step, "instance_remove");

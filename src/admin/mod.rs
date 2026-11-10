@@ -328,7 +328,10 @@ fn instance_add(args: &Value) -> Result<Value> {
             .into_iter()
             .find(|row| row["name"] == added.as_str())?["web"]
             .clone();
-        Some(json!({"name": added, "web_url": web}))
+        // The code to hand over comes with Done: their Muxscope is linked
+        // first, so the apps never show the new person unreachable.
+        let pairing = first_pairing(&added);
+        Some(json!({"name": added, "web_url": web, "pairing": pairing}))
     })?;
     Ok(json!({ "job": job }))
 }
@@ -553,6 +556,29 @@ fn instance_pair(args: &Value) -> Result<Value> {
     let peers = crate::peers::peers().context("peer_unreachable: people are unavailable")?;
     let link = linked(&peers, name)?;
     link.call(&peers, "pair", json!({}), QUICK)
+}
+
+/// How long an added person's Muxscope has to link before their job ends
+/// without a pairing code; the apps then offer a new one.
+const FIRST_LINK: Duration = Duration::from_secs(60);
+
+/// A new person's first pairing code, once their Muxscope links; none if it
+/// does not in time.
+fn first_pairing(name: &str) -> Option<Value> {
+    let peers = crate::peers::peers()?;
+    let deadline = std::time::Instant::now() + FIRST_LINK;
+    loop {
+        if let Some(link) = peers.links.get(name) {
+            if link.state() == crate::peers::link::State::Linked {
+                return link.call(&peers, "pair", json!({}), QUICK).ok();
+            }
+            link.retry_now();
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 fn linked(

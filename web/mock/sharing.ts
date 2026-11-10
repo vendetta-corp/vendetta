@@ -324,10 +324,17 @@ export function createSharing(d: SharingDeps) {
             if (instanceOf(name) || name === ME.name) return fail("exists", `${name} already exists.`), true;
             if (name === "nosudo") return fail("sudo_password", "Run `muxscope instance add nosudo` in a terminal once: sudo asks for a password."), true;
             const display = String(args.display_name ?? "") || name[0].toUpperCase() + name.slice(1);
-            const job = startJob("instance_add", undefined, name, INSTANCE_STEPS, () => {
-              instances.push({ name, display_name: display, uid: 1003 + instances.length, port: 8800 + instances.length, web_url: `https://host.tailnet.ts.net:${8800 + instances.length}`, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [] });
+            const job: J = startJob("instance_add", undefined, name, INSTANCE_STEPS, () => {
+              const web_url = `https://host.tailnet.ts.net:${8800 + instances.length}`;
+              instances.push({ name, display_name: display, uid: 1003 + instances.length, port: 8800 + instances.length, web_url, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [] });
               people.push({ name, display_name: display, admin: false, me: false, state: "linked" });
               projects[name] = [];
+              // As the worker: Done carries the first code once their Muxscope linked;
+              // "slowstart" stands for one that did not link in time.
+              if (name !== "slowstart") {
+                const code = "PAIR" + name.toUpperCase().padEnd(16, "X").slice(0, 16);
+                job.pairing = { code, qr: `${web_url}/#pair=${code}`, web_url, expires_ms: Date.now() + 10 * minute };
+              }
               announcePeople();
             });
             return ok({ job: job.id }), true;

@@ -11,7 +11,8 @@ final class HomeProjectsTests: XCTestCase {
     }
 
     func job(_ id: String, _ state: WireJobState, _ target: String = "soup", kind: WireJobKind = .projectCreate, instance: String? = nil) -> WireJob {
-        WireJob(id: id, kind: kind, instance: instance, target: target, step: nil, steps: ["config", "ready"], state: state, error: nil, started_ms: 1, ended_ms: nil)
+        WireJob(id: id, kind: kind, instance: instance, target: target, step: nil, steps: ["config", "ready"], state: state, error: nil, started_ms: 1, ended_ms: nil,
+            pairing: nil)
     }
 
     func testEveryContainerProjectIsListedWithItsMachineAfterThoseWithAgents() {

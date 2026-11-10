@@ -407,6 +407,11 @@ def worker_scenario(fixture):
         ended, _ = wait_job(georgi, job)
         check(ended['state'] == 'done', ended)
         check(ended['result']['web_url'] == f'https://test.ts.net:{port}/', ended)
+        # Done brings her first code: her worker linked first, so the apps never
+        # see her unreachable right after adding her.
+        first = ended['result']['pairing']
+        check(first and len(first['code']) >= 16 and first['qr'].startswith('muxscope://pair?'), ended)
+        check(georgi.call('instances')['instances'][0]['link'] == 'linked', 'not linked once done')
         entry = next(i for i in json.loads(registry.read_text())['instances'] if i['name'] == 'ana')
         check(entry['state'] == 'ready' and entry['display_name'] == 'Ana', entry)
         refused = georgi.call('instance_add', {'name': 'ana'}, error=True)

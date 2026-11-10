@@ -782,6 +782,10 @@ pub struct Job {
     pub started_ms: Millis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<Millis>,
+    /// An added person's first pairing code, on their `instance_add` once
+    /// done and their Muxscope linked; `pair` makes a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<Pairing>,
 }
 
 #[typeshare]
