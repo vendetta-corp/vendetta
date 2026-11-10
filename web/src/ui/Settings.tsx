@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, BellRing, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, Sun, Unlink, Volume2, Wrench } from "lucide-react";
+import { Bell, BellOff, BellRing, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, SlidersHorizontal, Sun, Unlink, Volume2, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
@@ -170,6 +170,7 @@ export function Settings() {
   const alertSounds = useApp((s) => s.alertSounds);
   const narration = useApp((s) => s.state.narration);
   const admin = useApp((s) => s.state.admin);
+  const simple = useApp((s) => s.simple);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
   const host = server ? new URL(server.replace(/^ws/, "http")).host : "Not paired";
@@ -182,6 +183,18 @@ export function Settings() {
       </header>
       <div className="screen__body">
         <div className="settings">
+          {/* First, so a device can be switched at once: every device starts in Simple. */}
+          <section className="panel">
+            <SectionLabel title="Mode" />
+            <div className="setting">
+              <SlidersHorizontal size={18} aria-hidden />
+              <div className="setting__text">
+                <strong>Advanced</strong>
+                <span className="small muted">Models, managers, history, the overview, tasks, and schedules. Off, the app keeps to your chats by project.</span>
+              </div>
+              <Switch checked={!simple} label="Advanced" onChange={(on) => store.setSimple(!on)} />
+            </div>
+          </section>
           <section className="panel">
             <SectionLabel title="Connection" />
             <div className="setting">
@@ -212,7 +225,7 @@ export function Settings() {
               <PeopleRow />
             </section>
           )}
-          {admin && <ClaudeLoginPanel />}
+          {admin && !simple && <ClaudeLoginPanel />}
           <section className="panel">
             <SectionLabel title="Appearance" />
             <div className="setting">
@@ -235,47 +248,49 @@ export function Settings() {
             <SectionLabel title="Color" />
             <AccentPicker />
           </section>
+          {!simple && (
           <section className="panel">
-            <SectionLabel title="Chats" />
-            <div className="setting">
-              <Layers size={18} aria-hidden />
-              <div className="setting__text">
-                <strong>Agents per project</strong>
-                <span className="small muted">Each project lists this many agents before See all.</span>
+              <SectionLabel title="Chats" />
+              <div className="setting">
+                <Layers size={18} aria-hidden />
+                <div className="setting__text">
+                  <strong>Agents per project</strong>
+                  <span className="small muted">Each project lists this many agents before See all.</span>
+                </div>
+                <select className="setting__select" value={projectLimit} onChange={(e) => store.setProjectLimit(Number(e.target.value))} aria-label="Agents per project">
+                  {PROJECT_LIMITS.map((limit) => (
+                    <option key={limit} value={limit}>
+                      {limit === 0 ? "All" : limit}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <select className="setting__select" value={projectLimit} onChange={(e) => store.setProjectLimit(Number(e.target.value))} aria-label="Agents per project">
-                {PROJECT_LIMITS.map((limit) => (
-                  <option key={limit} value={limit}>
-                    {limit === 0 ? "All" : limit}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="setting">
-              <FoldVertical size={18} aria-hidden />
-              <div className="setting__text">
-                <strong>Collapse in-between responses</strong>
-                <span className="small muted">What agents write between your prompt and their final reply folds into one row that still shows what they are working on. Final replies are outlined.</span>
+              <div className="setting">
+                <FoldVertical size={18} aria-hidden />
+                <div className="setting__text">
+                  <strong>Collapse in-between responses</strong>
+                  <span className="small muted">What agents write between your prompt and their final reply folds into one row that still shows what they are working on. Final replies are outlined.</span>
+                </div>
+                <Switch checked={foldResponses} label="Collapse in-between responses" onChange={(on) => store.setFoldResponses(on)} />
               </div>
-              <Switch checked={foldResponses} label="Collapse in-between responses" onChange={(on) => store.setFoldResponses(on)} />
-            </div>
-            <div className="setting">
-              <Brain size={18} aria-hidden />
-              <div className="setting__text">
-                <strong>Show thinking</strong>
-                <span className="small muted">The agent’s reasoning between replies, set apart and never read aloud. Only this browser; the other apps choose for themselves.</span>
+              <div className="setting">
+                <Brain size={18} aria-hidden />
+                <div className="setting__text">
+                  <strong>Show thinking</strong>
+                  <span className="small muted">The agent’s reasoning between replies, set apart and never read aloud. Only this browser; the other apps choose for themselves.</span>
+                </div>
+                <Switch checked={showThinking} label="Show thinking" onChange={(on) => store.setShowThinking(on)} />
               </div>
-              <Switch checked={showThinking} label="Show thinking" onChange={(on) => store.setShowThinking(on)} />
-            </div>
-            <div className="setting">
-              <Wrench size={18} aria-hidden />
-              <div className="setting__text">
-                <strong>Show current tools</strong>
-                <span className="small muted">A running agent’s tool call in flight, in the line above the message box. Only this browser; the other apps choose for themselves.</span>
+              <div className="setting">
+                <Wrench size={18} aria-hidden />
+                <div className="setting__text">
+                  <strong>Show current tools</strong>
+                  <span className="small muted">A running agent’s tool call in flight, in the line above the message box. Only this browser; the other apps choose for themselves.</span>
+                </div>
+                <Switch checked={showCurrentTools} label="Show current tools" onChange={(on) => store.setShowCurrentTools(on)} />
               </div>
-              <Switch checked={showCurrentTools} label="Show current tools" onChange={(on) => store.setShowCurrentTools(on)} />
-            </div>
-          </section>
+            </section>
+          )}
           <section className="panel">
             <SectionLabel title="Notifications" />
             <div className="setting">
@@ -362,10 +377,12 @@ export function Settings() {
               )}
             </div>
           </section>
+          {!simple && (
           <section className="panel">
-            <SectionLabel title="Listening" />
-            <p className="muted small">{narration ? "Replies are read with the server’s voice, and cached in this browser so a replay is instant." : "The server has no voice service, so the browser’s own voice reads replies."}</p>
-          </section>
+              <SectionLabel title="Listening" />
+              <p className="muted small">{narration ? "Replies are read with the server’s voice, and cached in this browser so a replay is instant." : "The server has no voice service, so the browser’s own voice reads replies."}</p>
+            </section>
+          )}
           <section className="panel">
             <SectionLabel title="This browser" />
             <div className="setting">
@@ -396,18 +413,20 @@ export function Settings() {
               </RuledRow>
             </RuledTable>
           </section>
+          {!simple && (
           <section className="panel">
-            <SectionLabel title="Keyboard" />
-            <RuledTable label="Keyboard" className="shortcuts">
-              <RuledRow label="Search chats"><kbd className="kbd">Ctrl K</kbd></RuledRow>
-              <RuledRow label="Search in chat"><kbd className="kbd">/</kbd></RuledRow>
-              <RuledRow label="Next or previous chat"><kbd className="kbd">Alt ↓</kbd> <kbd className="kbd">Alt ↑</kbd></RuledRow>
-              <RuledRow label="Send"><kbd className="kbd">Enter</kbd></RuledRow>
-              <RuledRow label="New line"><kbd className="kbd">Shift Enter</kbd></RuledRow>
-              <RuledRow label="Add to queue"><kbd className="kbd">Ctrl Enter</kbd></RuledRow>
-              <RuledRow label="Talk to Master"><kbd className="kbd">Alt M</kbd></RuledRow>
-            </RuledTable>
-          </section>
+              <SectionLabel title="Keyboard" />
+              <RuledTable label="Keyboard" className="shortcuts">
+                <RuledRow label="Search chats"><kbd className="kbd">Ctrl K</kbd></RuledRow>
+                <RuledRow label="Search in chat"><kbd className="kbd">/</kbd></RuledRow>
+                <RuledRow label="Next or previous chat"><kbd className="kbd">Alt ↓</kbd> <kbd className="kbd">Alt ↑</kbd></RuledRow>
+                <RuledRow label="Send"><kbd className="kbd">Enter</kbd></RuledRow>
+                <RuledRow label="New line"><kbd className="kbd">Shift Enter</kbd></RuledRow>
+                <RuledRow label="Add to queue"><kbd className="kbd">Ctrl Enter</kbd></RuledRow>
+                <RuledRow label="Talk to Master"><kbd className="kbd">Alt M</kbd></RuledRow>
+              </RuledTable>
+            </section>
+          )}
         </div>
       </div>
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
