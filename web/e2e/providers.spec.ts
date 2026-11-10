@@ -1,0 +1,188 @@
+// Providers against the mock's made-up ones (mock/providers.ts): Settings →
+// Connections walks each flow from data alone, New project lists a connected
+// provider's project source, and People shows what the admin gives as switches
+// and a person's own providers as a line. PROVIDER_SHOTS names a folder for pictures.
+import { type Page, expect, test } from "@playwright/test";
+
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+const SHOTS = process.env.PROVIDER_SHOTS;
+
+async function open(page: Page, route = "#/settings", setup: string[] = [], simple = false) {
+  await fetch(`${MOCK}/reset`);
+  for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
+  await page.goto("/");
+  await page.evaluate((simple) => {
+    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    localStorage.setItem("muxscope.simple", String(simple));
+  }, simple);
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+}
+
+const connections = (page: Page) => page.getByRole("region", { name: "Connections" });
+const provider = (page: Page, name: string) => connections(page).getByRole("group", { name, exact: true });
+const dialog = (page: Page) => page.getByRole("dialog");
+
+test.afterAll(async () => {
+  await fetch(`${MOCK}/sharing?off`);
+});
+
+test.describe("connections", () => {
+  test("each provider shows from its data: icon, name, status, its buttons, and an unknown flow's message", async ({ page }) => {
+    await open(page);
+    await expect(provider(page, "Acme Code").getByText("Not connected")).toBeVisible();
+    await expect(provider(page, "Acme Code").getByText("Your Acme Code account, for your projects")).toBeVisible();
+    // Given by the admin: its status, no buttons.
+    const given = provider(page, "Shared models");
+    await expect(given.getByText("From Georgi")).toBeVisible();
+    await expect(given.getByRole("button")).toHaveCount(0);
+    // A status no client knows: its detail; its own image for an icon.
+    const lab = provider(page, "Lab");
+    await expect(lab.getByText("Asleep until Monday")).toBeVisible();
+    await expect(lab.locator("img.provider-glyph")).toHaveCount(1);
+    // A flow kind no client knows: said so, with Cancel; an unknown action has no button.
+    const weather = provider(page, "Weather");
+    await expect(weather.getByText("Update the app to connect this.")).toBeVisible();
+    await expect(weather.getByRole("button")).toHaveText(["Cancel"]);
+    await weather.getByRole("button", { name: "Cancel" }).click();
+    await expect(weather.getByText("Not connected")).toBeVisible();
+    await expect(weather.getByRole("button", { name: "Connect" })).toBeVisible();
+  });
+
+  test("a device code: the code with Copy and the page to open, then the event connects it, and Disconnect", async ({ page }) => {
+    await open(page);
+    const acme = provider(page, "Acme Code");
+    await acme.getByRole("button", { name: "Connect" }).click();
+    await expect(acme.getByText("WDJB-MJHT")).toBeVisible();
+    await expect(acme.getByRole("link", { name: "Open code.acme.test" })).toHaveAttribute("href", "https://code.acme.test/login/device");
+    await expect(acme.getByRole("link", { name: "Open code.acme.test" })).toHaveAttribute("target", "_blank");
+    await expect(acme.getByLabel("Time left")).toHaveText(/^1[45]:\d\d$/);
+    await acme.getByRole("button", { name: "Copy code" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("WDJB-MJHT");
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/connections-code.png`, fullPage: true });
+    // Nothing polls: the person entering the code reaches the page as an event.
+    await fetch(`${MOCK}/providers/authorize?id=acme`);
+    await expect(acme.getByText("Connected as wile-e · Expires in 8 hours")).toBeVisible();
+    await expect(acme.getByText("WDJB-MJHT")).toHaveCount(0);
+    await acme.getByRole("button", { name: "Disconnect" }).click();
+    await expect(acme.getByText("Not connected · Acme Code keeps its grant until you revoke it there")).toBeVisible();
+    await expect(acme.getByRole("button", { name: "Connect" })).toBeVisible();
+  });
+
+  test("a device code can be cancelled", async ({ page }) => {
+    await open(page);
+    const acme = provider(page, "Acme Code");
+    await acme.getByRole("button", { name: "Connect" }).click();
+    await expect(acme.getByText("WDJB-MJHT")).toBeVisible();
+    await acme.getByRole("button", { name: "Cancel" }).click();
+    await expect(acme.getByText("WDJB-MJHT")).toHaveCount(0);
+    await expect(acme.getByText("Not connected")).toBeVisible();
+  });
+
+  test("a secret: its labelled field, help link, a refusal said in place, then Submit connects", async ({ page }) => {
+    await open(page);
+    const vault = provider(page, "Vault");
+    await vault.getByRole("button", { name: "Connect" }).click();
+    const field = vault.getByLabel("Access token");
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveAttribute("placeholder", "vlt_…");
+    await expect(vault.getByRole("link", { name: "Where to find it" })).toHaveAttribute("href", "https://vault.acme.test/tokens");
+    await expect(vault.getByRole("button", { name: "Submit" })).toBeDisabled();
+    await field.fill("wrong");
+    await vault.getByRole("button", { name: "Submit" }).click();
+    await expect(vault.getByRole("alert")).toHaveText("Vault refused that token.");
+    // Never kept once sent.
+    await expect(field).toHaveValue("");
+    await field.fill("vlt_good");
+    await vault.getByRole("button", { name: "Submit" }).click();
+    await expect(vault.getByText("Connected as ops-bot")).toBeVisible();
+    await expect(vault.getByLabel("Access token")).toHaveCount(0);
+  });
+
+  test("Simple shows Connections too, without descriptions", async ({ page }) => {
+    await open(page, "#/settings", [], true);
+    await expect(provider(page, "Acme Code").getByRole("button", { name: "Connect" })).toBeVisible();
+    await expect(connections(page).getByText("Your Acme Code account, for your projects")).toHaveCount(0);
+  });
+
+  test("a server without the layer shows no Connections", async ({ page }) => {
+    await open(page, "#/settings", ["/features?providers=off"]);
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    await expect(connections(page)).toHaveCount(0);
+  });
+});
+
+test.describe("project sources", () => {
+  for (const simple of [false, true]) {
+    test(`New project lists a connected provider's items and clones the picked one (${simple ? "Simple" : "Advanced"})`, async ({ page }) => {
+      await open(page, "#/", ["/sharing?on", "/providers/authorize?id=acme"], simple);
+      const sent: string[] = [];
+      page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(f.payload)));
+      // The websocket opened before listening: reload so its frames are seen.
+      await page.reload();
+      await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+      await page.locator(".sidebar").getByRole("button", { name: "More" }).first().click();
+      await page.getByRole("menuitem", { name: "New project" }).click();
+      if (simple) await dialog(page).getByRole("button", { name: "Copy from Acme Code" }).click();
+      else await dialog(page).getByRole("radio", { name: "Copy from Acme Code" }).click();
+      const items = dialog(page).getByRole("list", { name: "Copy from Acme Code" });
+      await expect(items.getByRole("button")).toHaveCount(4);
+      await expect(items.getByRole("button", { name: /acme\/rockets/ }).getByText("Private")).toBeVisible();
+      await dialog(page).getByRole("textbox", { name: "Search" }).fill("wile");
+      await expect(items.getByRole("button")).toHaveCount(2);
+      await dialog(page).getByRole("textbox", { name: "Search" }).fill("");
+      await expect(items.getByRole("button")).toHaveCount(4);
+      await items.getByRole("button", { name: /acme\/rockets/ }).click();
+      await expect(items.getByRole("button", { name: /acme\/rockets/ })).toHaveAttribute("aria-pressed", "true");
+      await expect(dialog(page).getByText("Makes ~/projects/rockets")).toBeVisible();
+      if (SHOTS && !simple) await page.screenshot({ path: `${SHOTS}/new-project-source.png` });
+      await dialog(page).getByRole("button", { name: "Create" }).click();
+      await expect(dialog(page).locator(".job")).toBeVisible();
+      const create = sent.map((s) => JSON.parse(s)).find((f) => f.type === "projects" && f.action === "create");
+      expect(create?.args).toEqual({ from: { clone: "https://code.acme.test/acme/rockets.git" } });
+      const searched = sent.map((s) => JSON.parse(s)).filter((f) => f.type === "providers" && f.action === "call" && f.args.action === "list");
+      expect(searched.map((f) => f.args.args.query)).toContain("wile");
+      expect(searched.every((f) => f.args.provider === "acme" && f.args.args.offer === "project_source")).toBe(true);
+    });
+  }
+
+  test("a provider not connected offers no source", async ({ page }) => {
+    await open(page, "#/", ["/sharing?on"]);
+    await page.locator(".sidebar").getByRole("button", { name: "More" }).first().click();
+    await page.getByRole("menuitem", { name: "New project" }).click();
+    await expect(dialog(page).getByRole("radio", { name: "Clone URL" })).toBeVisible();
+    await expect(dialog(page).getByText("Copy from Acme Code")).toHaveCount(0);
+  });
+});
+
+test.describe("people", () => {
+  test("what the admin gives is a switch that runs its job; a person's own providers are a line", async ({ page }) => {
+    await open(page, "#/people", ["/sharing?on"]);
+    const ana = page.getByRole("region", { name: "Ana" });
+    const takes = ana.getByRole("group", { name: "What Ana takes from you" });
+    await expect(takes.getByRole("switch")).toHaveCount(3);
+    await expect(takes.getByRole("switch", { name: "Assistant" })).toBeChecked();
+    await expect(takes.locator(".setting", { hasText: "Git hosts" }).getByText("Not set up on your side")).toBeVisible();
+    await expect(takes.getByText("Your transcription and narration")).toBeVisible();
+    const own = takes.getByRole("list", { name: "Ana’s own connections" });
+    await expect(own.getByRole("listitem")).toHaveText(["Acme Code: connected as ana-cooks", "Lab: unavailable"]);
+    const boris = page.getByRole("group", { name: "What Boris takes from you" });
+    await expect(boris.getByRole("switch", { name: "Speech" })).not.toBeChecked();
+    await expect(boris.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toBeVisible();
+    await expect(boris.getByText("Acme Code: not connected")).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-providers.png`, fullPage: true });
+    const sent: string[] = [];
+    page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(f.payload)));
+    await page.reload();
+    const speech = page.getByRole("group", { name: "What Ana takes from you" }).getByRole("switch", { name: "Speech" });
+    await expect(speech).toBeChecked();
+    await speech.click();
+    await expect(speech).toBeDisabled();
+    await expect(page.getByRole("group", { name: "What Ana takes from you" }).locator(".job")).toHaveCount(0, { timeout: 15_000 });
+    await expect(speech).toBeEnabled();
+    await expect(speech).not.toBeChecked();
+    const share = sent.map((s) => JSON.parse(s)).find((f) => f.type === "people" && f.action === "share");
+    expect(share?.args).toEqual({ name: "ana", provider: "speech", on: false });
+  });
+});

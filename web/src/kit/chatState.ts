@@ -20,6 +20,7 @@ import {
 } from "./models";
 import type { Launch } from "./support";
 import { type Job, type Person, type Shares, groupTitle, parseGroup, parseJobs, parsePeople, parseShares } from "./sharing";
+import { type Provider, parseProviders } from "./providers";
 import { isQuiet } from "./timers";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -57,6 +58,10 @@ export interface ChatState {
   shares?: Shares;
   /** Slow jobs (people and container projects), as the newest `jobs` event said. */
   jobs?: Job[];
+  /** The providers layer's version (`features.providers`); without it the provider screens hide. */
+  providersVersion?: number;
+  /** What this person can connect or is given, as the newest `providers` event or list said. */
+  providers?: Provider[];
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -222,6 +227,7 @@ export function apply(state: ChatState, frame: unknown): [ChatState, Effect[]] {
     case "projects_result":
     case "shares_result":
     case "jobs_result":
+    case "providers_result":
     case "claude_login_result": {
       const request = str(f.request);
       if (!request) return [state, []];
@@ -286,6 +292,7 @@ function features(features: Wire.Features) {
     voiceMaxSeconds: features.voice_max_seconds,
     webPushKey: features.web_push_key,
     admin: features.admin === true,
+    providersVersion: typeof features.providers === "number" && features.providers > 0 ? features.providers : undefined,
   };
 }
 
@@ -392,6 +399,10 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       return [{ ...state, shares: parseShares(f) }, []];
     case "jobs":
       return [{ ...state, jobs: parseJobs(f) }, []];
+    case "providers": {
+      const providers = parseProviders(f);
+      return [providers ? { ...state, providers: providers.providers } : state, []];
+    }
     case "features":
       // What the server can do changed while connected, such as a person's
       // voice coming from the admin.

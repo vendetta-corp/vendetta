@@ -5,6 +5,7 @@ import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
+import { ConnectionsPanel } from "./Connections";
 import { ClaudeLoginPanel, PeopleRow } from "./Sharing";
 
 function deviceName(): string {
@@ -219,6 +220,7 @@ export function Settings() {
               </div>
             )}
           </section>
+          <ConnectionsPanel />
           {admin && (
             <section className="panel">
               <SectionLabel title="People" />

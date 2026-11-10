@@ -53,6 +53,7 @@ import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
 import { type Shares, type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
+import { parseProviders } from "../kit/providers";
 
 const FETCH_PREFIX = "fetch:";
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
@@ -382,6 +383,11 @@ export class AppStore {
   claudeLoginError?: string;
   /** Sharing and people requests waiting on Muxscope, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();
+  /** Provider calls waiting on Muxscope, as `provider:action`. */
+  providerBusy: ReadonlySet<string> = new Set();
+  /** This connection asked for the providers list since the layer was offered. */
+  private providersAsked = false;
+
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
   commands: ReadonlyMap<string, ChatCommands> = new Map();
   /** Bumped on every change so `useApp` selectors re-run. */
@@ -794,6 +800,8 @@ export class AppStore {
       if (this.launchOptions) void this.refreshLaunchOptions();
       void this.refreshPeople();
       void this.refreshShares();
+      this.providersAsked = false;
+      if (this.state.providersVersion) void this.refreshProviders();
       void this.refreshJobs();
       // Home lists every container project, those without agents too.
       void this.refreshContainers();
@@ -863,6 +871,8 @@ export class AppStore {
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
     this.rememberVoiceLimit();
+    // The layer may be offered only once the worker answered: its list is read then.
+    if (this.state.providersVersion && !this.providersAsked && this.link.kind === "online") void this.refreshProviders();
     for (const effect of effects) {
       switch (effect.type) {
         case "resynced":
@@ -1990,6 +2000,37 @@ export class AppStore {
   launchPlace(project: string): LaunchPlace {
     const container = !!this.container(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.machine);
     return launchPlace(this.state.admin, container);
+  }
+
+  // MARK: Providers
+
+  /** What this person can connect or is given; `providers` events keep it current after. */
+  async refreshProviders(): Promise<void> {
+    this.providersAsked = true;
+    const before = this.state.providers;
+    const outcome = await this.call("providers", "list", undefined, 20);
+    // An event since it was asked for is newer than this reply.
+    if (outcome.kind !== "done" || this.state.providers !== before) return;
+    const parsed = parseProviders(outcome.value);
+    if (!parsed) return;
+    this.state = { ...this.state, providers: parsed.providers };
+    this.changed();
+  }
+
+  /**
+   * One provider call, never resent. The caller shows a refusal where it was
+   * asked; the provider's new state arrives as a `providers` event.
+   */
+  async providerCall(provider: string, action: string, args?: Record<string, unknown>): Promise<RequestOutcome> {
+    const busy = `${provider}:${action}`;
+    this.providerBusy = new Set(this.providerBusy).add(busy);
+    this.changed();
+    const outcome = await this.call("providers", "call", { provider, action, ...(args ? { args } : {}) }, action === "list" ? 35 : 15);
+    const left = new Set(this.providerBusy);
+    left.delete(busy);
+    this.providerBusy = left;
+    this.changed();
+    return outcome;
   }
 
   async refreshClaudeLogin(): Promise<void> {

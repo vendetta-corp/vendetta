@@ -30,15 +30,14 @@ import {
   tokens,
   type LoginTarget,
   plainJobFailure,
-  CAPABILITY,
-  capabilityNote,
-  type CapabilityName,
   type Instance,
 } from "../kit/sharing";
 import { relative } from "../kit/time";
+import { type ProviderItem, isSwitch, ownLine, projectSources } from "../kit/providers";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Button, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
+import { SourcePicker } from "./Connections";
 
 // MARK: Marks
 
@@ -364,24 +363,25 @@ export function People() {
 }
 
 /**
- * What a person takes from the admin: one switch per capability the worker
- * lists. A switch sends `share` and follows its job; once the job ends it shows
- * the registry again, as `instances` says, never what was asked.
+ * What a person takes from the admin: one switch per provider the admin gives
+ * (its actions `share`/`unshare`), and a line for each of their own. A switch
+ * sends `share` and follows its job; once the job ends it shows the registry
+ * again, as `instances` says, never what was asked.
  */
 function PersonCapabilities({ instance }: { instance: Instance }) {
   const simple = useApp((s) => s.simple);
-  const [asked, setAsked] = useState<{ name: CapabilityName; on: boolean; job?: string }>();
+  const [asked, setAsked] = useState<{ id: string; on: boolean; job?: string }>();
   const [refusal, setRefusal] = useState<string>();
   const [failed, setFailed] = useState<string>();
   const job = useJob(asked?.job);
-  const sending = useApp((s) => !!asked && s.sharingBusy.has(`share:${instance.name}:${asked.name}`));
+  const sending = useApp((s) => !!asked && s.sharingBusy.has(`share:${instance.name}:${asked.id}`));
   const working = sending || job?.state === "running" || (!!asked?.job && !job);
   // Once the job ended, the registry as People reads it again; until that arrives, no new switch.
-  const [rereading, setRereading] = useState<CapabilityName>();
+  const [rereading, setRereading] = useState<string>();
   useEffect(() => {
     if (!job || job.state === "running") return;
     if (job.state === "failed") setFailed(job.id);
-    setRereading(asked?.name);
+    setRereading(asked?.id);
     setAsked(undefined);
   }, [job?.state]);
   useEffect(() => setRereading(undefined), [instance]);
@@ -392,15 +392,17 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
     return () => clearTimeout(t);
   }, [rereading]);
   const failedJob = useJob(failed);
-  if (!instance.capabilities.length) return null;
-  const share = async (name: CapabilityName, on: boolean) => {
+  const switches = instance.providers.filter(isSwitch);
+  const lines = instance.providers.filter((p) => !isSwitch(p) && p.origin === "own");
+  if (!switches.length && !lines.length) return null;
+  const share = async (id: string, on: boolean) => {
     setRefusal(undefined);
     setFailed(undefined);
-    setAsked({ name, on });
-    const outcome = await store.sharing("people", "share", { name: instance.name, capability: name, on }, `share:${instance.name}:${name}`, undefined, 60, true);
-    const id = jobId(outcome);
-    if (id) {
-      setAsked({ name, on, job: id });
+    setAsked({ id, on });
+    const outcome = await store.sharing("people", "share", { name: instance.name, provider: id, on }, `share:${instance.name}:${id}`, undefined, 60, true);
+    const jobOf = jobId(outcome);
+    if (jobOf) {
+      setAsked({ id, on, job: jobOf });
       return;
     }
     setAsked(undefined);
@@ -409,25 +411,37 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
   };
   return (
     <div className="person__takes" role="group" aria-label={`What ${instance.display_name} takes from you`}>
-      <span className="small muted">Takes from you</span>
-      <ul>
-        {instance.capabilities.map((c) => {
-          const known = CAPABILITY[c.name];
-          const pending = asked?.name === c.name && working ? asked : undefined;
-          const note = capabilityNote(c);
-          return (
-            <li key={c.name} className="setting">
-              <div className="setting__text">
-                <strong>{known.label}</strong>
-                {!simple && <span className="small muted">{known.detail}</span>}
-                {note && <span className="small muted">{note}</span>}
-              </div>
-              {(pending || rereading === c.name) && <Spinner size={13} label="Working" />}
-              <Switch checked={pending ? pending.on : c.on} label={known.label} disabled={working || !!rereading} onChange={(on) => void share(c.name, on)} />
+      {switches.length > 0 && (
+        <>
+          <span className="small muted">Takes from you</span>
+          <ul>
+            {switches.map((p) => {
+              const pending = asked?.id === p.id && working ? asked : undefined;
+              const note = p.state.detail;
+              return (
+                <li key={p.id} className="setting">
+                  <div className="setting__text">
+                    <strong>{p.name}</strong>
+                    {!simple && p.description && <span className="small muted">{p.description}</span>}
+                    {note && <span className="small muted">{note}</span>}
+                  </div>
+                  {(pending || rereading === p.id) && <Spinner size={13} label="Working" />}
+                  <Switch checked={pending ? pending.on : p.state.status === "shared"} label={p.name} disabled={working || !!rereading} onChange={(on) => void share(p.id, on)} />
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {lines.length > 0 && (
+        <ul className="person__own" aria-label={`${instance.display_name}’s own connections`}>
+          {lines.map((p) => (
+            <li key={p.id} className="small muted">
+              {ownLine(p)}
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      )}
       {job?.state === "running" && <JobProgress job={job} />}
       {failedJob?.state === "failed" && <JobProgress job={failedJob} />}
       {refusal && (
@@ -890,6 +904,24 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const [instance, setInstance] = useState("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  // A provider's project source being picked from, and the item picked: made as a clone of its URL.
+  const [source, setSource] = useState<string>();
+  const [picked, setPicked] = useState<ProviderItem>();
+  const providers = useApp((s) => s.state.providers);
+  // One's own providers clone for oneself: none for another person's project.
+  const sources = useMemo(() => (existing || instance ? [] : projectSources(providers ?? [])), [providers, existing, instance]);
+  const sourceLabel = sources.find((o) => o.provider === source)?.label;
+  useEffect(() => {
+    if (source && !sourceLabel) setSource(undefined);
+  }, [source, sourceLabel]);
+  const choose = (next: ContainerFrom, provider?: string) => {
+    setFrom(next);
+    if (provider !== source || !provider) {
+      setSource(provider);
+      setPicked(undefined);
+      setUrl("");
+    }
+  };
   // A project's own folder, as people type it, when its page knows no other.
   const [path, setPath] = useState(folder ?? (existing ? `~/projects/${existing}` : ""));
   const [askGit, setAskGit] = useState<string>();
@@ -899,7 +931,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const job = useJob(id);
   const busy = useApp((s) => s.sharingBusy.has("create"));
   // Changing what to make clears an earlier refusal.
-  useEffect(() => setRefused(undefined), [from, path, name, url, instance]);
+  useEffect(() => setRefused(undefined), [from, path, name, url, instance, source]);
   useEffect(() => {
     if (admin && !instances) void store.refreshInstances();
   }, [admin]);
@@ -990,11 +1022,12 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
           {!existing && !simple && (
             <Segmented
               label="Start from"
-              value={from}
-              onChange={setFrom}
+              value={source ? `source:${source}` : from}
+              onChange={(v) => (v.startsWith("source:") ? choose("clone", v.slice("source:".length)) : choose(v as ContainerFrom))}
               options={[
                 { value: "new", label: "Empty" },
                 { value: "clone", label: "Clone URL" },
+                ...sources.map((o) => ({ value: `source:${o.provider}`, label: o.label })),
                 { value: "existing", label: "Existing folder" },
               ]}
             />
@@ -1010,7 +1043,21 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
               </span>
             </label>
           )}
-          {from === "clone" && (
+          {from === "clone" && source && sourceLabel && (
+            <>
+              <SourcePicker
+                provider={source}
+                label={sourceLabel}
+                picked={picked?.id}
+                onPick={(item) => {
+                  setPicked(item);
+                  setUrl(item.clone_url);
+                }}
+              />
+              <span className="field__help">{picked ? <>Clones <span className="mono">{picked.clone_url}</span> with your git credentials.</> : "Pick one to copy."}</span>
+            </>
+          )}
+          {from === "clone" && !source && (
             <label className="field">
               <span className="field__label">Repository URL</span>
               <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://git.example.com/me/shop.git" aria-label="Repository URL" spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" inputMode="url" autoFocus={finePointer()} className="mono" />
@@ -1027,9 +1074,25 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
             </label>
           )}
           {simple && (
-            <button type="button" className="link-button" onClick={() => setFrom(from === "clone" ? "new" : "clone")}>
-              {from === "clone" ? "Start an empty project instead" : "Copy from a Git URL instead"}
-            </button>
+            <div className="new-project__from">
+              {from === "clone" ? (
+                <button type="button" className="link-button" onClick={() => choose("new")}>
+                  Start an empty project instead
+                </button>
+              ) : null}
+              {(from !== "clone" || source) && (
+                <button type="button" className="link-button" onClick={() => choose("clone")}>
+                  Copy from a Git URL instead
+                </button>
+              )}
+              {sources
+                .filter((o) => o.provider !== source)
+                .map((o) => (
+                  <button key={o.provider} type="button" className="link-button" onClick={() => choose("clone", o.provider)}>
+                    {o.label}
+                  </button>
+                ))}
+            </div>
           )}
           {refused && (
             <p className="field__help is-error container-refused" role="alert">

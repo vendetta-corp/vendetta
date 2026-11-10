@@ -47,9 +47,27 @@ const REMOVE_STEPS = ["removing", "serve", "linger", "processes", "mounts", "fil
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
 const PROJECT_REMOVE_STEPS = ["shares", "container", "folder", "forget"];
 const STEP_MS = 600;
-/** What a person takes from the admin; the admin here has no git hosts configured. */
+/** What a person takes from the admin; the admin here has no git hosts configured. Made-up providers: no client names one. */
 const capabilities = (over: Record<string, J> = {}): J[] =>
-  ["claude", "git", "voice"].map((name) => ({ name, on: true, applied: true, available: name !== "git", ...over[name] }));
+  ["assist", "githosts", "speech"].map((name) => ({ name, on: true, applied: true, available: name !== "githosts", ...over[name] }));
+const GIVEN: Record<string, J> = {
+  assist: { name: "Assistant", description: "Your assistant login, through the proxy", icon: { symbol: "sparkles" } },
+  githosts: { name: "Git hosts", description: "Your git login for your git hosts", icon: { symbol: "git" } },
+  speech: { name: "Speech", description: "Your transcription and narration", icon: { symbol: "mic" } },
+};
+/** An instance as `instances` gives it: what the admin gives as providers with their switch, then their own. */
+function wireInstance(i: J): J {
+  const { capabilities: caps, own, ...rest } = structuredClone(i);
+  const given = caps.map((c: J) => ({
+    id: c.name,
+    ...GIVEN[c.name],
+    origin: "admin",
+    state: { status: c.on ? "shared" : "off", ...(!c.available ? { detail: "Not set up on your side" } : !c.applied ? { detail: "Pending update" } : {}) },
+    actions: [c.on ? "unshare" : "share"],
+    offers: [],
+  }));
+  return { ...rest, providers: [...given, ...(own ?? []).map((p: J) => ({ icon: { symbol: "code" }, origin: "own", actions: [], offers: [], ...p }))] };
+}
 
 /** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
 function machineName(typed: string): string | undefined {
@@ -105,6 +123,7 @@ export function createSharing(d: SharingDeps) {
         worker_running: true, endpoint_up: true, current: true, link: "linked",
         projects: [{ name: "recipes", machine: { name: "recipes", state: "running" } }, { name: "notes" }],
         capabilities: capabilities(),
+        own: [{ id: "acme", name: "Acme Code", state: { status: "connected", account: "ana-cooks" } }, { id: "lab", name: "Lab", icon: { symbol: "flask" }, state: { status: "hibernating" } }],
         address: {
           state: "waiting", service: "svc:muxscope-ana", web_url: "https://host.tailnet.ts.net:8798/", port_web_url: "https://host.tailnet.ts.net:8798/",
           note: "muxscope-ana.tailnet.ts.net is waiting for approval. First define svc:muxscope-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name muxscope-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
@@ -115,7 +134,8 @@ export function createSharing(d: SharingDeps) {
         name: "boris", display_name: "Boris", uid: 1002, port: 8799, web_url: "https://host.tailnet.ts.net:8799", state: "ready",
         worker_running: false, endpoint_up: false, current: false, link: "unreachable", projects: [],
         // Turned off here, but their side not updated since.
-        capabilities: capabilities({ voice: { on: false, applied: false } }),
+        capabilities: capabilities({ speech: { on: false, applied: false } }),
+        own: [{ id: "acme", name: "Acme Code", state: { status: "not_connected" } }],
       },
     ];
     projects = {
@@ -336,7 +356,7 @@ export function createSharing(d: SharingDeps) {
         if (!admin) return fail("admin_only", "Only the admin's devices can do this."), true;
         switch (frame.action) {
           case "instances":
-            return ok({ instances: structuredClone(instances) }), true;
+            return ok({ instances: instances.map(wireInstance) }), true;
           case "add": {
             const name = String(args.name ?? "");
             if (!/^[a-z][a-z0-9-]{0,30}$/.test(name)) return fail("invalid", "A name is lowercase letters, digits, and dashes, starting with a letter."), true;
@@ -376,8 +396,8 @@ export function createSharing(d: SharingDeps) {
           case "share": {
             const instance = instanceOf(String(args.name ?? ""));
             if (!instance) return fail("unknown", "No such person."), true;
-            const capability = instance.capabilities.find((c: J) => c.name === args.capability);
-            if (!capability) return fail("unknown_capability", `There is no ${args.capability} to share.`), true;
+            const capability = instance.capabilities.find((c: J) => c.name === args.provider);
+            if (!capability) return fail("unknown_capability", `There is no ${args.provider} to share.`), true;
             if (typeof args.on !== "boolean") return fail("invalid", "Missing on"), true;
             if (refuseShare) {
               refuseShare = false;
