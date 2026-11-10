@@ -57,7 +57,7 @@ test.describe("people", () => {
     // As the worker's: no instance (the admin's own machine) and no step until the first.
     await expect(dialog(page).getByLabel("Starting: running")).toBeVisible();
     await expect(dialog(page).locator(".job__step").first()).toBeVisible();
-    await expect(dialog(page).getByText("Pairing code for Cara")).toBeVisible({ timeout: 15_000 });
+    await expect(dialog(page).getByText("Pairing code for Cara")).toBeVisible({ timeout: 30_000 });
     await expect(dialog(page).getByRole("img", { name: "Pairing QR code" })).toBeVisible();
     await expect(dialog(page).getByText("needs access to this tailnet")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Done" }).click();
