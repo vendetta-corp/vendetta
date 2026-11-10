@@ -1,0 +1,680 @@
+//! Each person's own GitHub, as a provider (docs/protocol.md, "Providers").
+//! It connects with GitHub's device flow, keeps the token in this person's
+//! state folder (`github.json`, 0600) and memory alone, lists their
+//! repositories for New project, and serves github.com git from that token on
+//! a socket in each of the person's folders the worker names, as the admin's
+//! git proxy does: never inside a container, never to anyone else.
+mod api;
+
+use anyhow::{Context, Result, anyhow, bail};
+use clap::Parser;
+use muxscope_claude_proxy::{
+    forward::Upstream,
+    git::{self, Credential, Host},
+    listen::{
+        Handler, Limits, Listener, Slots, Spot, listen, quiet_error, remove_stale, stop_listener,
+        write_gitconfig,
+    },
+};
+use muxscope_protocol::{Client, Event, Heartbeat, Topic};
+use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const ID: &str = "github";
+const HOST: &str = "github.com";
+const STORE: &str = "github.json";
+const RESYNC: Duration = Duration::from_secs(10);
+/// A token this close to its expiry is refreshed first.
+const REFRESH_AHEAD_MS: u64 = 5 * 60 * 1000;
+const GIT_LIMITS: Limits = Limits {
+    per_target: 8,
+    per_uid: 24,
+    in_all: 64,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "muxscope-github",
+    version,
+    about = "Your own GitHub as a provider; started by the notification worker"
+)]
+struct Cli {
+    #[arg(long)]
+    config: Option<PathBuf>,
+}
+
+/// `[plugins.github]`.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    #[serde(rename = "enabled")]
+    _enabled: Option<bool>,
+    #[serde(rename = "command")]
+    _command: Option<Vec<String>>,
+    /// The OAuth App's client ID (public; device flow needs no secret).
+    client_id: Option<String>,
+    /// Tests only: stand-ins for github.com, its API, and its git, on loopback.
+    web: Option<String>,
+    api: Option<String>,
+    git: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Config {
+    plugins: Plugins,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    github: Settings,
+    #[serde(flatten)]
+    _others: toml::Table,
+}
+
+/// The connected account, as kept in `github.json`.
+#[derive(Clone, Serialize, Deserialize)]
+struct Stored {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_ms: Option<u64>,
+    login: String,
+    #[serde(default)]
+    scopes: String,
+    connected_ms: u64,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn store_path() -> PathBuf {
+    muxscope_protocol::state_directory().join(STORE)
+}
+
+fn read_store() -> Option<Stored> {
+    serde_json::from_slice(&std::fs::read(store_path()).ok()?).ok()
+}
+
+fn write_store(stored: &Stored) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = store_path();
+    let temporary = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&temporary);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    std::io::Write::write_all(&mut file, &serde_json::to_vec(stored)?)?;
+    drop(file);
+    std::fs::rename(&temporary, &path)?;
+    Ok(())
+}
+
+/// What the provider shows: its status, and a code while connecting.
+#[derive(Clone, Default)]
+enum Status {
+    #[default]
+    NotConnected,
+    Connecting {
+        code: String,
+        url: String,
+        expires_ms: u64,
+    },
+    Connected,
+    Error(String),
+}
+
+struct Shared {
+    api: Option<api::Api>,
+    status: Mutex<(Status, Option<String>)>,
+    stored: Mutex<Option<Stored>>,
+    /// The connect under way, ended by a new connect, cancel, or disconnect.
+    flow: Mutex<Option<Arc<AtomicBool>>>,
+    changed: AtomicBool,
+}
+
+impl Shared {
+    fn set(&self, status: Status, detail: Option<String>) {
+        *self.status.lock().unwrap() = (status, detail);
+        self.changed.store(true, Ordering::Release);
+    }
+
+    /// The declaration the worker and the apps show.
+    fn provider(&self) -> Value {
+        let base = json!({
+            "id": ID, "name": "GitHub", "description": "Your GitHub account, for your projects",
+            "icon": {"symbol": "code"},
+            "offers": [{"kind": "project_source", "label": "Copy from GitHub"},
+                       {"kind": "git_host", "hosts": [HOST]}],
+        });
+        let mut provider = base;
+        if self.api.is_none() {
+            provider["state"] =
+                json!({"status": "unavailable", "detail": "Set [plugins.github] client_id"});
+            provider["actions"] = json!([]);
+            return provider;
+        }
+        let (status, detail) = self.status.lock().unwrap().clone();
+        let login = self
+            .stored
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|stored| stored.login.clone());
+        let (state, actions) = match status {
+            Status::NotConnected => (json!({"status": "not_connected"}), json!(["connect"])),
+            Status::Connecting {
+                code,
+                url,
+                expires_ms,
+            } => (
+                json!({"status": "connecting", "flow": {"kind": "device_code", "code": code, "url": url, "expires_ms": expires_ms}}),
+                json!(["cancel"]),
+            ),
+            Status::Connected => (
+                json!({"status": "connected", "account": login}),
+                json!(["disconnect"]),
+            ),
+            Status::Error(text) => (
+                json!({"status": "error", "detail": text}),
+                json!(["connect"]),
+            ),
+        };
+        provider["state"] = state;
+        if let Some(detail) = detail
+            && provider["state"].get("detail").is_none()
+        {
+            provider["state"]["detail"] = json!(detail);
+        }
+        provider["actions"] = actions;
+        provider
+    }
+
+    /// The token, refreshed first when it is about to expire.
+    fn token(&self) -> Option<Arc<String>> {
+        let mut stored = self.stored.lock().unwrap();
+        let current = stored.as_ref()?;
+        if let (Some(expires), Some(refresh), Some(api)) =
+            (current.expires_ms, current.refresh_token.clone(), &self.api)
+            && expires <= now_ms() + REFRESH_AHEAD_MS
+        {
+            match api.refresh(&refresh) {
+                Ok(token) => {
+                    let mut next = current.clone();
+                    next.access_token = token.access_token;
+                    next.refresh_token = token.refresh_token.or(Some(refresh));
+                    next.expires_ms = token.expires_in.map(|seconds| now_ms() + seconds * 1000);
+                    if let Err(error) = write_store(&next) {
+                        eprintln!("muxscope-github: keep the refreshed token: {error:#}");
+                    }
+                    *stored = Some(next);
+                }
+                Err(_) => {
+                    drop(stored);
+                    self.set(
+                        Status::Error("GitHub did not renew the login: connect again".into()),
+                        None,
+                    );
+                    return None;
+                }
+            }
+        }
+        stored
+            .as_ref()
+            .map(|stored| Arc::new(stored.access_token.clone()))
+    }
+}
+
+/// The person's own token, for their git.
+struct OwnLogin(Arc<Shared>);
+
+impl Credential for OwnLogin {
+    fn username(&self) -> String {
+        self.0
+            .stored
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or_else(|| "x-access-token".into(), |stored| stored.login.clone())
+    }
+
+    fn token(&self) -> Option<Arc<String>> {
+        self.0.token()
+    }
+
+    fn refused(&self) {
+        self.0.set(
+            Status::Error("GitHub refused the login: connect again".into()),
+            None,
+        );
+    }
+
+    fn unavailable(&self, _host: &str) -> String {
+        "Muxscope: GitHub is not connected; connect it in Settings → Connections, or run muxscope providers connect github".into()
+    }
+}
+
+/// The device flow, polled at GitHub's interval until it ends.
+fn connect(shared: &Arc<Shared>) -> Result<Value> {
+    let api = shared
+        .api
+        .as_ref()
+        .context("Set [plugins.github] client_id")?;
+    if let Some(previous) = shared.flow.lock().unwrap().take() {
+        previous.store(true, Ordering::Release);
+    }
+    let code = api.device_code()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    *shared.flow.lock().unwrap() = Some(stop.clone());
+    let expires = Instant::now() + Duration::from_secs(code.expires_in);
+    shared.set(
+        Status::Connecting {
+            code: code.user_code.clone(),
+            url: code.verification_uri.clone(),
+            expires_ms: now_ms() + code.expires_in * 1000,
+        },
+        None,
+    );
+    let shared = shared.clone();
+    thread::Builder::new()
+        .name("github-device-flow".into())
+        .spawn(move || {
+            let api = shared.api.as_ref().expect("checked");
+            let mut interval = Duration::from_secs(code.interval);
+            let outcome = loop {
+                let deadline = Instant::now() + interval;
+                while Instant::now() < deadline {
+                    if stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(200));
+                }
+                if Instant::now() >= expires {
+                    break Err("The code expired: connect again".to_owned());
+                }
+                match api.poll(&code.device_code) {
+                    Ok(api::Poll::Pending) => {}
+                    Ok(api::Poll::SlowDown) => interval += Duration::from_secs(5),
+                    Ok(api::Poll::Expired) => break Err("The code expired: connect again".into()),
+                    Ok(api::Poll::Denied) => {
+                        break Err("GitHub said no: connect again to retry".into());
+                    }
+                    Ok(api::Poll::Token(token)) => {
+                        break api
+                            .user(&token.access_token)
+                            .map(|login| (token, login))
+                            .map_err(|error| format!("{error:#}"));
+                    }
+                    Err(error) => break Err(format!("{error:#}")),
+                }
+            };
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            match outcome {
+                Ok((token, login)) => {
+                    let stored = Stored {
+                        access_token: token.access_token,
+                        refresh_token: token.refresh_token,
+                        expires_ms: token.expires_in.map(|seconds| now_ms() + seconds * 1000),
+                        login,
+                        scopes: token.scope,
+                        connected_ms: now_ms(),
+                    };
+                    if let Err(error) = write_store(&stored) {
+                        shared.set(
+                            Status::Error(format!("Could not keep the login: {error:#}")),
+                            None,
+                        );
+                        return;
+                    }
+                    *shared.stored.lock().unwrap() = Some(stored);
+                    shared.set(Status::Connected, None);
+                }
+                Err(detail) => shared.set(Status::NotConnected, Some(detail)),
+            }
+        })?;
+    Ok(json!({}))
+}
+
+fn end_flow(shared: &Shared) {
+    if let Some(flow) = shared.flow.lock().unwrap().take() {
+        flow.store(true, Ordering::Release);
+    }
+}
+
+/// One call from a device or the CLI.
+fn handle(shared: &Arc<Shared>, action: &str, args: &Value) -> Result<Value> {
+    match action {
+        "connect" => connect(shared),
+        "cancel" => {
+            end_flow(shared);
+            let connected = shared.stored.lock().unwrap().is_some();
+            shared.set(
+                if connected {
+                    Status::Connected
+                } else {
+                    Status::NotConnected
+                },
+                None,
+            );
+            Ok(json!({}))
+        }
+        "disconnect" => {
+            end_flow(shared);
+            *shared.stored.lock().unwrap() = None;
+            match std::fs::remove_file(store_path()) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+            shared.set(
+                Status::NotConnected,
+                Some("GitHub keeps the grant until you revoke it at github.com/settings/applications".into()),
+            );
+            Ok(json!({}))
+        }
+        "list" => {
+            anyhow::ensure!(
+                args["offer"]
+                    .as_str()
+                    .is_none_or(|offer| offer == "project_source"),
+                "provider_unsupported: GitHub lists repositories only"
+            );
+            let api = shared
+                .api
+                .as_ref()
+                .context("Set [plugins.github] client_id")?;
+            let token = shared.token().context("GitHub is not connected")?;
+            let repos = match api.repos(&token) {
+                Ok(repos) => repos,
+                Err(error) if error.is::<api::Unauthorized>() => {
+                    OwnLogin(shared.clone()).refused();
+                    bail!("GitHub refused the login: connect again");
+                }
+                Err(error) => return Err(error),
+            };
+            let query = args["query"].as_str().unwrap_or_default().to_lowercase();
+            let items: Vec<Value> = repos
+                .into_iter()
+                .filter(|repo| {
+                    query.is_empty()
+                        || repo.full_name.to_lowercase().contains(&query)
+                        || repo.description.as_deref().is_some_and(|text| text.to_lowercase().contains(&query))
+                })
+                .take(300)
+                .map(|repo| {
+                    json!({"id": repo.full_name, "title": repo.full_name, "subtitle": repo.description,
+                        "private": repo.private, "updated_ms": repo.pushed_ms, "clone_url": repo.clone_url})
+                })
+                .collect();
+            Ok(json!({"items": items}))
+        }
+        other => bail!("provider_unsupported: GitHub has no {other}"),
+    }
+}
+
+/// Serves github.com git from the person's token in each of their folders
+/// while connected, and removes the sockets and gitconfigs otherwise.
+struct Git {
+    hosts: Arc<Vec<Host>>,
+    slots: Arc<Slots>,
+    my_uid: u32,
+    live: BTreeMap<String, (Spot, Listener)>,
+    stats: Arc<git::Stats>,
+}
+
+impl Git {
+    fn sync(&mut self, client: &Client, connected: bool) {
+        let wanted: BTreeMap<String, Spot> = if connected {
+            client
+                .call("provider_targets", json!({"provider": ID}))
+                .ok()
+                .and_then(|value| value["targets"].as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|target| {
+                    Some((
+                        target["id"].as_str()?.to_owned(),
+                        Spot {
+                            id: target["id"].as_str()?.to_owned(),
+                            dir: PathBuf::from(target["dir"].as_str()?),
+                            inside: PathBuf::from(target["inside"].as_str()?),
+                            uid: u32::try_from(target["uid"].as_u64()?).ok()?,
+                        },
+                    ))
+                })
+                .filter(|(_, spot)| spot.uid == self.my_uid)
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let gone: Vec<String> = self
+            .live
+            .iter()
+            .filter(|(id, (spot, _))| wanted.get(*id) != Some(spot))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            if let Some((spot, listener)) = self.live.remove(&id) {
+                stop_listener(listener);
+                remove_stale(&spot.dir, git::SOCKET);
+                remove_stale(&spot.dir, git::CONFIG);
+            }
+        }
+        for (id, spot) in wanted {
+            if self.live.contains_key(&id) {
+                continue;
+            }
+            let (hosts, stats, name) = (self.hosts.clone(), self.stats.clone(), id.clone());
+            let handler: Handler = Arc::new(move |stream| {
+                let context = git::Connection {
+                    id: format!("github {name}"),
+                    hosts: hosts.clone(),
+                    stats: stats.clone(),
+                };
+                if let Err(error) = git::serve(stream, &context) {
+                    quiet_error(&context.id, &error);
+                }
+            });
+            let served = listen(&spot, git::SOCKET, &self.slots, self.my_uid, None, handler)
+                .and_then(|listener| {
+                    write_gitconfig(&spot, &[HOST.to_owned()], true)?;
+                    Ok(listener)
+                });
+            match served {
+                Ok(listener) => {
+                    self.live.insert(id, (spot, listener));
+                }
+                Err(error) => eprintln!("muxscope-github: {id}: {error:#}"),
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        for (_, (spot, listener)) in std::mem::take(&mut self.live) {
+            stop_listener(listener);
+            remove_stale(&spot.dir, git::SOCKET);
+        }
+    }
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("muxscope-github: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    muxscope_protocol::exit_on_panic();
+    watch_termination()?;
+    let config: Config = load_config(cli.config.as_deref())?;
+    let settings = config.plugins.github;
+    let api = match &settings.client_id {
+        Some(client_id) => Some(api::Api::new(
+            settings.web.as_deref().unwrap_or("https://github.com"),
+            settings.api.as_deref().unwrap_or("https://api.github.com"),
+            client_id,
+        )?),
+        None => None,
+    };
+    let upstream = Upstream::parse(&api::checked_base(
+        settings.git.as_deref().unwrap_or("https://github.com"),
+        "git",
+    )?)?;
+    let stored = read_store();
+    let connected = stored.is_some();
+    let shared = Arc::new(Shared {
+        api,
+        status: Mutex::new((
+            if connected {
+                Status::Connected
+            } else {
+                Status::NotConnected
+            },
+            None,
+        )),
+        stored: Mutex::new(stored),
+        flow: Mutex::new(None),
+        changed: AtomicBool::new(true),
+    });
+    if let Ok(meta) = std::fs::metadata(store_path())
+        && meta.permissions().mode() & 0o077 != 0
+    {
+        std::fs::set_permissions(store_path(), std::fs::Permissions::from_mode(0o600))?;
+    }
+    let client = Arc::new(Client::from_env("github")?);
+    let heartbeat = Heartbeat::new("GitHub", Duration::from_secs(120));
+    client.subscribe(&[Topic::ProviderCalls, Topic::Machines])?;
+    client.call("report_health", json!({"state": "running"}))?;
+    // SAFETY: getuid has no failure mode.
+    let my_uid = unsafe { libc::getuid() };
+    let mut git = Git {
+        hosts: Arc::new(vec![Host::new(
+            HOST,
+            true,
+            upstream,
+            Arc::new(OwnLogin(shared.clone())),
+        )]),
+        slots: Slots::new(GIT_LIMITS),
+        my_uid,
+        live: BTreeMap::new(),
+        stats: Arc::default(),
+    };
+    let mut synced = Instant::now() - RESYNC;
+    let mut declared = String::new();
+    while !terminating() {
+        heartbeat.beat();
+        anyhow::ensure!(!client.closed(), "Control connection closed");
+        if shared.changed.swap(false, Ordering::AcqRel) {
+            let provider = shared.provider();
+            let text = provider.to_string();
+            if text != declared {
+                client.call("set_providers", json!({"providers": [provider]}))?;
+                declared = text;
+            }
+            synced = Instant::now() - RESYNC;
+        }
+        if synced.elapsed() >= RESYNC {
+            synced = Instant::now();
+            let connected = matches!(shared.status.lock().unwrap().0, Status::Connected);
+            git.sync(&client, connected);
+        }
+        match client.next_event(Duration::from_millis(500))? {
+            Some(Event::ProviderCall { call, provider }) if provider == ID => {
+                let (shared, client) = (shared.clone(), client.clone());
+                thread::Builder::new()
+                    .name("github-call".into())
+                    .spawn(move || {
+                        let taken = client.call("provider_take", json!({"call": call}));
+                        let Ok(taken) = taken else { return };
+                        let action = taken["action"].as_str().unwrap_or_default();
+                        let reply = match handle(&shared, action, &taken["args"]) {
+                            Ok(result) => json!({"call": call, "result": result}),
+                            Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+                        };
+                        if let Err(error) = client.call("provider_reply", reply) {
+                            eprintln!("muxscope-github: answer a call: {error:#}");
+                        }
+                    })
+                    .map_err(|error| anyhow!("Start a call: {error}"))?;
+            }
+            Some(Event::Machines) => synced = Instant::now() - RESYNC,
+            _ => {}
+        }
+    }
+    end_flow(&shared);
+    git.stop();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared(api: bool) -> Shared {
+        Shared {
+            api: api.then(|| {
+                api::Api::new("http://127.0.0.1:1", "http://127.0.0.1:1", "Ov23liTest").unwrap()
+            }),
+            status: Mutex::default(),
+            stored: Mutex::new(None),
+            flow: Mutex::new(None),
+            changed: AtomicBool::new(false),
+        }
+    }
+
+    #[test]
+    fn the_declaration_follows_the_state_and_never_carries_the_token() {
+        let unconfigured = shared(false).provider();
+        assert_eq!(unconfigured["state"]["status"], "unavailable");
+        let shared = shared(true);
+        assert_eq!(shared.provider()["actions"], json!(["connect"]));
+        shared.set(
+            Status::Connecting {
+                code: "ABCD-1234".into(),
+                url: "https://github.com/login/device".into(),
+                expires_ms: 9,
+            },
+            None,
+        );
+        let connecting = shared.provider();
+        assert_eq!(connecting["state"]["flow"]["code"], "ABCD-1234");
+        assert_eq!(connecting["actions"], json!(["cancel"]));
+        *shared.stored.lock().unwrap() = Some(Stored {
+            access_token: "SECRET-TOKEN".into(),
+            refresh_token: None,
+            expires_ms: None,
+            login: "octocat".into(),
+            scopes: "repo".into(),
+            connected_ms: 1,
+        });
+        shared.set(Status::Connected, None);
+        let connected = shared.provider();
+        assert_eq!(connected["state"]["account"], "octocat");
+        assert!(!connected.to_string().contains("SECRET-TOKEN"));
+        assert_eq!(connected["offers"][1]["hosts"], json!(["github.com"]));
+    }
+}

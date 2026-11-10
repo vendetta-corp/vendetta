@@ -310,7 +310,7 @@ pub fn hosts(settings: Settings) -> Result<Vec<Host>> {
 /// proxy's name, which goes through `socket`.
 pub fn gitconfig(hosts: &[String], socket: &Path) -> String {
     let mut out = String::from(
-        "# Muxscope: git to these hosts goes through the admin's git login on this socket.\n",
+        "# Muxscope: git to these hosts goes through a login Muxscope holds, on this socket.\n",
     );
     for host in hosts {
         out.push_str(&format!(
