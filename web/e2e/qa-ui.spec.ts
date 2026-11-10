@@ -93,3 +93,23 @@ test("#14 #15 a running chat: Send sends, Queue keeps one message for after the 
   await expect(page.getByRole("status").filter({ hasText: "Interrupted" })).toBeVisible();
   await expect(row.getByRole("button", { name: "Stop" })).toHaveCount(0);
 });
+
+test("#16 New agent in a container project offers Claude alone and says it starts in the machine; resuming says so plainly", async ({ page }) => {
+  await open(page, "#/project/groceries", ["/sharing?on"]);
+  await page.getByRole("button", { name: "New agent" }).first().tap();
+  const dialog = sheet(page);
+  await expect(dialog.getByRole("radiogroup", { name: "Provider" }).getByRole("radio")).toHaveText(["Claude"]);
+  await expect(dialog.getByText("It starts in the project’s machine.")).toBeVisible();
+  await expect(dialog.getByText(/Agents window|at the terminal/)).toHaveCount(0);
+});
+
+test("#16 for a person who uses only the apps, New agent says nothing of terminals", async ({ page }) => {
+  await fetch(`${MOCK}/empty`);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await page.getByRole("button", { name: "New agent" }).first().tap();
+  await expect(sheet(page).getByText("It starts in the project.")).toBeVisible();
+  await expect(sheet(page).getByText(/Agents window|at the terminal/)).toHaveCount(0);
+});

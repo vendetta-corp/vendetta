@@ -160,7 +160,9 @@ export function Project({ project }: { project: string }) {
           {resumable.length > 0 && (
             <section className="project-group" aria-label="Resume">
               <h2>Resume</h2>
-              <p className="muted small">Earlier conversations in this project. Resuming starts a new pane in its Agents window.</p>
+              <p className="muted small">
+                {store.launchPlace(project) === "terminal" ? "Earlier conversations in this project. Resuming starts a new pane in its Agents window." : "Earlier conversations in this project. Resuming one picks it up where it left off."}
+              </p>
               <div className="list">
                 {resumable.map((e) => (
                   <HistoryRow key={e.id} entry={e} onResume={(entry) => setConfirm(resumeConfirmation(entry))} onConfirm={setConfirm} query={query} />

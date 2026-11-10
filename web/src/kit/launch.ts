@@ -153,3 +153,29 @@ export type LaunchProject = ProjectSession & { group?: string; by?: string };
 
 /** A project's key among those offered: a shared one may have an own one's name. */
 export const launchKey = (p: LaunchProject) => p.group ?? p.name;
+
+/**
+ * Where a new or resumed agent starts, for saying so: in a container project's
+ * machine; in the project, for a person who uses Muxscope only through its apps;
+ * or, for the admin's own projects, in the project's Agents window on the computer.
+ */
+export type LaunchPlace = "machine" | "app" | "terminal";
+
+export function launchPlace(admin: boolean | undefined, container: boolean): LaunchPlace {
+  return container ? "machine" : admin ? "terminal" : "app";
+}
+
+/** The providers a project's agents can run: a machine's image has Claude alone. */
+export const MACHINE_PROVIDERS = ["claude"];
+
+/** What a new agent's dialog says about where it starts. */
+export function launchNote(place: LaunchPlace, manager: boolean): string {
+  if (place === "machine") return manager ? "The manager starts in the project’s machine and runs its team there." : "It starts in the project’s machine.";
+  if (place === "app") return manager ? "The manager starts in the project and runs its team there." : "It starts in the project.";
+  return `${manager ? "Managers open in the project’s Agents window and run their team from there." : "New agents open in the project’s Agents window."} Approvals still need you at the terminal.`;
+}
+
+/** What resuming a conversation says it does. */
+export function resumeNote(place: LaunchPlace, project: string): string {
+  return place === "terminal" ? `Restores the conversation in a new pane of ${project || "its project"}'s Agents window.` : `Resumes the conversation in ${project || "its project"}.`;
+}

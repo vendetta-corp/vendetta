@@ -27,7 +27,7 @@ import {
 } from "../kit/support";
 import { type PictureChoice, avatarArgs } from "../kit/avatar";
 import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
-import { type Choice as LaunchPick, type LaunchOptions, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../kit/launch";
+import { type Choice as LaunchPick, type LaunchOptions, type LaunchPlace, launchPlace, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../kit/launch";
 import { count, selectable, toggleFold } from "../kit/teams";
 import { type Overview, parseOverview } from "../kit/overview";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../kit/projectFiles";
@@ -1968,6 +1968,12 @@ export class AppStore {
   /** This person's own container project of that name, as last listed. */
   container(project: string, instance?: string): ContainerProject | undefined {
     return this.containers[instance ?? ""]?.find((p) => p.name === project);
+  }
+
+  /** Where an agent in `project` starts, for saying so: its machine, the project (an app-only person), or the computer's Agents window. */
+  launchPlace(project: string): LaunchPlace {
+    const container = !!this.container(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.machine);
+    return launchPlace(this.state.admin, container);
   }
 
   async refreshClaudeLogin(): Promise<void> {

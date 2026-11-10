@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceArgs, defaultLabel, keepChoice, launchKey, launchProjects, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
+import { choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
 
 const options = parseLaunchOptions({
   default_provider: "claude",
@@ -144,5 +144,20 @@ describe("launchProjects", () => {
     // Unless its create job is done: the list is a moment behind.
     const done = { id: "j", kind: "project_create", target: "soup", steps: [], state: "done", started_ms: 1 } as unknown as NonNullable<Parameters<typeof launchProjects>[2]>[number];
     expect(launchProjects([], [container("soup", "absent")], [done]).map((p) => p.name)).toEqual(["soup"]);
+  });
+});
+
+describe("where an agent starts, as said", () => {
+  it("names the machine or the project, and the Agents window only for the admin's own projects", () => {
+    expect(launchPlace(true, true)).toBe("machine");
+    expect(launchPlace(false, false)).toBe("app");
+    expect(launchPlace(true, false)).toBe("terminal");
+    expect(launchNote("machine", false)).toBe("It starts in the project’s machine.");
+    expect(launchNote("app", false)).toBe("It starts in the project.");
+    for (const place of ["machine", "app"] as const) {
+      expect(launchNote(place, true)).not.toMatch(/Agents window|terminal|pane/);
+      expect(resumeNote(place, "soup")).toBe("Resumes the conversation in soup.");
+    }
+    expect(launchNote("terminal", false)).toContain("Agents window");
   });
 });

@@ -5,7 +5,7 @@ import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check,
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, choiceArgs, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, keepChoice, launchKey, launchNote, launchPlace, launchProjects, modelProblem, providerChoices, rankProjects, resumeNote, shortPath, teamArg } from "../kit/launch";
 import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, startable, stateLabel, toolText } from "../kit/models";
 import { groupingQuestions, isResolvedMenu } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
@@ -149,7 +149,7 @@ function removeFromManager(chosen: string[], onConfirm: (c: Confirmation) => voi
 
 export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   title: `Resume ${entry.title}?`,
-  message: `Restores the conversation in a new pane of ${entry.project || "its project"}'s Agents window.`,
+  message: resumeNote(store.launchPlace(entry.project), entry.project),
   confirm: "Resume",
   onConfirm: () => store.resumeAgent(entry),
 });
@@ -1166,6 +1166,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const containers = useApp((s) => s.containers[""]);
   const received = useApp((s) => s.state.shares?.received);
   const jobs = useApp((s) => s.state.jobs);
+  const admin = useApp((s) => s.state.admin);
   const projects = useMemo(
     () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], manager ? [] : (received ?? []), jobs) : undefined),
     [listed, containers, received, manager, jobs],
@@ -1242,7 +1243,15 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
       : picking && chosenProject
         ? `Project · ${chosenProject.name}, or pick another`
         : "Project · pick one to start";
-  const choices = providerChoices(options, provider);
+  // Where it starts, for saying so; a container project's machine runs Claude alone.
+  // A project another person shares is always a container project, at their machine.
+  const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
+  const target: LaunchProject | undefined = chosenProject ?? (project !== undefined ? { name: project, cwd: "" } : undefined);
+  const inMachine = !!target && machineOnly(target);
+  const placeKind = inMachine ? "machine" : target ? store.launchPlace(target.name) : launchPlace(admin, false);
+  /** A provider a project's agents can run: in a machine, Claude, the default included. */
+  const runs = (p: LaunchProject) => !machineOnly(p) || !provider || MACHINE_PROVIDERS.includes(provider);
+  const choices = providerChoices(options, inMachine ? "claude" : provider);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const changeProvider = (value: string) => {
@@ -1257,7 +1266,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const start = async (p: LaunchProject) => {
     if (problem) return;
     setStarting(launchKey(p));
-    const launch = { project: p.name, cwd: p.cwd, provider: provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
+    // A machine's agent is Claude: the server's default may be another provider its image lacks.
+    const launch = { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? "claude" : provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -1323,9 +1333,9 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         </span>
         <Segmented
           label="Provider"
-          value={provider}
+          value={inMachine ? "claude" : provider}
           onChange={changeProvider}
-          options={["", ...LAUNCHABLE_PROVIDERS].map((p) => ({
+          options={(inMachine ? MACHINE_PROVIDERS : ["", ...LAUNCHABLE_PROVIDERS]).map((p) => ({
             value: p,
             label: PROVIDER_NAMES[p] ?? p,
             title: p ? undefined : options?.default_provider ? `The server’s default: ${PROVIDER_NAMES[options.default_provider] ?? options.default_provider}` : "The server’s default",
@@ -1446,7 +1456,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               tabIndex={-1}
               key={launchKey(p)}
               className={cx("project-option", i === highlighted && "is-active", isPlace && "is-chosen")}
-              disabled={starting !== null}
+              disabled={starting !== null || !runs(p)}
+              title={runs(p) ? undefined : "Its machine runs Claude only"}
               onMouseMove={() => i !== highlighted && setActive(i)}
               onClick={() => pick(p)}
             >
@@ -1456,6 +1467,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                 {p.by ? <span className="muted small">Shared by {p.by}</span> : <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
+              {!runs(p) && <span className="project-option__live muted small">Claude only</span>}
               {!managing && starting === launchKey(p) ? (
                 <Spinner label={`Starting an agent in ${p.name}`} />
               ) : !managing && p.name === project ? (
@@ -1486,7 +1498,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           }}
         />
       )}
-      <p className="muted small">{managing ? "Managers open in the project’s Agents window and run their team from there." : "New agents open in the project’s Agents window."} Approvals still need you at the terminal.</p>
+      <p className="muted small">{launchNote(placeKind, managing)}</p>
     </Dialog>
   );
 }
