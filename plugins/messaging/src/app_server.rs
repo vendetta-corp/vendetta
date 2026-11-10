@@ -123,7 +123,8 @@ impl Shared {
                 .load(std::sync::atomic::Ordering::Relaxed),
             web_push_key: self.web_push_key.clone(),
             admin: self.admin.load(Ordering::Acquire),
-            providers: Some(self.providers_version.load(Ordering::Acquire)).filter(|version| *version > 0),
+            providers: Some(self.providers_version.load(Ordering::Acquire))
+                .filter(|version| *version > 0),
         }
     }
 }
@@ -2926,9 +2927,9 @@ fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                 // admin gives reaches every device as a `providers` event.
                 if providers_checked.elapsed() >= PROVIDERS_RECHECK {
                     providers_checked = Instant::now();
-                    if let Ok(listed) = client(&shared)
-                        .and_then(|worker| worker.call_timeout("providers", json!({}), CALL_TIMEOUT))
-                    {
+                    if let Ok(listed) = client(&shared).and_then(|worker| {
+                        worker.call_timeout("providers", json!({}), CALL_TIMEOUT)
+                    }) {
                         let version = listed["version"].as_u64().unwrap_or(0) as u32;
                         shared.providers_version.store(version, Ordering::Release);
                         let text = listed.to_string();

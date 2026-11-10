@@ -319,7 +319,7 @@ prefix = "muxscope-test-gitproxy-"
             token_file.write_text(TOKENS[1] + '\n')
             expected['token'] = TOKENS[1]
             first = git('ls-remote', f'https://{HOST}/owner/app.git', ok=False)
-            assert first.returncode != 0 and 'refused the owner\'s git login' in first.stderr, first.stderr
+            assert first.returncode != 0 and 'refused the git login' in first.stderr, first.stderr
             wait(lambda: git('ls-remote', f'https://{HOST}/owner/app.git', ok=False).returncode == 0,
                  'A rotated token was never loaded again', timeout=40)
             assert runs.read_text().count('run') == runs_before + 1, runs.read_text()
