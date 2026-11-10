@@ -219,6 +219,11 @@ enum Action {
         #[command(subcommand)]
         command: peers::cli::Command,
     },
+    /// What you can connect or are given (GitHub and the like): list, connect, disconnect.
+    Providers {
+        #[command(subcommand)]
+        command: Option<connections::Command>,
+    },
     /// The Claude proxy: the admin's Claude login for machines and instances.
     ClaudeProxy {
         #[command(subcommand)]
@@ -339,6 +344,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Share { command }) = cli.command {
         return peers::cli::command(command);
+    }
+    if let Some(Action::Providers { command }) = cli.command {
+        return connections::command(command.unwrap_or(connections::Command::List { json: false }));
     }
     if let Some(Action::ClaudeProxy {
         command: ClaudeProxyCommand::Status { json },

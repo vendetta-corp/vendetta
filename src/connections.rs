@@ -740,3 +740,208 @@ mod tests {
         assert!(summary["state"].get("flow").is_none() && summary["offers"] == json!([]));
     }
 }
+
+/// `muxscope providers`: what this person can connect or is given, and
+/// connecting, from a terminal or an agent alike.
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// Every provider and its state.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Connect a provider: prints its code and address, or reads its secret
+    /// from standard input, then waits until it is connected.
+    Connect {
+        id: String,
+        /// Print the code and address, and return without waiting.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Forget a provider's credential here.
+    Disconnect { id: String },
+    /// End a connect that is under way.
+    Cancel { id: String },
+    /// A project source's items, such as repositories, with an optional search.
+    Items {
+        id: String,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn worker() -> Result<muxscope_protocol::Client> {
+    muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "providers")
+        .context("The worker is not running: muxscope notify start")
+}
+
+fn call(client: &muxscope_protocol::Client, id: &str, action: &str, args: Value) -> Result<Value> {
+    client.call_timeout(
+        "provider_call",
+        json!({"provider": id, "action": action, "args": args}),
+        LIST_TIME + Duration::from_secs(5),
+    )
+}
+
+fn find(client: &muxscope_protocol::Client, id: &str) -> Result<Value> {
+    let listed = client.call("providers", json!({}))?;
+    listed["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|provider| provider["id"] == id)
+        .cloned()
+        .with_context(|| format!("No provider {id}: muxscope providers lists them"))
+}
+
+/// One line for a provider: name, id, status, and what it says.
+pub fn describe(provider: &Value) -> String {
+    let state = &provider["state"];
+    let mut line = format!(
+        "{} ({})  {}",
+        provider["name"].as_str().unwrap_or_default(),
+        provider["id"].as_str().unwrap_or_default(),
+        state["status"]
+            .as_str()
+            .unwrap_or_default()
+            .replace('_', " ")
+    );
+    if let Some(account) = state["account"].as_str() {
+        line.push_str(&format!(" as {account}"));
+    }
+    if let Some(detail) = state["detail"].as_str() {
+        line.push_str(&format!(" — {detail}"));
+    }
+    let actions: Vec<&str> = provider["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !actions.is_empty() {
+        line.push_str(&format!("  [{}]", actions.join(", ")));
+    }
+    line
+}
+
+pub fn command(command: Command) -> Result<()> {
+    let client = worker()?;
+    match command {
+        Command::List { json } => {
+            let listed = client.call("providers", json!({}))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&listed)?);
+                return Ok(());
+            }
+            let providers = listed["providers"].as_array().cloned().unwrap_or_default();
+            if providers.is_empty() {
+                println!("No providers: a plugin such as [plugins.github] declares one.");
+            }
+            for provider in providers {
+                println!("{}", describe(&provider));
+            }
+            Ok(())
+        }
+        Command::Connect { id, no_wait } => connect(&client, &id, no_wait),
+        Command::Disconnect { id } => {
+            call(&client, &id, "disconnect", json!({}))?;
+            println!("{}", describe(&find(&client, &id)?));
+            Ok(())
+        }
+        Command::Cancel { id } => {
+            call(&client, &id, "cancel", json!({}))?;
+            println!("{}", describe(&find(&client, &id)?));
+            Ok(())
+        }
+        Command::Items { id, query, json } => {
+            let items = call(
+                &client,
+                &id,
+                "list",
+                json!({"offer": "project_source", "query": query}),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&items)?);
+                return Ok(());
+            }
+            for item in items["items"].as_array().into_iter().flatten() {
+                println!(
+                    "{}{}  {}",
+                    item["title"].as_str().unwrap_or_default(),
+                    if item["private"] == true {
+                        " (private)"
+                    } else {
+                        ""
+                    },
+                    item["clone_url"].as_str().unwrap_or_default()
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn connect(client: &muxscope_protocol::Client, id: &str, no_wait: bool) -> Result<()> {
+    call(client, id, "connect", json!({}))?;
+    let started = std::time::Instant::now();
+    let mut shown = false;
+    loop {
+        let provider = find(client, id)?;
+        let state = &provider["state"];
+        match state["status"].as_str() {
+            Some("connected") => {
+                println!("{}", describe(&provider));
+                return Ok(());
+            }
+            Some("connecting") => {}
+            _ if shown || started.elapsed() > Duration::from_secs(10) => {
+                bail!("Not connected: {}", describe(&provider));
+            }
+            _ => {}
+        }
+        let flow = &state["flow"];
+        if !shown && flow.is_object() {
+            shown = true;
+            match flow["kind"].as_str() {
+                Some("device_code") => println!(
+                    "Open {} and enter the code {}",
+                    flow["url"].as_str().unwrap_or_default(),
+                    flow["code"].as_str().unwrap_or_default()
+                ),
+                Some("open_url") => {
+                    println!("Open {}", flow["url"].as_str().unwrap_or_default())
+                }
+                Some("secret") => {
+                    eprintln!(
+                        "{} (read from standard input, never shown):",
+                        flow["label"].as_str().unwrap_or("Secret")
+                    );
+                    let mut secret = String::new();
+                    std::io::stdin().read_line(&mut secret)?;
+                    let secret = secret.trim_end_matches(['\r', '\n']).to_owned();
+                    call(client, id, "submit", json!({"secret": secret}))?;
+                }
+                other => bail!("This muxscope cannot drive a {other:?} flow; use the apps"),
+            }
+            if no_wait {
+                return Ok(());
+            }
+        }
+        if flow["expires_ms"]
+            .as_u64()
+            .is_some_and(|expires| expires < now_ms())
+        {
+            bail!("The code expired: run muxscope providers connect {id} again");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
