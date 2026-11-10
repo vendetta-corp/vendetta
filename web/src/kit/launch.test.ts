@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceArgs, defaultLabel, keepChoice, launchProjects, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
+import { choiceArgs, defaultLabel, keepChoice, launchKey, launchProjects, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
 
 const options = parseLaunchOptions({
   default_provider: "claude",
@@ -125,6 +125,19 @@ describe("launchProjects", () => {
     const listed = [{ name: "shop", cwd: "/home/nora/projects/shop" }];
     expect(launchProjects(listed, [container("shop"), container("groceries"), container("garden", "stopped")]).map((p) => p.name)).toEqual(["shop", "groceries", "garden"]);
     expect(launchProjects([], [container("groceries")])).toEqual([{ name: "groceries", cwd: "/home/nora/projects/groceries" }]);
+  });
+  it("offers a project another person shares, named by its group, while their Muxscope is linked", () => {
+    const received = [
+      { id: "s1", project: "qa-hello", group: "g7", by: "Test", state: "linked" as const },
+      { id: "s2", project: "trip", group: "g8", by: "Boris", state: "unreachable" as const },
+      { id: "s3", project: "nogroup", by: "Ana", state: "linked" as const },
+    ];
+    const offered = launchProjects([{ name: "qa-hello", cwd: "/home/qa1/projects/qa-hello" }], [], received);
+    expect(offered).toEqual([
+      { name: "qa-hello", cwd: "/home/qa1/projects/qa-hello" },
+      { name: "qa-hello", cwd: "", group: "g7", by: "Test" },
+    ]);
+    expect(offered.map(launchKey)).toEqual(["qa-hello", "g7"]);
   });
   it("leaves out one still being made", () => {
     expect(launchProjects([], [container("soup", "absent")])).toEqual([]);

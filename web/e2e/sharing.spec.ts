@@ -120,6 +120,23 @@ test.describe("people", () => {
   });
 });
 
+test.describe("a project shared before any agent ran in it", () => {
+  test("is on home and in New agent, and an agent starts in it at the sharer's", async ({ page }) => {
+    const creates: Record<string, unknown>[] = [];
+    page.on("websocket", (ws) => ws.on("framesent", (f) => {
+      const frame = JSON.parse(String(f.payload));
+      if (frame.type === "agents" && frame.action === "create") creates.push(frame.args);
+    }));
+    await open(page);
+    await expect(row(page, "qa-hello").or(page.locator(".sidebar").getByText("qa-hello")).first()).toBeVisible();
+    await page.getByRole("button", { name: "New agent" }).first().click();
+    const option = dialog(page).getByRole("option", { name: /qa-hello/ });
+    await expect(option).toContainText("Shared by Ana");
+    await option.click();
+    await expect.poll(() => creates[0]).toMatchObject({ project: "qa-hello", group: "g-peer-ana-qa-hello" });
+  });
+});
+
 test.describe("container projects", () => {
   test("a container project's machine panel stops and starts it", async ({ page }) => {
     await open(page, "#/project/groceries");

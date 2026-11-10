@@ -110,11 +110,18 @@ public struct HistoryDeletion: Equatable, Sendable, Identifiable {
 public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var name: String
     public var cwd: String
-    public var id: String { name }
+    /// A project another person shares: its group here, which starts an
+    /// agent at their Muxscope, and who shares it.
+    public var group: String?
+    public var sharedBy: String?
+    /// A shared project may have an own one's name.
+    public var id: String { group ?? name }
 
-    public init(name: String, cwd: String) {
+    public init(name: String, cwd: String, group: String? = nil, sharedBy: String? = nil) {
         self.name = name
         self.cwd = cwd
+        self.group = group
+        self.sharedBy = sharedBy
     }
 
     /// Projects as the server lists them: once each, most recently used first.
@@ -126,10 +133,16 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     /// own container projects it does not list yet, as a fresh Muxscope has
     /// none of the first until an agent starts in one. One still being made
     /// is not ready to.
-    public static func launchable(_ projects: [ProjectSession], containers: [WireContainerProject]) -> [ProjectSession] {
+    public static func launchable(
+        _ projects: [ProjectSession], containers: [WireContainerProject], received: [WireReceivedShare] = []
+    ) -> [ProjectSession] {
         let listed = Set(projects.map(\.name))
         let ready = containers.filter { $0.state != .absent && !$0.repo.isEmpty && !listed.contains($0.name) }
-        return projects + ready.map { ProjectSession(name: $0.name, cwd: $0.repo) }
+        // Projects others share with this person, agents or not, while their Muxscope is linked.
+        let shared = received.compactMap { share in
+            share.group.flatMap { share.state == .linked ? ProjectSession(name: share.project, cwd: "", group: $0, sharedBy: share.by) : nil }
+        }
+        return projects + ready.map { ProjectSession(name: $0.name, cwd: $0.repo) } + shared
     }
 
     /// Its folder as people read it, with the home folder as ~.

@@ -261,6 +261,9 @@ pub(crate) struct State {
     declared: HashMap<String, wire::Declared>,
     /// Each chat another person shares with this one.
     shared: HashMap<String, wire::SharedFrom>,
+    /// Who shares each received project (`PERSON` and project, as
+    /// `shared_project` names it) while the share lasts, for its group.
+    received: HashMap<String, String>,
     /// Who sees each chat this person shares.
     shares: HashMap<String, Vec<wire::ShareTo>>,
     /// The anchor of the final reply each chat is being sent, until the next
@@ -365,6 +368,7 @@ impl Hub {
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
                 shared: HashMap::new(),
+                received: HashMap::new(),
                 shares: HashMap::new(),
                 declared: HashMap::new(),
                 reply_anchor: HashMap::new(),
@@ -825,6 +829,8 @@ impl State {
                 .iter()
                 .find_map(|topic| self.shared.get(*topic))
                 .map(|shared| shared.by.clone())
+                // A received project with no chats yet: its share says who.
+                .or_else(|| self.received.get(project).cloned())
         });
         let name = shared.map_or(project, |(name, _)| name);
         let machine = chats
@@ -1545,6 +1551,36 @@ impl State {
             .iter()
             .find(|(_, name)| name.as_str() == project)
             .map(|(id, _)| id.clone())
+    }
+
+    /// The group of a project another person shares with this one, made
+    /// when it has none yet, so it is listed, and an agent can start in it,
+    /// before anyone does.
+    pub(crate) fn received_group(&mut self, project: &str, by: &str) -> Result<String> {
+        let changed = self
+            .received
+            .insert(project.to_owned(), by.to_owned())
+            .as_deref()
+            != Some(by);
+        if let Some(id) = self.group_of(project) {
+            if changed {
+                let group = self.wire_group(&id, project);
+                self.emit(json!({"type": "group", "group": group}));
+            }
+            return Ok(id);
+        }
+        let id = format!("g{}", self.next_id());
+        self.persisted.groups.insert(id.clone(), project.into());
+        self.save()?;
+        let group = self.wire_group(&id, project);
+        self.emit(json!({"type": "group", "group": group}));
+        Ok(id)
+    }
+
+    /// Forgets who shared each project no longer shared with this person.
+    pub(crate) fn keep_received(&mut self, projects: &HashSet<String>) {
+        self.received
+            .retain(|project, _| projects.contains(project));
     }
 
     pub(crate) fn group(&self, id: &str) -> Option<&str> {

@@ -1775,7 +1775,9 @@ final class AppModel {
     ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
         // A received shared project starts it at its sharer's, by its group.
-        if let shared = listing.groups.values.first(where: { $0.name == project.name && $0.sharedBy != nil }) {
+        if let group = project.group {
+            args["group"] = .string(group)
+        } else if let shared = listing.groups.values.first(where: { $0.name == project.name && $0.sharedBy != nil }) {
             args["group"] = .string(shared.id)
         }
         if let provider { args["provider"] = .string(provider) }
