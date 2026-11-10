@@ -219,14 +219,15 @@ struct PersonRow: View {
                         Text(person.status).font(.caption).foregroundStyle(person.current ? Color.secondary : Color.orange)
                     }
                 }
-                if let address = person.address {
+                // Simple shows a person's address only while it needs the admin.
+                if let address = person.address, !simple || address.waiting || address.state == "unavailable" {
                     Text(address.shown)
                         .font(.caption)
                         .foregroundStyle(address.waiting ? Color.orange : Color.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("person-address-\(person.name)")
-                    if let policy = address.policy {
+                    if !simple, let policy = address.policy {
                         Text(policy)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
