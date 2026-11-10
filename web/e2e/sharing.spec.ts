@@ -5,6 +5,8 @@
 import { type Page, expect, test } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+/** A folder for the People screen's pictures, when set. */
+const SHOTS = process.env.PEOPLE_SHOTS;
 
 async function open(page: Page, route = "#/", setup: string[] = []) {
   await fetch(`${MOCK}/reset`);
@@ -104,6 +106,55 @@ test.describe("people", () => {
     await expect(page.getByRole("dialog", { name: "Ana was removed" })).toBeVisible({ timeout: 15_000 });
     await dialog(page).getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("region", { name: "Ana" })).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test("what a person takes from the admin: Voice off runs its job, then the switch is the registry's", async ({ page }) => {
+    await open(page, "#/people");
+    const ana = page.getByRole("region", { name: "Ana" });
+    const takes = ana.getByRole("group", { name: "What Ana takes from you" });
+    const voice = takes.getByRole("switch", { name: "Voice" });
+    await expect(takes.getByRole("switch", { name: "Claude" })).toBeChecked();
+    await expect(voice).toBeChecked();
+    // The admin has no git hosts: the switch shows, and says so.
+    await expect(takes.locator(".setting", { hasText: "Git" }).getByText("Not set up on your side")).toBeVisible();
+    // Boris was turned off, his side not updated yet.
+    const boris = page.getByRole("group", { name: "What Boris takes from you" });
+    await expect(boris.getByRole("switch", { name: "Voice" })).not.toBeChecked();
+    await expect(boris.locator(".setting", { hasText: "Voice" }).getByText("Pending update")).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-advanced.png`, fullPage: true });
+    await voice.click();
+    await expect(takes.getByLabel("Set up what they take from you: running")).toBeVisible();
+    await expect(voice).toBeDisabled();
+    await expect(takes.locator(".job")).toHaveCount(0, { timeout: 15_000 });
+    await expect(voice).toBeEnabled();
+    await expect(voice).not.toBeChecked();
+    await expect(takes.locator(".setting", { hasText: "Voice" }).getByText("Pending update")).toHaveCount(0);
+    const asked = (await (await fetch(`${MOCK}/sharing/jobs`)).json()) as { kind: string; target: string; state: string }[];
+    expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done" });
+    // Reopened, it is what the registry says.
+    await page.reload();
+    await expect(page.getByRole("group", { name: "What Ana takes from you" }).getByRole("switch", { name: "Voice" })).not.toBeChecked();
+  });
+
+  test("a refused switch says why and stays as it was", async ({ page }) => {
+    await open(page, "#/people", ["/sharing/share-refuse"]);
+    const takes = page.getByRole("group", { name: "What Ana takes from you" });
+    const voice = takes.getByRole("switch", { name: "Voice" });
+    await voice.click();
+    await expect(takes.getByRole("alert")).toContainText("sudo asks for a password");
+    await expect(voice).toBeChecked();
+    await expect(voice).toBeEnabled();
+    expect(((await (await fetch(`${MOCK}/sharing/jobs`)).json()) as unknown[]).length).toBe(0);
+  });
+
+  test("Simple shows the same switches, without the details", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("muxscope.simple", "true"));
+    await open(page, "#/people");
+    const takes = page.getByRole("group", { name: "What Ana takes from you" });
+    await expect(takes.getByRole("switch")).toHaveCount(3);
+    await expect(takes.getByText("Not set up on your side")).toBeVisible();
+    await expect(takes.getByText("Your transcription and narration")).toHaveCount(0);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-simple.png`, fullPage: true });
   });
 
   test("a new pairing code for a person", async ({ page }) => {

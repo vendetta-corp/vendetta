@@ -17,6 +17,8 @@ export type Job = Wire.Job;
 export type Instance = Wire.Instance;
 export type Pairing = Wire.Pairing;
 export type ContainerProject = Wire.ContainerProject;
+export type InstanceCapability = Wire.InstanceCapability;
+export type CapabilityName = Wire.CapabilityName;
 
 const PEER_STATES: PeerState[] = ["linked", "unreachable", "squatted"];
 
@@ -189,6 +191,8 @@ export const STEP_LABEL: Record<string, string> = {
   container: "Remove the container",
   volumes: "Remove its volumes",
   recreate: "Recreate the machine",
+  // What a person takes from the admin.
+  share: "Set up what they take from you",
   // Every job.
   ready: "Ready",
   // Older names.
@@ -248,9 +252,37 @@ export function parseInstances(value: unknown): Instance[] {
           return [{ name: project, ...(machine ? { machine } : {}) }];
         }),
         ...(parseAddress(i.address) ? { address: parseAddress(i.address) } : {}),
+        capabilities: parseCapabilities(i.capabilities),
       },
     ];
   });
+}
+
+/** What a person can take from the admin, by name: one switch each. A name this client does not know is left out. */
+export const CAPABILITY: Record<CapabilityName, { label: string; detail: string }> = {
+  claude: { label: "Claude", detail: "Your Claude login, through the Claude proxy" },
+  git: { label: "Git", detail: "Your git login for your git hosts" },
+  voice: { label: "Voice", detail: "Your transcription and narration" },
+};
+
+/** An instance's `capabilities`, in the worker's order, known names only, each once. */
+export function parseCapabilities(value: unknown): InstanceCapability[] {
+  const seen = new Set<string>();
+  return arr(value).flatMap((item): InstanceCapability[] => {
+    const c = obj(item);
+    const name = str(c.name);
+    if (!name || !Object.hasOwn(CAPABILITY, name) || seen.has(name)) return [];
+    seen.add(name);
+    // Unsure reads as not yet: never claimed set up or given.
+    return [{ name: name as CapabilityName, on: c.on === true, applied: c.applied === true, available: c.available === true }];
+  });
+}
+
+/** What a capability's row says beneath its name: why it may not do what the switch says. */
+export function capabilityNote(capability: InstanceCapability): string | undefined {
+  if (!capability.available) return "Not set up on your side";
+  if (!capability.applied) return "Pending update";
+  return undefined;
 }
 
 /** An instance's tailnet address from the Tailscale plugin, when it runs. */
