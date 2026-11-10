@@ -203,13 +203,67 @@ impl Login {
     }
 }
 
-/// One configured host, ready to serve.
+/// Where a host's token comes from, for whoever serves it: the admin's
+/// configured command here, a person's own connected account elsewhere.
+pub trait Credential: Send + Sync {
+    /// The account name sent with the token.
+    fn username(&self) -> String;
+    /// The token, or `None` while there is none.
+    fn token(&self) -> Option<Arc<String>>;
+    /// The host refused the token.
+    fn refused(&self);
+    /// What git shows while there is no token.
+    fn unavailable(&self, host: &str) -> String;
+}
+
+/// The admin's configured login for one host.
+struct Configured {
+    username: String,
+    login: Login,
+}
+
+impl Credential for Configured {
+    fn username(&self) -> String {
+        self.username.clone()
+    }
+
+    fn token(&self) -> Option<Arc<String>> {
+        self.login.token()
+    }
+
+    fn refused(&self) {
+        self.login.refused();
+    }
+
+    fn unavailable(&self, host: &str) -> String {
+        format!(
+            "Muxscope: the owner's git login for {host} is unavailable; see muxscope claude-proxy status"
+        )
+    }
+}
+
+/// One host, ready to serve.
 pub struct Host {
     pub name: String,
-    username: String,
     push: bool,
     upstream: Upstream,
-    pub login: Login,
+    pub credential: Arc<dyn Credential>,
+}
+
+impl Host {
+    pub fn new(
+        name: &str,
+        push: bool,
+        upstream: Upstream,
+        credential: Arc<dyn Credential>,
+    ) -> Self {
+        Self {
+            name: name.to_owned(),
+            push,
+            upstream,
+            credential,
+        }
+    }
 }
 
 /// The configured hosts, checked.
@@ -240,9 +294,11 @@ pub fn hosts(settings: Settings) -> Result<Vec<Host>> {
             None => Upstream::parse(&format!("https://{name}"))?,
         };
         hosts.push(Host {
-            login: Login::new(&name, host.token, environment(&host.env)),
+            credential: Arc::new(Configured {
+                username: host.username,
+                login: Login::new(&name, host.token, environment(&host.env)),
+            }),
             name,
-            username: host.username,
             push: host.push,
             upstream,
         });
@@ -518,16 +574,13 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
             started.elapsed().as_millis()
         );
     };
-    let Some(token) = host.login.token() else {
+    let Some(token) = host.credential.token() else {
         let _ = forward::discard(framing, &mut reader);
         respond(
             reader.get_mut(),
             502,
             "Bad Gateway",
-            &format!(
-                "Muxscope: the owner's git login for {} is unavailable; see muxscope claude-proxy status",
-                host.name
-            ),
+            &host.credential.unavailable(&host.name),
         )?;
         log(502, 0);
         return Ok(());
@@ -560,7 +613,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
         &request.headers,
         framing,
         &host.upstream.authority(),
-        &host.username,
+        &host.credential.username(),
         &token,
     );
     drop(token);
@@ -588,12 +641,12 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
     upstream.get_mut().flush()?;
     let (status, reason, response_headers) = forward::read_response_head(&mut upstream)?;
     if status == 401 {
-        host.login.refused();
+        host.credential.refused();
         respond(
             reader.get_mut(),
             403,
             "Forbidden",
-            &format!("Muxscope: {} refused the owner's git login", host.name),
+            &format!("Muxscope: {} refused the git login", host.name),
         )?;
         log(401, 0);
         return Ok(());

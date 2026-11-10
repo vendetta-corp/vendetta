@@ -5,6 +5,10 @@ edition = "2024"
 description = "The admin's Claude login for machines and instances, through one Unix socket each"
 license = "AGPL-3.0-only"
 
+[lib]
+name = "muxscope_claude_proxy"
+path = "src/lib.rs"
+
 [[bin]]
 name = "muxscope-claude-proxy"
 path = "src/main.rs"
