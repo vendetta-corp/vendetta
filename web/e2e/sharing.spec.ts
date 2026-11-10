@@ -138,7 +138,9 @@ test.describe("container projects", () => {
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove garden/ });
     await expect(remove.locator(".confirm__items li").first()).toBeVisible();
-    await remove.getByRole("switch", { name: "Purge" }).click();
+    // Its words toggle it, as the switch does; the plan follows, purge and all.
+    await remove.getByText("Purge", { exact: true }).click();
+    await expect(remove.getByRole("switch", { name: "Purge" })).toHaveAttribute("aria-checked", "true");
     await expect(remove.getByText("Branches not fetched yet are dropped")).toBeVisible();
     await expect(remove.getByRole("button", { name: "Remove and drop branches" })).toBeEnabled();
   });
