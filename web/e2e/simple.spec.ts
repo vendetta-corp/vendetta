@@ -185,6 +185,19 @@ for (const size of sizes) {
       await shot(page, "machine");
     });
 
+    test(`Update the machine asks "Update {name}?" in plain words (${size.name})`, async ({ page }) => {
+      await open(page, "#/project/garden", ["/sharing?on"]);
+      await press(page.getByRole("button", { name: "Machine" }));
+      const sheet = page.locator("dialog[open]").last();
+      await press(sheet.getByRole("button", { name: "Update the machine" }));
+      const confirm = page.getByRole("dialog", { name: "Update garden?" });
+      await expect(confirm).toContainText("It starts again with the new version, keeping its conversations and files.");
+      await expect(confirm).not.toContainText(/recreate/i);
+      await shot(page, "update-confirm");
+      await expect(confirm.getByRole("button", { name: "Update", exact: true })).toBeVisible();
+      await press(confirm.getByRole("button", { name: "Cancel" }));
+    });
+
     test(`an Advanced screen by link says so and offers the switch (${size.name})`, async ({ page }) => {
       await open(page, "#/tasks");
       await expect(page.getByText("This is in Advanced mode.")).toBeVisible();
