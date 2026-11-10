@@ -734,7 +734,9 @@ replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversa
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (`create_agent`; an optional
 `model` and `effort` from `options` start it on them; `group`, a received shared
-project's group, starts it there, at its sharer's), `resume`
+project's group, starts it there, at its sharer's; `prompt`, its first message, is sent
+once it takes input, through the usual guards, and the reply waits for that, up to
+about 30 s, with `prompted` and `prompt_error`), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
