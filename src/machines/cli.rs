@@ -729,12 +729,23 @@ fn proxied_prefixes(gitconfig: &str) -> Vec<&str> {
 /// there; otherwise the repo's path stays, which the machine cannot reach.
 /// Run only on a clone just made, before the machine ever ran in it.
 fn set_origin(machine: &Machine) -> Result<()> {
-    let Some(dir) = &machine.claude_dir else {
+    // The admin's git proxy's, and each of the person's own providers'.
+    let mut config = machine
+        .claude_dir
+        .as_ref()
+        .and_then(|dir| std::fs::read_to_string(dir.join("gitconfig")).ok())
+        .unwrap_or_default();
+    for entry in std::fs::read_dir(machine.directory.join("providers"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        config
+            .push_str(&std::fs::read_to_string(entry.path().join("gitconfig")).unwrap_or_default());
+    }
+    if config.is_empty() {
         return Ok(());
-    };
-    let Ok(config) = std::fs::read_to_string(dir.join("gitconfig")) else {
-        return Ok(());
-    };
+    }
     let mut get = git(&machine.repo);
     get.args(["config", "--get", "remote.origin.url"]);
     let Ok(output) = get.output() else {
@@ -754,7 +765,21 @@ fn set_origin(machine: &Machine) -> Result<()> {
     Ok(())
 }
 
+/// The machine's providers folder exists before it runs (Docker would make a
+/// missing bind source as root), with the worker's includes in it.
+fn providers_ready(machine: &Machine) -> Result<()> {
+    private_directory(&machine.directory)?;
+    private_directory(&machine.directory.join("providers"))?;
+    // Best effort: without a worker, git there simply has no providers.
+    let _ = muxscope_protocol::socket_path().and_then(|socket| {
+        muxscope_protocol::Client::connect(&socket, "machines")?
+            .call("claude_proxy_sync", serde_json::json!({}))
+    });
+    Ok(())
+}
+
 pub fn claude_ready(machine: &Machine) -> Result<()> {
+    providers_ready(machine)?;
     let Some(dir) = &machine.claude_dir else {
         return Ok(());
     };
