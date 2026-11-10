@@ -822,9 +822,6 @@ struct NewAgentSheet: View {
                 }
                 .accessibilityIdentifier("new-agent-other-projects")
             }
-            if simple && !launchProjects.isEmpty && (otherProjects || !query.isEmpty) {
-                newProjectButton
-            }
             if short {
                 Button {
                     Haptics.select()
@@ -834,6 +831,10 @@ struct NewAgentSheet: View {
                         .font(.subheadline.weight(.medium))
                 }
                 .accessibilityIdentifier("new-agent-all-projects")
+            }
+            // Simple: a new project is always the list's last row.
+            if simple && !launchProjects.isEmpty {
+                newProjectButton
             }
         } header: {
             let named = launchProjects.first { $0.name == chosen }?.name
