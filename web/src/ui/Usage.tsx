@@ -173,8 +173,8 @@ export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => 
           setError(undefined);
           setReadAt(at);
         } else {
+          // Said in the sheet itself, once: a toast would repeat it over it.
           setError(result.error);
-          if (loud.current) store.showToast(result.error, true);
         }
         loud.current = false;
         setNow(at);

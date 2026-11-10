@@ -1081,7 +1081,8 @@ test("shows why usage could not be read, and reads it again", async ({ page }) =
   await page.getByRole("menuitem", { name: "Usage & Context" }).click();
   const dialog = page.getByRole("dialog", { name: "Checkout copy" });
   await expect(dialog.getByRole("alert")).toContainText("The agent's records are unreadable");
-  await expect(page.locator(".toast")).toHaveText("The agent's records are unreadable");
+  // Said once, in the sheet: no toast repeats it over it.
+  await expect(page.locator(".toast")).toHaveCount(0);
   await fetch(`${MOCK}/fail?request=agents.info&clear=1`);
   await dialog.getByRole("button", { name: "Try again" }).click();
   // A Claude agent with nothing recorded yet.
@@ -1153,7 +1154,7 @@ test("keeps usage current while it shows, and says when its figures were read", 
   const read = (await updated.textContent())!.replace("Updated ", "");
   await fetch(`${MOCK}/fail?request=agents.info&message=${encodeURIComponent("The agent's records are unreadable")}`);
   await refresh.click();
-  await expect(page.locator(".toast")).toHaveText("The agent's records are unreadable");
+  await expect(page.locator(".toast")).toHaveCount(0);
   await expect(dialog.getByRole("alert")).toHaveText("Couldn’t refresh: The agent's records are unreadable");
   await expect(updated).toHaveText(`Not updated since ${read}`);
   await expect(dialog.getByRole("region", { name: "Model" })).toContainText("Opus 5.5");
@@ -5087,7 +5088,8 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   await expect(page.locator(".toast")).toContainText("Starting an agent in peak-coach");
   expect((await launched()).map((l) => l.project)).toEqual(["peak-coach"]);
   // For a manager, Enter picks where it starts, and only Start manager starts it.
-  await page.getByRole("button", { name: "New agent" }).click();
+  // Exactly: the agent just started is a chat called New agent, with its own buttons.
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
   await find.fill("rout");
   await find.press("Enter");
