@@ -34,6 +34,7 @@ import {
   endedShares,
   endedText,
   repeatsEnded,
+  plainJobFailure,
 } from "./sharing";
 import type * as Wire from "./wire";
 
@@ -363,5 +364,17 @@ describe("job steps", () => {
     ]);
     for (const step of REAL.find(([kind]) => kind === "instance_add")![1]) expect(removing).not.toContain(stepLabel(step, "instance_add"));
     expect(stepLabel("brand_new")).toBe("Brand new");
+  });
+});
+
+describe("plainJobFailure", () => {
+  test("says what a failed create means, plainly", () => {
+    expect(plainJobFailure("project_create", "== qa-badclone: clone ==\nfatal: repository 'http://muxscope-git/x.git/' not found")).toBe("That repository wasn't found, or you can't reach it.");
+    expect(plainJobFailure("project_create", "fatal: could not read Username for 'https://github.com'")).toBe("That repository wasn't found, or you can't reach it.");
+    expect(plainJobFailure("project_create", "The requested URL returned error: 403")).toBe("That repository wasn't found, or you can't reach it.");
+    expect(plainJobFailure("project_create", "destination path 'soup' already exists")).toBe("A project with that name already exists.");
+    expect(plainJobFailure("project_create", "write error: No space left on device")).toBe("This computer is out of disk space.");
+    expect(plainJobFailure("project_create", "podman: image build failed")).toBe("Making the project didn't work.");
+    expect(plainJobFailure("machine_recreate", "anything")).toBe("That didn't work.");
   });
 });

@@ -28,6 +28,7 @@ import {
   targetName,
   tokens,
   type LoginTarget,
+  plainJobFailure,
 } from "../kit/sharing";
 import { relative } from "../kit/time";
 import { type RequestOutcome, store, useApp } from "../model/store";
@@ -88,6 +89,7 @@ const STEP_GLYPH = {
 
 /** A job's steps as they go, the failing one's output, and Retry. */
 export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: () => void; retrying?: boolean }) {
+  const simple = useApp((s) => s.simple);
   return (
     <div className={cx("job", `is-${job.state}`)} aria-label={`${stepLabel(job.step, job.kind)}: ${job.state}`}>
       <ol className="job__steps">
@@ -106,7 +108,20 @@ export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: ()
       </ol>
       {job.state === "failed" && (
         <>
-          {job.error && <pre className="job__error">{job.error}</pre>}
+          {/* Simple says what it means; the log stays a tap away. */}
+          {simple ? (
+            <>
+              <p className="job__plain tone-alarm-text">{plainJobFailure(job.kind, job.error)}</p>
+              {job.error && (
+                <details className="job__details small">
+                  <summary>Details</summary>
+                  <pre className="job__error">{job.error}</pre>
+                </details>
+              )}
+            </>
+          ) : (
+            job.error && <pre className="job__error">{job.error}</pre>
+          )}
           {onRetry && (
             <Button size="sm" icon={<RotateCw size={14} />} busy={retrying} onClick={onRetry}>
               Retry
