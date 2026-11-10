@@ -1625,6 +1625,12 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           <ChevronDown size={15} aria-hidden /> Show all {found.length} projects
         </button>
       )}
+      {/* Simple ends the list with a way to make the project wanted. */}
+      {simple && projects && projects.length > 0 && (
+        <button type="button" className="project-picker__more" disabled={starting !== null} onClick={() => setMaking(true)}>
+          <Plus size={15} aria-hidden /> New project…
+        </button>
+      )}
         </>
       )}
       {making && (

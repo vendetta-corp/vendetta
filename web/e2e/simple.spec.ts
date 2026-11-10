@@ -108,6 +108,12 @@ for (const size of sizes) {
       await expect(dialog.getByRole("textbox", { name: "First message" })).toHaveCount(0);
       await expect(dialog.getByText("~/projects/acme-art.shop")).toHaveCount(0);
       await shot(page, "new-agent-projects");
+      // The list ends with a way to make a new project.
+      await press(dialog.getByRole("button", { name: "New project…" }));
+      const made = page.getByRole("dialog", { name: "New project" });
+      await expect(made.getByRole("textbox", { name: "Project name" })).toBeVisible();
+      await press(made.getByRole("button", { name: "Cancel" }));
+      await expect(made).toHaveCount(0);
       await press(dialog.getByRole("option", { name: /^acme-art\.shop/ }));
       await expect(dialog.getByRole("listbox", { name: "Projects" })).toHaveCount(0);
       await expect(dialog.getByRole("button", { name: "Change" })).toBeVisible();
