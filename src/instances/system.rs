@@ -154,25 +154,31 @@ impl System {
                 return Ok(());
             }
             Wait::Tailnet { id, served } => {
-                let id = id.clone();
-                let served = *served;
                 let client = muxscope_protocol::Client::connect(
                     &muxscope_protocol::socket_path()?,
                     "instance",
                 )
                 .context("The worker is not running")?;
                 client.call("tailscale_sync", serde_json::json!({}))?;
-                (
-                    60,
-                    Box::new(move || {
-                        crate::tailnet::read().is_some_and(|status| {
-                            match crate::tailnet::target(&status, &id) {
-                                Some(target) => served && target["port_state"] == "served",
-                                None => !served,
-                            }
-                        })
-                    }),
-                )
+                let deadline = Instant::now() + Duration::from_secs(60);
+                loop {
+                    if let Some(status) = crate::tailnet::read() {
+                        match crate::tailnet::target(&status, id) {
+                            Some(target) if *served => match target["port_state"].as_str() {
+                                Some("served") => return Ok(()),
+                                Some("taken" | "failed") => bail!(
+                                    "The Tailscale plugin cannot serve {id}: {}",
+                                    target["port_error"].as_str().unwrap_or("unknown error")
+                                ),
+                                _ => {}
+                            },
+                            None if !*served => return Ok(()),
+                            _ => {}
+                        }
+                    }
+                    ensure!(Instant::now() < deadline, "Gave up after 60 s: {wait}");
+                    std::thread::sleep(Duration::from_millis(200));
+                }
             }
         };
         ensure!(poll(limit, ready), "Gave up after {limit} s: {wait}");

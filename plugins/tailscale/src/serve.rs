@@ -190,7 +190,6 @@ impl Server {
     fn save(&self) {
         let write = || -> Result<()> {
             let directory = self.owned_path.parent().context("No parent")?;
-            std::fs::create_dir_all(directory)?;
             muxscope_protocol::private_state_directory(directory)?;
             let temporary = self.owned_path.with_extension("json.tmp");
             std::fs::write(&temporary, serde_json::to_vec_pretty(&self.owned)?)?;

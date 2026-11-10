@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Stand-in `sudo` and `tailscale` for tests/instances.py.
+"""Stand-in `sudo`, `tailscale`, and `curl` for tests/instances.py and tests/tailscale.py.
 
-Linked as `sudo` and `tailscale` in the test's MUXSCOPE_INSTANCE_BIN. Every
+Linked as `sudo`, `tailscale`, and `curl` in the test's MUXSCOPE_INSTANCE_BIN. Every
 call is logged; each acts on the fake root MUXSCOPE_INSTANCE_ROOT, never on
 the machine: system paths (/home, /etc, /tmp, /var, /run) map into the root.
 Commands run "as" a user run as the test's own user, with no HOME. A `fail`
@@ -231,21 +231,59 @@ def sudo(args):
 
 
 def tailscale(args):
+    """`serve` by port and by service, `serve status`, and `status`, on
+    `serve.json`; the node's tags are `tags` (one per line) beside the root."""
     state = BASE / 'serve.json'
     serve = json.loads(state.read_text()) if state.exists() else {}
     if args == ['serve', 'status', '--json']:
         print(json.dumps(serve))
         return 0
+    if args == ['status', '--json']:
+        tags = BASE / 'tags'
+        print(json.dumps({'Self': {'DNSName': 'arch.test.ts.net.', 'Tags':
+                                   tags.read_text().split() if tags.exists() else []}}))
+        return 0
+    if args[:2] == ['serve', 'clear']:
+        serve.get('Services', {}).pop(args[2], None)
+        state.write_text(json.dumps(serve))
+        return 0
+    service = next((arg.split('=', 1)[1] for arg in args if arg.startswith('--service=')), None)
+    if service:
+        tags = BASE / 'tags'
+        if not (tags.exists() and tags.read_text().split()):
+            print('service hosts must be tagged nodes', file=sys.stderr)
+            return 1
+        host = service.removeprefix('svc:') + '.test.ts.net'
+        serve.setdefault('Services', {})[service] = {
+            'TCP': {'443': {'HTTPS': True}},
+            'Web': {f'{host}:443': {'Handlers': {'/': {'Proxy': args[-1]}}}}}
+        state.write_text(json.dumps(serve))
+        print(f'This machine is configured as a service proxy for {service}, '
+              'but approval from an admin is required.')
+        return 0
     port = next(arg for arg in args if arg.startswith('--https=')).split('=')[1]
     if args[-1] == 'off':
         serve.get('TCP', {}).pop(port, None)
-        serve.get('Web', {}).pop(f'test.ts.net:{port}', None)
+        serve.get('Web', {}).pop(f'arch.test.ts.net:{port}', None)
     else:
         serve.setdefault('TCP', {})[port] = {'HTTPS': True}
-        serve.setdefault('Web', {})[f'test.ts.net:{port}'] = {
+        serve.setdefault('Web', {})[f'arch.test.ts.net:{port}'] = {
             'Handlers': {'/': {'Proxy': args[-1]}}}
     state.write_text(json.dumps(serve))
     return 0
+
+
+def curl(args):
+    """A service name answers once its host is listed in `approved`."""
+    url = args[-1]
+    host = url.split('://', 1)[1].split('/', 1)[0]
+    approved = BASE / 'approved'
+    if approved.exists() and host in approved.read_text().split():
+        print('200', end='')
+        return 0
+    print('000', end='')
+    print(f'curl: (6) Could not resolve host: {host}', file=sys.stderr)
+    return 6
 
 
 def main():
@@ -263,6 +301,8 @@ def main():
         import time
         time.sleep(300)
         return 1
+    if program == 'curl':
+        return curl(args)
     return sudo(args) if program == 'sudo' else tailscale(args)
 
 
