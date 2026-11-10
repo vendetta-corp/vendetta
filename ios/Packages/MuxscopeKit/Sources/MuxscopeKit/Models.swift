@@ -90,7 +90,9 @@ public struct ToolCall: Equatable, Hashable, Sendable {
     }
 
     init(wire: WireToolCall) {
-        self.init(name: wire.name, detail: wire.detail?.isEmpty == false ? wire.detail : nil, done: wire.done == true)
+        // A blank summary is none: the line reads "AskUserQuestion, done", never " , done".
+        let detail = wire.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.init(name: wire.name, detail: detail?.isEmpty == false ? detail : nil, done: wire.done == true)
     }
 }
 

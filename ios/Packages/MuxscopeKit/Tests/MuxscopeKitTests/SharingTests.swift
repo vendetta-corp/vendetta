@@ -464,6 +464,13 @@ final class SharingTests: XCTestCase {
         }
     }
 
+    /// A tool call with a blank summary has none, so its line never reads " , done".
+    func testABlankToolSummaryIsNone() {
+        XCTAssertNil(ToolCall(wire: WireToolCall(name: "AskUserQuestion", detail: " ", done: true)).detail)
+        XCTAssertNil(ToolCall(wire: WireToolCall(name: "AskUserQuestion", detail: "", done: true)).detail)
+        XCTAssertEqual(ToolCall(wire: WireToolCall(name: "Bash", detail: " ls ", done: nil)).detail, "ls")
+    }
+
     /// Add Person refuses, as typed, a Linux or display name someone has.
     func testANewPersonsNameSomeoneHasIsRefused() {
         let people = [WirePerson(name: "test", display_name: "Test", admin: false, me: false, state: .linked)]
