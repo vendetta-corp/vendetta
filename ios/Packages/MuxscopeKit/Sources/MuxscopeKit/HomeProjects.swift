@@ -8,7 +8,14 @@ public enum ProjectStatus: String, Equatable, Sendable {
     public init(project: WireContainerProject, jobs: Jobs) {
         let job = jobs.latest(.projectCreate, target: project.name).flatMap { $0.instance == nil ? $0 : nil }
         switch project.state {
-        case .absent: self = job?.state == .failed ? .failed : .building
+        // The job's own end is trusted over a list read before the machine linked:
+        // done is running, not building, until the list catches up.
+        case .absent:
+            switch job?.state {
+            case .failed: self = .failed
+            case .done: self = .running
+            default: self = .building
+            }
         case _ where job?.state == .running: self = .building
         case .running: self = .running
         case .stopped: self = .stopped
