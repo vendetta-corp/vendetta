@@ -66,6 +66,25 @@ def raw(socket_name, claim):
     return call, connection
 
 
+# A provider plugin of ana's own: connected, as the admin may see it.
+ACME = r'''
+import json, os, socket, sys, threading
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+stream = control.makefile()
+for ident, (method, params) in enumerate([
+        ("hello", {"plugin": "acme", "protocol": 1}),
+        ("report_health", {"state": "running"}),
+        ("set_providers", {"providers": [{"id": "acme", "name": "Acme Code", "icon": {"symbol": "code"},
+            "state": {"status": "connected", "account": "ana-acme", "detail": "private detail"},
+            "actions": ["disconnect"], "offers": [{"kind": "project_source", "label": "Copy from Acme"}]}]}),
+], 1):
+    control.sendall((json.dumps({"type": "request", "id": ident, "method": method, "params": params}) + "\n").encode())
+    stream.readline()
+sys.stdin.read()
+'''
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
@@ -120,6 +139,12 @@ listen = "{relay_socket}"
     for person in ('ana', 'carol'):
         configs[person] = scratch / f'{person}.toml'
         configs[person].write_text(owned_worker.tmux_table(tmux[person]))
+    (scratch / 'acme.py').write_text(ACME)
+    with configs['ana'].open('a') as config:
+        config.write(f'''
+[plugins.acme]
+command = ["{sys.executable}", "{scratch / 'acme.py'}"]
+''')
     # The board is the chooser's and the apps': ana reaches it as a plugin.
     ana_relay = runtime_dirs[1] / 'relay.sock'
     with configs['ana'].open('a') as config:
@@ -425,6 +450,20 @@ sys.exit(1)
         assert (own_target / 'git.sock').exists() and (own_target / 'gitconfig').exists(), \
             list(own_target.iterdir())
         print('PASS an instance\'s machine becomes a Claude and git proxy target at the admin through claude_target')
+
+        # The admin sees ana's own providers' state over the link, and nobody else does.
+        as_admin, admin_link = raw(sockets_of['ana'], 'georgi')
+        summary = wait(lambda: (lambda frame: frame['result']['providers'] or None)(
+            as_admin('provider_summaries')), 'ana\'s provider summaries', timeout=30)
+        assert summary == [{'id': 'acme', 'name': 'Acme Code', 'icon': {'symbol': 'code'}, 'origin': 'own',
+                            'state': {'status': 'connected', 'account': 'ana-acme'},
+                            'actions': [], 'offers': []}], summary
+        admin_link.close()
+        as_carol, carol_link = raw(sockets_of['ana'], 'carol')
+        refused = as_carol('provider_summaries')
+        assert 'admin_only' in (refused.get('error') or ''), refused
+        carol_link.close()
+        print('PASS the admin sees a person\'s own providers\' state over the link, and no one else does')
     finally:
         model.terminate()
         forge.shutdown()
