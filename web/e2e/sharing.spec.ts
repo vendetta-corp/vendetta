@@ -39,7 +39,7 @@ test.describe("people", () => {
     await expect(boris.getByText("Behind")).toBeVisible();
     // A tailnet name still waiting for approval says so, with the one step it needs.
     await expect(ana.getByText("Waiting for approval.")).toBeVisible();
-    await expect(ana.getByText(/approve this machine as its host at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
+    await expect(ana.getByText(/First define svc:muxscope-ana at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
     await expect(boris.getByText("Waiting for approval.")).toHaveCount(0);
     await ana.getByText("Policy snippet for every name").click();
     await expect(ana.locator("pre")).toContainText('"svc:muxscope-ana": ["tag:server"]');
