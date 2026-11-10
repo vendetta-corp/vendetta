@@ -57,4 +57,16 @@ final class SimpleModeTests: XCTestCase {
         let simple = ChatAction.menu(for: chats[0], interrupt: true, pinned: false, simple: true).joined()
         XCTAssertEqual(Set(simple), [.voiceNote, .mute, .rename, .stop, .delete])
     }
+
+    func testContainerProjectsAlwaysWearTheirMarkAndSayTheirStateOnlyWhenNotRunning() {
+        XCTAssertNil(SimpleHome.machineMark(status: nil, machine: nil))
+        XCTAssertEqual(SimpleHome.machineMark(status: .running, machine: nil), SimpleMachineMark(word: nil))
+        XCTAssertEqual(SimpleHome.machineMark(status: .failed, machine: nil)?.word, "not finished")
+        XCTAssertEqual(SimpleHome.machineMark(status: .building, machine: nil)?.word, "building")
+        let running = WireAgentMachine(name: "shop", state: .running)
+        XCTAssertEqual(SimpleHome.machineMark(status: nil, machine: running), SimpleMachineMark(word: nil))
+        XCTAssertEqual(SimpleHome.machineMark(status: nil, machine: WireAgentMachine(name: "shop", state: .stopped))?.word, "stopped")
+        // A listed status says more than the group's last machine report.
+        XCTAssertEqual(SimpleHome.machineMark(status: .stopped, machine: running)?.word, "stopped")
+    }
 }
