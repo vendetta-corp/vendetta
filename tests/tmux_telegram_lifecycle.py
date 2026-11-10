@@ -1289,9 +1289,17 @@ def main():
                 accepted = wait_for(confirmation, 'Final confirmation missing')
                 terminating_pid = resumed['pid']
                 start = len(api_requests)
+                deleted_session = resumed.get('session_id')
                 sequence = inject(confirmation=accepted, choice='Yes, delete')
+                # The conversation goes as the chooser's x deletes it: its history
+                # entry at once, then its topic with the deletion request that brings.
+                wait_for(lambda: any(m == 'deleteForumTopic' for m, _ in api_requests[start:]),
+                         'The deleted conversation\'s topic was not deleted')
                 calls = api_requests[start:]
                 deletion = next(i for i, (m, _) in enumerate(calls) if m == 'deleteForumTopic')
+                assert not any(h.get('session_id') == deleted_session
+                               for h in call('list_history')['entries']), \
+                    'The deleted conversation is still in the history, resumable'
                 assert any(m == 'answerCallbackQuery' and p['callback_query_id'] == f'click-{sequence}'
                            for m, p in calls[:deletion])
                 assert any(m == 'editMessageReplyMarkup' and p['message_id'] == accepted['message_id']

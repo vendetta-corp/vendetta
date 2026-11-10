@@ -37,6 +37,12 @@ const MAX_QUESTION_MENUS: usize = 128;
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Helper handoffs and tool starts report Unknown for under a second.
 const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
+/// How long a /delete waits for the stopped conversation to read exited in
+/// the worker's history before deleting its topic alone.
+#[cfg(not(test))]
+const DELETE_HISTORY_WAIT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const DELETE_HISTORY_WAIT: Duration = Duration::ZERO;
 // Matching the notification worker's no-follow state handling.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 const NONBLOCK: i32 = libc::O_NONBLOCK;
@@ -6889,7 +6895,52 @@ impl Router {
         if !self.terminate_topic(index, sequence)? {
             return Ok(());
         }
+        // The owner's /delete deletes the conversation as the chooser's x
+        // does: its history entry, and through each router's deletion
+        // request every topic and chat bound to it, this one included.
+        if self.delete_conversation(index)? {
+            return Ok(());
+        }
         self.delete_bound_topic(index, sequence)
+    }
+
+    /// Deletes the topic's exited conversation through the worker's own
+    /// confirmed history deletion; false, having changed nothing, when its
+    /// exit is not in the history in time or the worker refuses the plan,
+    /// for the topic alone to go. A failed deletion is never retried.
+    fn delete_conversation(&mut self, index: usize) -> Result<bool> {
+        let topic = &self.state.topics[index];
+        let (key, process_key) = (topic.conversation_key.clone(), topic.process_key.clone());
+        // Its exit reaches the history with the worker's next scan.
+        let deadline = Instant::now() + DELETE_HISTORY_WAIT;
+        let id = loop {
+            let history = self.call("list_history", json!({"conversation_key": key}))?;
+            let entries = history["entries"].as_array().cloned().unwrap_or_default();
+            let ours = |entry: &&Value| entry["conversation_key"] == key.as_str();
+            let live = entries
+                .iter()
+                .filter(ours)
+                .any(|entry| entry["exited"] != true);
+            let exited = entries.iter().filter(ours).find(|entry| {
+                entry["exited"] == true && entry["process_key"] == process_key.as_str()
+            });
+            if let (false, Some(entry)) = (live, exited) {
+                break entry["id"].as_str().map(str::to_owned);
+            }
+            if Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        let Some(id) = id else {
+            return Ok(false);
+        };
+        let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
+            return Ok(false);
+        };
+        self.call("delete_history", json!({"plan": planned["plan"]}))
+            .context("Conversation deletion outcome is uncertain; it will not be replayed")?;
+        Ok(true)
     }
 
     fn delete_bound_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
@@ -9709,6 +9760,8 @@ mod tests {
         paginate_plain: bool,
         cleared_keyboards: Vec<(Destination, String)>,
         calls: Vec<(String, Value)>,
+        /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
+        refuse_history_plan: bool,
         documents: HashMap<String, Vec<u8>>,
         document_downloads: usize,
         after_document: Option<Vec<Value>>,
@@ -11720,8 +11773,41 @@ mod tests {
     }
 
     #[test]
+    fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_history() {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        let topic = &router.state.topics[0];
+        let exited = json!({"id": "history-1", "conversation_key": topic.conversation_key,
+            "process_key": topic.process_key, "provider": topic.provider, "exited": true});
+        harness.lock().history = vec![exited];
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        let click = delete_click(&router, true);
+        router.handle(&click).unwrap();
+        // Stopped first; then its history entry goes, and the topic with the
+        // deletion request that brings, never deleted here on its own.
+        assert_eq!(
+            harness.lock().lifecycle,
+            ["terminated", "conversation deleted"]
+        );
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert!(harness.lock().history.is_empty());
+        let calls: Vec<String> = harness
+            .lock()
+            .calls
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        let at = |name: &str| calls.iter().position(|call| call == name).unwrap();
+        assert!(at("close_agent") < at("plan_history_deletion"));
+        assert!(at("plan_history_deletion") < at("delete_history"));
+    }
+
+    #[test]
     fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
         let (directory, harness, mut router) = fixture("running");
+        // The worker cannot plan its conversation's deletion: its topic goes alone.
+        harness.lock().refuse_history_plan = true;
         router.tick().unwrap();
         let destination = router.state.topics[0].destination.clone().unwrap();
         update(&mut router, &harness, 1, "/delete", false);
@@ -11782,6 +11868,7 @@ mod tests {
             router.tick().unwrap();
             harness.lock().fail_close = fail_close;
             harness.lock().fail_delete = !fail_close;
+            harness.lock().refuse_history_plan = true;
             update(&mut router, &harness, 1, "/delete", false);
             router.tick().unwrap();
             assert!(router.handle(&delete_click(&router, true)).is_err());
@@ -12750,6 +12837,23 @@ mod tests {
                     "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
                 })),
                 "list_history" => Ok(json!({"entries":harness.history})),
+                "plan_history_deletion" => {
+                    ensure!(!harness.refuse_history_plan, "Refuses a live agent");
+                    let entry = harness
+                        .history
+                        .iter()
+                        .find(|entry| entry["id"] == args["id"]);
+                    let entry = entry.context("Unknown history handle")?;
+                    Ok(json!({"plan": {"conversation_key": entry["conversation_key"]}}))
+                }
+                "delete_history" => {
+                    harness.lifecycle.push("conversation deleted");
+                    let key = args["plan"]["conversation_key"].clone();
+                    harness
+                        .history
+                        .retain(|entry| entry["conversation_key"] != key);
+                    Ok(json!({}))
+                }
                 "resume_agent" => {
                     if let Some(path) = &harness.resume_state_path {
                         let state: State = serde_json::from_slice(&fs::read(path)?)?;
