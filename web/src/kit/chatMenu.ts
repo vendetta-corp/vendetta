@@ -54,7 +54,20 @@ export interface ChatMenuOptions {
   startable?: boolean;
   /** Another person shares it: only what the role allows, and nothing of the sharer's own. */
   shared?: SharedFrom;
+  /** Simple mode: what a chat needs, without pins, keeping, status, usage, terminals, pictures, voice mode, or teams. */
+  simple?: boolean;
 }
+
+/** What Simple mode's menus keep: opening it, a voice note, muting, marking it read, renaming, starting, stopping, and deleting. */
+const SIMPLE: ReadonlySet<ChatAction> = new Set<ChatAction>(["open", "voice", "mute", "read", "rename", "start", "stop", "delete"]);
+
+/** Rules only between what is left, none first or last or twice. */
+const tidy = (actions: (ChatAction | typeof RULE)[]) => {
+  const kept = actions.filter((action, i) => action !== RULE || (i > 0 && actions[i - 1] !== RULE && i < actions.length - 1));
+  while (kept.at(-1) === RULE) kept.pop();
+  while (kept[0] === RULE) kept.shift();
+  return kept;
+};
 
 /** What a shared chat's menu keeps: reading it, this person's own pin and mute, and what a Collaborator may do. */
 const SHARED: Record<ChatAction, ChatActionOfShare | "always" | "never"> = {
@@ -94,6 +107,7 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
     actions = actions.filter((action, i) => action !== RULE || (i > 0 && actions[i - 1] !== RULE && i < actions.length - 1));
     while (actions.at(-1) === RULE) actions.pop();
   }
+  if (options.simple) actions = tidy(actions.filter((action) => action === RULE || SIMPLE.has(action)));
   return actions;
 }
 
