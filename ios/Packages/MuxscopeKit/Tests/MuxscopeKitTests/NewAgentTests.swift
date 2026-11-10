@@ -181,6 +181,15 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", repo: "")]), [])
     }
 
+    /// Its create job done, a project the list still reads absent is offered.
+    func testAContainerProjectWhoseCreateIsDoneIsOffered() {
+        let done = WireJob(
+            id: "j1", kind: .projectCreate, instance: nil, target: "soup", step: "ready", steps: ["ready"], state: .done,
+            error: nil, started_ms: 1, ended_ms: 2)
+        XCTAssertEqual(
+            ProjectSession.launchable([], containers: [container("soup", .absent)], jobs: Jobs([done])).map(\.name), ["soup"])
+    }
+
     /// The worker answers `list_tmux_sessions` with no sessions when no tmux runs.
     func testNoSessionsIsAnEmptyList() {
         XCTAssertEqual(ProjectSession.list(["sessions": []]), [])

@@ -547,7 +547,7 @@ struct NewAgentSheet: View {
     private var launchProjects: [ProjectSession] {
         ProjectSession.launchable(
             model.projects, containers: model.containerProjects[""] ?? [],
-            received: kind == .manager ? [] : (model.shares?.received ?? []))
+            received: kind == .manager ? [] : (model.shares?.received ?? []), jobs: model.jobs)
     }
 
     /// The provider the choices are for: the chosen one, or the default.
