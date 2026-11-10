@@ -1827,6 +1827,14 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
         println!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(());
     }
+    let tailnet = crate::tailnet::read();
+    if let Some(admin) = tailnet
+        .as_ref()
+        .and_then(|status| crate::tailnet::target(status, "admin"))
+        && let Some(note) = admin["note"].as_str()
+    {
+        println!("You: {note}");
+    }
     if rows.is_empty() {
         println!("No instances. Add one with `muxscope instance add NAME`.");
     }
@@ -1845,6 +1853,17 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
         if let Some(note) = row["address"]["note"].as_str() {
             println!("    {note}");
         }
+    }
+    // The policy snippet once, while any name waits for approval.
+    if let Some(status) = &tailnet
+        && let Some(policy) = status["policy"].as_str()
+        && status["targets"]
+            .as_array()
+            .is_some_and(|targets| targets.iter().any(|t| t["state"] == "waiting"))
+    {
+        println!(
+            "\nOnce, for every name: add this to the tailnet policy (its autoApprovers and grants):\n{policy}"
+        );
     }
     Ok(())
 }
@@ -1918,6 +1937,7 @@ fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::
                 "port_web_url": target["port_url"].as_str().map(system::web_url),
                 "service_web_url": target["service_url"].as_str().map(system::web_url),
                 "note": target["note"],
+                "policy": target["policy"],
             }))
         });
         rows.push(serde_json::json!({

@@ -258,11 +258,11 @@ function parseAddress(value: unknown): Wire.InstanceAddress | undefined {
   const state = str(a.state);
   const note = str(a.note);
   if (!state || !note) return undefined;
-  const optional = (key: "service" | "web_url" | "port_web_url" | "service_web_url") => {
+  const optional = (key: "service" | "web_url" | "port_web_url" | "service_web_url" | "policy") => {
     const text = str(a[key]);
     return text ? { [key]: text } : {};
   };
-  return { state, note, ...optional("service"), ...optional("web_url"), ...optional("port_web_url"), ...optional("service_web_url") };
+  return { state, note, ...optional("service"), ...optional("web_url"), ...optional("port_web_url"), ...optional("service_web_url"), ...optional("policy") };
 }
 
 export function parsePairing(value: unknown): Pairing | undefined {

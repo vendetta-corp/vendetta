@@ -272,6 +272,13 @@ export function People() {
                   {i.address.note}
                 </p>
               )}
+              {i.address?.policy && (
+                <details className="person__policy small">
+                  <summary>Policy snippet for every name</summary>
+                  <pre className="mono">{i.address.policy}</pre>
+                  <Button size="sm" variant="ghost" label="Copy policy snippet" icon={<Copy size={14} />} onClick={() => void navigator.clipboard?.writeText(i.address!.policy!).then(() => store.showToast("Policy snippet copied"))} />
+                </details>
+              )}
               <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
                 {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
                 {i.projects.map((p) =>

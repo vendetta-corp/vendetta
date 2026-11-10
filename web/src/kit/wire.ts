@@ -542,6 +542,11 @@ export interface InstanceAddress {
 	 * takes for an approval.
 	 */
 	note: string;
+	/**
+	 * While it waits: the tailnet policy that approves every current name
+	 * at once, to show as code.
+	 */
+	policy?: string;
 }
 
 /** One person's instance, as the admin's People screen lists it. */

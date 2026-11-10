@@ -31,7 +31,7 @@ test.describe("people", () => {
     await expect(page.getByRole("region", { name: "Claude login" })).toBeVisible();
     await page.locator(".setting", { hasText: "People" }).getByRole("button", { name: "Open" }).click();
     const ana = page.getByRole("region", { name: "Ana" });
-    await expect(ana.getByText("Up")).toBeVisible();
+    await expect(ana.getByText("Up", { exact: true })).toBeVisible();
     await expect(ana.getByText("Current")).toBeVisible();
     await expect(ana.getByRole("button", { name: "recipes machine" })).toBeVisible();
     const boris = page.getByRole("region", { name: "Boris" });
@@ -41,6 +41,9 @@ test.describe("people", () => {
     await expect(ana.getByText("Waiting for approval.")).toBeVisible();
     await expect(ana.getByText(/approve this machine as its host at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
     await expect(boris.getByText("Waiting for approval.")).toHaveCount(0);
+    await ana.getByText("Policy snippet for every name").click();
+    await expect(ana.locator("pre")).toContainText('"svc:muxscope-ana": ["tag:server"]');
+    await expect(ana.locator("pre")).toContainText('"ip": ["tcp:443"]');
     // A person's project opens its machine panel, never their chats.
     await ana.getByRole("button", { name: "recipes machine" }).click();
     await expect(dialog(page).getByText("Ana’s recipes")).toBeVisible();
