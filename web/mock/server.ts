@@ -2500,6 +2500,10 @@ function handle(ws: any, frame: J) {
           const args = frame.args ?? {};
           const managing = args.manager === true;
           if (!managing && (args.members !== undefined || args.task !== undefined || args.team !== undefined)) return fail("Only a manager takes members, a request, and its team's model and effort");
+          // As the worker: a first message, sent once the agent takes input; a manager's is its task.
+          const prompt = typeof args.prompt === "string" ? args.prompt : undefined;
+          if (managing && prompt !== undefined) return fail("A manager's first message is its request (task)");
+          if (prompt !== undefined && !prompt.trim()) return fail("A first message is 1 to 32768 bytes of text");
           // As the worker checks a launch's model and effort, and its team's.
           const refusedChoice = choiceRefusal(args.provider, { model: args.model, effort: args.effort });
           if (refusedChoice) return fail(refusedChoice);
@@ -2528,6 +2532,14 @@ function handle(ws: any, frame: J) {
             if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
             if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
             emit({ type: "topic", topic: topics[topicId] });
+            if (!managing && prompt !== undefined)
+              return later(() => {
+                if (!topics[topicId]) return;
+                setState(topicId, "idle");
+                emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: prompt, format: "plain", outcome: "accepted" }) });
+                ok({ ...receipt, prompted: true });
+                later(() => topics[topicId] && emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now(), text: "On it." }) }), 600);
+              }, 1500);
             if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
             // A manager's team is recorded at launch; Muxscope answers once it has taken its brief.
             join(topics[topicId], team.filter((m) => topics[m.id]));
@@ -2541,7 +2553,7 @@ function handle(ws: any, frame: J) {
               ok({ ...receipt, briefed: true });
             }, delays.brief ?? 800);
           }, delays.launch ?? 1200);
-          return managing ? undefined : ok(receipt);
+          return managing || prompt !== undefined ? undefined : ok(receipt);
         }
         case "assign": {
           const manager = topics[frame.args?.manager];

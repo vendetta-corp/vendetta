@@ -2351,7 +2351,7 @@ export class AppStore {
    * owner's request; Muxscope answers once it has its brief, which can take
    * minutes, so its row shows starting from the start.
    */
-  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string }): Promise<RequestOutcome> {
+  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string }): Promise<RequestOutcome> {
     if (args.manager) return this.createManager(args);
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
     // A project another person shares is named by its group: it starts in their machine.
@@ -2359,6 +2359,9 @@ export class AppStore {
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;
+    // Its first message: the worker sends it once the agent takes input, and answers after.
+    const prompt = args.prompt?.trim();
+    if (prompt) return this.createPrompted({ ...args, prompt }, payload);
     const known = Object.keys(this.state.topics);
     const from = this.openChat;
     const outcome = await this.call("agents", "create", payload, 60);
@@ -2371,6 +2374,29 @@ export class AppStore {
       this.showToast(`Starting an agent in ${args.project}`);
     } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
+    return outcome;
+  }
+
+  /** An agent with its first message: it shows as starting at once, since the worker answers once the message went in, up to about half a minute later. */
+  private async createPrompted(args: { project: string; provider?: string; prompt: string }, payload: Record<string, unknown>): Promise<RequestOutcome> {
+    const since = Date.now();
+    const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(this.state.topics), until: since + MANAGER_TIMEOUT * 1000, from: this.openChat };
+    this.launches = [...this.launches, launch];
+    this.changed();
+    const outcome = await this.call("agents", "create", { ...payload, prompt: args.prompt }, MANAGER_TIMEOUT);
+    // Refused: nothing started. Otherwise its row waits a while longer for its chat.
+    const until = Date.now() + LAUNCH_WAIT;
+    this.launches = outcome.kind === "failed" ? this.launches.filter((l) => l.id !== launch.id) : this.launches.map((l) => (l.id === launch.id ? { ...l, until } : l));
+    this.settleStarting();
+    setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
+    if (outcome.kind === "done") {
+      const receipt = obj(outcome.value);
+      // Started either way; a message that did not go in is said, never sent again.
+      if (receipt.prompted === false) this.showWarning(`The agent started in ${args.project}, but its first message wasn’t sent: ${typeof receipt.prompt_error === "string" ? receipt.prompt_error : "it did not take it"}. Write it in its chat.`);
+      else this.showToast(`Started an agent in ${args.project}`);
+    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
+    this.changed();
     return outcome;
   }
 
