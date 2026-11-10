@@ -35,6 +35,7 @@ muxscope-credentials = { path = "../../crates/credentials" }
 muxscope-media = { path = "../../crates/media" }
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-transcription = { path = "../../crates/transcription" }
+muxscope-voice = { path = "../../crates/voice" }
 
 [dev-dependencies]
 image-webp.workspace = true
