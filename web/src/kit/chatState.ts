@@ -132,7 +132,9 @@ export type Effect =
   /** A `progress` event did not apply to the held copy: ask for the message (`get_message`). */
   | { type: "getMessage"; topic?: string; id: string }
   /** The Claude login's report changed: ask again. */
-  | { type: "claudeLogin" };
+  | { type: "claudeLogin" }
+  /** A project machine changed state: the container projects shown are read again. */
+  | { type: "machines" };
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
@@ -392,6 +394,8 @@ function applyEvent(state: ChatState, f: Record<string, unknown>): [ChatState, E
       return [{ ...state, jobs: parseJobs(f) }, []];
     case "claude_login":
       return [state, [{ type: "claudeLogin" }]];
+    case "machines":
+      return [state, [{ type: "machines" }]];
     case "topic": {
       const topic = fromWireTopic(f.topic as unknown as Wire.Topic);
       topic.read = Math.max(topic.read, state.topics[topic.id]?.read ?? 0);

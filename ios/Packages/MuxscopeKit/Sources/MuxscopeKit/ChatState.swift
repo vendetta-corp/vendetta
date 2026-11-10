@@ -32,6 +32,8 @@ public enum Effect: Equatable, Sendable {
     case unshared(topic: String, project: String, by: String)
     /// The Claude login's status changed; ask for it again.
     case claudeLoginChanged
+    /// A project machine changed state: the container projects shown are read again.
+    case machinesChanged
     /// The people on this computer, the shares, or the jobs, each pushed whole:
     /// kept by the app apart from the chats, so they redraw only what shows them.
     case people(People)
@@ -352,7 +354,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                         message: ok ? nil : frame["message"].string ?? "Request failed",
                         uncertain: frame["uncertain"].bool == true, refusal: WireRefusal(frame: frame)))
             ]
-        case "jobs", "shares", "people", "claude_login":
+        case "jobs", "shares", "people", "claude_login", "machines":
             // Pushed whole, so a replayed one only repeats what is held.
             if let seq = frame["seq"].number.map({ UInt64($0) }) {
                 if seq <= self.seq { return [] }
@@ -516,6 +518,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         case "shares": [.shares(WireShares(json: frame))]
         case "people": [.people(People(json: frame))]
         case "claude_login": [.claudeLoginChanged]
+        case "machines": [.machinesChanged]
         default: []
         }
     }

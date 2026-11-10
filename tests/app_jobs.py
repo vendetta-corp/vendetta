@@ -147,6 +147,11 @@ def main():
             assert 'instance' not in done and done['step'] == 'endpoint', done
             print('PASS jobs events follow it through every step to done')
 
+            # A machine changing state, as a recreated one comes back: devices hear it and reread.
+            worker.emit('machines')
+            client.until(lambda f: f['type'] == 'machines', 'no machines event', timeout=30)
+            print('PASS a machine changing state reaches the device as a machines event')
+
             with worker.lock:
                 worker.broken = {'id': 'job-2', 'kind': 'not_a_kind', 'target': 'x',
                                  'steps': [], 'state': 'running', 'started_ms': 0}

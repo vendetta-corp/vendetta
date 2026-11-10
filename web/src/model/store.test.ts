@@ -747,3 +747,13 @@ describe("a request refused as busy", () => {
     vi.useRealTimers();
   });
 });
+
+describe("a machine changing state", () => {
+  it("reads again every container project list shown, one's own and another person's", () => {
+    const { store, sent, receive } = connected();
+    Object.assign(store, { containers: { "": [], ana: [] } });
+    receive({ type: "machines", seq: 1 });
+    const lists = sent.filter((f) => f.type === "projects" && f.action === "list").map((f) => (f.args as { instance?: string } | undefined)?.instance ?? "");
+    expect(lists.sort()).toEqual(["", "ana"]);
+  });
+});
