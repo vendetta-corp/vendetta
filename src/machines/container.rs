@@ -658,7 +658,10 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 fn unpushed(repo: &Path) -> Option<String> {
     let run = |args: &[&str]| -> Option<String> {
         let output = git().arg("-C").arg(repo).args(args).output().ok()?;
-        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     };
     let changes = run(&["status", "--porcelain", "--untracked-files=all"])?
         .lines()
@@ -680,8 +683,15 @@ fn lost(changes: usize, commits: usize, place: &str) -> Option<String> {
     .flatten()
     .collect();
     (!parts.is_empty()).then(|| {
-        let verb = if changes + commits == 1 { "isn't" } else { "aren't" };
-        format!("{} {place} {verb} pushed anywhere and will be lost", parts.join(" and "))
+        let verb = if changes + commits == 1 {
+            "isn't"
+        } else {
+            "aren't"
+        };
+        format!(
+            "{} {place} {verb} pushed anywhere and will be lost",
+            parts.join(" and ")
+        )
     })
 }
 
@@ -709,7 +719,10 @@ fn clone_changes(context: &Machines, machine: &super::Machine) -> usize {
 fn clone_warning(changes: usize, unfetched: &[String]) -> String {
     let mut parts = Vec::new();
     if changes > 0 {
-        parts.push(format!("{} not committed", plural(changes, "change", "changes")));
+        parts.push(format!(
+            "{} not committed",
+            plural(changes, "change", "changes")
+        ));
     }
     if !unfetched.is_empty() {
         parts.push(format!(
@@ -718,8 +731,13 @@ fn clone_warning(changes: usize, unfetched: &[String]) -> String {
             unfetched.join(", ")
         ));
     }
+    let verb = if changes + unfetched.len() == 1 {
+        "isn't"
+    } else {
+        "aren't"
+    };
     format!(
-        "In the machine, {} aren't pushed anywhere and will be lost",
+        "In the machine, {} {verb} pushed anywhere and will be lost",
         parts.join(" and ")
     )
 }
@@ -822,9 +840,12 @@ fn delete_folder_at(folder: &Path) -> Result<()> {
         "{} holds your home: it was left alone",
         folder.display()
     );
-    ensure!(real.is_dir(), "{} is not a folder: it was left alone", folder.display());
-    std::fs::remove_dir_all(&real)
-        .with_context(|| format!("Deleting {}", folder.display()))
+    ensure!(
+        real.is_dir(),
+        "{} is not a folder: it was left alone",
+        folder.display()
+    );
+    std::fs::remove_dir_all(&real).with_context(|| format!("Deleting {}", folder.display()))
 }
 
 /// The container projects with what the apps show of each.
@@ -986,7 +1007,7 @@ mod tests {
         );
         assert_eq!(
             clone_warning(0, &["agent/work".into()]),
-            "In the machine, 1 branch not fetched (agent/work) aren't pushed anywhere and will be lost"
+            "In the machine, 1 branch not fetched (agent/work) isn't pushed anywhere and will be lost"
         );
     }
 
@@ -1013,7 +1034,11 @@ mod tests {
         assert!(said.starts_with("1 change and 2 commits in "), "{said}");
         // Committed and pushed, nothing is lost.
         let bare = directory.path().join("remote.git");
-        Process::new("git").args(["init", "-q", "--bare"]).arg(&bare).output().unwrap();
+        Process::new("git")
+            .args(["init", "-q", "--bare"])
+            .arg(&bare)
+            .output()
+            .unwrap();
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "three"]);
         git(&["remote", "add", "origin", bare.to_str().unwrap()]);

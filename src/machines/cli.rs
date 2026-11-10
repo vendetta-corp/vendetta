@@ -354,15 +354,21 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             if plan {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&json!({"plan": removal.plan, "lines": removal.lines,
+                    serde_json::to_string_pretty(
+                        &json!({"plan": removal.plan, "lines": removal.lines,
                         "warnings": removal.warnings, "folder": removal.folder,
                         "folder_optional": removal.folder_optional,
-                        "delete_folder": removal.delete_folder}))?
+                        "delete_folder": removal.delete_folder})
+                    )?
                 );
                 return Ok(());
             }
             println!("Removing container project {name}:");
-            for line in removal.lines.iter().filter(|line| !removal.warnings.contains(line)) {
+            for line in removal
+                .lines
+                .iter()
+                .filter(|line| !removal.warnings.contains(line))
+            {
                 println!("  {line}");
             }
             for warning in &removal.warnings {

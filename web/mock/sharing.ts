@@ -537,7 +537,7 @@ export function createSharing(d: SharingDeps) {
             lines.push(deleteFolder ? (folderOptional ? `Your folder ${project.repo}, as you asked` : `Its folder ${project.repo}, which Muxscope made`) : `Your folder ${project.repo} stays`);
             const warnings: string[] = [];
             if (deleteFolder && project.name === "garden") warnings.push(`2 changes and 1 commit in ${project.repo} aren't pushed anywhere and will be lost`);
-            if (project.unfetched?.length) warnings.push(`In the machine, ${project.unfetched.length} ${project.unfetched.length === 1 ? "branch" : "branches"} not fetched (${project.unfetched.join(", ")}) aren't pushed anywhere and will be lost`);
+            if (project.unfetched?.length) warnings.push(`In the machine, ${project.unfetched.length} ${project.unfetched.length === 1 ? "branch" : "branches"} not fetched (${project.unfetched.join(", ")}) ${project.unfetched.length === 1 ? "isn't" : "aren't"} pushed anywhere and will be lost`);
             lines.push(...warnings);
             return ok({ plan: JSON.stringify({ owner, name: project.name, deleteFolder }), lines, warnings, folder: project.repo, folder_optional: folderOptional, delete_folder: deleteFolder }), true;
           }
