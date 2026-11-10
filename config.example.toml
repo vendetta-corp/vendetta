@@ -391,6 +391,12 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
 # claude = "~/.local/bin/claude" # Runs `claude auth status` to refresh near expiry.
+# Your git login for a git host, for machines and instances (docs/plugins.md#claude-proxy).
+# [plugins.claude-proxy.git.hosts."git.example.dev"]
+# username = "you"
+# token = { command = ["/home/you/bin/forge-token"] } # Prints the token; kept in memory only.
+# env = { PROTON_PASS_AGENT_REASON = "Muxscope git proxy" } # Set for the command only.
+# push = true # false: clone and fetch only.
 
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope hud-kitty start`. They read agents from the worker's control

@@ -3,7 +3,7 @@
 An instance is a full Muxscope for another person on this machine: their own Linux
 user, worker, Master, schedules, app/web endpoint, and paired devices. Their Claude uses
 your Claude login through your [Claude proxy](machines.md#your-claude-login), or an
-account of their own. They are its owner; it never sees your agents, and yours never see
+account of their own, and their git uses your [git login](#git) for your git hosts. They are its owner; it never sees your agents, and yours never see
 theirs.
 
 ```sh
@@ -13,6 +13,7 @@ muxscope instance login ana --admin # back to your login, through the Claude pro
 muxscope instance pair ana         # a new pairing code for their app or browser
 muxscope instance list             # each instance's port, worker, and version
 muxscope instance update           # after you deploy: your installed version, workers restarted
+muxscope instance update ana --git own   # their own git login for your git hosts (--git proxy: yours)
 muxscope instance remove ana       # confirm, then their user, home, and serve port go
 muxscope instance rename ana "Ana" # what people see them called
 ```
@@ -40,6 +41,9 @@ Every step checks before it acts, so rerunning a command that failed finishes it
   environment), so their worker, its tmux, and every Claude they start use your login.
   Their own `~/.claude/.credentials.json` is removed. Run `[plugins.claude-proxy]` on your
   side.
+- An `include.path` of `/var/lib/muxscope-claude/ana/host/gitconfig` in their git config
+  (`~/.gitconfig`, or `~/.config/git/config` when only that exists), once: your [git
+  login](#git).
 - `sudo tailscale serve --bg --https=PORT http://127.0.0.1:PORT`, and a pairing code.
 
 A consumer Claude subscription is for one person: serving another person's Claude from
@@ -57,6 +61,21 @@ Their scheduler and notify worker (which serves the app endpoint) are
 config, makes their Claude proxy folder if it is missing (instances made before it need
 one `update`), and restarts both workers; their agents keep running. `--claude` also copies your
 current Claude Code.
+
+## Git
+
+With `[plugins.claude-proxy.git]` on your side ([plugins](plugins.md#claude-proxy)), an
+instance's git, and its machines' git, clone, fetch, and push your git hosts' repos with
+your login, which never leaves your proxy. They can read every repo your login can and,
+unless a host has `push = false`, push to it. Their remotes keep their real URLs: the
+included `gitconfig`, which your proxy keeps in their folder, rewrites them at use. Git
+skips an include whose file is missing, so without the git table their git works as before.
+Their own helpers are never asked for those hosts.
+
+`--git proxy` (the default) or `--git own` on `add` or `update` sets whose login they
+use; `update` sets it up when the registry's choice is not the one last set up, so the
+first `update` after you deploy adds the include to existing instances. With `own`, the
+include goes and their targets get no `git.sock`, their machines' included.
 
 `remove` lists what goes and asks you to type the name (`--confirm NAME` without a
 terminal): the serve port, linger, their processes, their Claude proxy folder in
