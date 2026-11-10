@@ -2015,7 +2015,6 @@ struct CanvasPrompt: View {
     var close: () -> Void
     var stop: (Topic) -> Void
     var resume: (HistoryEntry) -> Void
-    @State private var queueMode = false
     @State private var opened = Int64(Date().timeIntervalSince1970 * 1000)
 
     var body: some View {
@@ -2099,7 +2098,7 @@ struct CanvasPrompt: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
             } else if let topic, topic.state != .exited {
-                Composer(topic: topic.id, replyTo: .constant(nil), queueMode: $queueMode, showsModes: topic.state == .running)
+                Composer(topic: topic.id, replyTo: .constant(nil), running: topic.state == .running, showsModes: topic.state != .running)
             } else {
                 Text(window.topic == nil ? "This agent has no chat yet, so it can't take a prompt from here." : "This agent has exited.")
                     .font(.subheadline)

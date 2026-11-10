@@ -23,8 +23,8 @@ struct Composer: View {
     /// Agents and tasks picked with @, referenced when the message goes.
     @State private var mentioned: [Mention] = []
     @FocusState private var focused: Bool
-    /// Sends go to the chat's queue, for after the agent's turn.
-    @Binding var queueMode: Bool
+    /// The agent's turn runs: Queue keeps what is typed for after it.
+    var running = false
     /// The modes row shows above the field unless the working line carries it.
     var showsModes = true
     /// Icons stop growing before they crowd out the text.
@@ -72,7 +72,7 @@ struct Composer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if !recorder.active && showsModes {
-                ComposerModes(topic: topic, queueMode: $queueMode)
+                ComposerModes(topic: topic)
             }
             // The voice button keeps its place while recording, so its gesture
             // survives the bar replacing the text field.
@@ -109,22 +109,34 @@ struct Composer: View {
                         .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .accessibilityIdentifier("composer")
                 }
+                // While the turn runs: what is typed can wait for after it, once.
+                if running, let topic, canSend, attachments.isEmpty, !recorder.active {
+                    Button(action: enqueue) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: min(iconSize * 0.85, 34)))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Queue for after this turn")
+                    .accessibilityIdentifier("queue-\(topic)")
+                    .transition(.scale.combined(with: .opacity))
+                }
                 // Where Muxscope transcribes nothing, Send stands in for the voice button.
                 if (canSend || !model.listing.transcription) && !recorder.active {
-                    Button(action: queueMode && attachments.isEmpty ? enqueue : send) {
-                        Image(systemName: queueMode && attachments.isEmpty ? "clock.arrow.circlepath" : "arrow.up.circle.fill")
+                    Button(action: send) {
+                        Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: min(iconSize * 1.25, 50)))
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .disabled(!canSend)
-                    .accessibilityLabel(queueMode && attachments.isEmpty ? "Add to Queue" : "Send")
+                    .accessibilityLabel("Send")
                     .accessibilityIdentifier("send")
                     .contextMenu {
-                        if topic != nil && attachments.isEmpty {
+                        if topic != nil && attachments.isEmpty && running {
                             Button(action: send) { Label("Send Now", systemImage: "arrow.up.circle") }
                             Button(action: enqueue) {
-                                Label("Add to Queue", systemImage: "clock.arrow.circlepath")
+                                Label("Queue for After This Turn", systemImage: "clock.arrow.circlepath")
                             }
                         }
                     }
@@ -142,6 +154,7 @@ struct Composer: View {
         }
         .background(Quiet.paper)
         .animation(.quietMotion, value: canSend)
+        .animation(.quietMotion, value: running)
         .animation(.quietMotion, value: recorder.active)
         .animation(.quietMotion, value: replyTo?.id)
         .animation(.quietMotion, value: attachments.count)
@@ -181,7 +194,6 @@ struct Composer: View {
 
     private var placeholder: String {
         if replyTo?.replyPrompt == true { return "Your answer" }
-        if queueMode { return "Queue for after this turn" }
         return topic == nil ? "Message Muxscope" : "Message"
     }
 
@@ -854,12 +866,10 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// Modes beside the message field: talk instead of typing, and, in agent
-/// chats, queue messages for after the agent's turn.
+/// Modes beside the message field: talk instead of typing.
 struct ComposerModes: View {
     @Environment(AppModel.self) private var model
     let topic: String?
-    @Binding var queueMode: Bool
     /// Icon-only, for the working line.
     var compact = false
 
@@ -889,20 +899,6 @@ struct ComposerModes: View {
             .accessibilityLabel("Voice")
             .accessibilityHint("Talk with the agent and hear its replies")
             .accessibilityIdentifier("voice-mode")
-        }
-        if topic != nil {
-            // A chip, filled while on.
-            Button {
-                Haptics.select()
-                queueMode.toggle()
-            } label: {
-                mode(queueMode ? "Queue on" : "Queue", symbol: "clock.arrow.circlepath", active: queueMode)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(queueMode ? "Queue on" : "Queue")
-            .accessibilityAddTraits(queueMode ? .isSelected : [])
-            .accessibilityHint("Sends wait until the agent's turn ends")
-            .accessibilityIdentifier("queue-mode")
         }
     }
 
