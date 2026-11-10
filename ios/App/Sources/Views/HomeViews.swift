@@ -442,14 +442,15 @@ struct NewAgentSheet: View {
         NavigationStack {
             List {
                 if simple {
-                    projectSection
+                    // The message first: the project list can be long.
                     Section {
                         TextField("What should it do?", text: $message, axis: .vertical)
-                            .lineLimit(3...8)
+                            .lineLimit(2...6)
                             .accessibilityIdentifier("new-agent-message")
                     } header: {
                         Text("First message")
                     }
+                    projectSection
                 } else {
                     advanced(managing: managing)
                 }
