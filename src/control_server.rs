@@ -631,7 +631,7 @@ fn serve(
                 "hold_alerts" => hold_alerts(hub, supervision.plugin(peer_pid), connection),
                 "report_shown" => report_shown(hub, supervision.plugin(peer_pid), params),
                 "actions" => Ok(actions(hub)),
-                "set_providers" => {
+                "set_providers" => (|| -> Result<Value> {
                     let plugin = supervision
                         .plugin(peer_pid)
                         .context("set_providers is only available to supervised plugins")?;
@@ -643,11 +643,11 @@ fn serve(
                     );
                     hub.lock().unwrap().publish(&Event::Providers);
                     Ok(json!({}))
-                }
+                })(),
                 "providers" => Ok(crate::connections::list()),
                 // Any caller of this user's, agents included: the CLI and apps connect
                 // and disconnect through it.
-                "provider_call" => {
+                "provider_call" => (|| -> Result<Value> {
                     let provider = params["provider"].as_str().unwrap_or_default().to_owned();
                     let action = params["action"].as_str().unwrap_or_default().to_owned();
                     let (call, answer) =
@@ -662,14 +662,14 @@ fn serve(
                         crate::connections::CALL_TIME
                     };
                     crate::connections::wait(call, &answer, time)
-                }
-                "provider_take" => {
+                })(),
+                "provider_take" => (|| -> Result<Value> {
                     supervision
                         .plugin(peer_pid)
                         .context("provider_take is only available to supervised plugins")?;
                     crate::connections::take(connection, params["call"].as_u64().unwrap_or(0))
-                }
-                "provider_reply" => {
+                })(),
+                "provider_reply" => (|| -> Result<Value> {
                     supervision
                         .plugin(peer_pid)
                         .context("provider_reply is only available to supervised plugins")?;
@@ -683,8 +683,8 @@ fn serve(
                         result,
                     )?;
                     Ok(json!({}))
-                }
-                "provider_targets" => {
+                })(),
+                "provider_targets" => (|| -> Result<Value> {
                     supervision
                         .plugin(peer_pid)
                         .context("provider_targets is only available to supervised plugins")?;
@@ -700,7 +700,7 @@ fn serve(
                         &muxscope_protocol::state_directory(),
                         &crate::connections::machines(),
                     ))
-                }
+                })(),
                 "claude_proxy_targets" => {
                     proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_targets")?;
                     crate::claude_proxy::targets_value()
