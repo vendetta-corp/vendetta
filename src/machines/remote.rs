@@ -143,7 +143,10 @@ fn remove(
     let client = client()?;
     let plan = client.call(
         "container_project_remove_plan",
-        with_instance(instance, json!({"name": name, "delete_folder": delete_folder})),
+        with_instance(
+            instance,
+            json!({"name": name, "delete_folder": delete_folder}),
+        ),
     )?;
     if plan_only {
         println!("{}", serde_json::to_string_pretty(&plan)?);
