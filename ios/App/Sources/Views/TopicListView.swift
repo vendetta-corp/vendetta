@@ -516,7 +516,7 @@ struct TopicListView: View {
                     Haptics.select()
                     model.show(.project(section.title))
                 } label: {
-                    ProjectHeader(section: section, chevron: false, color: model.projectColor(section.title))
+                    SimpleProjectHeader(section: section, color: model.projectColor(section.title))
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens the project")
@@ -1579,6 +1579,42 @@ struct ProjectHeader: View {
     }
 }
 
+/// A project's label in Simple mode: its name, whole (wrapping before it is
+/// cut), then a machine's state only when it is not running, and a small
+/// mark when it is shared.
+struct SimpleProjectHeader: View {
+    @Environment(AppModel.self) private var model
+    var section: TreeSection
+    var color: UInt32? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            ProjectBar(color: color)
+            Text(section.title)
+                .font(Quiet.Fonts.section)
+                .foregroundStyle(Quiet.muted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+                .textCase(nil)
+            if let status = section.status, status != .running { ProjectStatusTag(status: status) }
+            if shared {
+                Image(systemName: "person.2")
+                    .font(.caption2)
+                    .foregroundStyle(Quiet.faint)
+                    .accessibilityLabel("Shared")
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityIdentifier("project-\(section.title)")
+    }
+
+    private var shared: Bool {
+        guard let group = model.listing.groups.values.first(where: { $0.name == section.title }) else { return false }
+        return group.sharedBy != nil || !(model.shares?.given(project: section.title) ?? []).isEmpty
+    }
+}
+
 /// How much of a project's label fits its room. The name says the most, so
 /// where room is short the task and schedule counts go first, then the exited
 /// count, then all but the counts that need the owner; only then is the name
@@ -2151,11 +2187,13 @@ struct MachineMark: View {
 /// When auto-delete removes a stopped conversation, such as "Deletes in 2d",
 /// counting down each minute; nothing for one it leaves alone.
 struct DeletesIn: View {
+    @Environment(AppModel.self) private var model
     var deletesMs: Int64?
     var font: Font = .caption
 
     var body: some View {
-        if let deletesMs {
+        // Simple mode leaves auto-delete's countdown to Advanced.
+        if let deletesMs, !model.simple {
             TimelineView(.everyMinute) { context in
                 if let text = MuxscopeKit.deletesIn(deletesMs, now: context.date) {
                     Text(text)
