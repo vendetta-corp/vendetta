@@ -437,6 +437,8 @@ export function createSharing(d: SharingDeps) {
               origin = "existing";
               // A folder named plain-* is no git repository: the app offers to make it one.
               if (name.startsWith("plain-") && args.make_git !== true) return fail("not_git", `${from.existing} is not a git repository.`), true;
+              // A folder named missing-* is not there, as the worker says.
+              if (name.startsWith("missing-")) return fail("invalid", `${from.existing} does not exist: No such file or directory`), true;
             } else if (typeof from.new === "string") {
               name = from.new;
               origin = "new";

@@ -1,0 +1,33 @@
+// QA 2026-11-10's interface findings, at iPhone size in Chrome and WebKit (as QA ran them), and on a desktop where it differs.
+import { type Page, expect, test } from "@playwright/test";
+
+const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+
+test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, userAgent: IPHONE, deviceScaleFactor: 3 });
+
+/** Opens the app paired, after the mock paths in `setup` (`/reset` first). */
+async function open(page: Page, route = "#/", setup: string[] = []) {
+  await fetch(`${MOCK}/reset`);
+  for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.goto("/" + route);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+}
+
+const sheet = (page: Page) => page.locator("dialog[open]").last();
+
+test("#4 an existing folder the worker refuses says why in the dialog", async ({ page }) => {
+  await open(page, "#/", ["/sharing?on"]);
+  await page.getByRole("button", { name: "More" }).first().tap();
+  await page.getByRole("menuitem", { name: "New container project" }).tap();
+  await sheet(page).getByRole("radio", { name: "Existing folder" }).tap();
+  await sheet(page).getByRole("textbox", { name: "Folder" }).fill("~/projects/missing-notes");
+  await sheet(page).getByRole("button", { name: "Create" }).tap();
+  await expect(sheet(page).getByRole("alert")).toHaveText("~/projects/missing-notes does not exist: No such file or directory");
+  // Still the form, to put it right: a changed folder clears it.
+  await sheet(page).getByRole("textbox", { name: "Folder" }).fill("~/projects/notes");
+  await expect(sheet(page).getByRole("alert")).toHaveCount(0);
+});
