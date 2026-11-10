@@ -624,7 +624,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.running.remove(topic)
                 Self.interrupted.insert(topic)
                 // The chat's newest message is marked for every device.
-                if let marked = snapshot()["messages"].array?.last(where: { $0["topic"].string == topic }) {
+                if let marked = snapshot()["messages"].array?.first(where: { $0["topic"].string == topic && $0["interrupted"] == true }) {
                     event(["type": "edit", "message": marked])
                 }
                 value = [:]
@@ -1547,7 +1547,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         var all = messages + sharing.messages(message)
         // As the plugin: an interrupted turn's chat keeps the mark on its newest message.
         for topic in Self.interrupted {
-            if let index = all.lastIndex(where: { $0["topic"].string == topic }), case .object(var marked) = all[index] {
+            let newest = all.indices.filter { all[$0]["topic"].string == topic }
+                .max { (all[$0]["ts"].number ?? 0) < (all[$1]["ts"].number ?? 0) }
+            if let index = newest, case .object(var marked) = all[index] {
                 marked["interrupted"] = true
                 all[index] = .object(marked)
             }
