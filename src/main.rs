@@ -4,6 +4,7 @@ mod alerts;
 mod auto_delete;
 mod canvas;
 mod canvas_ui;
+mod capabilities;
 mod chooser_layout;
 mod claude_bridge;
 mod claude_install;

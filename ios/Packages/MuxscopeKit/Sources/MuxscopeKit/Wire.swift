@@ -902,6 +902,34 @@ public struct WireInstanceAddress: Codable, Equatable, Sendable {
 	}
 }
 
+public enum WireCapabilityName: String, Codable, Equatable, Sendable {
+	/// The admin's Claude login, through the Claude proxy.
+	case claude
+	/// The admin's git login for its git hosts.
+	case git
+	/// The admin's transcription and narration.
+	case voice
+}
+
+/// One of the admin's capabilities a person can take through the admin, on
+/// unless turned off (`people` action `share`, admin only).
+public struct WireInstanceCapability: Codable, Equatable, Sendable {
+	public let name: WireCapabilityName
+	/// They take it from the admin; off, they use their own.
+	public let on: Bool
+	/// The choice is set up on their side; until then an update is due.
+	public let applied: Bool
+	/// The admin has it configured to give.
+	public let available: Bool
+
+	public init(name: WireCapabilityName, on: Bool, applied: Bool, available: Bool) {
+		self.name = name
+		self.on = on
+		self.applied = applied
+		self.available = available
+	}
+}
+
 /// One person's instance, as the admin's People screen lists it.
 public struct WireInstance: Codable, Equatable, Sendable {
 	public let name: String
@@ -921,8 +949,10 @@ public struct WireInstance: Codable, Equatable, Sendable {
 	public let projects: [WireInstanceProject]
 	/// Their tailnet address, while the Tailscale plugin serves it.
 	public let address: WireInstanceAddress?
+	/// What they take from the admin, one entry per capability, in order.
+	public let capabilities: [WireInstanceCapability]
 
-	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?) {
+	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?, capabilities: [WireInstanceCapability]) {
 		self.name = name
 		self.display_name = display_name
 		self.uid = uid
@@ -935,6 +965,7 @@ public struct WireInstance: Codable, Equatable, Sendable {
 		self.link = link
 		self.projects = projects
 		self.address = address
+		self.capabilities = capabilities
 	}
 }
 

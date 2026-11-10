@@ -612,6 +612,7 @@ fn run(
                 );
             }
             crate::voice_share::offer_narration(config.plugins.get("messaging"));
+            crate::capabilities::configure(&config);
             Some(server)
         }
         Err(error) if plugins_enabled => {
