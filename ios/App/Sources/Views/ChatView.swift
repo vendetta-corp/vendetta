@@ -30,8 +30,6 @@ struct ChatView: View {
     /// Searching inside this chat: the query and which match is shown.
     @State private var finding: String?
     @State private var match = 0
-    /// Sends go to the queue; shared by the composer and the working line.
-    @State private var queueMode = false
     /// What agents write between a prompt and the final reply folds into one row, in every chat.
     @AppStorage(ChatView.foldKey) private var foldResponses = false
     /// The agents' thinking in chats, on this device.
@@ -375,7 +373,7 @@ struct ChatView: View {
                             queued: feed.queued ? topic : nil
                         ) {
                             if model.voiceMode?.topic != topic {
-                                ComposerModes(topic: topic, queueMode: $queueMode, compact: true)
+                                ComposerModes(topic: topic, compact: true)
                             }
                         }
                             .transition(.opacity)
@@ -387,7 +385,7 @@ struct ChatView: View {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)
                     } else {
-                        Composer(topic: topic, replyTo: $replyTo, queueMode: $queueMode, showsModes: !running)
+                        Composer(topic: topic, replyTo: $replyTo, running: running, showsModes: !running)
                     }
                 }
                 .animation(.quietMotion, value: running)
