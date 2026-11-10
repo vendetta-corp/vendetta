@@ -106,7 +106,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         return .object(fields)
     }
     /// Chats whose running turn the interrupt action ended, shown ready.
-    nonisolated(unsafe) static var interrupted: Set<String> = []
+    /// (`MUX_INTERRUPTED=t-running` starts with that chat's turn interrupted, for isim.)
+    nonisolated(unsafe) static var interrupted: Set<String> =
+        ProcessInfo.processInfo.environment["MUX_INTERRUPTED"].map { [$0] } ?? []
     /// Chat pictures as the avatar action set them, and uploaded images by blob ID.
     nonisolated(unsafe) static var pictures: [String: JSON] = [:]
     nonisolated(unsafe) static var pictureData: [String: Data] = [:]
@@ -612,7 +614,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "interrupt":
                 // As the server: only a running turn ends, and the chat then shows the agent
-                // ready; nothing is added to it.
+                // ready; nothing is added to it, and its newest message is marked.
                 let topic = frame["args"]["topic"].string ?? ""
                 guard snapshot()["topics"].array?.first(where: { $0["id"].string == topic })?["state"] == "running" else {
                     push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
@@ -621,6 +623,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 Self.running.remove(topic)
                 Self.interrupted.insert(topic)
+                // The chat's newest message is marked for every device.
+                if let marked = snapshot()["messages"].array?.last(where: { $0["topic"].string == topic }) {
+                    event(["type": "edit", "message": marked])
+                }
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "overview":
@@ -1538,7 +1544,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             return .object(object)
         } + sharing.groups)
         snapshot["topics"] = .array(topics + sharing.topics { Self.topic($0, $1, $2, group: $3) })
-        snapshot["messages"] = .array(messages + sharing.messages(message))
+        var all = messages + sharing.messages(message)
+        // As the plugin: an interrupted turn's chat keeps the mark on its newest message.
+        for topic in Self.interrupted {
+            if let index = all.lastIndex(where: { $0["topic"].string == topic }), case .object(var marked) = all[index] {
+                marked["interrupted"] = true
+                all[index] = .object(marked)
+            }
+        }
+        snapshot["messages"] = .array(all)
         snapshot["root_read"] = "0"
         return .object(snapshot)
     }

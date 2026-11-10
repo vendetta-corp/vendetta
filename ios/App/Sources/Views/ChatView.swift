@@ -222,6 +222,9 @@ struct ChatView: View {
                             .padding(.top, 80)
                     }
                     let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    // Where an app interrupted a turn: under the last shown message at or before it.
+                    let shown = rows.flatMap(\.messages)
+                    let interruptMarks = Message.interruptedAt(all: messages, shown: shown)
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         let start = row.messages[0]
                         if index == 0 || !Calendar.current.isDate(rows[index - 1].messages.last!.date, inSameDayAs: start.date) {
@@ -258,16 +261,17 @@ struct ChatView: View {
                                 .id(row.id)
                             }
                         }
+                        // Where an app interrupted the turn, kept with the chat for every device.
+                        if row.messages.contains(where: { interruptMarks.contains($0.id) }) {
+                            InterruptedMark()
+                        }
                     }
-                    // This device ended the turn: said under its last message, until a newer one.
-                    if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }) {
-                        Label("Interrupted", systemImage: "stop.circle")
-                            .font(Quiet.Fonts.meta)
-                            .foregroundStyle(Quiet.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .accessibilityIdentifier("interrupted")
+                    // This device ended the turn: said under its last message, until a newer one
+                    // or until the server marks that message itself.
+                    if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }),
+                        !(shown.last.map { interruptMarks.contains($0.id) } ?? false)
+                    {
+                        InterruptedMark()
                     }
                     Color.clear.frame(height: 1).id("bottom")
                         .background(ScrollViewProbe { puller.attach($0) })
@@ -2147,5 +2151,18 @@ struct AgentInfoSheet: View {
             }
         }
         .padding(.vertical, 8)
+    }
+}
+
+/// Where the owner interrupted the agent's turn, under the turn's last message.
+struct InterruptedMark: View {
+    var body: some View {
+        Label("Interrupted", systemImage: "stop.circle")
+            .font(Quiet.Fonts.meta)
+            .foregroundStyle(Quiet.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .accessibilityIdentifier("interrupted")
     }
 }
