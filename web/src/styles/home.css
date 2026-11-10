@@ -1,8 +1,10 @@
 /* wp-chat: the new-agent dialog from a project, the Overview's projects, a project's search, and the alert banner. */
 
 /* Opened from a project: that one alone, with Start, until the owner asks for another. */
+/* The one project offered keeps its row: short of room, the dialog scrolls instead of squeezing it to a sliver. */
 .dialog--create .project-picker.is-lone {
   min-height: 0;
+  flex: none;
 }
 .project-option__start {
   flex: none;
