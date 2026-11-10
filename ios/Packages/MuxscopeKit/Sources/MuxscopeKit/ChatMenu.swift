@@ -34,7 +34,23 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// what stays the sharer's (rename, keep, picture, teams, stop, delete);
     /// while the sharer cannot be reached, nothing that sends.
     public static func menu(
-        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true
+        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true, simple: Bool = false
+    ) -> [[ChatAction]] {
+        let sections = fullMenu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice)
+        guard simple else { return sections }
+        return sections.map { $0.filter { !simpleHidden.contains($0) } }.filter { !$0.isEmpty }
+    }
+
+    /// What Simple mode leaves to Advanced: pins, keeping, an agent's status and
+    /// terminal, its picture, interrupting from a menu (Stop sits in the
+    /// composer), and anything about teams.
+    public static let simpleHidden: Set<ChatAction> = [
+        .interrupt, .pin, .unpin, .keep, .unkeep, .status, .terminal, .picture,
+        .removeFromManager, .teamChoices, .stopManaging,
+    ]
+
+    static func fullMenu(
+        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool, voice: Bool
     ) -> [[ChatAction]] {
         let access = topic.access
         if !access.manages {
