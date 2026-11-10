@@ -242,6 +242,8 @@ final class AppModel {
     /// Every person's instance, as the admin's People screen last read them.
     var instances: [WireInstance]?
     var instancesError: String?
+    /// The People screen's capability switches being switched, their jobs, and refusals.
+    var capabilitySwitches = CapabilitySwitches()
     /// Container projects by person: "" for this person's own.
     var containerProjects: [String: [WireContainerProject]] = [:]
     var containerProjectsError: [String: String] = [:]

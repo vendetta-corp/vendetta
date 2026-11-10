@@ -294,11 +294,12 @@ final class SharingTests: XCTestCase {
                     "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8744, "web_url": "https://desk:8744",
                     "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                     "projects": [["name": "garden", "machine": ["name": "garden", "state": "stopped"]], ["name": "notes"]],
+                    "capabilities": [],
                 ],
                 [
                     "name": "ben", "display_name": "Ben", "port": 8745, "web_url": "https://desk:8745",
                     "state": "incomplete: service", "worker_running": false, "endpoint_up": false, "current": false,
-                    "link": "unreachable", "projects": [],
+                    "link": "unreachable", "projects": [], "capabilities": [],
                     "address": [
                         "state": "waiting", "service": "svc:muxscope-ben", "web_url": "https://desk:8745/",
                         "port_web_url": "https://desk:8745/", "service_web_url": nil,
@@ -315,6 +316,97 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(instances.map(\.status), ["Up · Current", "Worker down · Update available · incomplete: service"])
         XCTAssertEqual(instances[0].projects[0].machine?.state, .stopped)
         XCTAssertNil(instances[0].projects[1].machine)
+    }
+
+    // MARK: Capabilities
+
+    func instance(_ capabilities: [JSON]) -> JSON {
+        [
+            "instances": [
+                [
+                    "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8744, "web_url": "https://desk:8744",
+                    "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
+                    "projects": [], "capabilities": .array(capabilities),
+                ]
+            ]
+        ]
+    }
+
+    /// Each capability reads its switch, its label, and its quiet hint; one a
+    /// newer worker gives is skipped, never the person with it.
+    func testCapabilitiesReadInOrderAndUnknownOnesAreSkipped() throws {
+        let instances = WireInstance.list(instance([
+            ["name": "claude", "on": true, "applied": true, "available": true],
+            ["name": "printer", "on": true, "applied": true, "available": true],
+            ["name": "git", "on": false, "applied": false, "available": true],
+            ["name": "voice", "on": true, "applied": true, "available": false],
+        ]))
+        let capabilities = try XCTUnwrap(instances.first).capabilities
+        XCTAssertEqual(capabilities.map(\.name), [.claude, .git, .voice])
+        XCTAssertEqual(capabilities.map(\.name.label), ["Claude", "Git", "Voice"])
+        XCTAssertEqual(capabilities.map(\.on), [true, false, true])
+        XCTAssertEqual(capabilities.map(\.hint), [nil, "Pending update", "Not set up on your side"])
+    }
+
+    func testShareSendsTheCapabilityAndTheSwitch() {
+        XCTAssertEqual(
+            SharingRequest.shareCapability(name: "ana", capability: .voice, on: false).fields,
+            ["type": "people", "action": "share", "args": ["name": "ana", "capability": "voice", "on": false]])
+        XCTAssertEqual(
+            CapabilityShare(instance: "ana", capability: .claude, on: true).request.fields["args"],
+            ["name": "ana", "capability": "claude", "on": true])
+        XCTAssertFalse(RequestRetry.isRead(SharingRequest.shareCapability(name: "ana", capability: .git, on: true).fields))
+        XCTAssertEqual(CapabilityShare(instance: "ana", capability: .voice, on: false).title("Ana"), "Turning Voice off for Ana")
+    }
+
+    func shareJob(_ id: String, _ state: WireJobState) -> WireJob {
+        WireJob(
+            id: id, kind: .instanceUpdate, instance: nil, target: "ana", step: state == .running ? "copy" : "installed",
+            steps: ["copy", "setup", "restart", "installed"], state: state, error: nil, started_ms: 1, ended_ms: nil, pairing: nil)
+    }
+
+    /// The switch shows what was asked while the request is out and its job
+    /// runs; once the job ends, the registry as `instances` says, never a guess.
+    func testASwitchFollowsItsJobThenTheRegistry() {
+        let voice = WireInstanceCapability(name: .voice, on: true, applied: true, available: true)
+        let off = CapabilityShare(instance: "ana", capability: .voice, on: false)
+        var switches = CapabilitySwitches()
+        XCTAssertEqual(switches.shown(voice, instance: "ana", jobs: Jobs()), .init(on: true, busy: false))
+
+        switches.asked(off)
+        XCTAssertEqual(switches.shown(voice, instance: "ana", jobs: Jobs()), .init(on: false, busy: true))
+        // Another person's voice is untouched.
+        XCTAssertEqual(switches.shown(voice, instance: "ben", jobs: Jobs()), .init(on: true, busy: false))
+
+        switches.began(off, job: "j1")
+        XCTAssertEqual(switches.started["j1"], off)
+        // Not yet in the jobs list, then running: still the value asked for.
+        XCTAssertEqual(switches.shown(voice, instance: "ana", jobs: Jobs()), .init(on: false, busy: true))
+        let running = Jobs([shareJob("j1", .running)])
+        XCTAssertEqual(switches.shown(voice, instance: "ana", jobs: running), .init(on: false, busy: true))
+        switches.reread(jobs: running)
+        XCTAssertNotNil(switches.pending[.init("ana", .voice)])
+
+        // Ended, before `instances` is read again: the registry as last read.
+        let failed = Jobs([shareJob("j1", .failed)])
+        XCTAssertEqual(switches.shown(voice, instance: "ana", jobs: failed), .init(on: true, busy: true))
+        switches.reread(jobs: failed)
+        XCTAssertEqual(switches.shown(voice, instance: "ana", jobs: failed), .init(on: true, busy: false))
+        let turnedOff = WireInstanceCapability(name: .voice, on: false, applied: true, available: true)
+        XCTAssertEqual(switches.shown(turnedOff, instance: "ana", jobs: failed), .init(on: false, busy: false))
+    }
+
+    /// A refusal leaves the switch as the registry says and is shown until the next switch.
+    func testARefusalLeavesTheSwitchAsTheRegistrySays() {
+        let git = WireInstanceCapability(name: .git, on: true, applied: true, available: true)
+        let off = CapabilityShare(instance: "ana", capability: .git, on: false)
+        var switches = CapabilitySwitches()
+        switches.asked(off)
+        switches.refused(off, "Run `muxscope instance update` in a terminal once: sudo asks for a password.")
+        XCTAssertEqual(switches.shown(git, instance: "ana", jobs: Jobs()), .init(on: true, busy: false))
+        XCTAssertEqual(switches.refusals["ana"], "Run `muxscope instance update` in a terminal once: sudo asks for a password.")
+        switches.asked(off)
+        XCTAssertNil(switches.refusals["ana"])
     }
 
     func testNamesAreCheckedAsTheWorkerChecksThem() {
@@ -481,7 +573,8 @@ final class SharingTests: XCTestCase {
         let instances = [
             WireInstance(
                 name: "nora", display_name: "Nora", uid: 1001, port: 8744, web_url: "https://h:8744", state: "ready",
-                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil)
+                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil,
+                capabilities: [])
         ]
         for taken in ["test", "TEST", "Nora", " nora ", "Test"] {
             XCTAssertTrue(personNameTaken(taken, people: people, instances: instances), taken)
