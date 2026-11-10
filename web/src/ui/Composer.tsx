@@ -514,7 +514,9 @@ export function Composer({
 
   const canSend = !!text.trim() || attachments.length > 0;
   // One message for after this turn, never a mode: only while the turn runs, and only text.
-  const queues = running && !!topic && !attachments.length && !!text.trim();
+  // Simple mode has no queue: Send sends, which agents take mid-turn too.
+  const simple = useApp((s) => s.simple);
+  const queues = running && !simple && !!topic && !attachments.length && !!text.trim();
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
 
   const send = () => {
@@ -622,7 +624,7 @@ export function Composer({
                 }
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  if ((event.ctrlKey || event.metaKey) && topic) enqueue();
+                  if ((event.ctrlKey || event.metaKey) && topic && !simple) enqueue();
                   else send();
                 }
                 if (event.key === "Escape" && replyTo) setReplyTo(undefined);
@@ -635,7 +637,7 @@ export function Composer({
                 setAttachments((a) => [...a, ...prepared]);
               }}
             />
-            {!running && <ComposerModes topic={topic} />}
+            {!running && !simple && <ComposerModes topic={topic} />}
             {queues && (
               <Button variant="ghost" className="composer__queue" icon={<ListPlus size={18} />} label="Queue for after this turn" title={`Queue for after this turn (${mod}+Enter)`} onClick={() => void enqueue()} />
             )}
@@ -651,7 +653,7 @@ export function Composer({
             type="button"
             className="send-button"
             onClick={send}
-            onContextMenu={topic && !attachments.length ? sendMenu.fromContext : undefined}
+            onContextMenu={topic && !attachments.length && !simple ? sendMenu.fromContext : undefined}
             aria-label="Send"
             title={`Send (Enter). ${topic ? `Queue for after the turn with ${mod}+Enter` : ""}`}
           >
