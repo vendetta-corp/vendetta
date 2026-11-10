@@ -251,6 +251,15 @@ describe("parsers", () => {
     expect(machineName(folderName("~/projects/MyApp/"))).toBe("myapp");
   });
 
+  test("removing a person's steps say what goes, never how they were added", () => {
+    for (const step of ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]) {
+      const label = stepLabel(step, "instance_remove");
+      expect(label, step).not.toMatch(/^(Make|Give|Let|Serve|Record|Add|Copy|Set up|Start)/);
+    }
+    expect(stepLabel("user", "instance_remove")).toBe("Remove their Linux user");
+    expect(stepLabel("user", "instance_add")).toBe("Make their Linux user");
+  });
+
   // The worker's own cases (crates/protocol), which the iOS kit runs too.
   const names = Object.values(import.meta.glob<{ typed: string; name: string | null }[]>("../../../fixtures/machine-names.json", { eager: true, import: "default" }))[0] ?? [];
   test("typed project names fold as the worker folds them", () => {

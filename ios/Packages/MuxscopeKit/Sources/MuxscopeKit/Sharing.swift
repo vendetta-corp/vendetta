@@ -289,10 +289,6 @@ public struct RemovalPlan: Equatable, Sendable {
     }
 }
 
-/// What removing a person takes away, said plainly before the plan's lines.
-public func removalWarning(_ displayName: String) -> String {
-    "\(displayName)'s home goes: their conversations, chats, paired devices, and their container projects with their clones."
-}
 
 // MARK: Container projects
 
