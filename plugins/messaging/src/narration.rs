@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use muxscope_credentials::TokenSource;
 use muxscope_voice::Reading;
 pub(crate) use muxscope_voice::{Audio, Voice};
-use muxscope_voice::{CHUNK_CHARS, ENDPOINT, ElevenLabs, ElevenLabsSettings};
+use muxscope_voice::{CHUNK_CHARS, ElevenLabs, ElevenLabsSettings};
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
@@ -55,6 +55,9 @@ pub(crate) struct Settings {
     pub timeout_seconds: u64,
     /// A small model that first turns the reply into something made for listening.
     pub rewrite: Option<RewriteSettings>,
+    /// Tests only: a stand-in voice service at an `http://` loopback address.
+    #[serde(default)]
+    pub endpoint: Option<String>,
 }
 
 /// Extra environment for a rewrite command.
@@ -201,6 +204,7 @@ impl Settings {
 
 pub(crate) fn validate(settings: &Settings) -> Result<()> {
     settings.voice_settings().validate()?;
+    muxscope_voice::endpoint(settings.endpoint.as_deref())?;
     if let Some(rewrite) = &settings.rewrite {
         validate_rewrite(rewrite)?;
     }
@@ -432,7 +436,10 @@ pub(crate) struct Narrator {
 pub(crate) fn create(settings: &Settings, directory: &std::path::Path) -> Result<Narrator> {
     validate(settings)?;
     let voice = match settings.provider {
-        Provider::ElevenLabs => Box::new(ElevenLabs::new(&settings.voice_settings(), ENDPOINT)),
+        Provider::ElevenLabs => Box::new(ElevenLabs::new(
+            &settings.voice_settings(),
+            &muxscope_voice::endpoint(settings.endpoint.as_deref())?,
+        )),
     };
     let rewrite = settings
         .rewrite
@@ -932,6 +939,7 @@ mod tests {
             model: default_model(),
             timeout_seconds: 10,
             rewrite: None,
+            endpoint: None,
         }
     }
 
