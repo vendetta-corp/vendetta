@@ -2037,6 +2037,12 @@ function handle(ws: any, frame: J) {
         later(() => receipt(owner, "waiting"), after);
         later(() => owner.receipt === "waiting" && receipt(owner, "read"), after + 900);
       }
+      // A prompt to a conversation that is not running resumes it first, as messaging does: starting, then the turn.
+      if (topic && topics[topic].state === "exited") {
+        later(() => setState(topic, "starting"), 1200);
+        later(() => turn(topic, frame.text ?? ""), 2400);
+        return;
+      }
       if (topic) turn(topic, frame.text ?? "");
       else reply(null, "The root chat takes Muxscope commands.", 500, { format: "plain" });
       return;

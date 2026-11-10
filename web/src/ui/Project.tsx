@@ -10,7 +10,7 @@ import { foldTeams } from "../kit/teams";
 import { filesOf } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, ProjectTile, SkeletonRows } from "./common";
-import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps, useResumeEnded } from "./Sidebar";
+import { HistoryRow, LaunchRow, NewAgentDialog, TopicRow, resumeConfirmation, teamProps } from "./Sidebar";
 import { ProjectFileCard } from "./ProjectFiles";
 import { ProjectSharing, useSharedStart } from "./Sharing";
 import { usePullToRefresh } from "./touch";
@@ -77,15 +77,15 @@ export function Project({ project }: { project: string }) {
   // Folded teams show only their managers, as in the chat list.
   // Simple has no teams: members are ordinary chats, newest first.
   const flat = (list: chat.TreeRow[]) => ({ rows: [...list].sort((a, b) => chat.activity(state, b.topic) - chat.activity(state, a.topic)).map((r) => ({ ...r, depth: 0 })), teams: new Map() as ReturnType<typeof foldTeams>["teams"] });
-  const shownLive = simple ? flat(live) : foldTeams(live, foldedTeams);
-  const shownExited = simple ? flat(exited) : foldTeams(exited, foldedTeams);
-  const resumeEnded = useResumeEnded(setConfirm);
+  // Simple lists every chat together, running or not: one that is not resumes with the next message.
+  const shownLive = simple ? flat([...live, ...exited]) : foldTeams(live, foldedTeams);
+  const shownExited = simple ? flat([]) : foldTeams(exited, foldedTeams);
   const row =
     (teams: typeof shownLive.teams) =>
     ({ topic, depth }: chat.TreeRow) =>
       simple ? (
         // Simple: every chat on its own, an ended one resuming on a tap.
-        <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} onOpen={topic.state === "exited" ? () => void resumeEnded(topic) : undefined} />
+        <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} />
       ) : (
         <TopicRow
           key={topic.id}
@@ -146,10 +146,10 @@ export function Project({ project }: { project: string }) {
             )}
           </nav>
           {!searching && !simple && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
-          {live.length + launches.length > 0 && (
-            <section className="project-group" aria-label="Agents">
+          {shownLive.rows.length + launches.length > 0 && (
+            <section className="project-group" aria-label={simple ? "Chats" : "Agents"}>
               <h2>
-                Agents <span className="num muted">{live.length + launches.length}</span>
+                {simple ? "Chats" : "Agents"} <span className="num muted">{shownLive.rows.length + launches.length}</span>
               </h2>
               <div className="list">
                 {launches.map((launch) => (
@@ -159,10 +159,10 @@ export function Project({ project }: { project: string }) {
               </div>
             </section>
           )}
-          {exited.length > 0 && (
-            <section className="project-group" aria-label={simple ? "Ended" : "Exited"}>
+          {exited.length > 0 && !simple && (
+            <section className="project-group" aria-label="Exited">
               <h2>
-                {simple ? "Ended" : "Exited"} <span className="num muted">{exited.length}</span>
+                Exited <span className="num muted">{exited.length}</span>
               </h2>
               <div className="list">{shownExited.rows.map(row(shownExited.teams))}</div>
             </section>

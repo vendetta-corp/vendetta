@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel, turnStart } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
@@ -196,6 +196,16 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     if (running) setSeen(Date.now());
   }, [running, topic]);
   const since = running ? turnStart(expanded, seen) : undefined;
+  // Simple's working line: a message sent to a conversation that is not running starts it, quietly.
+  const [now, setNow] = useState(() => Date.now());
+  const resumable = simple && info?.state === "exited";
+  useEffect(() => {
+    if (!resumable) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, [resumable, expanded.length]);
+  const simpleLine = simple && info ? simpleWorking(info.state, expanded, now) : undefined;
   const separate = useMemo(() => groupingImages(expanded.filter((m) => !isStatus(m))), [expanded]);
   // Each resolved question reads as one line, its pages and typed replies inside.
   const messages = useMemo(() => groupingQuestions(separate), [separate]);
@@ -399,7 +409,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             : [
           separator,
           ...(info?.declared && startable(info.declared) ? [{ label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => void store.startDeclared(info.declared!.folder, info.declared!.id, name) }] : []),
-          {
+          ...(simple && info?.state !== "running" && info?.state !== "starting" ? [] : [{
             label: info?.declared ? "Pause agent" : "Stop agent",
             icon: <StopCircle size={15} />,
             danger: true,
@@ -412,7 +422,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                 danger: true,
                 onConfirm: () => void store.stopAgent(topic),
               }),
-          },
+          }]),
           {
             label: "Delete agent and chat",
             icon: <Trash2 size={15} />,
@@ -483,7 +493,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       }}
     >
       <header className="chat__head">
-        <ChatMark master={info?.master} state={info?.state} avatar={info?.avatar} dim={machineDown(info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
+        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={machineDown(info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>
@@ -507,8 +517,13 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             {tagBelow && <TeamTags topic={topic} link className="chat__tag line-tag" />}
             {info ? (
               <>
-                <StateGlyph state={info.state} size={8} />
-                <span className="chat__state">{stateLabel[info.state]}</span>
+                {/* Simple says only that the agent works or needs you; ready and not running look alike. */}
+                {!(simple && simpleState(info.state) === "idle") && (
+                  <>
+                    <StateGlyph state={simple ? simpleState(info.state) : info.state} size={8} />
+                    <span className="chat__state">{simple && info.state === "starting" ? "Starting…" : stateLabel[simple ? simpleState(info.state) : info.state]}</span>
+                  </>
+                )}
                 <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />
                 {project && <span className="chat__project">{project}</span>}
                 {shared ? <span className="chat__shared">Shared by {shared.by}</span> : sharedWith(info.shares) && <span className="chat__shared">{sharedWith(info.shares)}</span>}
@@ -662,7 +677,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && <QueueBar topic={topic} />}
-        {running && <WorkingBar since={since} status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {(simple ? !!simpleLine : running) && <WorkingBar label={simple ? simpleLine : undefined} since={running ? since : undefined} status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {shared && blocked ? (
           <SharedInputLine shared={shared} />
         ) : voiceHere ? (

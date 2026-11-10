@@ -60,34 +60,57 @@ for (const size of sizes) {
       await shot(page, "home");
     });
 
-    test(`an ended chat sits greyed in its project and a tap resumes it (${size.name})`, async ({ page }) => {
+    test(`a chat whose agent is not running looks like any other, opens, and takes a message (${size.name})`, async ({ page }) => {
       await open(page);
-      const project = page.locator(".sidebar").getByRole("region", { name: "muxscope", exact: true });
-      const ended = project.locator(".row", { hasText: "Health check" });
-      await expect(ended).toBeVisible();
-      await expect(ended.locator(".row__subtitle")).toHaveText(/^Ended · All nodes are healthy/);
+      const home = page.locator(".sidebar");
+      const asleep = home.locator(".row", { hasText: "Health check" });
+      const ready = home.locator(".row", { hasText: "Checkout copy" });
+      await expect(asleep).toBeVisible();
+      // No "Ended" or "Exited", and the same mark as a ready agent's.
+      await expect(asleep).not.toContainText(/Ended|Exited/);
+      await expect(asleep.locator(".row__subtitle")).toHaveText(/^All nodes are healthy/);
+      const mark = (row: typeof asleep) => row.locator(".q-mark").evaluate((el) => el.className + "|" + el.innerHTML);
+      expect(await mark(asleep)).toBe(await mark(ready));
       // No auto-delete countdown, no counts, and a running machine is not named in its header.
-      await expect(page.locator(".sidebar .deletes-in")).toHaveCount(0);
-      await expect(page.locator(".sidebar .project__counts")).toHaveCount(0);
-      await press(ended);
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.getByRole("heading", { name: "Resume Health check?" })).toBeVisible();
-      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(home.locator(".deletes-in")).toHaveCount(0);
+      await expect(home.locator(".project__counts")).toHaveCount(0);
+      // Its menu has no Stop while it does not work; Delete stays.
+      await press(asleep.getByRole("button", { name: "Actions for Health check" }));
+      const items = (await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+      expect(items).toContain("Delete agent and chat");
+      expect(items).not.toContain("Stop agent");
+      await page.keyboard.press("Escape");
+      if (await page.getByRole("menu").count()) await page.mouse.click(5, 5);
+      // A tap opens it, with nothing to confirm.
+      await press(asleep.locator(".row__link"));
+      await expect(page).toHaveURL(/#\/topic\/t8/);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      const chat = page.getByRole("main", { name: "Health check" });
+      await expect(chat.locator(".chat__state")).toHaveCount(0);
+      await press(chat.getByRole("button", { name: "More" }).first());
+      expect((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0].trim())).not.toContain("Stop agent");
+      await page.keyboard.press("Escape");
+      // Writing to it resumes it quietly: Starting…, then the reply.
+      await chat.getByLabel("Message", { exact: true }).fill("Are the nodes still healthy?");
+      await chat.getByLabel("Message", { exact: true }).press("Enter");
+      await expect(chat.locator(".working__label")).toHaveText("Starting…");
+      await shot(page, "resuming");
+      await expect(chat.locator(".message--agent", { hasText: "Here is my answer to Are the nodes still healthy?" })).toBeVisible({ timeout: 15_000 });
+      await expect(chat.locator(".working")).toHaveCount(0);
     });
 
-    test(`a refused send says why in the worker's words, and its ended chat stays ended (${size.name})`, async ({ page }) => {
+    test(`a refused send says why in the worker's words (${size.name})`, async ({ page }) => {
       await open(page, "#/topic/t8");
-      const why = "Saved conversation is missing; resume its exact transcript locally.";
+      const why = "This conversation's project was removed; delete it or start a new chat";
       await fetch(`${MOCK}/fail?request=prompt&message=${encodeURIComponent(why)}`);
       const chat = page.getByRole("main", { name: "Health check" });
       await chat.getByLabel("Message", { exact: true }).fill("Are you there?");
       await chat.getByLabel("Message", { exact: true }).press("Enter");
       const mine = chat.locator(".message--owner", { hasText: "Are you there?" });
       await expect(mine.getByRole("status")).toHaveText(`Not sent: ${why}`);
+      // Nothing starts.
+      await expect(chat.locator(".working")).toHaveCount(0);
       await shot(page, "refused");
-      if (phone) await page.goBack();
-      const row = page.locator(".sidebar .row", { hasText: "Health check" });
-      await expect(row.locator(".row__subtitle")).toHaveText(/^Ended · /);
     });
 
     test(`New agent asks only for a project and a first message (${size.name})`, async ({ page }) => {
@@ -141,6 +164,8 @@ for (const size of sizes) {
       const items = await page.getByRole("menuitem").allInnerTexts();
       const labels = items.map((t) => t.split("\n")[0].trim());
       expect(labels).toContain("Search in chat");
+      // It works: Stop is there, as in the composer.
+      expect(labels).toContain("Stop agent");
       for (const gone of ["Interrupt", "Voice mode", "Check status", "Usage & Context", "View terminal", "Change picture…", "Keep", "Team model & effort…", "Remove from manager", "Refresh", "Collapse in-between responses"])
         expect(labels).not.toContain(gone);
       await shot(page, "chat-menu");

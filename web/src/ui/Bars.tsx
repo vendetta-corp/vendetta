@@ -118,7 +118,7 @@ function Elapsed({ since }: { since: number }) {
   return <span className="working__elapsed num">{elapsedText(now - since)}</span>;
 }
 
-export function WorkingBar({ status, tools = [], accessory, since }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode; since?: number }) {
+export function WorkingBar({ status, tools = [], accessory, since, label = "Working" }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode; since?: number; label?: string }) {
   const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
   const summary = status?.plan;
   const footer = status?.footer;
@@ -140,7 +140,7 @@ export function WorkingBar({ status, tools = [], accessory, since }: { status?: 
           }}
         >
           <Dots />
-          <span className="working__label">Working</span>
+          <span className="working__label">{label}</span>
           {since !== undefined && <Elapsed since={since} />}
           {/* One line: the call in flight, then the todo's progress and its current step. */}
           {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} done={tool.call.done} title={tools.map(toolText).join("\n")} />}
