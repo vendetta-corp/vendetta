@@ -58,8 +58,7 @@ pub fn command(command: &Command) -> Option<Result<()>> {
             }
             ProjectCommand::Remove {
                 name,
-                purge,
-                force,
+                delete_folder,
                 plan,
                 confirm,
                 instance,
@@ -69,8 +68,7 @@ pub fn command(command: &Command) -> Option<Result<()>> {
                 return Some(remove(
                     instance,
                     name,
-                    *purge,
-                    *force,
+                    *delete_folder,
                     *plan,
                     confirm.as_deref(),
                 ));
@@ -138,23 +136,34 @@ fn follow(client: &muxscope_protocol::Client, job: &Value) -> Result<()> {
 fn remove(
     instance: &str,
     name: &str,
-    purge: bool,
-    force: bool,
+    delete_folder: bool,
     plan_only: bool,
     confirm: Option<&str>,
 ) -> Result<()> {
     let client = client()?;
     let plan = client.call(
         "container_project_remove_plan",
-        with_instance(instance, json!({"name": name, "purge": purge})),
+        with_instance(instance, json!({"name": name, "delete_folder": delete_folder})),
     )?;
     if plan_only {
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }
     println!("Removing {instance}'s container project {name}:");
+    let warnings: Vec<&str> = plan["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|warning| warning.as_str())
+        .collect();
     for line in plan["lines"].as_array().into_iter().flatten() {
-        println!("  {}", line.as_str().unwrap_or_default());
+        let line = line.as_str().unwrap_or_default();
+        if !warnings.contains(&line) {
+            println!("  {line}");
+        }
+    }
+    for warning in &warnings {
+        println!("Warning: {warning}");
     }
     ensure!(
         confirm == Some(name),
@@ -162,7 +171,7 @@ fn remove(
     );
     let result = client.call(
         "container_project_remove",
-        with_instance(instance, json!({"plan": plan["plan"], "force": force})),
+        with_instance(instance, json!({"plan": plan["plan"]})),
     )?;
     follow(&client, result.get("job").context("No job")?)
 }

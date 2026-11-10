@@ -122,13 +122,12 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 "remove_plan" => Ok((
                     "container_project_remove_plan",
                     json!({"instance": args["instance"], "name": text("name")?,
-                           "purge": args["purge"].as_bool().unwrap_or(false)}),
+                           "delete_folder": args["delete_folder"].as_bool().unwrap_or(false)}),
                 )),
                 // In the person's Muxscope whose plan it is, as remove_plan was.
                 "remove" => Ok((
                     "container_project_remove",
-                    json!({"instance": args["instance"], "plan": plan()?,
-                           "force": args["force"].as_bool().unwrap_or(false)}),
+                    json!({"instance": args["instance"], "plan": plan()?}),
                 )),
                 // A create a restart cut off, or that failed: finished from its record.
                 "finish" => Ok(("container_project_finish", picked(&["instance", "name"]))),
@@ -177,7 +176,16 @@ fn store_admin(shared: &Shared, people: &Value) -> bool {
 fn result(shared: &Shared, kind: &str, action: &str, value: Value) -> Value {
     match (kind, action) {
         ("people", "list") => people(&value),
-        (_, "remove_plan") => json!({"plan": value["plan"].to_string(), "lines": value["lines"]}),
+        (_, "remove_plan") => {
+            let mut plan = json!({"plan": value["plan"].to_string(), "lines": value["lines"]});
+            // A project's: what would be lost, and whether its folder is the person's to keep.
+            for field in ["warnings", "folder", "folder_optional", "delete_folder"] {
+                if let Some(found) = value.get(field) {
+                    plan[field] = found.clone();
+                }
+            }
+            plan
+        }
         ("shares", "list") => shares(shared, &value),
         ("projects", "list") => projects(shared, value),
         ("jobs", "list") => jobs(&value),

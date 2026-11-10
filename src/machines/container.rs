@@ -18,7 +18,7 @@ use std::{
 pub const CREATE_STEPS: [&str; 7] = [
     "config", "image", "clone", "claude", "create", "restart", "ready",
 ];
-pub const REMOVE_STEPS: [&str; 3] = ["shares", "container", "forget"];
+pub const REMOVE_STEPS: [&str; 4] = ["shares", "container", "folder", "forget"];
 
 /// Where a container project's repository comes from.
 #[derive(Clone, Debug, PartialEq)]
@@ -544,17 +544,29 @@ pub fn running(config: Option<PathBuf>, name: &str) -> Result<bool> {
 pub struct Removal {
     pub plan: String,
     pub lines: Vec<String>,
-    pub unfetched: Vec<String>,
+    /// What would be lost: work not pushed anywhere, said plainly; also among `lines`.
+    pub warnings: Vec<String>,
+    /// The project's own folder.
+    pub folder: PathBuf,
+    /// Whether the person chooses if the folder goes: only for a folder they
+    /// brought (`existing`); one Muxscope made always goes.
+    pub folder_optional: bool,
+    /// Whether this plan deletes the folder.
+    pub delete_folder: bool,
 }
 
-/// The plan names its project, the purge choice, and a digest of the lines:
-/// removal goes ahead only while they are the same.
-pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Removal> {
+/// The plan names its project, whether its folder goes, and a digest of the
+/// lines: removal goes ahead only while they are the same. The container,
+/// its volumes, and its clone always go; the folder too for a project
+/// Muxscope made, and for one the person brought only when they ask.
+pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Result<Removal> {
     let state = muxscope_protocol::state_directory();
     let entry = projects::read(&state)?
         .get(name)
         .cloned()
         .with_context(|| format!("{name} is not a container project"))?;
+    let folder_optional = entry.origin == Origin::Existing;
+    let delete_folder = delete_folder || !folder_optional;
     let context = Machines::load(config)?;
     let machine = context.machine(name)?;
     let mut lines = Vec::new();
@@ -589,21 +601,11 @@ pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Remov
             format!("Its conversation {title}, which runs: it stops, then goes with its chats and topics")
         });
     }
-    let mut unfetched = Vec::new();
-    if purge {
-        lines.push(format!(
-            "Its volumes {} and {}: its Claude login, transcripts, and history",
-            machine.claude_volume, machine.state_volume
-        ));
-        lines.push(format!("Its clone, {}", machine.clone.display()));
-        unfetched = cli::unfetched(&machine).unwrap_or_default();
-        if !unfetched.is_empty() {
-            lines.push(format!(
-                "Branches not fetched yet, lost unless forced: {}",
-                unfetched.join(", ")
-            ));
-        }
-    }
+    lines.push(format!(
+        "Its volumes {} and {}: its Claude login, transcripts, and history",
+        machine.claude_volume, machine.state_volume
+    ));
+    lines.push(format!("Its clone, {}", machine.clone.display()));
     let directory = crate::peers::identity::directory(&state, None).ok();
     for share in crate::peers::shares::current()
         .shares
@@ -617,12 +619,109 @@ pub fn removal(config: Option<PathBuf>, name: &str, purge: bool) -> Result<Remov
             .to_owned();
         lines.push(format!("{who} no longer sees it: its share ends"));
     }
-    lines.push(format!("Your checkout {} stays", entry.repo.display()));
+    lines.push(match (delete_folder, folder_optional) {
+        (true, false) => format!("Its folder {}, which Muxscope made", entry.repo.display()),
+        (true, true) => format!("Your folder {}, as you asked", entry.repo.display()),
+        (false, _) => format!("Your folder {} stays", entry.repo.display()),
+    });
+    // What would be lost, said before anything is confirmed.
+    let mut warnings = Vec::new();
+    if delete_folder {
+        warnings.extend(unpushed(&entry.repo));
+    }
+    let changed = if running {
+        clone_changes(&context, &machine)
+    } else {
+        0
+    };
+    let unfetched = cli::unfetched(&machine).unwrap_or_default();
+    if changed > 0 || !unfetched.is_empty() {
+        warnings.push(clone_warning(changed, &unfetched));
+    }
+    lines.extend(warnings.iter().cloned());
     Ok(Removal {
-        plan: format!("{name}:{}:{}", u8::from(purge), digest(&lines)),
+        plan: format!("{name}:{}:{}", u8::from(delete_folder), digest(&lines)),
         lines,
-        unfetched,
+        warnings,
+        folder: entry.repo,
+        folder_optional,
+        delete_folder,
     })
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// A folder's work that is nowhere else: its uncommitted changes and its
+/// commits on no remote, as one sentence; none when all of it is pushed.
+fn unpushed(repo: &Path) -> Option<String> {
+    let run = |args: &[&str]| -> Option<String> {
+        let output = git().arg("-C").arg(repo).args(args).output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let changes = run(&["status", "--porcelain", "--untracked-files=all"])?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    let commits: usize = run(&["rev-list", "--count", "--branches", "--not", "--remotes"])
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0);
+    lost(changes, commits, &format!("in {}", repo.display()))
+}
+
+/// "N changes and M commits WHERE aren't pushed anywhere and will be lost".
+fn lost(changes: usize, commits: usize, place: &str) -> Option<String> {
+    let parts: Vec<String> = [
+        (changes > 0).then(|| plural(changes, "change", "changes")),
+        (commits > 0).then(|| plural(commits, "commit", "commits")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| {
+        let verb = if changes + commits == 1 { "isn't" } else { "aren't" };
+        format!("{} {place} {verb} pushed anywhere and will be lost", parts.join(" and "))
+    })
+}
+
+/// The clone's uncommitted changes, read inside its machine, so nothing of
+/// the clone's own git configuration runs here.
+fn clone_changes(context: &Machines, machine: &super::Machine) -> usize {
+    context
+        .runtime
+        .checked(
+            &[
+                "exec".to_owned(),
+                machine.container.clone(),
+                "git".to_owned(),
+                "-C".to_owned(),
+                machine.clone.display().to_string(),
+                "status".to_owned(),
+                "--porcelain".to_owned(),
+            ],
+            "Reading the clone's changes",
+        )
+        .map(|out| out.lines().filter(|line| !line.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+fn clone_warning(changes: usize, unfetched: &[String]) -> String {
+    let mut parts = Vec::new();
+    if changes > 0 {
+        parts.push(format!("{} not committed", plural(changes, "change", "changes")));
+    }
+    if !unfetched.is_empty() {
+        parts.push(format!(
+            "{} not fetched ({})",
+            plural(unfetched.len(), "branch", "branches"),
+            unfetched.join(", ")
+        ));
+    }
+    format!(
+        "In the machine, {} aren't pushed anywhere and will be lost",
+        parts.join(" and ")
+    )
 }
 
 /// The project's conversations, as the host last copied its machine's
@@ -657,32 +756,29 @@ pub fn digest(lines: &[String]) -> String {
         .collect()
 }
 
-/// A plan's project and purge choice.
+/// A plan's project and whether its folder goes.
 pub fn parse_plan(plan: &str) -> Result<(String, bool)> {
     let mut parts = plan.splitn(3, ':');
-    let (Some(name), Some(purge), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
+    let (Some(name), Some(folder), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
         bail!("Not a removal plan");
     };
     ensure!(
         muxscope_protocol::valid_machine_name(name),
         "Not a removal plan"
     );
-    Ok((name.to_owned(), purge == "1"))
+    Ok((name.to_owned(), folder == "1"))
 }
 
 /// Ends the container project as `expected` planned: its shares, then its
-/// container (and with purge its volumes and clone), then its entry.
-pub fn remove(config: Option<PathBuf>, expected: &str, force: bool) -> Result<()> {
-    let (name, purge) = parse_plan(expected)?;
-    let current = removal(config.clone(), &name, purge)?;
+/// container, volumes, and clone, its folder when the plan says so, then its entry.
+pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
+    let (name, delete_folder) = parse_plan(expected)?;
+    // The plan is the person's consent, what would be lost included: the same
+    // plan, or nothing goes.
+    let current = removal(config.clone(), &name, delete_folder)?;
     ensure!(
         current.plan == expected,
         "The plan changed: look at it again before removing {name}"
-    );
-    ensure!(
-        current.unfetched.is_empty() || force,
-        "Not fetched yet: {}. Fetch them first, or remove with force",
-        current.unfetched.join(", ")
     );
     let context = Machines::load(config)?;
     let machine = context.machine(&name)?;
@@ -699,7 +795,11 @@ pub fn remove(config: Option<PathBuf>, expected: &str, force: bool) -> Result<()
         }
     }
     step(&name, "container");
-    cli::remove(&context, &machine, purge, force)?;
+    cli::remove(&context, &machine, true, true)?;
+    if current.delete_folder {
+        step(&name, "folder");
+        delete_folder_at(&current.folder)?;
+    }
     step(&name, "forget");
     let state = muxscope_protocol::state_directory();
     projects::update(&state, |list| {
@@ -708,6 +808,23 @@ pub fn remove(config: Option<PathBuf>, expected: &str, force: bool) -> Result<()
     })?;
     println!("{name} no longer runs in a container");
     Ok(())
+}
+
+/// Deletes a project's folder, never one that holds the home or is not a
+/// folder of its own.
+fn delete_folder_at(folder: &Path) -> Result<()> {
+    let Ok(real) = std::fs::canonicalize(folder) else {
+        return Ok(());
+    };
+    let home = std::fs::canonicalize(home()?)?;
+    ensure!(
+        real != Path::new("/") && !home.starts_with(&real),
+        "{} holds your home: it was left alone",
+        folder.display()
+    );
+    ensure!(real.is_dir(), "{} is not a folder: it was left alone", folder.display());
+    std::fs::remove_dir_all(&real)
+        .with_context(|| format!("Deleting {}", folder.display()))
 }
 
 /// The container projects with what the apps show of each.
@@ -857,7 +974,56 @@ mod tests {
     }
 
     #[test]
-    fn plans_name_their_project_and_purge() {
+    fn what_would_be_lost_is_said_plainly() {
+        assert_eq!(lost(0, 0, "in /p"), None);
+        assert_eq!(
+            lost(3, 2, "in /p").as_deref(),
+            Some("3 changes and 2 commits in /p aren't pushed anywhere and will be lost")
+        );
+        assert_eq!(
+            lost(1, 0, "in /p").as_deref(),
+            Some("1 change in /p isn't pushed anywhere and will be lost")
+        );
+        assert_eq!(
+            clone_warning(0, &["agent/work".into()]),
+            "In the machine, 1 branch not fetched (agent/work) aren't pushed anywhere and will be lost"
+        );
+    }
+
+    #[test]
+    fn a_folder_s_unpushed_work_is_counted() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = directory.path().join("shop");
+        let git = |args: &[&str]| {
+            let status = Process::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=o", "-c", "user.email=o@x"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "{args:?}: {status:?}");
+        };
+        std::fs::create_dir(&repo).unwrap();
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        std::fs::write(repo.join("a.txt"), "a").unwrap();
+        let said = unpushed(&repo).unwrap();
+        assert!(said.starts_with("1 change and 2 commits in "), "{said}");
+        // Committed and pushed, nothing is lost.
+        let bare = directory.path().join("remote.git");
+        Process::new("git").args(["init", "-q", "--bare"]).arg(&bare).output().unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "three"]);
+        git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        git(&["fetch", "-q", "origin"]);
+        assert_eq!(unpushed(&repo), None);
+    }
+
+    #[test]
+    fn plans_name_their_project_and_whether_its_folder_goes() {
         let lines = vec!["a".to_owned()];
         let plan = format!("groceries:1:{}", digest(&lines));
         assert_eq!(parse_plan(&plan).unwrap(), ("groceries".into(), true));

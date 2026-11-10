@@ -644,9 +644,15 @@ A paired admin device can cause `sudo` actions: revoke a lost one at once.
 
 A `machines {}` event says a project machine changed state (started, stopped, recreated,
 linked again): read the container projects shown again.
-- `remove_plan {name, purge}` → `{plan, lines}`, then `remove {plan, force?}` → `{job}`. The
-  lines name each of the project's conversations, one that runs as stopping; once the
-  machine is gone they are deleted as a confirmed deletion, their chats with `topic_deleted`.
+- `remove_plan {name, delete_folder?}` → `{plan, lines, warnings, folder, folder_optional,
+  delete_folder}`, then `remove {plan}` → `{job}`. The container, its volumes, and its clone
+  always go, and its `folder` when Muxscope made it; for a folder the person brought
+  (`folder_optional`) offer "Also delete FOLDER", off by default, which plans again with
+  `delete_folder: true`. Show `warnings` (also among the lines) plainly before Remove: work
+  that would be lost ("3 changes and 2 commits in FOLDER aren't pushed anywhere and will be
+  lost"). The lines name each of the project's conversations, one that runs as stopping;
+  once the machine is gone they are deleted as a confirmed deletion, their chats with
+  `topic_deleted`.
 
 `jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
 steps, state, error?, started_ms, ended_ms?, pairing?}]`: show each step, the failing one's

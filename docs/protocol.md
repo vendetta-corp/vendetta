@@ -656,8 +656,8 @@ callers).
 | `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `muxscope_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin in an instance; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
 | `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `muxscope machine`: `{name, said}`. |
 | `machine_recreate {instance?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |
-| `container_project_remove_plan {instance?, name, purge}` | `{plan, lines}`: the container, with `purge` its volumes and clone, its unfetched branches, and the shares that end. The checkout stays. |
-| `container_project_remove {plan, force?}` | A job, only while the plan is unchanged; unfetched branches need `force`. |
+| `container_project_remove_plan {instance?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the container, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Muxscope made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the machine's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
+| `container_project_remove {plan}` | A job, only while the plan is unchanged, its warnings included: confirming the plan is the consent. |
 
 ### Jobs
 
