@@ -334,9 +334,20 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
   const [pairing, setPairing] = useState<Pairing>();
   const job = useJob(id);
   const busy = useApp((s) => s.sharingBusy.has("add") || s.sharingBusy.has(`pair:${name}`));
+  const people = useApp((s) => s.state.people ?? NOBODY);
+  const instances = useApp((s) => s.instances);
   const shownName = display.trim() || name;
   const nameOk = validPersonName(name);
   const displayOk = !display.trim() || validDisplayName(display.trim());
+  // Someone already here, by their user's name or the one others see.
+  const taken = (typed: string) =>
+    !!typed &&
+    [...people.flatMap((p) => [p.name, p.display_name]), ...(instances ?? []).flatMap((i) => [i.name, i.display_name])].some((known) => !!known && known.toLowerCase() === typed.toLowerCase());
+  const nameTaken = taken(name);
+  const displayTaken = !!display.trim() && taken(display.trim());
+  useEffect(() => {
+    if (!instances) void store.refreshInstances();
+  }, []);
   const start = async () => {
     const outcome = await store.sharing("people", "add", { name, ...(display.trim() ? { display_name: display.trim() } : {}) }, "add", undefined, 60);
     setId(jobId(outcome));
@@ -364,7 +375,7 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" busy={busy} disabled={!nameOk || !displayOk} onClick={() => void start()}>
+            <Button variant="primary" busy={busy} disabled={!nameOk || !displayOk || nameTaken || displayTaken} onClick={() => void start()}>
               Add
             </Button>
           </>
@@ -376,12 +387,16 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
           <label className="field">
             <span className="field__label">Name</span>
             <input value={name} onChange={(e) => setName(e.target.value.trim().toLowerCase())} placeholder="ana" aria-label="Name" autoFocus={finePointer()} spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
-            <span className={cx("field__help", name && !nameOk && "is-error")}>{name && !nameOk ? "A Linux user name: lowercase letters, digits, dashes, and underscores." : "Their Linux user’s name. Their home and their own Muxscope go under it."}</span>
+            <span className={cx("field__help", ((name && !nameOk) || nameTaken) && "is-error")} aria-live="polite">
+              {nameTaken ? "Someone is already called that." : name && !nameOk ? "A Linux user name: lowercase letters, digits, dashes, and underscores." : "Their Linux user’s name. Their home and their own Muxscope go under it."}
+            </span>
           </label>
           <label className="field">
             <span className="field__label">Display name</span>
             <input value={display} onChange={(e) => setDisplay(e.target.value)} placeholder={name || "Ana"} aria-label="Display name" spellCheck={false} autoComplete="off" />
-            <span className={cx("field__help", !displayOk && "is-error")}>{displayOk ? "What others see when they share with them." : "1–40 characters, no quotes."}</span>
+            <span className={cx("field__help", (!displayOk || displayTaken) && "is-error")} aria-live="polite">
+              {displayTaken ? "Someone is already called that." : displayOk ? "What others see when they share with them." : "1–40 characters, no quotes."}
+            </span>
           </label>
         </>
       )}

@@ -128,3 +128,24 @@ test("#17 Fetch says what it did, above the open Machine sheet", async ({ page }
   await toast.tap();
   await expect(toast).toHaveCount(0);
 });
+
+test("#21 #22 Add person refuses a name already here, and ends with the code and no alarm", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page, "#/people", ["/sharing?on"]);
+  await page.getByRole("button", { name: "Add person" }).tap();
+  const name = sheet(page).getByLabel("Name", { exact: true });
+  const add = sheet(page).getByRole("button", { name: "Add", exact: true });
+  // Their user's name or the one others see, whatever the case.
+  for (const [field, typed] of [["Name", "ana"], ["Display name", "BORIS"]] as const) {
+    await sheet(page).getByLabel(field, { exact: true }).fill(typed);
+    await expect(sheet(page).getByText("Someone is already called that.")).toBeVisible();
+    await expect(add).toBeDisabled();
+    await sheet(page).getByLabel(field, { exact: true }).fill("");
+  }
+  await name.fill("cara");
+  await expect(add).toBeEnabled();
+  await add.tap();
+  // Done brings their code, their Muxscope linked: never a red toast that it cannot be reached.
+  await expect(sheet(page).getByText("Pairing code for cara")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".toast--error")).toHaveCount(0);
+});
