@@ -243,8 +243,136 @@ extension WireInstance {
         return parts.joined(separator: " · ")
     }
 
+    /// The instances, each with only the capabilities this app knows: one a
+    /// newer worker gives is left out, not the person with it.
     public static func list(_ value: JSON) -> [WireInstance] {
-        ChatState.each(value["instances"], WireInstance.self)
+        let known: [JSON] = (value["instances"].array ?? []).map { instance in
+            guard case .object(var fields) = instance, let capabilities = fields["capabilities"]?.array else { return instance }
+            fields["capabilities"] = .array(capabilities.filter { $0["name"].string.flatMap(WireCapabilityName.init(rawValue:)) != nil })
+            return .object(fields)
+        }
+        return ChatState.each(.array(known), WireInstance.self)
+    }
+}
+
+// MARK: Capabilities
+
+extension WireCapabilityName {
+    /// The switch's label.
+    public var label: String {
+        switch self {
+        case .claude: "Claude"
+        case .git: "Git"
+        case .voice: "Voice"
+        }
+    }
+
+    /// What it gives them, beneath the label in the Advanced UI.
+    public var detail: String {
+        switch self {
+        case .claude: "Your Claude login, through the Claude proxy"
+        case .git: "Your git login for your git hosts"
+        case .voice: "Your transcription and narration"
+        }
+    }
+}
+
+extension WireInstanceCapability {
+    /// The quiet line beside the switch: why it does not work yet, if it does not.
+    public var hint: String? {
+        if !available { return "Not set up on your side" }
+        if !applied { return "Pending update" }
+        return nil
+    }
+}
+
+/// A share job this device started: what it turns on or off, for whom.
+public struct CapabilityShare: Equatable, Hashable, Sendable {
+    public var instance: String
+    public var capability: WireCapabilityName
+    public var on: Bool
+
+    public init(instance: String, capability: WireCapabilityName, on: Bool) {
+        self.instance = instance
+        self.capability = capability
+        self.on = on
+    }
+
+    public var request: SharingRequest { .shareCapability(name: instance, capability: capability, on: on) }
+
+    /// The job's row: "Turning Voice off for Ana".
+    public func title(_ displayName: String) -> String {
+        "Turning \(capability.label) \(on ? "on" : "off") for \(displayName)"
+    }
+}
+
+/// The People screen's capability switches while one is being switched: the
+/// value asked for while its request is out or its job runs; once the job
+/// ended, the registry's, as `instances` last said, never a guess.
+public struct CapabilitySwitches: Equatable, Sendable {
+    public struct Key: Hashable, Sendable {
+        public var instance: String
+        public var capability: WireCapabilityName
+
+        public init(_ instance: String, _ capability: WireCapabilityName) {
+            self.instance = instance
+            self.capability = capability
+        }
+    }
+
+    /// One switch's change: the value asked for and, once started, its job.
+    public struct Pending: Equatable, Sendable {
+        public var on: Bool
+        public var job: String?
+    }
+
+    /// What one switch shows.
+    public struct Shown: Equatable, Sendable {
+        public var on: Bool
+        /// Being changed: the switch waits, with a spinner.
+        public var busy: Bool
+    }
+
+    public private(set) var pending: [Key: Pending] = [:]
+    /// Share jobs started here, by job ID: their row's title and Retry.
+    public private(set) var started: [String: CapabilityShare] = [:]
+    /// The latest refusal for a person, shown under their switches until the next switch.
+    public private(set) var refusals: [String: String] = [:]
+
+    public init() {}
+
+    /// A switch was flipped and its request sent.
+    public mutating func asked(_ share: CapabilityShare) {
+        pending[Key(share.instance, share.capability)] = Pending(on: share.on)
+        refusals[share.instance] = nil
+    }
+
+    /// The request was answered with its job.
+    public mutating func began(_ share: CapabilityShare, job: String) {
+        pending[Key(share.instance, share.capability)] = Pending(on: share.on, job: job)
+        started[job] = share
+    }
+
+    /// Refused or uncertain: nothing to follow, the switch shows the registry.
+    public mutating func refused(_ share: CapabilityShare, _ message: String) {
+        pending[Key(share.instance, share.capability)] = nil
+        refusals[share.instance] = message
+    }
+
+    /// `instances` was read again: switches whose job has ended show it now.
+    public mutating func reread(jobs: Jobs) {
+        pending = pending.filter { _, change in
+            guard let job = change.job, let found = jobs[job] else { return true }
+            return found.running
+        }
+    }
+
+    public func shown(_ capability: WireInstanceCapability, instance: String, jobs: Jobs) -> Shown {
+        guard let change = pending[Key(instance, capability.name)] else { return Shown(on: capability.on, busy: false) }
+        // Out, or running (or not yet in the jobs list): the value asked for.
+        guard let job = change.job, let found = jobs[job], !found.running else { return Shown(on: change.on, busy: true) }
+        // Ended, `instances` not yet read again: the registry as last read.
+        return Shown(on: capability.on, busy: true)
     }
 }
 
@@ -474,6 +602,8 @@ public enum SharingRequest: Equatable, Sendable {
     case addPerson(name: String, displayName: String?)
     case pair(name: String)
     case update(name: String?)
+    /// Turns one of the admin's capabilities on or off for a person: a job.
+    case shareCapability(name: String, capability: WireCapabilityName, on: Bool)
     case removePersonPlan(name: String)
     case removePerson(plan: String)
     case rename(name: String, displayName: String)
@@ -518,6 +648,8 @@ public enum SharingRequest: Equatable, Sendable {
             return frame("people", "add", args)
         case .pair(let name): return frame("people", "pair", ["name": .string(name)])
         case .update(let name): return frame("people", "update", name.map { ["name": .string($0)] } ?? [:])
+        case .shareCapability(let name, let capability, let on):
+            return frame("people", "share", ["name": .string(name), "capability": .string(capability.rawValue), "on": .bool(on)])
         case .removePersonPlan(let name): return frame("people", "remove_plan", ["name": .string(name)])
         case .removePerson(let plan): return frame("people", "remove", ["plan": .string(plan)])
         case .rename(let name, let displayName):
