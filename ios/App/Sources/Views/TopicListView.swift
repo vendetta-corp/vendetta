@@ -366,12 +366,13 @@ struct TopicListView: View {
             .listRowSeparator(.hidden)
             .accessibilityIdentifier("toggle-exited")
         }
-        if titles && !searching && (!tree.sections.isEmpty || tree.master != nil) {
+        // The list ends with a new project, empty or not: a person's first one included.
+        if titles && !searching && !selecting {
             Button {
                 Haptics.select()
                 newContainer = true
             } label: {
-                Label("New Container Project", systemImage: "shippingbox")
+                Label("New Project", systemImage: "shippingbox")
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, minHeight: 36)
             }
@@ -729,6 +730,8 @@ struct TopicListChrome: ViewModifier {
                 }
                 Toggle(isOn: $showExited) { Label("Show Exited Agents", systemImage: "eye") }
                 Button(action: editPins) { Label("Edit Pins", systemImage: "pin") }
+                Button(action: newProject) { Label("New Project", systemImage: "shippingbox") }
+                    .accessibilityIdentifier("home-new-project")
             } label: {
                 Image(systemName: "ellipsis")
             }
