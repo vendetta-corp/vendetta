@@ -47,6 +47,9 @@ for (const size of sizes) {
       // A manager's members are chats of their own in their project: no team tags or nesting.
       await expect(home.locator(".row--member, .team-tag--manager, .manager-mark")).toHaveCount(0);
       await expect(home.getByText("Manager", { exact: true })).toHaveCount(0);
+      // Every project's name shows whole.
+      const cut = await home.locator(".project__name").evaluateAll((names) => names.filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent));
+      expect(cut).toEqual([]);
       await shot(page, "home");
     });
 
@@ -55,6 +58,9 @@ for (const size of sizes) {
       const project = page.locator(".sidebar").getByRole("region", { name: "muxscope", exact: true });
       const ended = project.locator(".row", { hasText: "Health check" });
       await expect(ended).toBeVisible();
+      // No auto-delete countdown, no counts, and a running machine is not named in its header.
+      await expect(page.locator(".sidebar .deletes-in")).toHaveCount(0);
+      await expect(page.locator(".sidebar .project__counts")).toHaveCount(0);
       await press(ended);
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByRole("heading", { name: "Resume Health check?" })).toBeVisible();
@@ -75,7 +81,13 @@ for (const size of sizes) {
       await press(page.getByRole("button", { name: "New agent" }).first());
       const dialog = page.getByRole("dialog", { name: "New agent" });
       for (const gone of ["Provider", "Model", "Effort", "Type", "Manager"]) await expect(dialog.getByText(gone, { exact: true })).toHaveCount(0);
+      // First the project, its folder left out; then the message.
+      await expect(dialog.getByRole("textbox", { name: "First message" })).toHaveCount(0);
+      await expect(dialog.getByText("~/projects/acme-art.shop")).toHaveCount(0);
+      await shot(page, "new-agent-projects");
       await press(dialog.getByRole("option", { name: /^acme-art\.shop/ }));
+      await expect(dialog.getByRole("listbox", { name: "Projects" })).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Change" })).toBeVisible();
       await dialog.getByRole("textbox", { name: "First message" }).fill("Tidy the checkout copy");
       await shot(page, "new-agent");
       await press(dialog.getByRole("button", { name: "Start the agent in acme-art.shop" }));

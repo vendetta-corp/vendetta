@@ -664,7 +664,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
   const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent, section.group);
   const simple = useApp((s) => s.simple);
   return (
-    <div className="project" onContextMenu={menu.fromContext}>
+    <div className={cx("project", simple && "is-simple")} onContextMenu={menu.fromContext}>
       <button
         type="button"
         className="icon-button project__fold"
@@ -679,10 +679,11 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && !simple && <FileNeedTag need={summary.fileNeed} />}
-        {section.status && <ProjectStatusTag status={section.status} />}
+        {/* Simple names a machine's state only when it is not running. */}
+        {section.status && !(simple && section.status === "running") && <ProjectStatusTag status={section.status} />}
         {/* A container project with agents keeps its machine's mark, as one without them does. */}
-        {!section.status && section.group?.machine && <MachineMark machine={section.group.machine} named={false} className="project__machine" />}
-        <StateCounts summary={summary} className="project__counts" fit />
+        {!section.status && section.group?.machine && !(simple && section.group.machine.state === "running") && <MachineMark machine={section.group.machine} named={false} className="project__machine" />}
+        {!simple && <StateCounts summary={summary} className="project__counts" fit />}
       </a>
       {!simple && <ProjectLinks project={section.title} />}
       <NewHere project={section.title} group={section.group} onNewAgent={onNewAgent} />
@@ -1341,6 +1342,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   // A project is chosen for a manager, and for an agent whose project was named.
   const picking = managing || simple || project !== undefined;
   const chosenProject = projects?.find((p) => p.name === place);
+  const simpleChosen = simple ? chosenProject : undefined;
   const lone = !others && !searching && found.length === 1 && found[0].name === project;
   const projectLabel = managing
     ? `Project · ${chosenProject?.name ?? "choose one"}`
@@ -1512,6 +1514,22 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         )}
       </div>
       )}
+      {simpleChosen ? (
+        // Simple, in two steps: the project, then what to say to the agent there.
+        <div className="field">
+          <span className="field__label">Project</span>
+          <div className="project-option is-chosen chosen-project">
+            <Folder size={16} aria-hidden />
+            <span className="project-option__text">
+              <span className="project-option__name">{simpleChosen.name}</span>
+            </span>
+            <button type="button" className="link-button" disabled={starting !== null} onClick={() => setPlace(undefined)}>
+              Change
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
       <label className="field">
         <span className="field__label">{projectLabel}</span>
         <span className="search">
@@ -1576,7 +1594,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               <Folder size={16} aria-hidden />
               <span className="project-option__text">
                 <span className="project-option__name">{highlight(p.name, query)}</span>
-                {p.by ? <span className="muted small">Shared by {p.by}</span> : <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
+                {p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
               {!runs(p) && <span className="project-option__live muted small">Claude only</span>}
@@ -1601,6 +1619,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           <ChevronDown size={15} aria-hidden /> Show all {found.length} projects
         </button>
       )}
+        </>
+      )}
       {making && (
         <ContainerDialog
           onClose={() => {
@@ -1610,10 +1630,11 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           }}
         />
       )}
-      {simple && (
+      {simpleChosen && (
         <label className="field">
           <span className="field__label">First message</span>
           <textarea
+            autoFocus
             value={firstMessage}
             onChange={(e) => setFirstMessage(e.target.value)}
             rows={3}
