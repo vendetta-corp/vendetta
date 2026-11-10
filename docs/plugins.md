@@ -88,11 +88,17 @@ machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-servic
 its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
 that each name answers with an HTTPS request from this machine.
 
-A new name answers only once a tailnet admin approves this machine as its host. Until
-then the address in use stays the port's, and `muxscope instance list` and People in the
-apps say so: approve it under [Services](https://login.tailscale.com/admin/services) in
-the admin console, once per name, or add the snippet they show to the tailnet policy,
-once for every current name:
+A new name answers only once a tailnet admin has defined its Service and approved this
+machine as its host. Until then the address in use stays the port's, and
+`muxscope instance list` and People in the apps say so, naming each one:
+
+1. Define each name, once: in the admin console's
+   [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
+   Service, with its name (`muxscope`, `muxscope-ana`, …) and the endpoint `tcp:443`. A
+   host's advertisement shows for approval only once its Service is defined.
+2. Approve this machine as each name's host there, or add the snippet they show to the
+   tailnet policy, once for every current name: its `autoApprovers` approve this
+   machine's tag as their host, and its grant lets the tailnet's members reach them.
 
 ```json
 "autoApprovers": {
@@ -105,6 +111,11 @@ once for every current name:
   {"src": ["autogroup:member"], "dst": ["svc:muxscope", "svc:muxscope-ana"], "ip": ["tcp:443"]}
 ]
 ```
+
+The host must be a tagged machine (`tailscale up --advertise-tags=…`): Services are
+hosted only by tagged nodes, and the plugin serves names only there. People who reach
+this machine through a node share, not as members of the tailnet, may not reach its
+Services: their devices keep the port address.
 
 Once a name answers, the worker makes it the address in use: your `public_url`, or the
 instance's (in its registry entry and its own config). New pairing codes, QR links,

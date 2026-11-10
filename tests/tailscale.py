@@ -79,8 +79,11 @@ def scenario(fixture, control, admin_port):
     check(admin['host'] == 'muxscope.test.ts.net', admin)
     check(admin['url'] == f'wss://arch.test.ts.net:{admin_port}/v1', admin)
     check(admin['note'].endswith(f'Until then: https://arch.test.ts.net:{admin_port}/'), admin['note'])
-    check(admin['note'].startswith('muxscope.test.ts.net is waiting for approval: approve this machine '
-                                   'as its host at https://login.tailscale.com/admin/services.'),
+    # A Service is defined before its host can be approved (tailscale.com/kb/1552).
+    check(admin['note'].startswith('muxscope.test.ts.net is waiting for approval. First define svc:muxscope at '
+                                   'https://login.tailscale.com/admin/services (Advertise, then Define a '
+                                   'Service: name muxscope, endpoint tcp:443). Then approve arch as its host '
+                                   'there, or, once for every name, add the policy snippet'),
           admin['note'])
     check('"svc:muxscope": ["tag:server"]' in admin['policy'] and '"tcp:443"' in admin['policy'],
           admin)
@@ -116,6 +119,7 @@ def scenario(fixture, control, admin_port):
     listed = fixture.run('list').stdout
     check('waiting for approval' in listed and listed.count('"autoApprovers"') == 1
           and listed.startswith('You: muxscope.test.ts.net is waiting'), listed)
+    check('Define a Service, with endpoint tcp:443: svc:muxscope, svc:muxscope-ana.' in listed, listed)
     # Wrapped between words: each address stays whole on one line, the admin's with its port.
     lines = listed.splitlines()
     check(any(line.rstrip().endswith(f'https://arch.test.ts.net:{admin_port}/') for line in lines), listed)

@@ -252,10 +252,17 @@ pub fn address(node: &Value, target: &Value) -> Address {
                 .map(|url| format!("; the port address {} keeps working.", web(url)))
                 .unwrap_or_else(|| ".".into())
         ),
+        // A Service is defined by an admin before any host's advertisement of it
+        // shows for approval (tailscale.com/kb/1552).
         Some("waiting") => format!(
-            "{name} is waiting for approval: approve this machine as its host at \
-             {ADMIN_CONSOLE}. Or, once for every name, add the policy snippet to the tailnet \
-             policy.{until}"
+            "{name} is waiting for approval. First define {service} at {ADMIN_CONSOLE} \
+             (Advertise, then Define a Service: name {bare}, endpoint tcp:443). Then approve \
+             {machine} as its host there, or, once for every name, add the policy snippet to \
+             the tailnet policy.{until}",
+            bare = service.trim_start_matches("svc:"),
+            machine = node_host
+                .and_then(|host| host.split('.').next())
+                .unwrap_or("this machine"),
         ),
         Some("unavailable") => format!(
             "{} cannot be served: {}.{until}",
@@ -360,9 +367,16 @@ mod tests {
     fn a_name_is_used_only_once_it_answers() {
         let waiting = address(&node(), &target("waiting"));
         assert_eq!(waiting.url.as_deref(), Some("wss://arch.t.ts.net:8744/v1"));
-        assert!(waiting.note.starts_with(&format!(
-            "muxscope-ana.t.ts.net is waiting for approval: approve this machine as its host at {ADMIN_CONSOLE}."
-        )));
+        assert!(
+            waiting.note.starts_with(&format!(
+                "muxscope-ana.t.ts.net is waiting for approval. First define svc:muxscope-ana at \
+             {ADMIN_CONSOLE} (Advertise, then Define a Service: name muxscope-ana, endpoint \
+             tcp:443). Then approve arch as its host there, or, once for every name, add the \
+             policy snippet to the tailnet policy."
+            )),
+            "{}",
+            waiting.note
+        );
         assert!(waiting.note.contains("https://arch.t.ts.net:8744/"));
         let answering = address(&node(), &target("answering"));
         assert_eq!(
