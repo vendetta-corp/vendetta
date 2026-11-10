@@ -481,6 +481,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var history: Bool?
     /// What an owner voice note said, once transcribed and submitted.
     public var transcript: String?
+    /// The owner interrupted the agent's turn from an app after this message,
+    /// then the chat's newest: every device marks it, history included.
+    public var interrupted: Bool?
     /// Each separate agent response of a running turn.
     public var responses: [String]?
     /// Which `responses` are the agent's thinking, by index.
@@ -604,13 +607,27 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             response.footer = nil
             response.buttons = []
             response.step = true
+            // An interrupted turn is marked once, after its last response.
+            response.interrupted = index == responses.count - 1 ? interrupted : nil
             shown.append(response)
         }
         var status = self
         status.text = ""
         status.responses = nil
+        status.interrupted = nil
         shown.append(status)
         return shown
+    }
+
+    /// The shown messages an "Interrupted" mark goes under: each interrupted
+    /// message's own place, or, for one not shown (the working line's status),
+    /// the last shown message at or before it.
+    public static func interruptedAt(all: [Message], shown: [Message]) -> Set<String> {
+        var ids = Set<String>()
+        for message in all where message.interrupted == true {
+            if let at = shown.last(where: { $0.id == message.id || $0.ts <= message.ts }) { ids.insert(at.id) }
+        }
+        return ids
     }
 
     /// Images alone, with nothing else to show.
@@ -722,6 +739,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         anchor = wire.anchor
         refs = wire.refs
         rev = wire.rev
+        interrupted = wire.interrupted == true ? true : nil
         receipt = wire.receipt
         reason = delivery == .rejected ? wire.reason : nil
         if wire.from == .owner, let sender = wire.origin {

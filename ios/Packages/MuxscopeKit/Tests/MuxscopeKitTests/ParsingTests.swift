@@ -32,6 +32,32 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(ChoiceRole(Choice(text: "Yes", data: "x:1:yes")), .normal, "roles come from the server")
     }
 
+    func testAnInterruptedTurnIsMarkedOnTheMessageForEveryDevice() throws {
+        let marked = try XCTUnwrap(
+            Message(json: wire(["id": "1", "topic": "t", "from": "agent", "text": "Working on it", "interrupted": true])))
+        XCTAssertEqual(marked.interrupted, true)
+        let plain = try XCTUnwrap(Message(json: wire(["id": "2", "topic": "t", "from": "agent", "text": "Done"])))
+        XCTAssertNil(plain.interrupted)
+        // A turn split into its responses is marked once, after the last.
+        var turn = marked
+        turn.responses = ["one", "two"]
+        XCTAssertEqual(turn.displayed.map { $0.interrupted == true }, [false, true, false])
+    }
+
+    func testTheInterruptedMarkGoesUnderTheLastShownMessageAtOrBeforeIt() throws {
+        let prompt = try XCTUnwrap(Message(json: wire(["id": "1", "topic": "t", "from": "owner", "ts": 1, "text": "Run it"])))
+        let reply = try XCTUnwrap(Message(json: wire(["id": "2", "topic": "t", "from": "agent", "ts": 2, "text": "Running"])))
+        let status = try XCTUnwrap(Message(json: wire(["id": "3", "topic": "t", "from": "agent", "ts": 3, "text": "", "format": "progress"])))
+        var markedReply = reply
+        markedReply.interrupted = true
+        XCTAssertEqual(Message.interruptedAt(all: [prompt, markedReply], shown: [prompt, markedReply]), ["2"])
+        // The working line's status, never shown, puts its mark under the last shown before it.
+        var markedStatus = status
+        markedStatus.interrupted = true
+        XCTAssertEqual(Message.interruptedAt(all: [prompt, reply, markedStatus], shown: [prompt, reply]), ["2"])
+        XCTAssertEqual(Message.interruptedAt(all: [prompt, reply, status], shown: [prompt, reply]), [])
+    }
+
     func testMarkdownBlocks() {
         let blocks = Markdown.blocks(
             """
