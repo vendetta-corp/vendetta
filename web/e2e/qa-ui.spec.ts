@@ -60,3 +60,17 @@ test("#7 the Machine sheet says Stopping… and Starting… plainly until the ma
   await expect(sheet(page).getByRole("button", { name: "Stop" })).toBeVisible();
   await expect(state).toHaveText("Running", { timeout: 10_000 });
 });
+
+test("#13 a new project reads ready on home once its job is done, not building", async ({ page }) => {
+  await open(page, "#/", ["/sharing?on"]);
+  await page.getByRole("button", { name: "More" }).first().tap();
+  await page.getByRole("menuitem", { name: "New container project" }).tap();
+  await sheet(page).getByRole("textbox", { name: "Project name" }).fill("soup");
+  await sheet(page).getByRole("button", { name: "Create" }).tap();
+  await expect(sheet(page).getByRole("button", { name: "Done" })).toBeVisible({ timeout: 15_000 });
+  await sheet(page).getByRole("button", { name: "Done" }).tap();
+  const project = page.locator(".sidebar").getByRole("region", { name: "soup" });
+  // At once, though the list says absent for a few seconds more.
+  await expect(project.getByLabel("Machine running")).toBeVisible({ timeout: 1500 });
+  await expect(project.getByLabel("Machine building")).toHaveCount(0);
+});
