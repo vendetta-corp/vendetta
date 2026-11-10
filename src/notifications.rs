@@ -606,7 +606,12 @@ fn run(
                     muxscope_transcription::create(transcription)?,
                     transcription.provider(),
                 );
+                // People who take voice from the admin use it too.
+                crate::voice_share::offer_transcription(
+                    muxscope_transcription::create(transcription)?.into(),
+                );
             }
+            crate::voice_share::offer_narration(config.plugins.get("messaging"));
             Some(server)
         }
         Err(error) if plugins_enabled => {

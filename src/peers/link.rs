@@ -208,6 +208,19 @@ impl Link {
         result
     }
 
+    /// A connection of its own, never pooled: one long call that a caller may
+    /// end by closing it.
+    pub fn connect_fresh(&self, peers: &Peers) -> Result<Client> {
+        let directory = peers.directory();
+        self.connect(&directory.me.name, directory.claimed)
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "peer_unreachable: {}'s Muxscope cannot be reached",
+                    self.person.lock().unwrap().display_name
+                )
+            })
+    }
+
     fn lease(&self, peers: &Peers) -> Result<Client> {
         if let Some(client) = self.pool.lock().unwrap().pop()
             && !client.closed()

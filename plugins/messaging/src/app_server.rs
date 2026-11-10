@@ -155,17 +155,16 @@ pub(crate) fn start(
     } else {
         None
     };
-    let narrator = options
-        .narration
-        .as_ref()
-        .map(|settings| crate::narration::create(settings, &options.directory))
-        .transpose()?;
+    let narrator = match &options.narration {
+        Some(settings) => Some(crate::narration::create(settings, &options.directory)?),
+        // A person with none of their own reads with the admin's voice, when
+        // they take it.
+        None => crate::narration::admin(&options.control, &options.directory),
+    };
     let web = crate::app_web::root(settings.web.as_deref())?;
-    let rewrites = narrator.is_some()
-        && options
-            .narration
-            .as_ref()
-            .is_some_and(|settings| settings.rewrite.is_some());
+    let rewrites = narrator
+        .as_ref()
+        .is_some_and(crate::narration::Narrator::rewrites);
     hub.voice_max_seconds.store(
         options.voice_max_seconds,
         std::sync::atomic::Ordering::Relaxed,

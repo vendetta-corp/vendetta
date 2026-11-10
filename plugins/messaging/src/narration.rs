@@ -4,7 +4,6 @@
 //! from their source on every reading and are never stored.
 use anyhow::{Result, anyhow, bail, ensure};
 use muxscope_credentials::TokenSource;
-#[cfg(test)]
 use muxscope_voice::Reading;
 pub(crate) use muxscope_voice::{Audio, Voice};
 use muxscope_voice::{CHUNK_CHARS, ENDPOINT, ElevenLabs, ElevenLabsSettings};
@@ -441,6 +440,108 @@ pub(crate) fn create(settings: &Settings, directory: &std::path::Path) -> Result
         .map(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")))
         .transpose()?;
     Ok(Narrator::new(voice, rewrite))
+}
+
+/// How long the worker may take to answer whether the admin narrates for
+/// this person: it waits a little for its link to the admin.
+const ADMIN_OFFER: Duration = Duration::from_secs(20);
+/// A piece read by the admin's voice: its own request's time and the link's.
+const ADMIN_PIECE: Duration = Duration::from_secs(330);
+
+/// The admin's narration, for a person who takes voice from the admin and
+/// has none of their own: the admin's voice reads each piece through this
+/// person's worker, and the admin's rewrite preset runs here, with this
+/// person's own provider CLI. `None` while the admin offers none.
+pub(crate) fn admin(control: &std::path::Path, directory: &std::path::Path) -> Option<Narrator> {
+    let client = muxscope_protocol::Client::connect(control, "messaging").ok()?;
+    let offer = client
+        .call_timeout("narration", serde_json::json!({}), ADMIN_OFFER)
+        .ok()?;
+    client.close();
+    if offer["available"] != true {
+        return None;
+    }
+    let rewrite = serde_json::from_value::<Option<RewriteSettings>>(offer["rewrite"].clone())
+        .ok()
+        .flatten()
+        .filter(|rewrite| validate_rewrite(rewrite).is_ok())
+        .and_then(|rewrite| Rewrite::new(&rewrite, directory.join("narration-rewrite")).ok());
+    Some(Narrator::new(
+        Box::new(AdminVoice {
+            control: control.to_owned(),
+        }),
+        rewrite,
+    ))
+}
+
+/// Whether a narrator rewrites replies for listening.
+impl Narrator {
+    pub(crate) fn rewrites(&self) -> bool {
+        self.rewrite.is_some()
+    }
+}
+
+/// The admin's voice, reached through this person's worker.
+struct AdminVoice {
+    control: PathBuf,
+}
+
+impl Voice for AdminVoice {
+    fn start(&self, _stop: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
+        let client = muxscope_protocol::Client::connect(&self.control, "messaging")?;
+        let started = client.call_timeout("narrate_start", serde_json::json!({}), ADMIN_OFFER)?;
+        let id = started["reading"]
+            .as_u64()
+            .ok_or_else(|| anyhow!("The admin started no reading"))?;
+        Ok(Box::new(AdminReading { client, id }))
+    }
+}
+
+struct AdminReading {
+    client: muxscope_protocol::Client,
+    id: u64,
+}
+
+impl Reading for AdminReading {
+    fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio> {
+        ensure!(!stop.load(Ordering::Acquire), "Reading aloud was cancelled");
+        let read = self.client.call_timeout(
+            "narrate_piece",
+            serde_json::json!({"reading": self.id, "text": piece}),
+            ADMIN_PIECE,
+        )?;
+        ensure!(
+            read["mime"] == "audio/mpeg",
+            "The admin's voice returned audio of another kind"
+        );
+        use base64::Engine;
+        let encoded = read["audio"].as_str().unwrap_or_default();
+        ensure!(
+            encoded.len() as u64 <= muxscope_voice::MAX_AUDIO_BYTES.div_ceil(3) * 4,
+            "The admin's voice returned too much audio"
+        );
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| anyhow!("The admin's voice returned audio that is not base64"))?;
+        ensure!(!bytes.is_empty(), "The admin's voice returned no audio");
+        Ok(Audio {
+            mime: "audio/mpeg",
+            seconds: read["seconds"].as_f64().unwrap_or(0.0),
+            bytes,
+        })
+    }
+}
+
+impl Drop for AdminReading {
+    fn drop(&mut self) {
+        // The admin forgets an idle reading on its own; this ends it sooner.
+        let _ = self.client.call_timeout(
+            "narrate_end",
+            serde_json::json!({"reading": self.id}),
+            Duration::from_secs(5),
+        );
+        self.client.close();
+    }
 }
 
 impl Narrator {

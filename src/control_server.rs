@@ -598,6 +598,24 @@ fn serve(
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
                 "transcription" => transcription(hub, supervision.plugin(peer_pid)),
+                // Narration through the admin, for a person who takes voice from it.
+                "narration" => {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("narration is only available to supervised plugins")?;
+                    Ok(match crate::voice_share::admin_offer() {
+                        Some(offer) if offer["narration"] == true => {
+                            json!({"available": true, "provider": "admin", "rewrite": offer["rewrite"]})
+                        }
+                        _ => json!({"available": false}),
+                    })
+                }
+                "narrate_start" | "narrate_piece" | "narrate_end" => {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("narration is only available to supervised plugins")?;
+                    crate::voice_share::narrate_via_admin(method.as_str(), params)
+                }
                 "transcribe" => {
                     let peer = writer.lock().unwrap().try_clone()?;
                     while_connected(&peer, stop, |stop| {
@@ -825,6 +843,11 @@ fn transcription(hub: &Mutex<Hub>, plugin: Option<String>) -> Result<Value> {
         .transcription
         .as_ref()
         .map(|(_, provider)| *provider);
+    if provider.is_none()
+        && crate::voice_share::admin_offer().is_some_and(|offer| offer["transcription"] == true)
+    {
+        return Ok(json!({"available": true, "provider": "admin"}));
+    }
     Ok(json!({"available": provider.is_some(), "provider": provider}))
 }
 
@@ -1034,7 +1057,7 @@ fn most_seconds() -> u32 {
 
 /// Run `work` with a stop that also fires once the peer hangs up, so a long
 /// call ends with its caller instead of running on for no one.
-fn while_connected<T>(
+pub(crate) fn while_connected<T>(
     peer: &UnixStream,
     stop: &AtomicBool,
     work: impl FnOnce(&AtomicBool) -> T,
@@ -1079,13 +1102,15 @@ fn transcribe(
     stop: &AtomicBool,
 ) -> Result<Value> {
     plugin.context("transcribe is only available to supervised plugins")?;
+    let own = hub.lock().unwrap().transcription.clone();
+    let Some((transcriber, _)) = own else {
+        // A person without their own: the admin's, when they take it.
+        if crate::voice_share::takes_voice(&muxscope_protocol::state_directory()) {
+            return crate::voice_share::transcribe_via_admin(params, stop);
+        }
+        anyhow::bail!("No transcription service is configured; set [transcription]");
+    };
     let request: Transcribe = serde_json::from_value(params)?;
-    let (transcriber, _) = hub
-        .lock()
-        .unwrap()
-        .transcription
-        .clone()
-        .context("No transcription service is configured; set [transcription]")?;
     let bytes = STANDARD
         .decode(request.audio)
         .map_err(|_| anyhow!("audio must be base64"))?;
