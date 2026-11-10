@@ -416,6 +416,9 @@ struct Create {
     /// What the new manager's agents run with, by provider.
     #[serde(default)]
     team: BTreeMap<String, crate::harnesses::Choice>,
+    /// A first prompt for a new agent (not a manager, whose is `task`): sent
+    /// once it takes input, through `send_message`'s guards, never replayed.
+    prompt: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1442,17 +1445,16 @@ impl Control {
         }
     }
 
-    /// Waits for a manager it just launched to take input, then sends its
-    /// brief once. Its conversation key, and whether it took the brief or
-    /// why not; the team follows the agent the pane shows.
-    fn brief_manager(
+    /// Waits for an agent it just launched to take input. Its listed id and
+    /// conversation key once it does, the key following the agent the pane
+    /// shows (a team kept by the started key follows it, renamed); else the
+    /// last key and why not, after `BRIEF_TIMEOUT`. `who` names it in reasons.
+    fn await_input(
         &mut self,
         receipt: &crate::host::LaunchReceipt,
         started: &str,
-        project: &str,
-        members: &[String],
-        task: Option<&str>,
-    ) -> (String, std::result::Result<(), String>) {
+        who: &str,
+    ) -> (String, std::result::Result<String, String>) {
         let location = receipt.location();
         let pane = location
             .target
@@ -1461,7 +1463,7 @@ impl Control {
             .unwrap_or_default();
         let deadline = Instant::now() + BRIEF_TIMEOUT;
         let mut key = started.to_owned();
-        let mut reason = String::from("The manager did not start in time; no brief was sent");
+        let mut reason = format!("The {who} did not start in time");
         loop {
             let found = self
                 .call("list_agents", json!({}))
@@ -1484,49 +1486,29 @@ impl Control {
                         key = conversation.to_owned();
                     }
                 }
+                let id = agent["id"].as_str().unwrap_or_default().to_owned();
                 let ready = agent["session_id"]
                     .as_str()
-                    .is_some_and(|id| !id.is_empty())
-                    && agent["id"].as_str().is_some_and(|id| {
-                        self.call(
+                    .is_some_and(|session| !session.is_empty())
+                    && !id.is_empty()
+                    && self
+                        .call(
                             "read_agent",
                             json!({"id": id, "lines": 1, "check_input": true}),
                         )
                         .is_ok_and(|status| {
                             if status["input_ready"] != true {
                                 reason = format!(
-                                    "The manager is not taking input ({}); no brief was sent",
+                                    "The {who} is not taking input ({})",
                                     status["input_blocked_reason"]
                                         .as_str()
                                         .unwrap_or("starting")
                                 );
                             }
                             status["input_ready"] == true
-                        })
-                    });
-                if ready {
-                    let above = self.above(&key);
-                    let brief = self.listed(members).map(|listed| {
-                        crate::teams::brief(
-                            project,
-                            &listed,
-                            task,
-                            above.as_ref().map(|(listed, muted)| (listed, *muted)),
-                        )
-                    });
-                    let told = brief
-                        .map_err(|error| format!("{error:#}"))
-                        .and_then(|brief| self.brief(&key, &brief, task).map_or(Ok(()), Err));
-                    if told.is_ok() {
-                        // With no request, the owner's first prompt names it.
-                        let unnamed = task.is_none_or(|task| task.trim().is_empty());
-                        let _ = crate::teams::update(|teams| {
-                            teams.mark_briefed(&key);
-                            teams.set_unnamed(&key, unnamed);
-                            Ok(())
                         });
-                    }
-                    return (key, told);
+                if ready {
+                    return (key, Ok(id));
                 }
             }
             if Instant::now() >= deadline {
@@ -1534,6 +1516,84 @@ impl Control {
             }
             thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// Waits for a manager it just launched to take input, then sends its
+    /// brief once. Its conversation key, and whether it took the brief or
+    /// why not; the team follows the agent the pane shows.
+    fn brief_manager(
+        &mut self,
+        receipt: &crate::host::LaunchReceipt,
+        started: &str,
+        project: &str,
+        members: &[String],
+        task: Option<&str>,
+    ) -> (String, std::result::Result<(), String>) {
+        let (key, ready) = self.await_input(receipt, started, "manager");
+        if let Err(reason) = ready {
+            return (key, Err(format!("{reason}; no brief was sent")));
+        }
+        let above = self.above(&key);
+        let brief = self.listed(members).map(|listed| {
+            crate::teams::brief(
+                project,
+                &listed,
+                task,
+                above.as_ref().map(|(listed, muted)| (listed, *muted)),
+            )
+        });
+        let told = brief
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|brief| self.brief(&key, &brief, task).map_or(Ok(()), Err));
+        if told.is_ok() {
+            // With no request, the owner's first prompt names it.
+            let unnamed = task.is_none_or(|task| task.trim().is_empty());
+            let _ = crate::teams::update(|teams| {
+                teams.mark_briefed(&key);
+                teams.set_unnamed(&key, unnamed);
+                Ok(())
+            });
+        }
+        (key, told)
+    }
+
+    /// Waits for an agent it just launched to take input, then sends it the
+    /// caller's first prompt once, through `send_message`'s guards, as the
+    /// caller would. Its conversation key, and whether it took the prompt or
+    /// why not. Never retried.
+    fn first_prompt(
+        &mut self,
+        receipt: &crate::host::LaunchReceipt,
+        started: &str,
+        prompt: &str,
+    ) -> (String, std::result::Result<(), String>) {
+        let (key, ready) = self.await_input(receipt, started, "agent");
+        let id = match ready {
+            Ok(id) => id,
+            Err(reason) => {
+                return (
+                    key,
+                    Err(format!("{reason}; the first message was not sent")),
+                );
+            }
+        };
+        let sent = self
+            .call(
+                "send_message",
+                json!({"id": id, "text": prompt, "require_idle": false}),
+            )
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|sent| {
+                if sent["submitted"] == true {
+                    Ok(())
+                } else {
+                    Err(sent["reason"]
+                        .as_str()
+                        .unwrap_or("The agent did not take the first message")
+                        .to_owned())
+                }
+            });
+        (key, sent)
     }
 
     /// A manager's team as `muxscope agent team` shows it.
@@ -4600,6 +4660,24 @@ impl Control {
                         "Only a manager takes members, a request, and its team's model and effort"
                     );
                 }
+                ensure!(
+                    !args.manager || args.prompt.is_none(),
+                    "A manager's first message is its request (task)"
+                );
+                ensure!(
+                    args.prompt
+                        .as_ref()
+                        .is_none_or(|prompt| !prompt.trim().is_empty()
+                            && prompt.len() <= MAX_TASK
+                            && !prompt
+                                .chars()
+                                .any(|c| c.is_control() && c != '\n' && c != '\t')),
+                    "A first message is 1 to {MAX_TASK} bytes of text"
+                );
+                ensure!(
+                    args.prompt.is_none() || args.placement != Placement::Terminal,
+                    "A first message needs the project's Agents tab, not a terminal window"
+                );
                 for (name, choice) in &args.team {
                     let team_provider = crate::harnesses::launchable(Some(name))?;
                     crate::harnesses::arguments(team_provider, choice)?;
@@ -4739,7 +4817,10 @@ impl Control {
                         &args.members,
                         args.task.as_deref(),
                     ));
-                } else if let (Some(launcher), Ok(key)) = (&launcher, &started)
+                }
+                let mut prompted = None;
+                if !args.manager
+                    && let (Some(launcher), Ok(key)) = (&launcher, &started)
                     && crate::teams::current().is_manager(launcher)
                 {
                     // An agent its manager starts joins the team, muted: the
@@ -4749,6 +4830,18 @@ impl Control {
                         muted = crate::mutes::update(|mutes| crate::mutes::set(mutes, key, true))
                             .is_ok();
                     }
+                }
+                // The caller's first message, once the agent takes input.
+                if let Some(prompt) = args.prompt.as_deref() {
+                    prompted = Some(match &started {
+                        Ok(key) => self.first_prompt(&receipt, key, prompt),
+                        Err(error) => (
+                            String::new(),
+                            Err(format!(
+                                "The agent's process is unknown, so the first message was not sent: {error:#}"
+                            )),
+                        ),
+                    });
                 }
                 let target = receipt.target.clone();
                 let (session, rest) = target.split_once(':').context("Invalid launch target")?;
@@ -4766,6 +4859,18 @@ impl Control {
                     "muted":muted,
                     "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
                 });
+                if let Some((conversation, sent)) = prompted {
+                    if !conversation.is_empty() {
+                        receipt["conversation_key"] = json!(conversation);
+                    }
+                    match sent {
+                        Ok(()) => receipt["prompted"] = json!(true),
+                        Err(reason) => {
+                            receipt["prompted"] = json!(false);
+                            receipt["prompt_error"] = json!(reason);
+                        }
+                    }
+                }
                 if let Some((conversation, briefed)) = briefing {
                     receipt["manager"] = json!(true);
                     receipt["conversation_key"] = json!(conversation);

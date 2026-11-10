@@ -236,6 +236,30 @@ def main():
             print('PASS refusals change nothing: a cycle, the Master either way, itself, twice, '
                   'unknown, and members without a manager')
 
+            # A first message for a plain agent: sent once it takes input, through send's guards, once.
+            first = rpc.call('create_agent', {
+                'provider': 'omp', 'cwd': str(workdir), 'project': 'work',
+                'prompt': 'Plan the groceries'}, timeout=90)
+            assert first['prompted'] is True and 'manager' not in first, first
+            assert first['conversation_key'].startswith('muxscope:conversation:'), first
+            wait_for(lambda: 'Plan the groceries' in typed(first['pane']),
+                     lambda: f'The agent got no first message: {typed(first["pane"])!r}')
+            time.sleep(1)
+            assert typed(first['pane']).count('Plan the groceries') == 1, 'The first message was sent twice'
+            for refused, reason in (
+                ({'manager': True, 'prompt': 'x'}, 'request (task)'),
+                ({'prompt': '   '}, 'first message is 1 to'),
+                ({'prompt': 'x', 'placement': 'terminal', 'project': ''}, 'not a terminal window'),
+            ):
+                arguments = {'provider': 'omp', 'cwd': str(workdir), 'project': 'work', **refused}
+                assert reason in rpc.call('create_agent', arguments, error=True), refused
+            # It goes again, so the rest of this test sees the agents it expects.
+            subprocess.run([*tmux, 'kill-pane', '-t', first['pane']], env=env, check=True)
+            wait_for(lambda: all(a['conversation_key'] != first['conversation_key'] for a in agents().values()),
+                     'The first-message agent did not end')
+            print('PASS create_agent with prompt sends the first message once it takes input, once; '
+                  'refused for a manager, an empty one, and a terminal window')
+
             before = typed(fixtures['c'][0])
             title = {a['conversation_key']: a for a in agents().values()}[key['c']]['title']
             watched.drain()

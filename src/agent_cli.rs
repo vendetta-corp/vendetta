@@ -200,6 +200,10 @@ pub(crate) enum Command {
         /// collaborator: their name, as `muxscope share people` lists it.
         #[arg(long, requires = "project", conflicts_with_all = ["manager", "placement", "profile"])]
         person: Option<String>,
+        /// A first message for the new agent, sent once it takes input, which
+        /// create waits for (up to 30 s); "-" reads stdin. A manager's is --task.
+        #[arg(long, conflicts_with_all = ["manager", "person"])]
+        prompt: Option<String>,
     },
     /// The model and effort a manager's agents of one provider run with when
     /// its create names none. Without --manager, the calling agent's team; an
@@ -561,7 +565,12 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             team_model,
             team_effort,
             person: None,
+            prompt,
         } => {
+            let prompt = match prompt.as_deref() {
+                Some("-") => Some(stdin()?),
+                prompt => prompt.map(str::to_owned),
+            };
             let members = members
                 .iter()
                 .map(|member| conversation(client, member))
@@ -593,6 +602,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("manager", json!(manager.then_some(true))),
                     ("members", json!((!members.is_empty()).then_some(members))),
                     ("task", json!(task)),
+                    ("prompt", json!(prompt)),
                     (
                         "team",
                         json!((team_model.is_some() || team_effort.is_some()).then(|| {
