@@ -1265,9 +1265,13 @@ struct WorkingBar<Accessory: View>: View {
     var tool: () -> (call: ToolCall, others: Int)?
     /// The chat whose queue the line counts, when anything is queued.
     var queued: String? = nil
+    /// The chat's messages, read as the elapsed time is drawn: the owner's prompt starts the turn.
+    var turn: () -> [Message] = { [] }
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("workingBarExpanded") private var expanded = false
+    /// When this device first saw the turn running, the bar appearing with it.
+    @State private var seen = Date()
     @State private var queueOpen = false
     /// The room the line has, beside the accessory.
     @State private var room: CGFloat = 0
@@ -1328,7 +1332,8 @@ struct WorkingBar<Accessory: View>: View {
             ceil((text as NSString).size(withAttributes: [.font: font]).width) * scale
         }
         let gap: CGFloat = 6
-        let lead = 8 + gap + width(tool.call.name, sans) + gap
+        // The dot, the tool's name, and the elapsed time behind its separator.
+        let lead = 8 + gap + width(tool.call.name, sans) + gap + gap + width("·", mono) + gap + width("10m 20s", mono)
         // The dot, the tool's name, and about 20 characters of what it was given.
         let fixed = lead + width(String(detail.prefix(21)) + (detail.count > 21 ? "…" : ""), mono)
         let progress = summary.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil }
@@ -1377,6 +1382,14 @@ struct WorkingBar<Accessory: View>: View {
                         Text("Working").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
                             .fixedSize()
                     }
+                    // How long the turn has taken, each second.
+                    separator
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
+                            .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                            .fixedSize()
+                    }
+                    .accessibilityIdentifier("working-elapsed")
                     if let progress, counts != .none {
                         separator
                         Text(counts == .full ? "todo \(progress)" : progress)
