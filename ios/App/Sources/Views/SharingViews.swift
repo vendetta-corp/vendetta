@@ -374,11 +374,18 @@ struct MachinePanel: View {
                             Text("State")
                         }
                         .accessibilityIdentifier("machine-state")
-                        LabeledContent("Repository", value: machine.repo)
-                        LabeledContent("Began", value: machine.originLabel)
-                        LabeledContent("Memory", value: machine.memory)
+                        // Simple mode shows how it runs, not what it is made of.
+                        if !model.simple {
+                            LabeledContent("Repository", value: machine.repo)
+                            LabeledContent("Began", value: machine.originLabel)
+                            LabeledContent("Memory", value: machine.memory)
+                        }
                         LabeledContent("Agents", value: "\(machine.agents)")
-                        if !machine.image_current && machine.state != .absent {
+                        if !machine.image_current && machine.state != .absent && model.simple {
+                            Label("A newer machine is ready. Update it when it suits you.", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.footnote).foregroundStyle(.orange)
+                                .accessibilityIdentifier("machine-image-stale")
+                        } else if !machine.image_current && machine.state != .absent {
                             Label("Its image is older than this Muxscope's. Recreate it to rebuild after the update.", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
@@ -389,7 +396,7 @@ struct MachinePanel: View {
                     } header: {
                         Text(instance.map { "\(model.people?.displayName($0) ?? $0)'s \(project)" } ?? project)
                     }
-                    if let unfetched = machine.unfetched, !unfetched.isEmpty {
+                    if !model.simple, let unfetched = machine.unfetched, !unfetched.isEmpty {
                         Section {
                             ForEach(unfetched, id: \.self) { Text($0).font(.body.monospaced()) }
                         } header: {
@@ -425,10 +432,21 @@ struct MachinePanel: View {
                         if machine.canStop && change.map({ $0.settled(machine.state) }) ?? true {
                             action("Stop", "stop.fill", "stop")
                         }
-                        if machine.canFetch { action("Fetch Branches", "arrow.down.circle", "fetch") }
-                        action("Update Muxscope Inside", "arrow.up.circle", "update")
-                        Button { confirmRecreate = true } label: { Label("Recreate…", systemImage: "arrow.triangle.2.circlepath") }
-                            .disabled(busy != nil)
+                        if model.simple {
+                            // Recreating, offered only when there is something newer to run.
+                            if !machine.image_current {
+                                Button { confirmRecreate = true } label: {
+                                    Label("Update the Machine…", systemImage: "arrow.triangle.2.circlepath")
+                                }
+                                .disabled(busy != nil)
+                                .accessibilityIdentifier("machine-update-simple")
+                            }
+                        } else {
+                            if machine.canFetch { action("Fetch Branches", "arrow.down.circle", "fetch") }
+                            action("Update Muxscope Inside", "arrow.up.circle", "update")
+                            Button { confirmRecreate = true } label: { Label("Recreate…", systemImage: "arrow.triangle.2.circlepath") }
+                                .disabled(busy != nil)
+                        }
                     } footer: {
                         VStack(alignment: .leading, spacing: 6) {
                             // What the last action said, here: a toast would be behind this sheet.
@@ -437,20 +455,24 @@ struct MachinePanel: View {
                                     .foregroundStyle(Quiet.ink2)
                                     .accessibilityIdentifier("machine-said")
                             }
-                            Text("Recreating makes a new container from the current image; the volumes and clone stay.")
+                            if !model.simple {
+                                Text("Recreating makes a new container from the current image; the volumes and clone stay.")
+                            }
                         }
                     }
                     }
                     if let id = recreateJob, let job = model.jobs[id] {
-                        Section("Recreating") { JobProgressView(job: job) { recreate() } }
+                        Section(model.simple ? "Updating" : "Recreating") { JobProgressView(job: job) { recreate() } }
                     }
                     if let id = removeJob, let job = model.jobs[id] {
                         Section("Removing") { JobProgressView(job: job) { if let plan { remove(plan) } } }
                     } else {
                         Section {
-                            Toggle("Also delete volumes and clone", isOn: $purge)
+                            if !model.simple {
+                                Toggle("Also delete volumes and clone", isOn: $purge)
+                            }
                             Button(role: .destructive) { Task { await planRemoval() } } label: {
-                                Label("Remove Container Project…", systemImage: "trash")
+                                Label(model.simple ? "Remove Project…" : "Remove Container Project…", systemImage: "trash")
                             }
                             .disabled(busy != nil)
                             .accessibilityIdentifier("machine-remove")
@@ -459,7 +481,7 @@ struct MachinePanel: View {
                                 if let removeRefused {
                                     Text(removeRefused).foregroundStyle(.red).accessibilityIdentifier("machine-remove-refused")
                                 }
-                                Text("Its shares end first. \(machine.repo) itself is never touched.")
+                                Text(model.simple ? "Anyone it is shared with loses it first." : "Its shares end first. \(machine.repo) itself is never touched.")
                             }
                         }
                     }
@@ -502,8 +524,16 @@ struct MachinePanel: View {
                     try? await Task.sleep(nanoseconds: 300_000_000)
                 }
             }
-            .confirmationDialog("Recreate \(project)?", isPresented: $confirmRecreate, titleVisibility: .visible) {
-                Button(machine?.state == .running ? "Stop and Recreate" : "Recreate", role: .destructive) { recreate() }
+            .confirmationDialog(
+                model.simple ? "Update \(project)’s machine?" : "Recreate \(project)?", isPresented: $confirmRecreate,
+                titleVisibility: .visible
+            ) {
+                Button(
+                    model.simple
+                        ? (machine?.state == .running ? "Stop and Update" : "Update")
+                        : (machine?.state == .running ? "Stop and Recreate" : "Recreate"),
+                    role: .destructive
+                ) { recreate() }
             } message: {
                 Text(
                     machine?.state == .running
@@ -739,7 +769,7 @@ struct NewContainerProjectSheet: View {
                     form
                 }
             }
-            .navigationTitle(folder == nil ? "New Container Project" : "Run in a Container")
+            .navigationTitle(folder != nil ? "Run in a Container" : model.simple ? "New Project" : "New Container Project")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(job == nil ? "Cancel" : "Done") { dismiss() } }
@@ -769,7 +799,8 @@ struct NewContainerProjectSheet: View {
     }
 
     @ViewBuilder private var form: some View {
-        if model.state.admin, let people = model.people, !people.others.isEmpty {
+        // Simple mode makes this person's own, empty or copied from a URL.
+        if !model.simple, model.state.admin, let people = model.people, !people.others.isEmpty {
             Section {
                 Picker("For", selection: $instance) {
                     Text(people.me?.display_name ?? "Me").tag("")
@@ -780,7 +811,7 @@ struct NewContainerProjectSheet: View {
                 Text("As the admin, you can make one in anyone's Muxscope.")
             }
         }
-        if folder == nil {
+        if folder == nil && !model.simple {
             Section {
                 Picker("From", selection: $source) {
                     ForEach(Source.allCases) { Text($0.title).tag($0) }
@@ -807,6 +838,13 @@ struct NewContainerProjectSheet: View {
                 TextField(url.isEmpty ? "Name" : ProjectSource.cloneName(url), text: $name)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("container-clone-name")
+            }
+            if folder == nil && model.simple {
+                Button(source == .clone ? "Start empty instead" : "Copy from a Git URL instead") {
+                    Haptics.select()
+                    source = source == .clone ? .new : .clone
+                }
+                .accessibilityIdentifier("container-simple-source")
             }
         } footer: {
             // What the worker will make of it: it folds the name the same way and is the one rule.
