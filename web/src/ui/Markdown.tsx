@@ -156,9 +156,17 @@ export function ToolLine({ name, detail, more = 0, done, title, className }: { n
       <svg className="tool-line__dot" width="8" height="8" viewBox="0 0 8 8" aria-hidden>
         <circle cx="4" cy="4" r="4" fill="currentColor" />
       </svg>
-      <span className="tool-line__name">{name}</span>
-      {detail !== undefined && <span className="tool-line__detail">({detail})</span>}
-      {done && <span className="visually-hidden">, done</span>}
+      <span className="tool-line__name">
+        {name}
+        {/* Read straight after the name or its summary, with no space before the comma: never "AskUserQuestion , done". */}
+        {done && !detail && <span className="visually-hidden">, done</span>}
+      </span>
+      {/* A call with no summary shows its name alone, not empty brackets. */}
+      {!!detail && (
+        <span className="tool-line__detail">
+          ({detail}){done && <span className="visually-hidden">, done</span>}
+        </span>
+      )}
       {more > 0 && (
         <span className="tool-line__more num">
           +{more}
