@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, startable, stateLabel, turnStart } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
@@ -190,6 +190,12 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking)), [list, start, showThinking]);
   // A turn's working state and plan live in a bar above the composer, not in the list.
   const status = running ? [...expanded].reverse().find(isStatus) : undefined;
+  // When this device first saw the turn run, for the working line's elapsed time.
+  const [seen, setSeen] = useState(() => Date.now());
+  useEffect(() => {
+    if (running) setSeen(Date.now());
+  }, [running, topic]);
+  const since = running ? turnStart(expanded, seen) : undefined;
   const separate = useMemo(() => groupingImages(expanded.filter((m) => !isStatus(m))), [expanded]);
   // Each resolved question reads as one line, its pages and typed replies inside.
   const messages = useMemo(() => groupingQuestions(separate), [separate]);
@@ -656,7 +662,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && <QueueBar topic={topic} />}
-        {running && <WorkingBar status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {running && <WorkingBar since={since} status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {shared && blocked ? (
           <SharedInputLine shared={shared} />
         ) : voiceHere ? (

@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
-import { type Message, type ToolCall, currentTool, toolText } from "../kit/models";
+import { type Message, type ToolCall, currentTool, elapsedText, toolText } from "../kit/models";
 import { clock } from "../kit/time";
 import { Speaker } from "../model/speech";
 import { readLocal, writeLocal } from "../model/storage";
@@ -108,7 +108,17 @@ export function Dots() {
 }
 
 /** The agent's working state: one line with the plan's progress and the tool call in flight, or the last one made, expanding to the whole plan. */
-export function WorkingBar({ status, tools = [], accessory }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode }) {
+/** How long the turn has run, ticking each second. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span className="working__elapsed num">{elapsedText(now - since)}</span>;
+}
+
+export function WorkingBar({ status, tools = [], accessory, since }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode; since?: number }) {
   const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
   const summary = status?.plan;
   const footer = status?.footer;
@@ -131,6 +141,7 @@ export function WorkingBar({ status, tools = [], accessory }: { status?: Message
         >
           <Dots />
           <span className="working__label">Working</span>
+          {since !== undefined && <Elapsed since={since} />}
           {/* One line: the call in flight, then the todo's progress and its current step. */}
           {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} done={tool.call.done} title={tools.map(toolText).join("\n")} />}
           {summary && summary.total > 0 && (
