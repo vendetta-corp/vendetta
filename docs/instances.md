@@ -87,6 +87,15 @@ own: nothing", and "at the next update" for one not set up yet). The apps' Peopl
 has a switch per capability for each person, which runs the same update; a capability
 you have not configured shows as such, and turns on for them once you do.
 
+## Their own accounts
+
+What you share reaches them through you. Their own accounts are the opposite, and theirs
+alone: they connect GitHub (and providers like it) themselves, in their Settings →
+Connections or `muxscope providers connect github` as them, with the `client_id` `update`
+copies from your `[plugins.github]`. Its token stays in their user; you see only whether it
+is connected and as whom (People, `instance list`: "connected: GitHub: octocat"), and there is
+no flag for it.
+
 ## Git
 
 With `[plugins.claude-proxy.git]` on your side ([plugins](plugins.md#claude-proxy)), an
