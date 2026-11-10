@@ -212,6 +212,20 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "process_replaced" => {
             return keys_call(control, &links, name, args, &["previous", "current"]);
         }
+        // A project still recorded is asked in its machine; one removed, here.
+        "process_gone" => {
+            let recorded = args["process_key"]
+                .as_str()
+                .and_then(machine_identity)
+                .is_some_and(|(machine, _)| {
+                    super::projects::read(&muxscope_protocol::state_directory())
+                        .is_ok_and(|projects| projects.contains_key(machine))
+                });
+            if !recorded {
+                return Ok(None);
+            }
+            return keys_call(control, &links, name, args, &["process_key"]);
+        }
         "read_final" => return read_final(&links, args),
         "create_agent" => return create(control, &links, args),
         "bind_session_profile" => {

@@ -25,6 +25,13 @@ pub(super) struct MachineRefused {
 }
 
 impl MachineRefused {
+    /// A refusal the router itself makes, nothing having been sent.
+    pub(super) fn new(sentence: &str) -> Self {
+        Self {
+            sentence: sentence.to_owned(),
+        }
+    }
+
     /// The refusal a worker error is, from its text.
     pub(super) fn from_error(error: &anyhow::Error) -> Option<Self> {
         let text = error.to_string();
