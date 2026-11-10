@@ -119,6 +119,17 @@ test.describe("container projects", () => {
     await expect(dialog(page).getByText("Running")).toBeVisible();
   });
 
+  test("recreating a running machine asks first, then stops and recreates it", async ({ page }) => {
+    await open(page, "#/project/groceries");
+    await page.getByRole("button", { name: "Machine" }).click();
+    await dialog(page).getByRole("button", { name: "Recreate" }).click();
+    const confirm = page.getByRole("dialog", { name: "Recreate groceries?" });
+    await expect(confirm.getByText("It stops first, so its agents end.")).toBeVisible();
+    await confirm.getByRole("button", { name: "Stop and recreate" }).click();
+    await expect(page.locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/pass --stop|stop it first/)).toHaveCount(0);
+  });
+
   test("removing a machine plans first; purging with unfetched branches names them", async ({ page }) => {
     await open(page, "#/project/garden");
     await page.getByRole("button", { name: "Machine" }).click();

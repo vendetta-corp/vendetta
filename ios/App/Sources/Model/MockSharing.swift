@@ -593,7 +593,11 @@ final class MockSharing: @unchecked Sendable {
         case "fetch": machine { $0["unfetched"] = [] }
         case "update": machine { $0["image_current"] = true }
         case "recreate":
-            guard index != nil, let name else { return fail("unknown", "No such container project.") }
+            guard let index, let name else { return fail("unknown", "No such container project.") }
+            // As the worker: a running machine is recreated only when the person said to stop it.
+            if list[index]["state"]?.string == "running" && args["stop"] != true {
+                return fail("machine_busy", "\(name) is running. Recreating it stops it first, which ends its agents.")
+            }
             let job = startJob(socket, kind: "machine_recreate", instance: owner, target: name, steps: ["recreate"]) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
                     self.projects[owner]![at]["state"] = "running"

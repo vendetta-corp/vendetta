@@ -460,6 +460,18 @@ final class SharingTests: XCTestCase {
     }
 }
 
+extension SharingTests {
+    /// Recreate is asked only once the person confirmed it, its stopping included.
+    func testRecreateAlwaysSaysToStopFirst() {
+        XCTAssertEqual(
+            SharingRequest.recreate(instance: nil, name: "shop").fields,
+            ["type": "projects", "action": "recreate", "args": ["name": "shop", "stop": true]])
+        XCTAssertEqual(
+            SharingRequest.recreate(instance: "ana", name: "shop").fields["args"],
+            ["name": "shop", "stop": true, "instance": "ana"])
+    }
+}
+
 private struct NameCase: Decodable {
     let typed: String
     let name: String?

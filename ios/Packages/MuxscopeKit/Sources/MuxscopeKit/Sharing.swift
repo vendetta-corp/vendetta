@@ -411,8 +411,10 @@ public enum SharingRequest: Equatable, Sendable {
     case rename(name: String, displayName: String)
     case projects(instance: String?)
     case createProject(instance: String?, from: ProjectSource, makeGit: Bool)
-    /// `start`, `stop`, `recreate`, `fetch`, or `update` of a machine.
+    /// `start`, `stop`, `fetch`, or `update` of a machine.
     case machine(String, instance: String?, name: String)
+    /// Recreates a machine, stopping it first when it runs: asked only once the person confirmed that.
+    case recreate(instance: String?, name: String)
     case removeProjectPlan(instance: String?, name: String, purge: Bool)
     case removeProject(instance: String?, plan: String, force: Bool)
     case shares
@@ -453,6 +455,7 @@ public enum SharingRequest: Equatable, Sendable {
             if makeGit { args["make_git"] = true }
             return frame("projects", "create", args)
         case .machine(let action, let instance, let name): return frame("projects", action, at(instance, ["name": .string(name)]))
+        case .recreate(let instance, let name): return frame("projects", "recreate", at(instance, ["name": .string(name), "stop": true]))
         case .removeProjectPlan(let instance, let name, let purge):
             return frame("projects", "remove_plan", at(instance, ["name": .string(name), "purge": .bool(purge)]))
         case .removeProject(let instance, let plan, let force):
@@ -473,7 +476,7 @@ public enum SharingRequest: Equatable, Sendable {
     public var timeout: Double {
         switch self {
         case .pair, .removePersonPlan, .removeProjectPlan, .instances, .projects: 30
-        case .machine: 120
+        case .machine, .recreate: 120
         default: 45
         }
     }

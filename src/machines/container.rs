@@ -442,6 +442,15 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     Ok(())
 }
 
+/// Whether the project's machine runs now.
+pub fn running(config: Option<PathBuf>, name: &str) -> Result<bool> {
+    let context = Machines::load(config)?;
+    let machine = context.machine(name)?;
+    Ok(context
+        .owned(&machine)?
+        .is_some_and(|container| container.status == Status::Running))
+}
+
 /// What removing a container project does, and the plan naming it.
 pub struct Removal {
     pub plan: String,

@@ -169,6 +169,13 @@ checkouts = "{checkouts}"
             wait(lambda: (listed('plain') or {}).get('state') == 'running', 'plain running')
             entry = listed('plain')
             assert entry['origin'] == 'existing' and entry['repo'] == str(plain), entry
+            # Recreating a running machine needs the person's say to stop it, asked in the app's words.
+            jobs_before = len(control.call('jobs')['jobs'])
+            refused = control.call('machine_recreate', {'name': 'plain'}, error=True)
+            assert refused == 'machine_busy: plain is running. Recreating it stops it first, which ends its agents.', \
+                refused
+            assert len(control.call('jobs')['jobs']) == jobs_before, 'a refused recreate started a job'
+            print('PASS recreating a running machine without stop is refused before any job, in the apps\' words')
             assert entry['image_current'] and entry['shares'] == [], entry
             stored = json.loads((machines / 'projects.json').read_text())
             assert stored['plain']['origin'] == 'existing', stored
