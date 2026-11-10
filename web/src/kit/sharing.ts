@@ -246,9 +246,23 @@ export function parseInstances(value: unknown): Instance[] {
           const machine = parseMachine(o.machine);
           return [{ name: project, ...(machine ? { machine } : {}) }];
         }),
+        ...(parseAddress(i.address) ? { address: parseAddress(i.address) } : {}),
       },
     ];
   });
+}
+
+/** An instance's tailnet address from the Tailscale plugin, when it runs. */
+function parseAddress(value: unknown): Wire.InstanceAddress | undefined {
+  const a = obj(value);
+  const state = str(a.state);
+  const note = str(a.note);
+  if (!state || !note) return undefined;
+  const optional = (key: "service" | "web_url" | "port_web_url" | "service_web_url") => {
+    const text = str(a[key]);
+    return text ? { [key]: text } : {};
+  };
+  return { state, note, ...optional("service"), ...optional("web_url"), ...optional("port_web_url"), ...optional("service_web_url") };
 }
 
 export function parsePairing(value: unknown): Pairing | undefined {

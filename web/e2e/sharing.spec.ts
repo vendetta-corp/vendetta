@@ -37,6 +37,10 @@ test.describe("people", () => {
     const boris = page.getByRole("region", { name: "Boris" });
     await expect(boris.getByText("Down")).toBeVisible();
     await expect(boris.getByText("Behind")).toBeVisible();
+    // A tailnet name still waiting for approval says so, with the one step it needs.
+    await expect(ana.getByText("Waiting for approval.")).toBeVisible();
+    await expect(ana.getByText(/approve this machine as its host at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
+    await expect(boris.getByText("Waiting for approval.")).toHaveCount(0);
     // A person's project opens its machine panel, never their chats.
     await ana.getByRole("button", { name: "recipes machine" }).click();
     await expect(dialog(page).getByText("Ana’s recipes")).toBeVisible();

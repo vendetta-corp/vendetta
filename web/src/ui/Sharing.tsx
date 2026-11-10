@@ -266,6 +266,12 @@ export function People() {
                 <span className={cx("small", i.current ? "muted" : "tone-ask-text")}>{i.current ? "Current" : "Behind"}</span>
               </div>
               {i.state && i.state !== "ready" && <p className="small tone-alarm-text">{i.state}</p>}
+              {i.address && (
+                <p className={cx("small person__address", i.address.state === "waiting" ? "tone-ask-text" : i.address.state === "unavailable" ? "tone-alarm-text" : "muted")}>
+                  {i.address.state === "waiting" && <strong>Waiting for approval. </strong>}
+                  {i.address.note}
+                </p>
+              )}
               <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
                 {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
                 {i.projects.map((p) =>

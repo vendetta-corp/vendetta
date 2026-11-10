@@ -834,6 +834,34 @@ pub struct Instance {
     pub link: PeerState,
     /// Their projects' names and machines; never their chats.
     pub projects: Vec<InstanceProject>,
+    /// Their tailnet address, while the Tailscale plugin serves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<InstanceAddress>,
+}
+
+/// Where the Tailscale plugin serves an instance: by port, and at its own
+/// name once a tailnet admin approved it.
+#[typeshare]
+// Built by the sharing surfaces (CONTRACT-ts-services.md).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceAddress {
+    /// `answering` (at its name), `waiting` (for approval), `unavailable`
+    /// (its name cannot be served), or `off` (by port only).
+    pub state: String,
+    /// `svc:muxscope-NAME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// The address in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_web_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_web_url: Option<String>,
+    /// A sentence to show as is: the address, or the one step the owner
+    /// takes for an approval.
+    pub note: String,
 }
 
 #[typeshare]

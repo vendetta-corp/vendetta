@@ -521,6 +521,29 @@ export interface InstanceProject {
 	machine?: AgentMachine;
 }
 
+/**
+ * Where the Tailscale plugin serves an instance: by port, and at its own
+ * name once a tailnet admin approved it.
+ */
+export interface InstanceAddress {
+	/**
+	 * `answering` (at its name), `waiting` (for approval), `unavailable`
+	 * (its name cannot be served), or `off` (by port only).
+	 */
+	state: string;
+	/** `svc:muxscope-NAME`. */
+	service?: string;
+	/** The address in use. */
+	web_url?: string;
+	port_web_url?: string;
+	service_web_url?: string;
+	/**
+	 * A sentence to show as is: the address, or the one step the owner
+	 * takes for an approval.
+	 */
+	note: string;
+}
+
 /** One person's instance, as the admin's People screen lists it. */
 export interface Instance {
 	name: string;
@@ -538,6 +561,8 @@ export interface Instance {
 	link: PeerState;
 	/** Their projects' names and machines; never their chats. */
 	projects: InstanceProject[];
+	/** Their tailnet address, while the Tailscale plugin serves it. */
+	address?: InstanceAddress;
 }
 
 export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";
