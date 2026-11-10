@@ -488,8 +488,8 @@ function RemovePersonDialog({ name, display, plan, onClose }: { name: string; di
 const CONTAINER_STATE: Record<ContainerProject["state"], string> = {
   running: "Running",
   stopped: "Stopped",
-  unreachable: "Out of reach",
-  unavailable: "Runtime unavailable",
+  unreachable: "Not reachable",
+  unavailable: "Unavailable",
   absent: "No machine",
 };
 
@@ -507,9 +507,21 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   useEffect(() => {
     void store.refreshContainers(instance);
   }, [instance]);
+  /** What an action or job asked of the machine, shown plainly until the list agrees, as the worker's list lags. */
+  const [expecting, setExpecting] = useState<{ state: "running" | "stopped"; label: string; until: number }>();
+  const expect = (state: "running" | "stopped") => setExpecting({ state, label: state === "running" ? "Starting…" : "Stopping…", until: Date.now() + 45_000 });
   useEffect(() => {
-    if (job && job.state !== "running") void store.refreshContainers(instance);
+    if (!job || job.state === "running") return;
+    void store.refreshContainers(instance);
+    // A recreated machine starts again; a job that failed leaves it as the list says.
+    if (job.state === "done" && job.kind === "machine_recreate") expect("running");
   }, [job?.state]);
+  useEffect(() => {
+    if (!expecting) return;
+    if (p?.state === expecting.state || Date.now() > expecting.until) return setExpecting(undefined);
+    const timer = setTimeout(() => void store.refreshContainers(instance), 1500);
+    return () => clearTimeout(timer);
+  }, [expecting, p?.state, list]);
   const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { instance } : {}), ...extra });
   const act = async (action: string, done?: string) => {
     // Recreate was confirmed, its stopping included.
@@ -517,9 +529,11 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
     const outcome = await store.sharing("projects", action, args(extra), `machine:${action}:${project}`, done, action === "recreate" || action === "update" ? 60 : 45);
     const started = jobId(outcome);
     if (started) setId(started);
+    if (outcome.kind === "done" && (action === "start" || action === "stop")) expect(action === "start" ? "running" : "stopped");
     void store.refreshContainers(instance);
   };
-  const running = p?.state === "running";
+  // As asked while the list catches up: Stop right after Start, Start right after Stop.
+  const running = expecting ? expecting.state === "running" : p?.state === "running";
   return (
     <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
       {!list && !error && <SkeletonRows count={2} label="Loading the machine" />}
@@ -530,7 +544,9 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
           <dl className="facts">
             <div>
               <dt>Machine</dt>
-              <dd className={cx(running ? "tone-live-text" : p.state === "stopped" ? "muted" : "tone-alarm-text")}>{CONTAINER_STATE[p.state]}</dd>
+              <dd className={cx(expecting ? "muted" : running ? "tone-live-text" : p.state === "stopped" ? "muted" : "tone-alarm-text")} aria-live="polite">
+                {expecting ? expecting.label : CONTAINER_STATE[p.state]}
+              </dd>
             </div>
             <div>
               <dt>Repository</dt>
@@ -557,7 +573,8 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
             </p>
           ) : null}
-          {p.error && <p className="small tone-alarm-text">{p.error}</p>}
+          {/* A runtime's own error helps; a link's ("event channel closed") is how it reads while it stops. */}
+          {p.error && !expecting && p.state === "unavailable" && <p className="small tone-alarm-text">{p.error}</p>}
           {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : "update")} />}
           <div className="machine-panel__actions">
             {running ? (

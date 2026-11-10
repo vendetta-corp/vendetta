@@ -422,8 +422,20 @@ export function createSharing(d: SharingDeps) {
         const project = list.find((p) => p.name === args.name);
         const machineAction = (state?: string) => {
           if (!project) return fail("unknown", "No such container project."), true;
-          if (state) project.state = state;
-          return ok({ machine: { ...project } }), true;
+          if (state) {
+            // As the worker's list: it catches up after a moment. A stopping machine's
+            // link ends first, so it reads unreachable with the link's own words.
+            const before = project.state;
+            if (state === "stopped" && before === "running") {
+              project.state = "unreachable";
+              project.error = "The machine's event channel closed";
+            }
+            d.later(() => {
+              project.state = state;
+              delete project.error;
+            }, 2500);
+          }
+          return ok({ machine: { ...project }, said: state === "running" ? `Started ${project.name}` : state === "stopped" ? `Stopped ${project.name}` : `${project.name}: done` }), true;
         };
         switch (frame.action) {
           case "list":
