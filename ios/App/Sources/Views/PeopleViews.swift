@@ -260,6 +260,7 @@ struct AddPersonSheet: View {
                     }
                 }
             }
+            .task { if model.people == nil { await model.refreshPeople() } }
             .onChange(of: displayName) { old, new in
                 // The Linux name follows the display name until it is typed.
                 if name == Self.suggest(old) { name = Self.suggest(new) }
@@ -275,6 +276,12 @@ struct AddPersonSheet: View {
     private var problem: String? {
         if !name.isEmpty, let problem = instanceNameProblem(name) { return problem }
         if !displayName.isEmpty, let problem = displayNameProblem(displayName) { return problem }
+        // Refused as typed, before Add: someone has that name already.
+        let people = model.people?.all ?? [], instances = model.instances ?? []
+        if personNameTaken(name, people: people, instances: instances)
+            || personNameTaken(displayName, people: people, instances: instances) {
+            return personNameTakenProblem
+        }
         return nil
     }
 

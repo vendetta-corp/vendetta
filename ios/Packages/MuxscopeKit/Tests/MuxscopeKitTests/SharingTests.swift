@@ -456,6 +456,23 @@ final class SharingTests: XCTestCase {
         }
     }
 
+    /// Add Person refuses, as typed, a Linux or display name someone has.
+    func testANewPersonsNameSomeoneHasIsRefused() {
+        let people = [WirePerson(name: "test", display_name: "Test", admin: false, me: false, state: .linked)]
+        let instances = [
+            WireInstance(
+                name: "nora", display_name: "Nora", uid: 1001, port: 8744, web_url: "https://h:8744", state: "ready",
+                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [])
+        ]
+        for taken in ["test", "TEST", "Nora", " nora ", "Test"] {
+            XCTAssertTrue(personNameTaken(taken, people: people, instances: instances), taken)
+        }
+        for free in ["", "ana", "Norah"] {
+            XCTAssertFalse(personNameTaken(free, people: people, instances: instances), free)
+        }
+        XCTAssertEqual(personNameTakenProblem, "Someone is already called that.")
+    }
+
     /// The machine panel says Starting… or Stopping… until the listed state
     /// shows it, and never shows an ended link's error as the state.
     func testTheMachinePanelSaysWhatItAskedForUntilItSettles() {
