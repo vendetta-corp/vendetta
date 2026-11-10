@@ -149,3 +149,13 @@ test("#21 #22 Add person refuses a name already here, and ends with the code and
   await expect(sheet(page).getByText("Pairing code for cara")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".toast--error")).toHaveCount(0);
 });
+
+test("the pairing code's QR sits in the middle of its sheet", async ({ page }) => {
+  await open(page, "#/people", ["/sharing?on"]);
+  await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "New pairing code" }).tap();
+  const qr = sheet(page).getByRole("img", { name: "Pairing QR code" });
+  await expect(qr).toBeVisible();
+  const code = (await qr.boundingBox())!;
+  const frame = (await sheet(page).locator(".dialog__body").boundingBox())!;
+  expect(Math.abs(code.x + code.width / 2 - (frame.x + frame.width / 2))).toBeLessThanOrEqual(2);
+});
