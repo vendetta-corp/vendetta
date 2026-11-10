@@ -38,10 +38,10 @@ const READING_CHARS: usize = 40_000;
 const TRANSCRIBE_REPLY: Duration = TOTAL_TIME.saturating_add(Duration::from_secs(30));
 const PIECE_REPLY: Duration = Duration::from_secs(320);
 const OFFER_REPLY: Duration = Duration::from_secs(5);
-/// How long a person's worker waits for its link to the admin before saying
-/// the admin offers nothing.
+/// How long a transcription or reading waits for the link to the admin.
 const LINK_WAIT: Duration = Duration::from_secs(10);
-const OFFER_FRESH: Duration = Duration::from_secs(10);
+/// An answer from the admin is asked again after this; a failed one at once.
+const OFFER_FRESH: Duration = Duration::from_secs(5);
 
 /// The admin's narration, from its `[plugins.messaging.narration]`: the voice
 /// and, when the rewrite is a provider preset, the preset a person's own
@@ -414,9 +414,9 @@ pub fn takes_voice(state: &Path) -> bool {
         .is_some_and(|modes| modes.voice == crate::instances::registry::Mode::Proxy)
 }
 
-/// The admin's link, once linked, waiting a little for it after a start.
-fn admin_link() -> Result<(Arc<crate::peers::Peers>, Arc<crate::peers::link::Link>)> {
-    let deadline = Instant::now() + LINK_WAIT;
+/// The admin's link, once linked, waiting up to `wait` for it.
+fn admin_link(wait: Duration) -> Result<(Arc<crate::peers::Peers>, Arc<crate::peers::link::Link>)> {
+    let deadline = Instant::now() + wait;
     loop {
         if let Some(peers) = crate::peers::peers()
             && let Some(link) = peers
@@ -442,7 +442,9 @@ fn cached_offer() -> &'static Mutex<Option<(Instant, Value)>> {
 }
 
 /// What the admin offers this person, when this person takes voice from it;
-/// none otherwise, or while the admin cannot be reached.
+/// none otherwise, or while the admin cannot be reached. It never waits for
+/// the link: the messaging plugin asks again every few seconds, so voice comes
+/// when the link does and goes when the admin stops offering it.
 pub fn admin_offer() -> Option<Value> {
     if !takes_voice(&muxscope_protocol::state_directory()) {
         return None;
@@ -452,7 +454,7 @@ pub fn admin_offer() -> Option<Value> {
     {
         return Some(offer.clone());
     }
-    let (peers, link) = admin_link().ok()?;
+    let (peers, link) = admin_link(Duration::ZERO).ok()?;
     let offer = link
         .call(&peers, "voice_offer", json!({}), OFFER_REPLY)
         .inspect_err(|error| eprintln!("The admin's voice: {error:#}"))
@@ -466,7 +468,7 @@ pub fn admin_offer() -> Option<Value> {
 pub fn transcribe_via_admin(params: Value, stop: &AtomicBool) -> Result<Value> {
     let audio = params["audio"].as_str().context("audio is required")?;
     too_large(audio)?;
-    let (peers, link) = admin_link()?;
+    let (peers, link) = admin_link(LINK_WAIT)?;
     let client = Arc::new(link.connect_fresh(&peers)?);
     let (sender, reply) = mpsc::channel();
     {
@@ -499,7 +501,7 @@ pub fn narrate_via_admin(method: &str, params: Value) -> Result<Value> {
         takes_voice(&muxscope_protocol::state_directory()),
         "voice_unavailable: this Muxscope does not take voice from the admin"
     );
-    let (peers, link) = admin_link()?;
+    let (peers, link) = admin_link(LINK_WAIT)?;
     link.call(&peers, method, params, PIECE_REPLY)
 }
 

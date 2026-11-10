@@ -60,4 +60,16 @@ describe("what the server says about voice", () => {
     const [welcomed] = chat.apply(snapshot({ transcription: true }), { type: "welcome", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 120, transcription: false } });
     expect(welcomed).toMatchObject({ voiceMaxSeconds: 120, transcription: false });
   });
+
+  it("takes a features event while connected, once, in order", () => {
+    const off = snapshot({ transcription: false });
+    const on = { personal_hub: false, narration: true, narration_rewrite: true, voice_max_seconds: 900, transcription: true };
+    const [turned] = chat.apply(off, { type: "features", seq: 2, features: on });
+    expect(turned).toMatchObject({ seq: 2, transcription: true, narration: true, narrationRewrite: true });
+    // A replayed event changes nothing.
+    const [replayed] = chat.apply(turned, { type: "features", seq: 2, features: { ...on, transcription: false } });
+    expect(replayed.transcription).toBe(true);
+    const [dropped] = chat.apply(turned, { type: "features", seq: 3, features: { ...on, narration: false, transcription: false } });
+    expect(dropped).toMatchObject({ transcription: false, narration: false });
+  });
 });

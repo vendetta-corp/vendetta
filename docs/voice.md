@@ -47,8 +47,9 @@ Your worker serves only people your registry gives voice: one transcription at a
 for each person, recordings up to 16 MiB, two readings open for each, closed after two
 idle minutes, pieces of at most 4,500 characters and 40,000 in a reading. It keeps
 and logs neither audio nor text, and retries nothing; if your worker cannot be reached,
-their voice notes are refused, as they would be without a service. Their apps show voice
-once their messaging plugin starts, which `instance update` does.
+their voice notes are refused, as they would be without a service. Their Muxscope asks
+again every 10 seconds, so voice turns on for their apps once their link to you is up,
+whichever worker started first, and off when you stop giving it, with no restart.
 
 ## Dictation
 

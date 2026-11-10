@@ -5,8 +5,10 @@ Two owned workers stand for two people on the peer seam (`MUXSCOPE_PEER_TEST`):
 georgi, the admin, with a stand-in `[transcription] command` and narration
 through a loopback stand-in voice service on a synthetic key; and ana, who has
 neither and takes voice from the admin (`shared.json`, as `instance share`
-writes it). Checks: ana's worker offers transcription and narration from the
-admin; a recording is transcribed by the admin's service; narration audio comes
+writes it). Ana's worker starts first; her connected app device gets voice
+once the admin is up, and loses it when the admin stops giving it or she
+takes her own, each with no restart. Checks: ana's worker offers
+transcription and narration from the admin; a recording is transcribed by the admin's service; narration audio comes
 back piece by piece with the admin's key, which never reaches ana; ana's app
 device gets the voice features and hears a reading; one transcription at a
 time, a recording too large, a piece too long, and a third reading are refused;
@@ -82,6 +84,21 @@ def paired(port, env):
     client.send({'type': 'pair', 'code': code, 'device_name': 'Voice test'})
     client.until(lambda f: f['type'] == 'paired', 'paired')
     return client, client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+
+
+def features_now(device, want, what, timeout=60):
+    """Waits on a connected device for a `features` event that matches `want`,
+    pinging as the apps do."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            frame = device.until(lambda f: f['type'] == 'features'
+                                 and all(f['features'].get(k) == v for k, v in want.items()) and f,
+                                 what, timeout=min(10, max(1, deadline - time.monotonic())))
+            return frame['features']
+        except AssertionError:
+            assert time.monotonic() < deadline, f'{what}: no such features event'
+            device.send({'type': 'ping'})
 
 
 def main():
@@ -163,14 +180,23 @@ public_url = "wss://example.invalid:{port}/v1"
         for person in people:
             run(['tmux', '-S', str(tmux[person]), '-f', '/dev/null', 'new-session', '-d', '-s', person,
                  '-x', '120', '-y', '40', '-c', str(scratch)], env=envs[person])
-        georgi_worker.enter_context(owned_worker.worker(
-            BINARY, tmux['georgi'], configs['georgi'], envs['georgi'], scratch / 'georgi.log'))
+        # Ana's worker starts first, with no admin to link to: no voice yet.
         ana_worker.enter_context(owned_worker.worker(
             BINARY, tmux['ana'], configs['ana'], envs['ana'], scratch / 'ana.log'))
         ana = Owner(relays['ana'])
         control = owned_worker.Control(envs['ana'])
+        assert ana.call('transcription', timeout=30) == {'available': False, 'provider': None}
+        device, snapshot = paired(port, envs['ana'])
+        assert snapshot['features']['transcription'] is False and snapshot['features']['narration'] is False
+        # Then the admin: voice comes to ana's connected device, with no restart.
+        georgi_worker.enter_context(owned_worker.worker(
+            BINARY, tmux['georgi'], configs['georgi'], envs['georgi'], scratch / 'georgi.log'))
         wait(lambda: any(p['name'] == 'georgi' and p['state'] == 'linked'
                          for p in control.call('people')['people']), 'ana linked to georgi', timeout=60)
+        features = features_now(device, {'transcription': True, 'narration': True},
+                                'voice on ana\'s device once the admin is up')
+        assert features['narration_rewrite'] is False and features['voice_max_seconds'] == 900, features
+        print('PASS ana started first, then the admin: voice reaches her connected device with no restart')
 
         offered = ana.call('transcription', timeout=30)
         assert offered == {'available': True, 'provider': 'admin'}, offered
@@ -220,11 +246,7 @@ public_url = "wss://example.invalid:{port}/v1"
         print('PASS one transcription at a time, too large a recording, too long a piece, and a third '
               'reading are refused')
 
-        # Ana's app device: the voice features, and a reading it hears.
-        device, snapshot = paired(port, envs['ana'])
-        features = snapshot['features']
-        assert features['transcription'] is True and features['narration'] is True, features
-        assert features['narration_rewrite'] is False and features['voice_max_seconds'] == 900, features
+        # Ana's app device hears a reading in the admin's voice.
         device.send({'type': 'narrate', 'request': 'n1', 'text': 'Read this to Ana. Then this.'})
         parts = []
         result = device.until(lambda f: (parts.append(f) if f['type'] == 'narration_part' else None)
@@ -232,7 +254,7 @@ public_url = "wss://example.invalid:{port}/v1"
         assert result['ok'] is True, result
         heard = b''.join(base64.b64decode(part['data']) for part in parts)
         assert heard.startswith(b'ID3[Read this to Ana.') and parts[0]['mime'] == 'audio/mpeg', (parts, heard)
-        print('PASS ana\'s app device gets transcription and narration, and hears a reading in the admin\'s voice')
+        print('PASS ana\'s app device hears a reading in the admin\'s voice')
 
         # Ana with her own voice takes none from the admin.
         shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'voice': 'own'}))
@@ -240,8 +262,10 @@ public_url = "wss://example.invalid:{port}/v1"
         assert ana.call('narration') == {'available': False}
         refused = ana.call('narrate_start', error=True)
         assert 'voice_unavailable' in refused, refused
+        features_now(device, {'transcription': False, 'narration': False}, 'voice off on ana\'s device')
         shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'voice': 'proxy'}))
-        print('PASS with her own voice, ana takes none from the admin')
+        features_now(device, {'transcription': True, 'narration': True}, 'voice back on ana\'s device')
+        print('PASS with her own voice, ana takes none from the admin, and her device follows both ways')
 
         # An admin without voice gives ana none, nor her app.
         georgi_worker.close()
@@ -250,24 +274,13 @@ public_url = "wss://example.invalid:{port}/v1"
             BINARY, tmux['georgi'], configs['georgi'], envs['georgi'], scratch / 'georgi-again.log'))
         wait(lambda: any(p['name'] == 'georgi' and p['state'] == 'linked'
                          for p in control.call('people')['people']), 'ana linked to georgi again', timeout=60)
-        wait(lambda: ana.call('transcription', timeout=30) == {'available': False, 'provider': None},
-             'the admin\'s transcription to go', timeout=40)
+        features_now(device, {'transcription': False, 'narration': False},
+                     'voice off on ana\'s device once the admin gives none')
+        assert ana.call('transcription', timeout=30) == {'available': False, 'provider': None}
         assert ana.call('narration', timeout=30) == {'available': False}
         device.close()
-        ana.close()
         control.close()
-        ana_worker.close()
-        ana_worker.enter_context(owned_worker.worker(
-            BINARY, tmux['ana'], configs['ana'], envs['ana'], scratch / 'ana-again.log'))
-        control = owned_worker.Control(envs['ana'])
-        wait(lambda: any(p['name'] == 'georgi' and p['state'] == 'linked'
-                         for p in control.call('people')['people']), 'ana linked once more', timeout=60)
-        device, snapshot = paired(port, envs['ana'])
-        features = snapshot['features']
-        assert features['transcription'] is False and features['narration'] is False, features
-        device.close()
-        control.close()
-        print('PASS an admin without voice gives ana none, nor her app')
+        print('PASS an admin that stops giving voice takes it from ana and her connected device, with no restart')
     finally:
         ana_worker.close()
         georgi_worker.close()
