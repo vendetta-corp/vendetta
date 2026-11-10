@@ -196,7 +196,7 @@ struct HistoryList: View {
                 Button("Resume") { Task { await model.resume(entry) } }
             }
         } message: {
-            Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
+            Text(model.resumeWording(resuming?.project))
         }
         .confirmationDialog(
             "Delete \(deleting?.title ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -525,6 +525,7 @@ struct NewAgentSheet: View {
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
                 chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
+                if inMachine { provider = "claude" }
                 async let containers: Void = model.refreshContainerProjects()
                 await model.refreshProjects()
                 await containers
@@ -554,6 +555,27 @@ struct NewAgentSheet: View {
         provider.isEmpty ? (model.launchOptions?.defaultProvider ?? "") : provider
     }
 
+    /// Opened from a container project for it alone: its machine has Claude only.
+    private var inMachine: Bool {
+        here && !otherProjects && project.map(model.isContainerProject) == true
+    }
+
+    /// A project in a machine: a container project of this person's, or one
+    /// another person shares, which is always a container project at theirs.
+    private func inMachine(_ session: ProjectSession) -> Bool {
+        session.group != nil || model.isContainerProject(session.name)
+    }
+
+    /// A project in a machine, while another provider than Claude is picked.
+    private func claudeOnly(_ session: ProjectSession) -> Bool {
+        effectiveProvider != "claude" && inMachine(session)
+    }
+
+    /// The provider a launch in `session` names: Claude in a machine.
+    private func provider(for session: ProjectSession) -> String? {
+        inMachine(session) ? "claude" : (provider.isEmpty ? nil : provider)
+    }
+
     /// Provider, model, and effort, side by side so the projects stay in view.
     @ViewBuilder
     private var launchChoices: some View {
@@ -564,9 +586,14 @@ struct NewAgentSheet: View {
         layout {
             LaunchChoice(title: "Provider", value: providerLabel, id: "new-agent-provider") {
                 Picker("Provider", selection: $provider) {
-                    Text(options.map { "Default (\(Self.providerName($0.defaultProvider)))" } ?? "Default").tag("")
-                    ForEach(options?.providers.map(\.provider) ?? Self.providers, id: \.self) {
-                        Text(Self.providerName($0)).tag($0)
+                    // A container project's machine has Claude alone: that is all it offers.
+                    if inMachine {
+                        Text("Claude").tag("claude")
+                    } else {
+                        Text(options.map { "Default (\(Self.providerName($0.defaultProvider)))" } ?? "Default").tag("")
+                        ForEach(options?.providers.map(\.provider) ?? Self.providers, id: \.self) {
+                            Text(Self.providerName($0)).tag($0)
+                        }
                     }
                 }
             }
@@ -702,7 +729,10 @@ struct NewAgentSheet: View {
                                 .padding(.vertical, 2)
                                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                         }
-                        if starting == session.id && !managing {
+                        if claudeOnly(session) {
+                            // Its machine's image has Claude alone.
+                            Text("Claude only").font(.caption).foregroundStyle(.secondary)
+                        } else if starting == session.id && !managing {
                             ProgressView()
                         } else if here && !managing && session.name == project {
                             Text("Start").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
@@ -712,7 +742,7 @@ struct NewAgentSheet: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .disabled(starting != nil)
+                .disabled(starting != nil || claudeOnly(session))
                 .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
                 .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
                 .accessibilityIdentifier("new-agent-project-\(session.id)")
@@ -796,7 +826,7 @@ struct NewAgentSheet: View {
     private func start(_ session: ProjectSession) {
         starting = session.id
         Task {
-            let started = await model.startAgent(in: session, provider: provider.isEmpty ? nil : provider, pick: pick)
+            let started = await model.startAgent(in: session, provider: provider(for: session), pick: pick)
             starting = nil
             if started {
                 self.started()
@@ -811,7 +841,7 @@ struct NewAgentSheet: View {
         starting = session.name
         Task {
             let started = await model.startAgent(
-                in: session, provider: provider.isEmpty ? nil : provider, pick: pick, manager: true, members: team,
+                in: session, provider: provider(for: session), pick: pick, manager: true, members: team,
                 task: request, team: teamPick)
             // Closed already, the list shows how it went.
             guard starting == session.name else { return }
@@ -1230,7 +1260,7 @@ struct OverviewLists: View {
                 }
             }
         } message: {
-            Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
+            Text(model.resumeWording(resuming?.project))
         }
         .confirmationDialog(
             "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",

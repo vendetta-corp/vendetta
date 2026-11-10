@@ -845,11 +845,16 @@ struct ScheduleEditor: View {
             if pinned {
                 Text("The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation.")
             } else if target == .reuse {
+                // Panes and terminals only where the person has them.
+                let terminal = model.speaksTerminal(tmuxSession.isEmpty ? nil : tmuxSession)
                 Text(
                     (forgetsAgent ? "Changing the provider or folder starts a new agent at the next run. " : "")
-                        + "The first run starts an agent; later runs prompt that same one, resuming it if it exited. Approvals still need you at the terminal.")
-            } else {
+                        + "The first run starts an agent; later runs prompt that same one, resuming it if it exited."
+                        + (terminal ? " Approvals still need you at the terminal." : ""))
+            } else if model.speaksTerminal(tmuxSession.isEmpty ? nil : tmuxSession) {
                 Text("New and resumed agents open in the project's Agents window. Approvals still need you at the terminal.")
+            } else {
+                Text("Each run starts an agent in the project, or resumes one.")
             }
         }
         .disabled(pinned)

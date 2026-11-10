@@ -473,7 +473,7 @@ struct BoardSurface: View {
                 Button("Resume") { Task { await model.resume(entry) } }
             }
         } message: {
-            Text("Restores the conversation in a new pane of \(resuming?.project ?? "its project")'s Agents window.")
+            Text(model.resumeWording(resuming?.project))
         }
         // An ended window offers Resume from history, so history is read as ended windows show.
         .task(id: canvas.windows.filter { $0.exited == true }.map(\.conversation_key)) {
