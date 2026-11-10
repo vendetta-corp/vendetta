@@ -418,6 +418,9 @@ pub struct Message {
     /// What an owner voice note said, once transcribed and submitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
+    /// The owner interrupted the agent's turn from the app after this message, the chat's newest then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
     /// Read back from the agent's transcript: never unread, and a live copy wins.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history: bool,
@@ -2119,6 +2122,7 @@ impl Message {
             receipt: None,
             edited: None,
             transcript: None,
+            interrupted: false,
             history: false,
             links: Vec::new(),
             same: Vec::new(),

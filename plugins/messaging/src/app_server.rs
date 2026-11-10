@@ -1368,6 +1368,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 let action = value["action"].as_str().unwrap_or_default();
                 if kind == "agents" && matches!(action, "stop" | "interrupt") {
                     let conversation = stop_args(shared, &value["args"], action)?;
+                    let topic = value["args"]["topic"].as_str().map(str::to_owned);
                     let stop = action == "stop";
                     spawn_request(
                         shared,
@@ -1379,7 +1380,14 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                             if stop {
                                 stop_agent(worker, &conversation)
                             } else {
-                                interrupt_turn(worker, &conversation)
+                                let done = interrupt_turn(worker, &conversation)?;
+                                // The chat keeps where its turn was cut short, for every device and reload.
+                                let mut state = worker.hub.lock();
+                                if state.mark_interrupted(&topic) {
+                                    drop(state);
+                                    worker.hub.changed.notify_all();
+                                }
+                                Ok(done)
                             }
                         },
                     )?;
@@ -2373,7 +2381,7 @@ fn chat_agent(
 /// Ends the running turn of the live agent behind a chat through the core's
 /// `interrupt_agent`, as Escape does: natively for Claude, omp, and OpenCode,
 /// Ctrl+C in the terminal for others. The agent keeps running; nothing is
-/// added to the chat, and nothing is retried.
+/// added to the chat (its caller marks the newest message), and nothing is retried.
 fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Value> {
     const UNDONE: &str = "Nothing was interrupted.";
     let client = client(shared)?;

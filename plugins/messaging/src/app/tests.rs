@@ -2782,3 +2782,33 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
     let hash = muxscope_protocol::reference::conversation_hash("sharer-key");
     assert_eq!(state.chats.get(&hash), Some(&chat));
 }
+
+#[test]
+fn an_interrupt_marks_the_chats_newest_message_once_for_every_device() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    app.send(&destination, &rendered(json!({"text":"working on it"})))
+        .unwrap();
+    let mut state = hub.lock();
+    let (epoch, seq) = (state.epoch.clone(), state.seq);
+    assert!(state.mark_interrupted(&topic));
+    let newest = state.messages[&topic].back().unwrap().clone();
+    assert!(newest.interrupted);
+    // Every device hears it as an edit, and a snapshot keeps it.
+    let events = state.events_after(&epoch, seq).unwrap();
+    assert_eq!(events.len(), 1);
+    let event: Value = serde_json::from_str(&events[0]).unwrap();
+    assert_eq!(
+        (
+            event["type"].as_str(),
+            event["message"]["interrupted"].as_bool()
+        ),
+        (Some("edit"), Some(true))
+    );
+    // Marked already: no second edit.
+    assert!(state.mark_interrupted(&topic));
+    assert_eq!(state.events_after(&epoch, seq).unwrap().len(), 1);
+    // A chat with no messages has nothing to mark.
+    assert!(!state.mark_interrupted(&Some("no-such-chat".into())));
+}

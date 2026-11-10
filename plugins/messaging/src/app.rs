@@ -1658,6 +1658,25 @@ impl State {
         self.emit(json!({"type": "message", "message": message}));
     }
 
+    /// Marks the chat's newest message as where the owner interrupted the
+    /// agent's turn, and announces it; false when the chat has none.
+    pub(crate) fn mark_interrupted(&mut self, topic: &Option<String>) -> bool {
+        let Some(message) = self
+            .messages
+            .get_mut(topic)
+            .and_then(|messages| messages.back_mut())
+        else {
+            return false;
+        };
+        if message.interrupted {
+            return true;
+        }
+        message.interrupted = true;
+        let id = message.id.clone();
+        self.emit_edit(topic, &id);
+        true
+    }
+
     /// Announces a stored message's new content.
     fn emit_edit(&mut self, topic: &Option<String>, id: &str) {
         self.emit_change(topic, id, None);
