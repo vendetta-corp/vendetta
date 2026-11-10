@@ -2024,6 +2024,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-github"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "muxscope-claude-proxy",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "ureq",
+]
+
+[[package]]
 name = "muxscope-host"
 version = "0.1.0"
 dependencies = [

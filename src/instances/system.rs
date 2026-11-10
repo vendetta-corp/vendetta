@@ -703,7 +703,12 @@ pub(crate) struct Artifacts {
     pub(crate) version: String,
 }
 
-pub(crate) const BINARIES: &[&str] = &["muxscope", "muxscope-messaging", "muxscope-host-tmux"];
+pub(crate) const BINARIES: &[&str] = &[
+    "muxscope",
+    "muxscope-messaging",
+    "muxscope-host-tmux",
+    "muxscope-github",
+];
 
 impl Artifacts {
     pub(crate) fn find(source: &Path) -> Result<Artifacts> {

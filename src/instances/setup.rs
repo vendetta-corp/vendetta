@@ -73,6 +73,17 @@ pub(crate) struct Admin {
     pub(crate) name: String,
     pub(crate) uid: u32,
     pub(crate) admin_name: String,
+    /// The admin's GitHub OAuth App client ID, which their own GitHub uses.
+    pub(crate) github_client_id: Option<String>,
+}
+
+/// A GitHub OAuth App client ID: public, letters, digits, and dots.
+pub(crate) fn valid_client_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
 }
 
 impl Stamp {
@@ -101,9 +112,14 @@ pub(crate) struct Section {
     pub(crate) text: String,
 }
 
-pub(crate) fn sections(home: &Path, port: u16, public_url: &str) -> Vec<Section> {
+pub(crate) fn sections(
+    home: &Path,
+    port: u16,
+    public_url: &str,
+    github_client_id: Option<&str>,
+) -> Vec<Section> {
     let home = home.display();
-    vec![
+    let mut sections = vec![
         Section {
             id: "master",
             table: &["master"],
@@ -131,7 +147,16 @@ pub(crate) fn sections(home: &Path, port: u16, public_url: &str) -> Vec<Section>
             table: &["machines"],
             text: "[machines]\nruntime = \"podman\"\n".to_owned(),
         },
-    ]
+    ];
+    // Their own GitHub, through the admin's OAuth App (its client ID is public).
+    if let Some(id) = github_client_id.filter(|id| valid_client_id(id)) {
+        sections.push(Section {
+            id: "github",
+            table: &["plugins", "github"],
+            text: format!("[plugins.github]\nclient_id = \"{id}\"\n"),
+        });
+    }
+    sections
 }
 
 /// The config with every section not yet written appended, and the ids
@@ -223,7 +248,7 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str, admin: &Admin) -> 
     };
     let (text, added) = config_with(
         current.as_deref(),
-        &sections(home, port, public_url),
+        &sections(home, port, public_url, admin.github_client_id.as_deref()),
         &stamp.sections,
     )?;
     if current.as_deref() != Some(text.as_str()) {
@@ -623,7 +648,23 @@ mod tests {
             name: "ana".into(),
             uid: 1000,
             admin_name: "georgi".into(),
+            github_client_id: None,
         }
+    }
+
+    #[test]
+    fn people_get_the_admins_github_client_id_and_nothing_else_of_it() {
+        let home = Path::new("/home/ana");
+        let none = sections(home, 8744, "wss://h.ts.net:8744/v1", None);
+        assert!(none.iter().all(|section| section.id != "github"));
+        let with = sections(home, 8744, "wss://h.ts.net:8744/v1", Some("Ov23liAbc.12"));
+        let github = with.iter().find(|section| section.id == "github").unwrap();
+        assert_eq!(
+            github.text,
+            "[plugins.github]\nclient_id = \"Ov23liAbc.12\"\n"
+        );
+        let injected = sections(home, 8744, "x", Some("a\"\n[evil]"));
+        assert!(injected.iter().all(|section| section.id != "github"));
     }
 
     #[test]
@@ -666,7 +707,7 @@ mod tests {
     #[test]
     fn config_appends_only_sections_never_written() {
         let home = Path::new("/home/ana");
-        let all = sections(home, 8744, "wss://h.ts.net:8744/v1");
+        let all = sections(home, 8744, "wss://h.ts.net:8744/v1", None);
         let (fresh, added) = config_with(None, &all, &[]).unwrap();
         assert_eq!(added, ["master", "app", "host-tmux", "machines"]);
         let parsed: toml::Table = toml::from_str(&fresh).unwrap();
@@ -685,7 +726,7 @@ mod tests {
         assert_eq!(same, edited);
         assert!(none.is_empty());
         // A later section is appended without touching the rest.
-        let mut later = sections(home, 8744, "wss://h.ts.net:8744/v1");
+        let mut later = sections(home, 8744, "wss://h.ts.net:8744/v1", None);
         later.push(Section {
             id: "later",
             table: &["later"],

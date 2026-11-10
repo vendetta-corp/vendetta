@@ -150,6 +150,9 @@ pub(crate) enum Command {
         /// Whose Claude login: the admin's through the proxy, or its own.
         #[arg(long, value_enum, default_value = "proxy")]
         claude: registry::Claude,
+        /// The admin's GitHub OAuth App client ID, for their own GitHub.
+        #[arg(long)]
+        github_client_id: Option<String>,
     },
     /// Run as the person: switch their Claude between the admin's login and their own.
     #[command(hide = true)]
@@ -190,6 +193,12 @@ pub(crate) enum Command {
     },
 }
 
+static GITHUB_CLIENT_ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+fn github_client_id() -> Option<String> {
+    GITHUB_CLIENT_ID.get().cloned().flatten()
+}
+
 pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     match command {
         Command::Setup {
@@ -200,6 +209,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             admin_uid,
             admin_name,
             claude,
+            github_client_id,
         } => {
             setup::setup(
                 &home,
@@ -209,6 +219,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                     name,
                     uid: admin_uid,
                     admin_name,
+                    github_client_id,
                 },
             )?;
             return setup::claude_login(&home, claude);
@@ -228,6 +239,15 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     }
     let system = System::from_environment()?;
     let directory = muxscope_protocol::state_directory();
+    // The admin's GitHub OAuth App, which people's own GitHub uses.
+    let _ = GITHUB_CLIENT_ID.set(
+        crate::config::Config::load(config.clone())
+            .ok()
+            .and_then(|loaded| loaded.plugins.get("github").cloned())
+            .and_then(|plugin| plugin.settings::<toml::Table>().ok())
+            .and_then(|table| table.get("client_id")?.as_str().map(str::to_owned))
+            .filter(|id| setup::valid_client_id(id)),
+    );
     if let Command::List { json } = command {
         if let Ok(loaded) = crate::config::Config::load(config.clone()) {
             crate::capabilities::configure(&loaded);
@@ -696,7 +716,15 @@ impl Plan<'_> {
                             _ => "proxy",
                         }
                         .into(),
-                    ],
+                    ]
+                    .into_iter()
+                    .chain(
+                        github_client_id()
+                            .map(|id| ["--github-client-id".to_owned(), id])
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .collect::<Vec<String>>(),
                 ),
             ],
         )
