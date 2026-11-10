@@ -22,10 +22,19 @@ struct PairingView: View {
                         Text("Pair with Muxscope")
                             .font(Quiet.Fonts.title)
                             .foregroundStyle(Quiet.ink)
-                        Text("On your workstation run `muxscope-messaging app pair`, then scan the code.")
+                        // Most who pair were given a code; the command is for whoever set Muxscope up.
+                        Text("Ask whoever set up Muxscope for you for a pairing link or code.")
                             .font(Quiet.Fonts.rowSecondary)
                             .foregroundStyle(Quiet.muted)
                             .multilineTextAlignment(.center)
+                        DisclosureGroup("Set it up yourself") {
+                            Text("On the computer running Muxscope, run `muxscope-messaging app pair`, then scan the code.")
+                                .font(Quiet.Fonts.meta)
+                                .foregroundStyle(Quiet.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(Quiet.Fonts.rowSecondary)
+                        .accessibilityIdentifier("pair-yourself")
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)

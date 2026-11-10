@@ -52,8 +52,19 @@ extension Tree {
             let id = groups.values.first { $0.sharedBy == nil && $0.name == project.name }?.id ?? "container:\(project.name)"
             add(TreeSection(id: id, title: project.name, rows: [], status: ProjectStatus(project: project, jobs: jobs)))
         }
-        guard !extra.isEmpty else { return self }
-        return Tree(master: master, sections: sections + extra)
+        // One with agents keeps its machine's label too: its group's state, live,
+        // else the container projects' list.
+        let marked = sections.map { section -> TreeSection in
+            guard section.status == nil else { return section }
+            var section = section
+            if let group = groups[section.id], group.sharedBy == nil, let machine = group.machine {
+                section.status = ProjectStatus(rawValue: machine.state.rawValue)
+            } else if let project = containers.first(where: { $0.name == section.title }) {
+                section.status = ProjectStatus(project: project, jobs: jobs)
+            }
+            return section
+        }
+        return Tree(master: master, sections: marked + extra)
     }
 }
 

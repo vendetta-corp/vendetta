@@ -1393,7 +1393,7 @@ struct ProjectHeader: View {
                     ProjectCounts(summary: summary, exited: false)
                     ProjectCounts(summary: summary.waiting, exited: false)
                 }
-            } else if section.status == nil {
+            } else if section.status == nil || !section.topics.isEmpty {
                 // A container project with no agents yet shows its machine instead of a count of none.
                 Text("\(section.topics.count)")
                     .font(Quiet.Fonts.count)

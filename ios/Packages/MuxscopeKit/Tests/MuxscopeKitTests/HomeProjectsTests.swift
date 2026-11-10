@@ -21,7 +21,7 @@ final class HomeProjectsTests: XCTestCase {
             [container("shop"), container("garden", .stopped), container("soup", .absent), container("stew", .absent)],
             jobs: jobs, groups: [:])
         XCTAssertEqual(home.sections.map(\.title), ["shop", "garden", "soup", "stew"])
-        XCTAssertEqual(home.sections.map(\.status), [nil, .stopped, .building, .failed])
+        XCTAssertEqual(home.sections.map(\.status), [.running, .stopped, .building, .failed])
         XCTAssertTrue(home.sections.allSatisfy { $0.topics.isEmpty })
     }
 
@@ -35,6 +35,14 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs()), .building)
         // Listed states win once the list has them.
         XCTAssertEqual(ProjectStatus(project: container("soup", .stopped), jobs: Jobs([job("j1", .done, "soup")])), .stopped)
+    }
+
+    /// A container project with agents keeps its machine's label, its group's live state first.
+    func testAProjectWithAgentsKeepsItsMachinesLabel() {
+        let groups = ["g-shop": ProjectGroup(id: "g-shop", name: "shop", machine: WireAgentMachine(name: "shop", state: .stopped))]
+        let home = Tree(master: nil, sections: [TreeSection(id: "g-shop", title: "shop", rows: []), TreeSection(id: "g-dot", title: "dot", rows: [])])
+            .withProjects([container("shop")], jobs: Jobs(), groups: groups)
+        XCTAssertEqual(home.sections.map(\.status), [.stopped, nil])
     }
 
     func testASharedProjectWithoutChatsIsListedAndASearchFilters() {
