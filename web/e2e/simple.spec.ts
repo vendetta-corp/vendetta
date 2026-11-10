@@ -130,6 +130,8 @@ for (const size of sizes) {
       const chat = page.getByRole("main", { name: "Web client parity" });
       await expect(chat.locator(".message").first()).toBeVisible();
       await expect(chat.locator(".tool-line")).toHaveCount(0);
+      // The working line says how long the turn has run.
+      await expect(chat.locator(".working__elapsed")).toHaveText(/^(\d+s|\d+m \d+s|\d+h \d+m)$/);
       await expect(chat.locator(".message--thinking, .is-thinking")).toHaveCount(0);
       await chat.getByRole("textbox").first().fill("And the footer");
       await expect(chat.getByRole("button", { name: "Stop" })).toBeVisible();

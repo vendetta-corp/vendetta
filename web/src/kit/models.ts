@@ -824,3 +824,26 @@ export function interruptedAt(all: readonly Message[], shown: readonly Message[]
   }
   return ids;
 }
+
+/**
+ * When the running turn began, for the working line's elapsed time: the
+ * newest owner prompt, unless the agent finished a reply after it (a turn
+ * someone else started), else `seen`, when this device first saw it run.
+ */
+export function turnStart(messages: readonly Message[], seen: number): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (isFinal(message)) return seen;
+    if (message.from === "owner") return Math.min(message.ts, seen);
+  }
+  return seen;
+}
+
+/** A running turn's elapsed time: "12s", "1m 20s", "1h 3m". */
+export function elapsedText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
