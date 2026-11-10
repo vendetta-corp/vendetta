@@ -17,7 +17,10 @@ public enum SimpleState {
     /// owner message within the last two minutes with nothing from the agent after it.
     public static func working(state: AgentState, messages: [Message], now: Date) -> Bool {
         if state == .running || state == .starting { return true }
-        guard state == .exited, let last = messages.last, last.from == .owner else { return false }
+        // A refused or failed message started nothing.
+        guard state == .exited, let last = messages.last, last.from == .owner,
+            last.delivery != .rejected, last.delivery != .failed
+        else { return false }
         return now.timeIntervalSince(last.date) < 120
     }
 }

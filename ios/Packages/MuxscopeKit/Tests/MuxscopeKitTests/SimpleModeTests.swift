@@ -59,6 +59,12 @@ final class SimpleModeTests: XCTestCase {
         XCTAssertFalse(SimpleState.working(state: .exited, messages: [sent], now: now.addingTimeInterval(200)))
         XCTAssertFalse(SimpleState.working(state: .idle, messages: [sent], now: now))
         XCTAssertFalse(SimpleState.working(state: .exited, messages: [], now: now))
+        // A refused or failed message starts nothing.
+        for delivery in [Delivery.rejected, .failed] {
+            var refused = sent
+            refused.delivery = delivery
+            XCTAssertFalse(SimpleState.working(state: .exited, messages: [refused], now: now))
+        }
     }
 
     func testSimpleMenusLeaveAdvancedActionsOut() {
