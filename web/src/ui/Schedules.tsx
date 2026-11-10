@@ -428,6 +428,8 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
   const [sessionId, setSessionId] = useState(original?.sessionId ?? "");
   const [cwd, setCwd] = useState(original?.cwd ?? "");
   const [tmuxSession, setTmux] = useState(original?.tmuxSession ?? project ?? projects[0] ?? "");
+  // The computer's Agents window is the admin's own projects' word; machines and app-only people get plain ones.
+  const terminal = store.launchPlace(tmuxSession) === "terminal";
   // A folder the form filled in follows the project; one typed by hand stays.
   const [filled, setFilled] = useState(!original);
   useEffect(() => {
@@ -613,8 +615,10 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
               {pinned
                 ? "The agent is locked until the uncertain run is acknowledged, so it stays with the original conversation."
                 : mode === "reuse"
-                  ? `The first run starts an agent in the project’s Agents window; later runs prompt that same one, resuming it if it exited. ${original?.reuse && original.conversation ? "Changing the provider or folder starts a new one." : ""}`.trim()
-                  : "New and resumed agents open in the project’s Agents window. Approvals still need you at the terminal."}
+                  ? `${terminal ? "The first run starts an agent in the project’s Agents window" : "The first run starts an agent"}; later runs prompt that same one, resuming it if it exited. ${original?.reuse && original.conversation ? "Changing the provider or folder starts a new one." : ""}`.trim()
+                  : terminal
+                    ? "New and resumed agents open in the project’s Agents window. Approvals still need you at the terminal."
+                    : "Each run starts an agent in the project, or resumes one."}
             </span>
           </fieldset>
           <label className="field">
