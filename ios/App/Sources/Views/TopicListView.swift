@@ -1721,6 +1721,8 @@ struct TopicRow: View {
     private var nested: Bool { depth > 0 }
     /// A manager's team, whose control beside the row stands for the manager's mark.
     var team: TeamFold? = nil
+    /// Simple mode's ended chat: its second line says so first.
+    var ended = false
     /// The rows pad themselves (`Quiet.Metrics.rowPad`); the list adds the gutter.
     static let insets = EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter)
 
@@ -1770,7 +1772,7 @@ struct TopicRow: View {
             }
             .padding(.vertical, Quiet.Metrics.rowPad)
             .accessibilityElement(children: .combine)
-            .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+            .accessibilityValue("\(ended ? "Ended" : topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
         } else {
             compact(latest: latest, unread: unread, asked: asked)
         }
@@ -1838,7 +1840,7 @@ struct TopicRow: View {
         .frame(minHeight: nested ? Quiet.Metrics.row1 : Quiet.Metrics.row2, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue("\(topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+        .accessibilityValue("\(ended ? "Ended" : topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
     }
 
     /// The chat's picture, the Master's crown, a manager's team glyph on its
@@ -1896,6 +1898,7 @@ struct TopicRow: View {
     }
 
     func subtitle(_ latest: Message?) -> String {
+        if ended { return SimpleHome.endedLine(preview: latest?.rowPreview(state: topic.state)) }
         if topic.state.needsAttention { return topic.state.label }
         return latest?.rowPreview(state: topic.state) ?? topic.state.label
     }
@@ -2431,7 +2434,7 @@ struct EndedChatRow: View {
                 model.show(.topic(topic.id))
             }
         } label: {
-            TopicRow(topic: topic, title: topic.title).opacity(0.55)
+            TopicRow(topic: topic, title: topic.title, ended: true).opacity(0.55)
         }
         .buttonStyle(.plain)
         .listRowInsets(TopicRow.insets)
