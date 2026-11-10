@@ -31,6 +31,25 @@ Linux and refused elsewhere. Nothing is retried, and the worker keeps neither au
 transcripts; dictation keeps a recording only until its text is delivered
 ([kept dictations](#kept-dictations)).
 
+### For people
+
+A person's Muxscope ([instance](instances.md)) with no `[transcription]` or narration of
+its own uses yours, through your worker over its link to yours: your keys and tokens
+never leave your account. That is on unless you turn it off for them (`muxscope instance
+update NAME --voice own`, or the switch on the apps' People screen); their own
+`[transcription]` or `[plugins.messaging.narration]`, if they set one, wins. Their voice notes
+are transcribed by your service, and replies are read aloud in your narration voice,
+piece by piece. A rewrite for listening that you set as a preset (`provider` and `model`)
+runs on their side, with their own CLI (their Claude uses your login through the
+[Claude proxy](machines.md#your-claude-login)); a rewrite `command` stays yours alone.
+
+Your worker serves only people your registry gives voice: one transcription at a time
+for each person, recordings up to 16 MiB, two readings open for each, closed after two
+idle minutes, pieces of at most 4,500 characters and 40,000 in a reading. It keeps
+and logs neither audio nor text, and retries nothing; if your worker cannot be reached,
+their voice notes are refused, as they would be without a service. Their apps show voice
+once their messaging plugin starts, which `instance update` does.
+
 ## Dictation
 
 Press a shortcut and talk; press it again and the transcript goes to the agent

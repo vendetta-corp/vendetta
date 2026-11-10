@@ -18,8 +18,9 @@ time, or one exact conversation; on a time, once, or on demand, for Run now and
 [webhooks](webhooks.md)), the [overview board](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
 private WebSocket, the same one for every client.
 
-Listen and voice mode read replies through `[plugins.messaging.narration]`, or the
-device's own voice without it.
+Listen and voice mode read replies through `[plugins.messaging.narration]` (on a
+person's Muxscope, the admin's, [through the admin](voice.md#for-people)), or the device's
+own voice without it.
 
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.

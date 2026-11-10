@@ -1,9 +1,9 @@
 # Instances
 
 An instance is a full Muxscope for another person on this machine: their own Linux
-user, worker, Master, schedules, app/web endpoint, and paired devices. Their Claude uses
-your Claude login through your [Claude proxy](machines.md#your-claude-login), or an
-account of their own, and their git uses your [git login](#git) for your git hosts. They are its owner; it never sees your agents, and yours never see
+user, worker, Master, schedules, app/web endpoint, and paired devices. By default they
+have what you have: [your Claude, git, and voice](#what-they-take-from-you), through you,
+never a copy of your credentials. They are its owner; it never sees your agents, and yours never see
 theirs.
 
 ```sh
@@ -13,7 +13,7 @@ muxscope instance login ana --admin # back to your login, through the Claude pro
 muxscope instance pair ana         # a new pairing code for their app or browser
 muxscope instance list             # each instance's port, worker, and version
 muxscope instance update           # after you deploy: your installed version, workers restarted
-muxscope instance update ana --git own   # their own git login for your git hosts (--git proxy: yours)
+muxscope instance update ana --voice own # their own voice instead of yours (--voice proxy: yours)
 muxscope instance remove ana       # confirm, then their user, home, and serve port go
 muxscope instance rename ana "Ana" # what people see them called
 ```
@@ -66,6 +66,27 @@ config, makes their Claude proxy folder if it is missing (instances made before 
 one `update`), and restarts both workers; their agents keep running. `--claude` also copies your
 current Claude Code.
 
+## What they take from you
+
+A person has what you have configured, through you: each capability below is on unless
+you turn it off for them, and your credentials never leave your account. A new one joins
+this list, on by default too.
+
+| Capability | Flag on `add` and `update` | Through |
+|---|---|---|
+| Claude | `--claude-login proxy\|own` (or `instance login`) | your [Claude proxy](machines.md#your-claude-login), for them and their machines |
+| Git | `--git proxy\|own` | your [git login](#git) for your git hosts, for them and their machines |
+| Voice | `--voice proxy\|own` | your [transcription and narration](voice.md#for-people), through your worker |
+
+`proxy` is the default; `own` means they use their own. `update` sets a change up on
+their side (their Claude's variables, their git's include, their worker's
+`shared.json`) and restarts their worker; it sets it up whenever the registry's choice is
+not the one last set up, so the first `update` after you deploy turns new capabilities on
+for existing instances. `list` shows each person's ("yours: claude, git, voice; their
+own: nothing", and "at the next update" for one not set up yet). The apps' People screen
+has a switch per capability for each person, which runs the same update; a capability
+you have not configured shows as such, and turns on for them once you do.
+
 ## Git
 
 With `[plugins.claude-proxy.git]` on your side ([plugins](plugins.md#claude-proxy)), an
@@ -76,10 +97,8 @@ included `gitconfig`, which your proxy keeps in their folder, rewrites them at u
 skips an include whose file is missing, so without the git table their git works as before.
 Their own helpers are never asked for those hosts.
 
-`--git proxy` (the default) or `--git own` on `add` or `update` sets whose login they
-use; `update` sets it up when the registry's choice is not the one last set up, so the
-first `update` after you deploy adds the include to existing instances. With `own`, the
-include goes and their targets get no `git.sock`, their machines' included.
+With `--git own`, the include goes and their targets get no `git.sock`, their machines'
+included.
 
 `remove` lists what goes and asks you to type the name (`--confirm NAME` without a
 terminal): the serve port, linger, their processes, their Claude proxy folder in
