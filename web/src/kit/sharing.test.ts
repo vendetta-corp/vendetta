@@ -213,7 +213,9 @@ describe("parsers", () => {
   });
 
   test("a removal plan keeps its token whole", () => {
-    expect(parsePlan({ plan: { name: "ana", hash: "h" }, lines: ["user ana", 3] })).toEqual({ plan: { name: "ana", hash: "h" }, lines: ["user ana"] });
+    expect(parsePlan({ plan: { name: "ana", hash: "h" }, lines: ["user ana", 3] })).toEqual({ plan: { name: "ana", hash: "h" }, lines: ["user ana"], warnings: [], folderOptional: false, deleteFolder: false });
+    // A container project's: what would be lost, and its folder.
+    expect(parsePlan({ plan: "shop:1:ab", lines: ["a", "1 commit in /p isn't pushed anywhere and will be lost"], warnings: ["1 commit in /p isn't pushed anywhere and will be lost"], folder: "/p", folder_optional: true, delete_folder: true })).toEqual({ plan: "shop:1:ab", lines: ["a", "1 commit in /p isn't pushed anywhere and will be lost"], warnings: ["1 commit in /p isn't pushed anywhere and will be lost"], folder: "/p", folderOptional: true, deleteFolder: true });
     expect(parsePlan({ lines: [] })).toBeUndefined();
   });
 

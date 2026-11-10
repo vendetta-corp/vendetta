@@ -199,6 +199,18 @@ for (const size of sizes) {
       await shot(page, "machine");
     });
 
+    test(`Remove project says first what would be lost (${size.name})`, async ({ page }) => {
+      await open(page, "#/project/garden", ["/sharing?on"]);
+      await press(page.getByRole("button", { name: "Machine" }));
+      const sheet = page.locator("dialog[open]").last();
+      await press(sheet.getByRole("button", { name: "Remove project" }));
+      const remove = page.getByRole("dialog", { name: /Remove garden/ });
+      await expect(remove.getByRole("alert").filter({ hasText: "aren't pushed anywhere and will be lost" }).first()).toBeVisible();
+      await expect(remove.getByText("Its folder /home/georgi/projects/garden, which Muxscope made")).toBeVisible();
+      await shot(page, "remove-lost");
+      await press(remove.getByRole("button", { name: "Cancel" }));
+    });
+
     test(`Update the machine asks "Update {name}?" in plain words (${size.name})`, async ({ page }) => {
       await open(page, "#/project/garden", ["/sharing?on"]);
       await press(page.getByRole("button", { name: "Machine" }));

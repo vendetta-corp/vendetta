@@ -5,6 +5,7 @@ import { ArrowLeftRight, Box, Check, CircleAlert, Container, Copy, Download, Fol
 import qrcode from "qrcode-generator";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
+import { shortPath } from "../kit/launch";
 import {
   type ContainerProject,
   type Job,
@@ -703,17 +704,17 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
 }
 
 function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { project: ContainerProject; instance?: string; onClose: () => void; onRemoved: () => void }) {
-  const [purge, setPurge] = useState(false);
+  /** For a folder the person brought: whether it goes too; one Muxscope made always does. */
+  const [deleteFolder, setDeleteFolder] = useState(false);
   const [plan, setPlan] = useState<RemovalPlan>();
   const [id, setId] = useState<string>();
   const job = useJob(id);
   const key = `remove:${instance ?? ""}:${project.name}`;
   const busy = useApp((s) => s.sharingBusy.has(key));
-  const force = purge && !!project.unfetched?.length;
   useEffect(() => {
     setPlan(undefined);
-    void store.removalPlan("projects", { name: project.name, purge, ...(instance ? { instance } : {}) }, key).then(setPlan);
-  }, [purge]);
+    void store.removalPlan("projects", { name: project.name, ...(deleteFolder ? { delete_folder: true } : {}), ...(instance ? { instance } : {}) }, key).then(setPlan);
+  }, [deleteFolder]);
   useEffect(() => {
     if (job?.state !== "done") return;
     void store.refreshContainers(instance);
@@ -727,7 +728,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   const remove = async () => {
     if (!plan) return;
     setRefused(undefined);
-    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(force ? { force: true } : {}), ...(instance ? { instance } : {}) }, key, undefined, 60, true);
+    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(instance ? { instance } : {}) }, key, undefined, 60, true);
     if (outcome.kind !== "done") return setRefused(outcome.kind === "uncertain" ? `${outcome.message} It may have started; look before trying again.` : outcome.message);
     setId(jobId(outcome));
   };
@@ -742,7 +743,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
           <>
             <Button onClick={onClose}>Cancel</Button>
             <Button variant="danger" busy={busy} disabled={!plan} onClick={() => void remove()}>
-              {force ? "Remove and drop branches" : "Remove"}
+              {plan?.warnings.length ? "Remove and lose it" : "Remove"}
             </Button>
           </>
         )
@@ -752,23 +753,32 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
         <JobProgress job={job} />
       ) : (
         <>
-          {/* Its words toggle it as well as the switch. */}
-          <label className="setting setting--toggle">
-            <span className="setting__text">
-              <strong>Purge</strong>
-              <span className="small muted">Also remove its volumes and its clone. The project’s own folder always stays.</span>
-            </span>
-            <Switch checked={purge} label="Purge" onChange={setPurge} />
-          </label>
+          {/* A folder the person brought is theirs to keep; its words toggle it as well as the switch. */}
+          {plan?.folderOptional && plan.folder && (
+            <label className="setting setting--toggle">
+              <span className="setting__text">
+                <strong>Also delete {shortPath(plan.folder)}</strong>
+                <span className="small muted">You brought this folder: it stays unless you say so.</span>
+              </span>
+              <Switch checked={deleteFolder} label={`Also delete ${shortPath(plan.folder)}`} onChange={setDeleteFolder} />
+            </label>
+          )}
           {!plan && <SkeletonRows count={2} label="Planning" />}
           {plan && (
             <ul className="confirm__items">
-              {plan.lines.map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
+              {plan.lines
+                .filter((line) => !plan.warnings.includes(line))
+                .map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
             </ul>
           )}
-          {force && <p className="small tone-alarm-text">Branches not fetched yet are dropped: {project.unfetched!.join(", ")}.</p>}
+          {/* What would be lost, before Remove. */}
+          {plan?.warnings.map((warning, i) => (
+            <p key={i} className="small tone-alarm-text remove__lost" role="alert">
+              {warning}
+            </p>
+          ))}
           {refused && (
             <p className="small tone-alarm-text" role="alert">
               {refused}

@@ -177,6 +177,7 @@ export const STEP_LABEL: Record<string, string> = {
   mounts: "Unmount their folders",
   files: "Remove their files",
   forget: "Forget it",
+  folder: "Delete its folder",
   // A container project.
   config: "Configuration",
   image: "Build the machine image",
@@ -305,12 +306,27 @@ export function parseContainerProjects(value: unknown): ContainerProject[] {
 export interface RemovalPlan {
   plan: unknown;
   lines: string[];
+  /** What would be lost, said plainly before Remove; also among `lines`. */
+  warnings: string[];
+  /** A container project's own folder, and whether keeping it is the person's choice (one they brought). */
+  folder?: string;
+  folderOptional: boolean;
+  deleteFolder: boolean;
 }
 
 export function parsePlan(value: unknown): RemovalPlan | undefined {
   const f = obj(value);
   if (f.plan === undefined || f.plan === null) return undefined;
-  return { plan: f.plan, lines: arr(f.lines).filter((l): l is string => typeof l === "string") };
+  const strings = (list: unknown) => arr(list).filter((l): l is string => typeof l === "string");
+  const folder = str(f.folder);
+  return {
+    plan: f.plan,
+    lines: strings(f.lines),
+    warnings: strings(f.warnings),
+    ...(folder ? { folder } : {}),
+    folderOptional: f.folder_optional === true,
+    deleteFolder: f.delete_folder === true,
+  };
 }
 
 /** The Claude proxy's source: the owner's own login, never a token. */
