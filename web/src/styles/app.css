@@ -7661,3 +7661,14 @@ li.file-info__pending .file-info__detail {
   color: var(--q-muted);
   font-weight: 500;
 }
+/* Simple's refusal: the worker's sentence, wrapping under the bubble. */
+.refused__inline {
+  white-space: normal;
+  align-items: flex-start;
+  text-align: start;
+  line-height: 1.35;
+}
+.refused__inline svg {
+  flex: none;
+  margin-top: 0.15em;
+}

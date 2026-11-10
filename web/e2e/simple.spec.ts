@@ -75,6 +75,21 @@ for (const size of sizes) {
       await dialog.getByRole("button", { name: "Cancel" }).click();
     });
 
+    test(`a refused send says why in the worker's words, and its ended chat stays ended (${size.name})`, async ({ page }) => {
+      await open(page, "#/topic/t8");
+      const why = "Saved conversation is missing; resume its exact transcript locally.";
+      await fetch(`${MOCK}/fail?request=prompt&message=${encodeURIComponent(why)}`);
+      const chat = page.getByRole("main", { name: "Health check" });
+      await chat.getByLabel("Message", { exact: true }).fill("Are you there?");
+      await chat.getByLabel("Message", { exact: true }).press("Enter");
+      const mine = chat.locator(".message--owner", { hasText: "Are you there?" });
+      await expect(mine.getByRole("status")).toHaveText(`Not sent: ${why}`);
+      await shot(page, "refused");
+      if (phone) await page.goBack();
+      const row = page.locator(".sidebar .row", { hasText: "Health check" });
+      await expect(row.locator(".row__subtitle")).toHaveText(/^Ended · /);
+    });
+
     test(`New agent asks only for a project and a first message (${size.name})`, async ({ page }) => {
       const creates: Record<string, unknown>[] = [];
       page.on("websocket", (ws) =>
