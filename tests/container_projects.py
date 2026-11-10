@@ -151,8 +151,11 @@ checkouts = "{checkouts}"
             assert control.call('container_projects')['projects'] == []
             print('PASS a folder that is not a git repository is refused not_git')
 
+            # As people type it: under the home, from ~.
+            home = Path.home()
+            typed = f'~/{plain.relative_to(home)}' if plain.is_relative_to(home) else str(plain)
             job = control.call('container_project_create',
-                               {'from': {'existing': str(plain)}, 'make_git': True})['job']
+                               {'from': {'existing': typed}, 'make_git': True})['job']
             assert job['kind'] == 'project_create' and job['target'] == 'plain', job
             assert job['steps'] == ['config', 'image', 'clone', 'claude', 'create', 'restart', 'ready'], job
             ended, seen = wait_job(control, job, timeout=300)
