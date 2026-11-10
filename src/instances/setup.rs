@@ -342,6 +342,8 @@ fn git_config(home: &Path, file: &Path, args: &[&str]) -> Result<std::process::O
         .arg(file)
         .args(args)
         .env("HOME", home)
+        // sudo keeps the admin's folder, which they cannot read; git stats it.
+        .current_dir(home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env_remove("GIT_CONFIG")
         .env_remove("GIT_CONFIG_GLOBAL")
