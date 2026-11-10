@@ -54,7 +54,7 @@ session bus (`DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`), which a password ma
 needs: set its settings (for Proton Pass, `PROTON_PASS_KEY_PROVIDER` and
 `PROTON_PASS_LINUX_KEYRING`) in `env`. A command that fails is not run again for 30
 seconds; git sees `502` and the plugin's log says the login is unavailable. A token the host
-refuses (`401`) is loaded again once it is 15 seconds old; git sees `403` until then.
+refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until then.
 Change the command to change the token, then restart the worker.
 
 Each target (a machine, an instance's host, an instance's machine) gets `git.sock` and a

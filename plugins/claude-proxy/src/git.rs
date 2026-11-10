@@ -31,7 +31,19 @@ pub const PROXY_HOST: &str = "muxscope-git";
 const RETRY_FAILED: Duration = Duration::from_secs(30);
 /// A token the host refused is loaded again once it is this old, so a host
 /// that refuses every token runs the command at most this often.
-const RELOAD_REFUSED: Duration = Duration::from_secs(15);
+const RELOAD_REFUSED: Duration = Duration::from_secs(300);
+/// Tests only: seconds for [`RELOAD_REFUSED`], so a rotated token is seen soon.
+const RELOAD_TEST_ENV: &str = "MUXSCOPE_TEST_GIT_RELOAD_SECONDS";
+
+fn reload_refused() -> Duration {
+    static RELOAD: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *RELOAD.get_or_init(|| {
+        std::env::var(RELOAD_TEST_ENV)
+            .ok()
+            .and_then(|seconds| seconds.parse().ok())
+            .map_or(RELOAD_REFUSED, Duration::from_secs)
+    })
+}
 /// The token command's time.
 const TOKEN_DEADLINE: Duration = Duration::from_secs(20);
 const MAX_TOKEN: usize = 1024;
@@ -179,12 +191,12 @@ impl Login {
     }
 
     /// The host refused the token: the next request loads it again, at most
-    /// once per [`RELOAD_REFUSED`].
+    /// once per [`RELOAD_REFUSED`] (5 minutes).
     pub fn refused(&self) {
         let mut state = self.state.lock().unwrap();
         if state
             .loaded_at
-            .is_none_or(|at| at.elapsed() >= RELOAD_REFUSED)
+            .is_none_or(|at| at.elapsed() >= reload_refused())
         {
             state.token = None;
         }
@@ -841,10 +853,11 @@ mod tests {
         let login = Login::new("h", source, vec![("REASON".into(), "git".into())]);
         assert_eq!(login.token().unwrap().as_str(), "t2");
         assert_eq!(login.token().unwrap().as_str(), "t2");
-        // Refused within five minutes of loading: kept, not reloaded in a loop.
+        assert_eq!(RELOAD_REFUSED, Duration::from_secs(300));
+        // Refused soon after loading: kept, not reloaded in a loop.
         login.refused();
         assert_eq!(login.token().unwrap().as_str(), "t2");
-        login.state.lock().unwrap().loaded_at = Some(Instant::now() - RELOAD_REFUSED);
+        login.state.lock().unwrap().loaded_at = Some(Instant::now() - reload_refused());
         login.refused();
         assert_eq!(login.token().unwrap().as_str(), "t3");
     }
