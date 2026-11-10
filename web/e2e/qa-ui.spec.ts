@@ -113,3 +113,18 @@ test("#16 for a person who uses only the apps, New agent says nothing of termina
   await expect(sheet(page).getByText("It starts in the project.")).toBeVisible();
   await expect(sheet(page).getByText(/Agents window|at the terminal/)).toHaveCount(0);
 });
+
+test("#17 Fetch says what it did, above the open Machine sheet", async ({ page }) => {
+  await open(page, "#/project/garden", ["/sharing?on"]);
+  await page.getByRole("button", { name: "Machine" }).tap();
+  await sheet(page).getByRole("button", { name: "Fetch" }).tap();
+  const toast = page.locator(".toast");
+  await expect(toast).toHaveText("Fetched 1 branches into refs/remotes/machine/");
+  // Drawn in the open sheet, above its backdrop: the topmost thing where it is, and it can be tapped away.
+  const box = (await toast.boundingBox())!;
+  const top = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".toast") !== null, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  expect(top).toBe(true);
+  await page.screenshot({ path: test.info().outputPath("fetch-toast.png") });
+  await toast.tap();
+  await expect(toast).toHaveCount(0);
+});

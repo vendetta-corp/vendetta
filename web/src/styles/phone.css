@@ -362,4 +362,9 @@
   .screen__body--split .schedules__detail:has(> .empty:only-child) {
     display: none;
   }
+
+  /* Toasts sit below the header and the notch, never over them. */
+  :root {
+    --toast-top: calc(env(safe-area-inset-top) + 60px);
+  }
 }

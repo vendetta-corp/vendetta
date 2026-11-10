@@ -895,8 +895,9 @@ input[type="range"] {
 
 .toast {
   position: fixed;
+  color: var(--color-ink);
   left: 50%;
-  top: var(--space-md);
+  top: var(--toast-top, var(--space-md));
   z-index: var(--z-toast);
   transform: translateX(-50%);
   max-width: min(560px, calc(100% - 32px));

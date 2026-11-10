@@ -1,6 +1,7 @@
 // The shell: the chat list, the open screen, and the agent beside it on wide screens.
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import * as chat from "./kit/chatState";
 import { arrange } from "./kit/support";
 import { above, foldTeams } from "./kit/teams";
@@ -35,10 +36,14 @@ function useWidth(): number {
 function Toast() {
   const toast = useApp((s) => s.toast);
   if (!toast) return null;
-  return (
+  // Inside the topmost open dialog, if any: a modal dialog's backdrop covers, and makes inert, all else.
+  const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
+  const host = dialogs[dialogs.length - 1] ?? document.body;
+  return createPortal(
     <div className={cx("toast", toast.error && "toast--error", toast.warning && "toast--warning")} role={toast.error || toast.warning ? "alert" : "status"} onClick={() => store.dismissToast()}>
       {toast.text}
-    </div>
+    </div>,
+    host,
   );
 }
 
