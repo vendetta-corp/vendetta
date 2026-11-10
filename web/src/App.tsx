@@ -105,7 +105,8 @@ export function App() {
   const linkedPage = useApp((s) => s.linkedPage);
   const width = useWidth();
   const simple = useApp((s) => s.simple);
-  const inspector = width >= 1500 && route.kind === "topic";
+  // Simple mode has no inspector beside a chat.
+  const inspector = !simple && width >= 1500 && route.kind === "topic";
   const narrow = width < 900;
 
   useEffect(() => {

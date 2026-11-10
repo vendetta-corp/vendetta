@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
 import { type ReactNode, memo, useMemo, useState } from "react";
 import { type MarkdownBlock, blocks, excerpt, totalLength } from "../kit/markdown";
 import { parseReference, webLink } from "../kit/references";
-import { store } from "../model/store";
+import { store, useApp } from "../model/store";
 import { cx } from "./common";
 
 const KEYWORDS = new Set(
@@ -178,6 +178,8 @@ export function ToolLine({ name, detail, more = 0, done, title, className }: { n
 }
 
 function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQuotes?: boolean; onLink?: LinkHandler; index: number }) {
+  // Simple mode shows what the agent says, never its tool calls.
+  const simple = useApp((s) => s.simple);
   switch (block.type) {
     case "heading": {
       const Tag = (block.level <= 2 ? "h4" : "h5") as "h4";
@@ -232,7 +234,7 @@ function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQ
     case "rule":
       return <hr />;
     case "tool":
-      return <ToolLine name={block.name} detail={block.detail} />;
+      return simple ? null : <ToolLine name={block.name} detail={block.detail} />;
   }
 }
 
