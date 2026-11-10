@@ -306,7 +306,11 @@ fn follow_admin(address: &Address) -> Result<()> {
     };
     let changed = crate::instances::setup::with_public_url(&text, &url)
         .context("No public_url line in [plugins.messaging.app] to change")?;
-    crate::instances::setup::write_replacing(&path, &changed, 0o600)?;
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(&path)?.permissions().mode() & 0o777
+    };
+    crate::instances::setup::write_replacing(&path, &changed, mode)?;
     eprintln!("Your app endpoint's public_url is now {url}");
     Ok(())
 }
