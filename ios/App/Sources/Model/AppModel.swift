@@ -298,6 +298,9 @@ final class AppModel {
     private(set) var stopping: Set<String> = []
     /// Chats whose agent's turn is being interrupted, until the server answers.
     private(set) var interrupting: Set<String> = []
+    /// Turns this device interrupted, by chat: when. The server adds nothing
+    /// to the chat; it shows the mark until a message newer than that comes.
+    private(set) var interrupted: [String: Date] = [:]
     /// Chats being muted or unmuted, until the server answers.
     private(set) var muting: Set<String> = []
     /// Chats, or history entries without one by conversation key, being kept
@@ -1952,6 +1955,7 @@ final class AppModel {
         switch await request("agents", "interrupt", ["topic": .string(topic)]) {
         case .done:
             Haptics.success()
+            interrupted[topic] = Date()
         case .failed(let message), .uncertain(let message):
             Haptics.error()
             toast = Toast(text: message, isError: true)
