@@ -563,6 +563,8 @@ final class MockSharing: @unchecked Sendable {
                 origin = "existing"
                 // A folder named plain-* is no git repository: the app offers to make it one.
                 if project.hasPrefix("plain-") && args["make_git"] != true { return fail("not_git", "\(folder) is not a git repository.") }
+                // A folder named missing-* is not there: refused with the worker's sentence.
+                if project.hasPrefix("missing-") { return fail("invalid", "\(folder) does not exist: No such file or directory") }
             } else if let new = from["new"].string {
                 project = new
                 origin = "new"

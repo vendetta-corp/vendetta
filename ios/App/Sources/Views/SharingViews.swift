@@ -716,8 +716,8 @@ struct NewContainerProjectSheet: View {
         }
         if let refused {
             Section {
-                Text(refused)
-                    .foregroundStyle(.red)
+                Label(refused, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Quiet.alarm)
                     .accessibilityIdentifier("container-refused")
             }
         }
@@ -752,8 +752,9 @@ struct NewContainerProjectSheet: View {
             {
             case .done(let value): job = startedJob(value) ?? ""
             case .refused(_, let refusal) where refusal == .notGit: askGit = true
+            // Every other refusal says why, here: the toast is behind this sheet.
             case .refused(let message, _): refused = message
-            case .uncertain: break
+            case .uncertain(let message): refused = "\(message) It may have started; check its progress before trying again."
             }
         }
     }
