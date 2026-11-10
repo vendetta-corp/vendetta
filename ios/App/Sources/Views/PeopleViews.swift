@@ -61,15 +61,18 @@ struct PeopleView: View {
                 ForEach(instances, id: \.name) { person in
                     Section {
                         PersonRow(person: person, simple: model.simple)
-                        ForEach(person.capabilities, id: \.name) { capability in
-                            CapabilityToggle(person: person, capability: capability, simple: model.simple)
+                        ForEach(person.givenProviders, id: \.id) { provider in
+                            ProviderToggle(person: person, provider: provider, simple: model.simple)
                         }
-                        if let refusal = model.capabilitySwitches.refusals[person.name] {
+                        ForEach(person.otherProviders, id: \.id) { provider in
+                            ProviderStatusLine(person: person, provider: provider)
+                        }
+                        if let refusal = model.providerSwitches.refusals[person.name] {
                             Text(refusal)
                                 .font(.footnote)
                                 .foregroundStyle(.red)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("person-capability-refusal-\(person.name)")
+                                .accessibilityIdentifier("person-provider-refusal-\(person.name)")
                         }
                         // Simple mode counts their projects instead of listing each machine.
                         ForEach(model.simple ? [] : person.projects, id: \.name) { project in
@@ -194,13 +197,13 @@ struct PeopleView: View {
 
     /// A share job started here says what it switches; the worker calls it an update.
     private func title(_ job: WireJob) -> String {
-        guard let share = model.capabilitySwitches.started[job.id] else { return job.title }
+        guard let share = model.providerSwitches.started[job.id] else { return job.title }
         return share.title(model.instances?.first { $0.name == share.instance }?.display_name ?? share.instance)
     }
 
     private func retry(_ job: WireJob) {
         Task {
-            if let share = model.capabilitySwitches.started[job.id] { return await model.shareCapability(share) }
+            if let share = model.providerSwitches.started[job.id] { return await model.shareProvider(share) }
             switch job.kind {
             case .instanceAdd: await model.startJob(.addPerson(name: job.target, displayName: nil))
             case .instanceUpdate: await model.startJob(.update(name: job.target.isEmpty ? nil : job.target))
@@ -259,40 +262,6 @@ struct PersonRow: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("person-\(person.name)")
-    }
-}
-
-/// One of the admin's capabilities for a person: on, they take it from the
-/// admin. Switching sends `share` and waits for its job; the switch shows the
-/// registry again once the job ended.
-struct CapabilityToggle: View {
-    @Environment(AppModel.self) private var model
-    var person: WireInstance
-    var capability: WireInstanceCapability
-    /// Simple: the label and its hint, without what it gives.
-    var simple = false
-
-    var body: some View {
-        let shown = model.capabilitySwitches.shown(capability, instance: person.name, jobs: model.jobs)
-        Toggle(isOn: Binding(get: { shown.on }, set: { on in
-            let share = CapabilityShare(instance: person.name, capability: capability.name, on: on)
-            Task { await model.shareCapability(share) }
-        })) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(capability.name.label)
-                    if shown.busy { ProgressView().controlSize(.mini) }
-                }
-                if !simple {
-                    Text(capability.name.detail).font(.caption).foregroundStyle(.secondary)
-                }
-                if !shown.busy, let hint = capability.hint {
-                    Text(hint).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .disabled(shown.busy)
-        .accessibilityIdentifier("person-capability-\(person.name)-\(capability.name.rawValue)")
     }
 }
 

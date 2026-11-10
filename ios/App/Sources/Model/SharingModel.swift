@@ -117,34 +117,9 @@ extension AppModel {
         case .done(let value):
             instances = WireInstance.list(value)
             instancesError = nil
-            capabilitySwitches.reread(jobs: jobs)
+            providerSwitches.reread(jobs: jobs)
         case .refused(let message, _), .uncertain(let message):
             instancesError = message
-        }
-    }
-
-    /// Turns one of the admin's capabilities on or off for a person and
-    /// follows its job; a refusal is shown under their switches, which show
-    /// the registry again once the job ended and `instances` was read.
-    func shareCapability(_ share: CapabilityShare) async {
-        capabilitySwitches.asked(share)
-        switch await sharing(share.request) {
-        case .done(let value):
-            guard let job = startedJob(value) else {
-                capabilitySwitches.refused(share, "Muxscope started no job to change it.")
-                return await refreshInstances()
-            }
-            capabilitySwitches.began(share, job: job)
-            // A job that ended before its reply came was read past already.
-            if let found = jobs[job], !found.running { await refreshInstances() }
-        case .refused(let message, _):
-            Haptics.error()
-            capabilitySwitches.refused(share, message)
-            await refreshInstances()
-        case .uncertain(let message):
-            Haptics.error()
-            capabilitySwitches.refused(share, "\(message) It may have started; check before switching again.")
-            await refreshInstances()
         }
     }
 

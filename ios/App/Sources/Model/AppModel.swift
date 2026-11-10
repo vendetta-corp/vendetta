@@ -27,6 +27,8 @@ enum Route: Hashable {
     case sharing
     /// The admin's Claude login as machines and people use it.
     case claudeLogin
+    /// What this person can connect or is given.
+    case connections
     /// Every agent's terminal on the canvas, with what needs you, works,
     /// ended, and comes up, across every project.
     case overview
@@ -47,6 +49,7 @@ enum Route: Hashable {
         case .people: return "people"
         case .sharing: return "sharing"
         case .claudeLogin: return "claude-login"
+        case .connections: return "connections"
         case .overview: return "overview"
         }
     }
@@ -67,6 +70,7 @@ enum Route: Hashable {
         case "people": self = .people
         case "sharing": self = .sharing
         case "claude-login": self = .claudeLogin
+        case "connections": self = .connections
         case "overview": self = .overview
         default: return nil
         }
@@ -242,8 +246,13 @@ final class AppModel {
     /// Every person's instance, as the admin's People screen last read them.
     var instances: [WireInstance]?
     var instancesError: String?
-    /// The People screen's capability switches being switched, their jobs, and refusals.
-    var capabilitySwitches = CapabilitySwitches()
+    /// The People screen's provider switches being switched, their jobs, and refusals.
+    var providerSwitches = ProviderSwitches()
+    /// This person's providers, as last read or pushed; nil until read.
+    var providers: Providers?
+    var providersError: String?
+    /// Providers with a call on its way, by ID.
+    var providerBusy: Set<String> = []
     /// Container projects by person: "" for this person's own.
     var containerProjects: [String: [WireContainerProject]] = [:]
     var containerProjectsError: [String: String] = [:]
@@ -732,6 +741,7 @@ final class AppModel {
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
                 Task { [weak self] in await self?.refreshSharing() }
+                Task { [weak self] in await self?.refreshProviders() }
                 // The server's config may have changed: options read before are read again.
                 if launchOptions != nil { Task { await refreshLaunchOptions() } }
             case .resynced:
@@ -748,6 +758,7 @@ final class AppModel {
                 if leftShares.isEmpty && toast?.text != text { toast = Toast(text: text, isWarning: true) }
             case .people(let people): adoptSharing(people: people)
             case .shares(let shares): adoptSharing(shares: shares)
+            case .providers(let providers): if providers != self.providers { self.providers = providers }
             case .jobs(let jobs):
                 // Container projects are reread as a job to make, remove, or recreate one starts and ends,
                 // so home shows a new one building, then ready.

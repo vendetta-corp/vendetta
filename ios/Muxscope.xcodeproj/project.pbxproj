@@ -11,6 +11,9 @@
 		1627FD03576296D5A9F165AA /* PeopleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49FD37C5483FC4887BFC2511 /* PeopleViews.swift */; };
 		4B7F90AE2C78BDC5C7ED1DD6 /* SharingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F7705FD0BA38604B7A1052D /* SharingViews.swift */; };
 		7913D3A88BA70C596FD7C4F1 /* SharingModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A412D5B8206BAD8E9008F261 /* SharingModel.swift */; };
+		9C0DEA100000000000000001 /* ProvidersModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0DEA100000000000000002 /* ProvidersModel.swift */; };
+		9C0DEA200000000000000001 /* MockProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0DEA200000000000000002 /* MockProviders.swift */; };
+		9C0DEA300000000000000001 /* ProviderViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0DEA300000000000000002 /* ProviderViews.swift */; };
 		0117E4957035ABA7C473CBAE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 804387DE2E6BC41C101A4BE8 /* Assets.xcassets */; };
 		057561B7B339A8EB8D857AD0 /* MarkedReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = 993C5C83323B796E4C3EC3E0 /* MarkedReply.swift */; };
 		0803BA1E806B56FBE6809C3D /* alert-alarm.wav in Resources */ = {isa = PBXBuildFile; fileRef = 3D5DF3563588B5D537C7F104 /* alert-alarm.wav */; };
@@ -83,6 +86,9 @@
 		49FD37C5483FC4887BFC2511 /* PeopleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleViews.swift; sourceTree = "<group>"; };
 		4F7705FD0BA38604B7A1052D /* SharingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingViews.swift; sourceTree = "<group>"; };
 		A412D5B8206BAD8E9008F261 /* SharingModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingModel.swift; sourceTree = "<group>"; };
+		9C0DEA100000000000000002 /* ProvidersModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProvidersModel.swift; sourceTree = "<group>"; };
+		9C0DEA200000000000000002 /* MockProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockProviders.swift; sourceTree = "<group>"; };
+		9C0DEA300000000000000002 /* ProviderViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderViews.swift; sourceTree = "<group>"; };
 		02CFA339E40E1728C4414280 /* Muxscope.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Muxscope.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		07DA5A796A5398430F004D60 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestScenario.swift; sourceTree = "<group>"; };
@@ -216,6 +222,7 @@
 				FCBB5BD7F51918AAC8BC4D0C /* SettingsView.swift */,
 				681ADABBC0EDB12B59791424 /* TasksView.swift */,
 				5A1E7C0DE000000000000002 /* Quiet.swift */,
+				9C0DEA300000000000000002 /* ProviderViews.swift */,
 				77AF0E3A3CA47F661DB315C9 /* Theme.swift */,
 				578FA7EB2C5DB9CD222921C5 /* TimerViews.swift */,
 				CC56923ECE9202866D0A11B2 /* TopicListView.swift */,
@@ -268,6 +275,8 @@
 				231F503B2F117D0674FD1697 /* Alerts.swift */,
 				501EA88741B3CE4CC419D329 /* AppModel.swift */,
 				A412D5B8206BAD8E9008F261 /* SharingModel.swift */,
+				9C0DEA100000000000000002 /* ProvidersModel.swift */,
+				9C0DEA200000000000000002 /* MockProviders.swift */,
 				46AFF7C462168BABA2843C9E /* Media.swift */,
 				FC0397985142518243B94E0C /* Pages.swift */,
 				8E3762A656E51478697BC4D6 /* Rasters.swift */,
@@ -414,6 +423,9 @@
 				733DB3AD85050742B81A0681 /* Alerts.swift in Sources */,
 				143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */,
 				7913D3A88BA70C596FD7C4F1 /* SharingModel.swift in Sources */,
+				9C0DEA100000000000000001 /* ProvidersModel.swift in Sources */,
+				9C0DEA200000000000000001 /* MockProviders.swift in Sources */,
+				9C0DEA300000000000000001 /* ProviderViews.swift in Sources */,
 				3A863B6E7B24BE3AD805A291 /* BackSwipe.swift in Sources */,
 				CF2558F5D34FA961CA7ADE9C /* CanvasViews.swift in Sources */,
 				296A855FD57D4640C591C3CD /* ChatView.swift in Sources */,
