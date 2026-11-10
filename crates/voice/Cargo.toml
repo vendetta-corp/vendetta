@@ -1,0 +1,13 @@
+[package]
+name = "muxscope-voice"
+version = "0.1.0"
+edition = "2024"
+description = "Reading text aloud through a voice service, piece by piece, for Muxscope"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+muxscope-credentials = { path = "../credentials" }

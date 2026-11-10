@@ -4,6 +4,10 @@
 //! from their source on every reading and are never stored.
 use anyhow::{Result, anyhow, bail, ensure};
 use muxscope_credentials::TokenSource;
+#[cfg(test)]
+use muxscope_voice::Reading;
+pub(crate) use muxscope_voice::{Audio, Voice};
+use muxscope_voice::{CHUNK_CHARS, ENDPOINT, ElevenLabs, ElevenLabsSettings};
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
@@ -20,19 +24,10 @@ use std::{
 
 /// The most text one request may narrate.
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
-/// ElevenLabs accepts up to 5,000 characters per request with its multilingual model.
-const CHUNK_CHARS: usize = 4_500;
 /// The first piece is about a sentence, voiced in about a second; each later
 /// one may grow four times longer and is still ready long before it is heard.
 const FIRST_PIECE_CHARS: usize = 100;
-const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_TOKEN_BYTES: usize = 4 * 1024;
 const CACHE_ENTRIES: usize = 24;
-/// ElevenLabs carries a piece's intonation on from at most three before it.
-const STITCHED: usize = 3;
-const ENDPOINT: &str = "https://api.elevenlabs.io/v1/text-to-speech";
-/// `mp3_44100_128` is 128 kbit/s.
-const MP3_BYTES_PER_SECOND: f64 = 16_000.0;
 /// Seconds of speech per character before any reading measured the voice.
 const DEFAULT_PACE: f64 = 0.067;
 /// The pace readings before set counts as this many characters of a new one.
@@ -186,56 +181,51 @@ impl RewriteSettings {
 const REWRITE_PROMPT: &str = "Rewrite the reply below so it sounds natural when read aloud by a text-to-speech voice. Keep every fact, decision, and question the listener needs, and numbers that matter, such as counts, versions, and times. Leave out markdown, tables, code, links, file names and paths, line numbers, commit hashes, and other identifiers; where one matters, describe it briefly in plain words. Never say that something was left out, or why, and never mention the reply itself, reading aloud, or where a link is. Use short spoken sentences. Do not greet, comment, or add anything that is not in the reply. Answer with the rewritten text only.\n\nReply:\n";
 
 fn default_model() -> String {
-    "eleven_multilingual_v2".into()
+    muxscope_voice::default_model()
 }
 
 fn default_timeout() -> u64 {
-    60
+    muxscope_voice::default_timeout()
+}
+
+impl Settings {
+    /// What the voice service itself needs.
+    pub(crate) fn voice_settings(&self) -> ElevenLabsSettings {
+        ElevenLabsSettings {
+            token: self.token.clone(),
+            voice: self.voice.clone(),
+            model: self.model.clone(),
+            timeout_seconds: self.timeout_seconds,
+        }
+    }
 }
 
 pub(crate) fn validate(settings: &Settings) -> Result<()> {
-    settings.token.validate()?;
-    ensure!(
-        !settings.voice.is_empty()
-            && settings.voice.len() <= 64
-            && settings
-                .voice
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric()),
-        "Narration voice must be the provider's voice ID"
-    );
-    ensure!(
-        !settings.model.is_empty()
-            && settings.model.len() <= 64
-            && settings
-                .model
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'),
-        "Invalid narration model"
-    );
-    ensure!(
-        (5..=300).contains(&settings.timeout_seconds),
-        "Narration timeout must be 5 to 300 seconds"
-    );
+    settings.voice_settings().validate()?;
     if let Some(rewrite) = &settings.rewrite {
-        let (argv, _) = rewrite.argv()?;
-        ensure!(
-            argv.first().is_some_and(|program| !program.is_empty())
-                && argv.iter().all(|argument| !argument.contains('\0')),
-            "Invalid rewrite command"
-        );
-        ensure!(
-            (5..=120).contains(&rewrite.timeout_seconds),
-            "Rewrite timeout must be 5 to 120 seconds"
-        );
-        ensure!(
-            matches!(
-                rewrite.effort.as_str(),
-                "minimal" | "low" | "medium" | "high"
-            ),
-            "Rewrite effort must be minimal, low, medium, or high"
-        );
+        validate_rewrite(rewrite)?;
     }
+    Ok(())
+}
+
+pub(crate) fn validate_rewrite(rewrite: &RewriteSettings) -> Result<()> {
+    let (argv, _) = rewrite.argv()?;
+    ensure!(
+        argv.first().is_some_and(|program| !program.is_empty())
+            && argv.iter().all(|argument| !argument.contains('\0')),
+        "Invalid rewrite command"
+    );
+    ensure!(
+        (5..=120).contains(&rewrite.timeout_seconds),
+        "Rewrite timeout must be 5 to 120 seconds"
+    );
+    ensure!(
+        matches!(
+            rewrite.effort.as_str(),
+            "minimal" | "low" | "medium" | "high"
+        ),
+        "Rewrite effort must be minimal, low, medium, or high"
+    );
     Ok(())
 }
 
@@ -429,24 +419,6 @@ impl Drop for Stream {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct Audio {
-    pub mime: &'static str,
-    pub bytes: Vec<u8>,
-    pub seconds: f64,
-}
-
-/// A voice service adapter.
-pub(crate) trait Voice: Send + Sync {
-    /// Gets ready to read one reply, such as by loading the service's key.
-    fn start(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + '_>>;
-}
-
-/// One reply read aloud piece by piece, each continuing from those before it.
-pub(crate) trait Reading {
-    fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio>;
-}
-
 /// Reads replies aloud with the configured voice, after the listening rewrite
 /// when there is one, and keeps recent readings by the reply they read, so
 /// neither runs twice for it.
@@ -461,7 +433,7 @@ pub(crate) struct Narrator {
 pub(crate) fn create(settings: &Settings, directory: &std::path::Path) -> Result<Narrator> {
     validate(settings)?;
     let voice = match settings.provider {
-        Provider::ElevenLabs => Box::new(ElevenLabs::new(settings, ENDPOINT)),
+        Provider::ElevenLabs => Box::new(ElevenLabs::new(&settings.voice_settings(), ENDPOINT)),
     };
     let rewrite = settings
         .rewrite
@@ -778,109 +750,6 @@ fn sentence_end(text: &str) -> Option<usize> {
         }
     }
     None
-}
-
-struct ElevenLabs {
-    settings: Settings,
-    endpoint: String,
-    agent: ureq::Agent,
-}
-
-impl ElevenLabs {
-    fn new(settings: &Settings, endpoint: &str) -> Self {
-        let config = ureq::Agent::config_builder()
-            .https_only(endpoint.starts_with("https://"))
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .max_response_header_size(16 * 1024)
-            .timeout_global(Some(Duration::from_secs(settings.timeout_seconds)))
-            .build();
-        Self {
-            settings: settings.clone(),
-            endpoint: endpoint.to_owned(),
-            agent: ureq::Agent::new_with_config(config),
-        }
-    }
-}
-
-impl Voice for ElevenLabs {
-    fn start(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
-        let deadline = Instant::now() + Duration::from_secs(self.settings.timeout_seconds);
-        let key = self
-            .settings
-            .token
-            .load_with_limits(stop, deadline, MAX_TOKEN_BYTES)?;
-        let mut key = ureq::http::HeaderValue::from_str(key.trim())
-            .map_err(|_| anyhow!("The narration key is invalid"))?;
-        key.set_sensitive(true);
-        Ok(Box::new(ElevenLabsReading {
-            voice: self,
-            key,
-            previous: VecDeque::new(),
-        }))
-    }
-}
-
-struct ElevenLabsReading<'a> {
-    voice: &'a ElevenLabs,
-    key: ureq::http::HeaderValue,
-    /// The latest pieces' request IDs, which carry their intonation on.
-    previous: VecDeque<String>,
-}
-
-impl Reading for ElevenLabsReading<'_> {
-    fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio> {
-        ensure!(!stop.load(Ordering::Acquire), "Reading aloud was cancelled");
-        let url = format!(
-            "{}/{}?output_format=mp3_44100_128",
-            self.voice.endpoint, self.voice.settings.voice
-        );
-        let mut body = serde_json::json!({"text": piece, "model_id": self.voice.settings.model});
-        if !self.previous.is_empty() {
-            body["previous_request_ids"] = serde_json::json!(self.previous);
-        }
-        let mut response = self
-            .voice
-            .agent
-            .post(&url)
-            .header("xi-api-key", self.key.clone())
-            .header("Accept", "audio/mpeg")
-            .header("Content-Type", "application/json")
-            .send(body.to_string())
-            // Error sources can echo headers; report the failure only.
-            .map_err(|_| anyhow!("The voice service could not be reached"))?;
-        ensure!(
-            response.status().is_success(),
-            "The voice service refused the request (HTTP {})",
-            response.status().as_u16()
-        );
-        if let Some(id) = response
-            .headers()
-            .get("request-id")
-            .and_then(|id| id.to_str().ok())
-            .filter(|id| !id.is_empty() && id.len() <= 128)
-        {
-            self.previous.push_back(id.to_owned());
-            if self.previous.len() > STITCHED {
-                self.previous.pop_front();
-            }
-        }
-        let mut audio = Vec::new();
-        response
-            .body_mut()
-            .with_config()
-            .limit(MAX_AUDIO_BYTES)
-            .reader()
-            .read_to_end(&mut audio)
-            .map_err(|_| anyhow!("The voice service's audio could not be read within limits"))?;
-        ensure!(!audio.is_empty(), "The voice service returned no audio");
-        Ok(Audio {
-            mime: "audio/mpeg",
-            seconds: audio.len() as f64 / MP3_BYTES_PER_SECOND,
-            bytes: audio,
-        })
-    }
 }
 
 /// What a reply sounds like read aloud: its prose only. Code, tables, quotes,
@@ -1382,7 +1251,10 @@ mod tests {
     fn elevenlabs_reads_each_piece_after_the_ones_before_and_replays_from_cache() {
         let (endpoint, seen) = service(200);
         let narrator = Narrator::new(
-            Box::new(ElevenLabs::new(&settings("printf secret-key"), &endpoint)),
+            Box::new(ElevenLabs::new(
+                &settings("printf secret-key").voice_settings(),
+                &endpoint,
+            )),
             None,
         );
         let text: String = (0..60)
@@ -1421,7 +1293,10 @@ mod tests {
     fn a_closed_listener_ends_the_reading() {
         let (endpoint, bodies) = service(200);
         let narrator = Narrator::new(
-            Box::new(ElevenLabs::new(&settings("printf secret-key"), &endpoint)),
+            Box::new(ElevenLabs::new(
+                &settings("printf secret-key").voice_settings(),
+                &endpoint,
+            )),
             None,
         );
         let text: String = (0..60).map(|n| format!("Sentence {n}. ")).collect();
@@ -1438,7 +1313,10 @@ mod tests {
     fn refusals_report_status_without_the_key() {
         let (endpoint, _) = service(401);
         let narrator = Narrator::new(
-            Box::new(ElevenLabs::new(&settings("printf secret-key"), &endpoint)),
+            Box::new(ElevenLabs::new(
+                &settings("printf secret-key").voice_settings(),
+                &endpoint,
+            )),
             None,
         );
         let error = narrator

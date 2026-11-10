@@ -2148,6 +2148,7 @@ dependencies = [
  "muxscope-media",
  "muxscope-protocol",
  "muxscope-transcription",
+ "muxscope-voice",
  "parking_lot",
  "png",
  "pulldown-cmark",
@@ -2248,6 +2249,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "muxscope-voice"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "muxscope-credentials",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
