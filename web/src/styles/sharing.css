@@ -110,6 +110,8 @@
   flex-wrap: wrap;
   gap: var(--space-md);
   align-items: flex-start;
+  /* Wrapped onto its own row on a phone, the code sits in the middle; beside the text it is unchanged. */
+  justify-content: center;
 }
 .handover__text {
   display: grid;
