@@ -60,6 +60,8 @@ muxscope-host = { path = "crates/host" }
 muxscope-media = { path = "crates/media" }
 muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
 muxscope-transcription = { path = "crates/transcription" }
+muxscope-voice = { path = "crates/voice" }
+muxscope-credentials = { path = "crates/credentials" }
 muxscope-ui-common = { path = "crates/ui-common" }
 png.workspace = true
 ratatui.workspace = true

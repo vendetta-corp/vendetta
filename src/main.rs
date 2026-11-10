@@ -67,6 +67,7 @@ mod terminal;
 mod titles;
 mod ui;
 mod visibility;
+mod voice_share;
 
 #[cfg(test)]
 pub(crate) mod test_support {

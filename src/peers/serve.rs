@@ -337,6 +337,8 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
     let (_, uid) = muxscope_protocol::process::peer(&stream)?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
+    // Watched while a long call runs: the caller leaving stops it.
+    let watched = stream.try_clone()?;
     // Whoever connects says hello at once, or holds no connection.
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     let mut reader = BufReader::new(stream);
@@ -378,6 +380,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
         references: HashSet::new(),
         process_keys: Arc::new(Mutex::new(HashSet::new())),
         subscription: None,
+        watched,
     };
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame_within(&mut reader, MAX_FRAME)? {
@@ -426,6 +429,8 @@ struct Session {
     /// events this connection hears.
     process_keys: Arc<Mutex<HashSet<String>>>,
     subscription: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
+    /// The connection itself, watched for the caller leaving.
+    watched: UnixStream,
 }
 
 fn keys_of(entry: &Value) -> Vec<String> {
@@ -524,6 +529,17 @@ impl Session {
             "directory" => self.take_directory(params),
             "projects" => self.projects(),
             "claude_target" => self.claude_target(params),
+            "voice_offer" | "transcribe" | "narrate_start" | "narrate_piece" | "narrate_end" => {
+                ensure!(
+                    self.directory().me.admin,
+                    "admin_only: only the admin shares voice"
+                );
+                let (person, watched) = (&self.person, &self.watched);
+                crate::control_server::while_connected(watched, &AtomicBool::new(false), |stop| {
+                    crate::voice_share::serve(person, method, params, stop)
+                })
+                .expect("a voice method")
+            }
             "pair" => {
                 ensure!(
                     self.person.admin,

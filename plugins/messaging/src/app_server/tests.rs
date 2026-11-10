@@ -466,6 +466,9 @@ fn serve_control(
                     Some(Ok(
                         json!({"protocol":muxscope_protocol::PROTOCOL,"tmux_socket":"/x"}),
                     ))
+                } else if method == "narration" {
+                    // The start's question whether the admin narrates: no test's.
+                    Some(Ok(json!({"available": false})))
                 } else {
                     reply(connection, &method, &params)
                 };
