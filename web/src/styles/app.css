@@ -7181,6 +7181,9 @@ button.task__body:hover {
 .pairing__or {
   text-align: center;
 }
+.pairing__other {
+  justify-self: start;
+}
 .pairing__error {
   color: var(--color-error);
   font-size: var(--text-sm);

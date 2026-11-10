@@ -153,6 +153,21 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(manual.code, "ABCDEFGHJKLMNPQRSTUV")
     }
 
+    func testAPairingCodeAloneNeedsAServerFromSomewhere() throws {
+        let last = URL(string: "wss://muxscope-ana.example.ts.net/v1")
+        let pasted = "muxscope://pair?url=wss%3A%2F%2Fmuxscope.example.ts.net%2Fv1&code=ABCDEFGHJKLMNPQRSTUV"
+        XCTAssertEqual(
+            PairingLink.entered(code: pasted, server: "", last: last)?.url.absoluteString,
+            "wss://muxscope.example.ts.net/v1")
+        XCTAssertEqual(
+            PairingLink.entered(code: "abcde-fghjk-lmnpq-rstuv", server: "", last: last)?.url, last)
+        XCTAssertEqual(
+            PairingLink.entered(code: "abcde-fghjk-lmnpq-rstuv", server: "other.ts.net", last: last)?.url.absoluteString,
+            "wss://other.ts.net/v1")
+        XCTAssertNil(PairingLink.entered(code: "abcde-fghjk-lmnpq-rstuv", server: "", last: nil))
+        XCTAssertNil(PairingLink.entered(code: "short", server: "", last: last))
+    }
+
     func testBackoffGrowsCapsAndResets() {
         var backoff = Backoff()
         let delays = (0..<9).map { _ in backoff.next(jitter: 1) }
