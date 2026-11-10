@@ -55,6 +55,7 @@ class Fixture:
         shutil.copy(binary, installed / 'muxscope')
         (installed / 'muxscope-messaging').write_text('messaging 1\n')
         (installed / 'muxscope-host-tmux').write_text('host 1\n')
+        (installed / 'muxscope-github').write_text('github 1\n')
         web = self.source / 'share/muxscope/web'
         web.mkdir(parents=True)
         (web / 'index.html').write_text('<!doctype html>\n')
@@ -66,7 +67,8 @@ class Fixture:
         self.config = base / 'config.toml'
         self.config.write_text(
             '[plugins.messaging.app]\nlisten = "127.0.0.1:8743"\n'
-            'public_url = "wss://test.ts.net:8743/v1"\n')
+            'public_url = "wss://test.ts.net:8743/v1"\n'
+            '[plugins.github]\nclient_id = "Ov23liFixture"\n')
         state = base / 'state'
         state.mkdir(mode=0o700)
         self.env = {
@@ -74,6 +76,8 @@ class Fixture:
             'LANG': 'C.UTF-8',
             'HOME': os.environ['HOME'],
             'XDG_STATE_HOME': str(state),
+            # Its own, so `instance list` never reaches the owner's worker.
+            'XDG_RUNTIME_DIR': str(base / 'run'),
             'MUXSCOPE_INSTANCE_ROOT': str(self.root),
             'MUXSCOPE_INSTANCE_BIN': str(bin_dir),
             'MUXSCOPE_INSTANCE_SOURCE': str(self.source),
@@ -188,7 +192,7 @@ def scenario(fixture):
 
     home = fixture.root / 'home/ana'
     check((home.stat().st_mode & 0o777) == 0o700, 'home is not 0700')
-    for binary in ('muxscope', 'muxscope-messaging', 'muxscope-host-tmux'):
+    for binary in ('muxscope', 'muxscope-messaging', 'muxscope-host-tmux', 'muxscope-github'):
         check((home / '.local/bin' / binary).is_file(), binary)
     check(os.readlink(home / '.local/bin/claude').endswith('/share/claude/versions/2.1.318'),
           'claude link')
@@ -196,6 +200,8 @@ def scenario(fixture):
     check(f'listen = "127.0.0.1:{port}"' in config, config)
     check(f'public_url = "wss://test.ts.net:{port}/v1"' in config, config)
     check('[machines]\nruntime = "podman"\n' in config, config)
+    # Their own GitHub, through the admin's OAuth App.
+    check('[plugins.github]\nclient_id = "Ov23liFixture"\n' in config, config)
     unit = (home / '.config/systemd/user/muxscope-schedule.service').read_text()
     check('KillMode=process' in unit, unit)
     notify = (home / '.config/systemd/user/muxscope-notify.service').read_text()
@@ -220,10 +226,11 @@ def scenario(fixture):
     # Voice: the marker their worker reads, in their state folder.
     shared = lambda: json.loads((home / '.local/state/muxscope/shared.json').read_text())
     check(shared() == everything, shared())
-    capabilities = {c['name']: c for c in fixture.listed()['ana']['capabilities']}
-    check(set(capabilities) == {'claude', 'git', 'voice'}
-          and all(c['on'] and c['applied'] for c in capabilities.values()), capabilities)
-    check('yours: claude, git, voice; their own: nothing' in fixture.run('list').stdout,
+    providers = {p['id']: p for p in fixture.listed()['ana']['providers']}
+    check(set(providers) == {'claude-login', 'git-proxy', 'voice'}
+          and all(p['origin'] == 'admin' and p['state']['status'] == 'shared'
+                  and p['actions'] == ['unshare'] for p in providers.values()), providers)
+    check('yours: claude-login, git-proxy, voice; their own: nothing' in fixture.run('list').stdout,
           fixture.run('list').stdout)
 
     listed = fixture.listed()['ana']
@@ -248,15 +255,16 @@ def scenario(fixture):
     check(fixture.entry('ana')['applied'] == {**everything, 'git': 'own', 'voice': 'own'},
           fixture.entry('ana'))
     check(shared()['voice'] == 'own', shared())
-    check('their own: git, voice' in fixture.run('list').stdout, fixture.run('list').stdout)
+    check('their own: git-proxy, voice' in fixture.run('list').stdout, fixture.run('list').stdout)
     check('ana is current' in fixture.run('update').stdout, 'own was set up again')
     check(fixture.actions() == [], 'a current update ran something')
     # A choice not yet set up shows as due, then the next update sets it up.
     registry = json.loads(fixture.registry.read_text())
     registry['instances'][0]['voice'] = 'proxy'
     fixture.registry.write_text(json.dumps(registry))
-    voice = next(c for c in fixture.listed()['ana']['capabilities'] if c['name'] == 'voice')
-    check(voice['on'] and not voice['applied'], voice)
+    voice = next(p for p in fixture.listed()['ana']['providers'] if p['id'] == 'voice')
+    check(voice['state']['status'] == 'shared' and voice['actions'] == ['unshare']
+          and voice['state'].get('detail') in ('Pending update', 'Not set up on your side'), voice)
     check('voice (at the next update)' in fixture.run('list').stdout, fixture.run('list').stdout)
     fixture.run('update', 'ana')
     check(shared()['voice'] == 'proxy', shared())

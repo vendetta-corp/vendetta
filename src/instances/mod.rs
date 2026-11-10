@@ -1958,7 +1958,10 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
                 .filter(|provider| (provider["state"]["status"] == "shared") == on)
                 .map(|provider| {
                     let name = provider["id"].as_str().unwrap_or_default();
-                    if provider["state"]["detail"] == "Pending update" {
+                    let pending = row["pending"]
+                        .as_array()
+                        .is_some_and(|pending| pending.iter().any(|id| id == name));
+                    if pending {
                         format!("{name} (at the next update)")
                     } else {
                         name.to_owned()
@@ -2145,6 +2148,16 @@ fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::
             "current": current,
             "address": address,
             "providers": providers(instance),
+            // What they take from the admin that is not set up on their side yet.
+            "pending": registry::Capability::ALL
+                .into_iter()
+                .filter(|capability| {
+                    instance
+                        .applied
+                        .is_none_or(|applied| applied.get(*capability) != instance.modes().get(*capability))
+                })
+                .map(|capability| capability.provider())
+                .collect::<Vec<_>>(),
         }));
     }
     Ok(rows)
