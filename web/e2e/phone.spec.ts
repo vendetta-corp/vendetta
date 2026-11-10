@@ -65,7 +65,7 @@ test("on a fresh Muxscope, New agent offers to make a project, then starts an ag
   await noSidewaysScroll(page);
   await sheet.getByRole("button", { name: "New project" }).tap();
   const made = await expectSheet(page);
-  await expect(made.getByRole("heading", { name: "New container project" })).toBeVisible();
+  await expect(made.getByRole("heading", { name: "New project" })).toBeVisible();
   // Safari zooms into a field under 16px when it takes the caret.
   const name = made.getByRole("textbox", { name: "Project name" });
   expect(parseFloat(await name.evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
@@ -90,9 +90,9 @@ test("on a fresh Muxscope, New agent offers to make a project, then starts an ag
 test("New container project from the menu opens as a sheet a phone can fill in", async ({ page }) => {
   await open(page, "empty");
   await page.getByRole("button", { name: "More" }).tap();
-  await page.getByRole("menuitem", { name: "New container project" }).tap();
+  await page.getByRole("menuitem", { name: "New project" }).tap();
   const sheet = await expectSheet(page);
-  await expect(sheet.getByRole("heading", { name: "New container project" })).toBeVisible();
+  await expect(sheet.getByRole("heading", { name: "New project" })).toBeVisible();
   for (const button of await sheet.locator(".dialog__foot .btn, .dialog__head .btn").all()) {
     const box = (await button.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);

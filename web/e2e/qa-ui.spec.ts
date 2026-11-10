@@ -22,7 +22,7 @@ const sheet = (page: Page) => page.locator("dialog[open]").last();
 test("#4 an existing folder the worker refuses says why in the dialog", async ({ page }) => {
   await open(page, "#/", ["/sharing?on"]);
   await page.getByRole("button", { name: "More" }).first().tap();
-  await page.getByRole("menuitem", { name: "New container project" }).tap();
+  await page.getByRole("menuitem", { name: "New project" }).tap();
   await sheet(page).getByRole("radio", { name: "Existing folder" }).tap();
   await sheet(page).getByRole("textbox", { name: "Folder" }).fill("~/projects/missing-notes");
   await sheet(page).getByRole("button", { name: "Create" }).tap();
@@ -64,7 +64,7 @@ test("#7 the Machine sheet says Stopping… and Starting… plainly until the ma
 test("#13 a new project reads ready on home once its job is done, not building", async ({ page }) => {
   await open(page, "#/", ["/sharing?on"]);
   await page.getByRole("button", { name: "More" }).first().tap();
-  await page.getByRole("menuitem", { name: "New container project" }).tap();
+  await page.getByRole("menuitem", { name: "New project" }).tap();
   await sheet(page).getByRole("textbox", { name: "Project name" }).fill("soup");
   await sheet(page).getByRole("button", { name: "Create" }).tap();
   await expect(sheet(page).getByRole("button", { name: "Done" })).toBeVisible({ timeout: 15_000 });

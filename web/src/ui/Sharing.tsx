@@ -853,7 +853,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   }, [job?.state]);
   return (
     <Dialog
-      title={existing ? `Run ${existing} in a container` : simple ? "New project" : "New container project"}
+      title={existing ? `Run ${existing} in a container` : "New project"}
       onClose={onClose}
       footer={
         job ? (

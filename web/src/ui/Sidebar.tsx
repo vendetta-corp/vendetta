@@ -1604,8 +1604,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           <ChevronDown size={15} aria-hidden /> Show all {found.length} projects
         </button>
       )}
-      {/* Simple ends the list with a way to make the project wanted. */}
-      {simple && projects && projects.length > 0 && (
+      {/* The list ends with a way to make the project wanted. */}
+      {!managing && projects && projects.length > 0 && (
         <button type="button" className="project-picker__more" disabled={starting !== null} onClick={() => setMaking(true)}>
           <Plus size={15} aria-hidden /> New project…
         </button>
@@ -1987,7 +1987,7 @@ export function Sidebar() {
                     { label: "Show exited agents", icon: <Eye size={15} />, checked: showExited, onSelect: () => store.setShowExited(!showExited) },
                     { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
                   ]),
-              { label: simple ? "New project" : "New container project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
+              { label: "New project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
               separator,
               { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
             ]}
@@ -2102,6 +2102,12 @@ export function Sidebar() {
           <ProjectsList query={query} entered={entered} onEnter={setEntered} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
         ) : (
           <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
+        )}
+        {/* Advanced ends its lists with a new project, as the menu and New agent offer it. */}
+        {!simple && tab === "chats" && !query.trim() && !entered && !selecting && (
+          <button type="button" className="see-all list-end" onClick={() => setNewContainer(true)}>
+            <Plus size={15} aria-hidden /> New project
+          </button>
         )}
       </div>
       {phone && !selecting && <Dock personalHub={!!personalHub} openTasks={openTasks} onNewAgent={() => setNewAgent({})} simple={simple} />}
