@@ -112,6 +112,8 @@ extension WireJob {
     /// "Restart their worker" in an update. The worker's step names are in
     /// src/admin and src/machines/container.rs.
     public static func stepTitle(_ step: String, kind: WireJobKind? = nil) -> String {
+        // A person removed: the worker's own steps for it, in its order.
+        if kind == .instanceRemove, let title = Self.removalTitles[step] { return title }
         let removing = kind == .instanceRemove || kind == .projectRemove
         switch step {
         // A container project made or recreated.
@@ -150,6 +152,20 @@ extension WireJob {
             return words.prefix(1).uppercased() + words.dropFirst()
         }
     }
+
+    /// A person's removal steps in words (src/admin/mod.rs INSTANCE_REMOVE_STEPS).
+    static let removalTitles: [String: String] = [
+        "removing": "Mark them as leaving",
+        "serve": "Stop serving their apps",
+        "linger": "Stop their services running while logged out",
+        "processes": "Stop their processes",
+        "mounts": "Unmount their folders",
+        "files": "Remove their files",
+        "subids": "Take back their container IDs",
+        "user": "Remove their Linux user",
+        "home": "Remove their home",
+        "forget": "Forget them",
+    ]
 
     /// What the job does, as its row says: "Adding Ana", "Creating groceries".
     public var title: String {
