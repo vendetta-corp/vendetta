@@ -100,7 +100,9 @@ test.describe("people", () => {
     await dialog(page).getByLabel("Type ana to confirm").fill("ana");
     await remove.click();
     await expect(dialog(page).locator(".job")).toBeVisible();
-    await dialog(page).getByRole("button", { name: /^(Done|Close, it keeps going)$/ }).click();
+    // Once done its title says so, no longer asking.
+    await expect(page.getByRole("dialog", { name: "Ana was removed" })).toBeVisible({ timeout: 15_000 });
+    await dialog(page).getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("region", { name: "Ana" })).toHaveCount(0, { timeout: 15_000 });
   });
 

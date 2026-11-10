@@ -153,8 +153,22 @@ pub fn resolve(
     let projects = super::expand_home(&config_loaded.machines.checkouts);
     let (typed, name, repo, origin, make_git) = match &source {
         Source::Existing(folder) => {
-            let folder = std::fs::canonicalize(in_home(&home, folder))
-                .with_context(|| format!("{} does not exist", folder.display()))?;
+            // Said plainly, never as the system's error text.
+            let folder =
+                std::fs::canonicalize(in_home(&home, folder)).map_err(|error| {
+                    match error.kind() {
+                        std::io::ErrorKind::NotFound => {
+                            anyhow::anyhow!("{} does not exist", folder.display())
+                        }
+                        std::io::ErrorKind::PermissionDenied => {
+                            anyhow::anyhow!(
+                                "{} cannot be opened: you have no access to it",
+                                folder.display()
+                            )
+                        }
+                        _ => anyhow::anyhow!("{} cannot be opened", folder.display()),
+                    }
+                })?;
             ensure!(folder.is_dir(), "{} is not a folder", folder.display());
             if remote {
                 ensure!(

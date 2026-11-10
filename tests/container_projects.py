@@ -176,7 +176,11 @@ checkouts = "{checkouts}"
             assert refused.startswith('not_git'), refused
             assert not (plain / '.git').exists(), 'a refused request made a repository'
             assert control.call('container_projects')['projects'] == []
-            print('PASS a folder that is not a git repository is refused not_git')
+            missing = scratch / 'nowhere'
+            refused = control.call('container_project_create', {'from': {'existing': str(missing)}},
+                                   error=True)
+            assert refused == f'{missing} does not exist', refused
+            print('PASS a folder that is not a git repository is refused not_git; a missing one, plainly')
 
             # As people type it: under the home, from ~.
             home = Path.home()
