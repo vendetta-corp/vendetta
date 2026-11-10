@@ -298,7 +298,7 @@ struct PageSendPanel: View {
                 if running || sent?.delivery == .sending {
                     WorkingDots().foregroundStyle(.secondary)
                 }
-                Text(waiting(sent)).font(.subheadline).foregroundStyle(.secondary)
+                Text(waiting(sent)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
             }
         }
     }
@@ -307,7 +307,7 @@ struct PageSendPanel: View {
         switch sent?.delivery {
         case .sending: "Sending…"
         case .failed: "Not sent"
-        case .rejected: "The agent didn't take it"
+        case .rejected: sent.map(RefusalSheet.reason) ?? "The agent didn't take it"
         default: "Waiting for the agent…"
         }
     }
@@ -333,7 +333,7 @@ private struct PanelDelivery: View {
             case .queued: Image(systemName: "checkmark").accessibilityLabel("Sent")
             case .delivered: Image(systemName: "checkmark.circle").accessibilityLabel("Delivered")
             case .accepted: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Accepted")
-            case .rejected: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Rejected")
+            case .rejected: RefusalMark(message: message)
             case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Not sent")
             case .none: EmptyView()
             }

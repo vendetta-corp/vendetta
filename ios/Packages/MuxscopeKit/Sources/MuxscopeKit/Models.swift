@@ -469,6 +469,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// waiting, read, or dropped; nil when untracked or no longer known.
     public var receipt: WireReceipt?
     public var error: String?
+    /// Why the worker refused this owner message, once it says: only while
+    /// `rejected`, several reasons one per line.
+    public var reason: String?
     /// Why the worker refused the send for a project machine; `error` is its
     /// sentence. Such a message was never delivered and is not sent again.
     public var refusal: WireRefusal?
@@ -718,6 +721,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         refs = wire.refs
         rev = wire.rev
         receipt = wire.receipt
+        reason = delivery == .rejected ? wire.reason : nil
         if wire.from == .owner, let sender = wire.origin {
             // A prompt someone else sent is not the owner's to track.
             origin = WireOrigin(

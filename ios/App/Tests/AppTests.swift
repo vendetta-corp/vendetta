@@ -466,6 +466,12 @@ final class AppModelTests: XCTestCase {
             first.state.messages["t-approval"]?.last { $0.kind == .voice }?.delivery == .rejected
         }
         XCTAssertTrue(refused)
+        // Why follows in a second outcome, on the message and not as a notice.
+        let explained = await wait {
+            first.state.messages["t-approval"]?.last { $0.kind == .voice }?.reason?.contains("waiting on an approval") == true
+        }
+        XCTAssertTrue(explained)
+        XCTAssertFalse(first.state.messages["t-approval"]?.contains { $0.from == .agent && $0.text.contains("not submitted") } ?? true)
         let note = try XCTUnwrap(first.state.messages["t-approval"]?.last { $0.kind == .voice })
         let blob = try XCTUnwrap(note.blobs.first?.id)
         XCTAssertFalse(blob.hasPrefix("local-"))
