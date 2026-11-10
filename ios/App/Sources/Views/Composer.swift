@@ -110,7 +110,7 @@ struct Composer: View {
                         .accessibilityIdentifier("composer")
                 }
                 // While the turn runs: what is typed can wait for after it, once.
-                if running, let topic, canSend, attachments.isEmpty, !recorder.active {
+                if running, !model.simple, let topic, canSend, attachments.isEmpty, !recorder.active {
                     Button(action: enqueue) {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: min(iconSize * 0.85, 34)))
@@ -148,7 +148,7 @@ struct Composer: View {
                     .accessibilityLabel("Send")
                     .accessibilityIdentifier("send")
                     .contextMenu {
-                        if topic != nil && attachments.isEmpty && running {
+                        if topic != nil && attachments.isEmpty && running && !model.simple {
                             Button(action: send) { Label("Send Now", systemImage: "arrow.up.circle") }
                             Button(action: enqueue) {
                                 Label("Queue for After This Turn", systemImage: "clock.arrow.circlepath")
@@ -903,7 +903,8 @@ struct ComposerModes: View {
 
     @ViewBuilder
     private var buttons: some View {
-        if model.listing.transcription {
+        // Simple mode keeps voice notes, not Voice mode.
+        if model.listing.transcription && !model.simple {
             Button {
                 Haptics.select()
                 model.startVoiceMode(topic: topic)

@@ -31,11 +31,16 @@ struct ChatView: View {
     @State private var finding: String?
     @State private var match = 0
     /// What agents write between a prompt and the final reply folds into one row, in every chat.
-    @AppStorage(ChatView.foldKey) private var foldResponses = false
+    @AppStorage(ChatView.foldKey) private var foldSetting = false
     /// The agents' thinking in chats, on this device.
-    @AppStorage(ChatView.thinkingKey) private var showThinking = true
+    @AppStorage(ChatView.thinkingKey) private var thinkingSetting = true
     /// A running agent's current tool call in the working bar, on this device.
-    @AppStorage(ChatView.toolsKey) private var showTools = true
+    @AppStorage(ChatView.toolsKey) private var toolsSetting = true
+    /// Simple mode shows messages and replies: what agents write between them
+    /// folds, and thinking and tool calls stay out, whatever Advanced's settings say.
+    private var foldResponses: Bool { model.simple || foldSetting }
+    private var showThinking: Bool { !model.simple && thinkingSetting }
+    private var showTools: Bool { !model.simple && toolsSetting }
     /// Folded runs opened in this chat.
     @State private var unfolded: Set<String> = []
     /// A pinned page open full screen.
@@ -445,26 +450,32 @@ struct ChatView: View {
                 Menu {
                     let access = info?.access ?? ChatAccess(nil)
                     // Always first in an agent's chat, so it never moves; only a running turn can end.
-                    if let topic, access.drives {
+                    if let topic, access.drives, !model.simple {
                         Button { Task { await model.interrupt(topic: topic) } } label: {
                             Label("Interrupt", systemImage: "hand.raised")
                         }
                         .disabled(!running || model.interrupting.contains(topic))
                     }
-                    if model.listing.transcription && access.drives {
+                    if model.listing.transcription && access.drives && !model.simple {
                         Button { model.startVoiceMode(topic: topic) } label: {
                             Label("Voice Mode", systemImage: "waveform")
                         }
                     }
-                    QuickActions(topic: topic, state: info?.state ?? .unknown)
+                    if !model.simple {
+                        QuickActions(topic: topic, state: info?.state ?? .unknown)
+                    }
                     Button { photos = true } label: { Label("Photos and Videos", systemImage: "photo.on.rectangle") }
-                    Button { refreshes += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    if !model.simple {
+                        Button { refreshes += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    }
                     Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
-                    if topic != nil {
+                    if topic != nil && !model.simple {
                         Button { inspecting = true } label: { Label("Usage & Context", systemImage: "gauge.with.dots.needle.50percent") }
                     }
-                    Toggle(isOn: $foldResponses) {
-                        Label("Collapse In-Between Responses", systemImage: "rectangle.compress.vertical")
+                    if !model.simple {
+                        Toggle(isOn: $foldSetting) {
+                            Label("Collapse In-Between Responses", systemImage: "rectangle.compress.vertical")
+                        }
                     }
                     if topic == nil {
                         Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
@@ -480,7 +491,7 @@ struct ChatView: View {
                     }
                     if let topic, access.manages {
                         // Auto-delete never removes the Master, so it is never kept.
-                        if let info, !info.master {
+                        if let info, !info.master, !model.simple {
                             Button { Task { await model.setKept(topic: topic, !info.kept) } } label: {
                                 Label(info.kept ? "Don’t Keep" : "Keep", systemImage: info.kept ? "bookmark.slash" : "bookmark")
                             }
@@ -491,13 +502,15 @@ struct ChatView: View {
                         if info?.master != true && info?.declared == nil {
                             Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                         }
-                        if let info, info.manager, !info.master {
+                        if let info, info.manager, !info.master, !model.simple {
                             Button { choosingTeam = true } label: {
                                 Label(ChatAction.teamChoices.title, systemImage: ChatAction.teamChoices.symbol)
                             }
                             .accessibilityIdentifier("chat-team-choices")
                         }
-                        Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
+                        if !model.simple {
+                            Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
+                        }
                         if let declared = info?.declared, declared.startable {
                             Button {
                                 Task { await model.startDeclared(folder: declared.folder, id: declared.id) }
@@ -555,6 +568,7 @@ struct ChatView: View {
         }
         .onDisappear { model.sendPresence() }
         .onChange(of: foldResponses) { _, _ in unfolded = [] }
+        .environment(\.hidesToolCalls, model.simple)
         .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id)
     }
 

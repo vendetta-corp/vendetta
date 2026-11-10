@@ -15,6 +15,8 @@ struct MarkdownView: View {
     var collapsed = false
     /// Without a toggle the whole text shows and cannot collapse.
     var toggle: (() -> Void)? = nil
+    /// Simple mode's chats show no tool-call lines.
+    @Environment(\.hidesToolCalls) private var hidesToolCalls
 
     var body: some View {
         let rendered = RenderedMarkdown.of(text)
@@ -22,7 +24,10 @@ struct MarkdownView: View {
         let shown = rendered.excerpt(limit: collapsible && collapsed ? limit : nil, tail: tail)
         VStack(alignment: .leading, spacing: 8) {
             if collapsible && collapsed && tail { MoreButton(title: "Earlier updates", expand: true, action: toggle) }
-            ForEach(shown.blocks) { block in
+            ForEach(shown.blocks.filter { block in
+                if hidesToolCalls, case .tool = block.kind { return false }
+                return true
+            }) { block in
                 view(block)
             }
             if collapsible && !(collapsed && tail) {
@@ -73,6 +78,18 @@ struct MarkdownView: View {
         case .tool(let name, let detail):
             ToolCallLine(name: name, detail: detail)
         }
+    }
+}
+
+private struct HidesToolCallsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Tool-call lines (`⏺ Bash(…)`) are left out of replies, as Simple mode's chats do.
+    var hidesToolCalls: Bool {
+        get { self[HidesToolCallsKey.self] }
+        set { self[HidesToolCallsKey.self] = newValue }
     }
 }
 
