@@ -342,6 +342,12 @@ impl Runtime {
             format!("--workdir={clone}"),
             format!("--env=MUXSCOPE_PROJECT_DIR={clone}"),
             format!("--env={}={}", super::INSIDE_ENV, machine.name),
+            // Git through the person's own providers (GitHub and the like).
+            format!(
+                "--volume={}:{}:ro",
+                machine.directory.join("providers").display(),
+                crate::connections::MOUNT
+            ),
         ]);
         // Claude's own traffic goes through the admin's proxy on this socket;
         // without one, Claude runs as the image would without the proxy.
@@ -579,6 +585,7 @@ mod tests {
                 "--workdir=/state/machines/groceries/groceries",
                 "--env=MUXSCOPE_PROJECT_DIR=/state/machines/groceries/groceries",
                 "--env=MUXSCOPE_MACHINE=groceries",
+                "--volume=/state/machines/groceries/providers:/run/muxscope-providers:ro",
                 "--volume=/state/machines/groceries/claude:/run/muxscope-claude:ro",
                 "img:1",
             ]
