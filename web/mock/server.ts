@@ -193,6 +193,18 @@ function derive(message: J): J {
   return out;
 }
 
+/** Refuses an owner message as the worker does: `rejected`, then why in a second `outcome`. */
+function refuse(topic: string | undefined, owner: J, reason: string, after: number) {
+  later(() => {
+    owner.outcome = "rejected";
+    emit({ type: "outcome", topic, id: owner.id, outcome: "rejected" });
+  }, after);
+  later(() => {
+    owner.reason = reason;
+    emit({ type: "outcome", topic, id: owner.id, outcome: "rejected", reason });
+  }, after + 150);
+}
+
 function add(message: J): J {
   const full = derive({ id: newId(), kind: "text", format: "markdown", ...message });
   messages.push(full);
@@ -270,7 +282,7 @@ add({
 add({ topic: "t2", from: "agent", ts: now - 40 * minute, kind: "image", text: "", format: "plain", blob: photos[0] });
 add({ topic: "t2", from: "agent", ts: now - 39 * minute, kind: "image", text: "", format: "plain", blob: photos[1] });
 add({ topic: "t2", from: "agent", ts: now - 38 * minute, text: "Before and after the anchor change. Which corner should the panel stick to?", format: "markdown" });
-add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected" });
+add({ topic: "t3", from: "owner", ts: now - 27 * minute, kind: "image", text: "Use this screenshot", format: "plain", blob: blob("image/svg+xml", svg(200, "Notes", 600, 400), { width: 600, height: 400 }), outcome: "rejected", reason: "Nothing was submitted. It is waiting for an approval in its terminal." });
 add({ topic: "t3", from: "agent", ts: now - 26 * minute, text: "Nothing was submitted. It is waiting for an approval in its terminal.", format: "plain" });
 add({ topic: "t3", from: "agent", ts: now - 25 * minute, text: "I drafted the notes and need to run `git push`; it is waiting for approval in the terminal.", format: "markdown" });
 add({ topic: "t8", from: "owner", ts: now - 5 * 60 * minute, text: "Check the cluster and report anything unusual.", format: "plain", history: true });
@@ -2003,7 +2015,7 @@ function handle(ws: any, frame: J) {
         voices.push({ mime: atts[0].mime, size: Math.floor((audio.length * 3) / 4), head: Buffer.from(audio.slice(0, 8), "base64").toString("hex").slice(0, 8), hash: sha(audio), duration: atts[0].duration });
         // `/fail?request=voice` fails its transcription: Muxscope rejects it, as the server does, and nothing reaches the agent.
         if (failures.voice) {
-          later(() => emit({ type: "outcome", topic, id: owner.id, outcome: "rejected" }), 900);
+          refuse(topic, owner, `Transcription failed: ${failures.voice.message}.`, 900);
           return;
         }
         later(() => {
@@ -2011,6 +2023,8 @@ function handle(ws: any, frame: J) {
           emit({ type: "edit", message: owner });
         }, 900);
       }
+      // `/fail?request=prompt` refuses a text prompt as the worker does, with `message` as why.
+      if (failures.prompt && kind === "text" && !frame.text?.startsWith("/")) return refuse(topic, owner, failures.prompt.message, 400);
       if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
       const draft = topic ? drafts[topic] : undefined;
       if (draft?.awaiting && kind === "text" && frame.text?.trim() && (frame.reply_to === draft.awaiting.prompt || frame.reply_to === draft.awaiting.menu)) {
