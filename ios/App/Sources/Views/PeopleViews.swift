@@ -201,6 +201,14 @@ struct PersonRow: View {
                     Circle().fill(person.up ? Color.green : Color.orange).frame(width: 7, height: 7)
                     Text(person.status).font(.caption).foregroundStyle(person.current ? Color.secondary : Color.orange)
                 }
+                if let address = person.address {
+                    Text(address.shown)
+                        .font(.caption)
+                        .foregroundStyle(address.waiting ? Color.orange : Color.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("person-address-\(person.name)")
+                }
             }
             Spacer()
         }
