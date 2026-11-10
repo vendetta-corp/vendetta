@@ -322,21 +322,25 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // its text says so. Photos and slash commands are untracked.
             let words = frame["text"].string ?? ""
             // Marked sends get no receipt, as photos don't.
-            let tracked = !marked && !words.hasPrefix("/") && (message["kind"] == "text" || message["kind"] == "voice")
+            let prompt = !marked && !words.hasPrefix("/") && (message["kind"] == "text" || message["kind"] == "voice")
+            // As the router: an agent awaiting approval takes no prompt.
+            let awaitingApproval = prompt && topic == "t-approval"
+            let tracked = prompt && !awaitingApproval
             if tracked { message["receipt"] = "waiting" }
             event(["type": "message", "message": .object(message)])
-            if message["kind"] == "voice", topic == "t-approval" {
-                // As the router: a voice note for an agent awaiting approval is
-                // transcribed but not submitted, and says why.
-                event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "rejected"])
-                event(["type": "message", "message": [
-                    "id": .string(next()), "topic": topic, "from": "agent", "ts": now(), "kind": "text", "format": "plain",
-                    "text": "Your voice note was not submitted: Deploy is waiting for approval.",
-                ]])
+            if awaitingApproval {
+                // Refused, then why, as the server says it: two outcomes.
+                let reason = message["kind"] == "voice"
+                    ? Self.approvalVoiceRefusal : "The agent is waiting on an approval. Nothing was sent; send it again once it is answered."
+                refuse(topic, id, reason)
                 return
             }
             event(["type": "delivered", "id": .string(id)])
-            event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": rejecting ? "rejected" : "accepted"])
+            if rejecting {
+                refuse(topic, id, "The agent restarted before it read this.\nNothing was sent.")
+            } else {
+                event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "accepted"])
+            }
             if message["kind"] == "voice" {
                 // Like the server: the confirmed transcription lands on the voice note.
                 message["transcript"] = "Please check why the scheduler retries twice"
@@ -1098,6 +1102,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         event(["type": "message", "message": .object(message)])
     }
 
+    /// What the router says of a voice note for an agent awaiting approval.
+    static let approvalVoiceRefusal =
+        "The agent is waiting on an approval. The voice prompt was not submitted; Retry once it is answered."
+
+    /// A refusal as the server sends it: the outcome alone, then with why.
+    func refuse(_ topic: JSON, _ id: String, _ reason: String) {
+        event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "rejected"])
+        event(["type": "outcome", "topic": topic, "id": .string(id), "outcome": "rejected", "reason": .string(reason)])
+    }
+
     func event(_ frame: JSON) {
         guard case .object(var object) = frame else { return }
         seq += 1
@@ -1329,6 +1343,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 id: String(UInt64(base + 5 * 60_000) * 1000 + 5), ts: base + 5 * 60_000, page: 0)]
         }
         messages += Self.asked.messages
+        // A prompt the worker refused while Deploy waited on its approval, with why.
+        messages.append(message(
+            90, "t-approval", "owner", 5.5, "Push the release tag too",
+            ["outcome": "rejected", "reason": "The agent is waiting on an approval. Nothing was sent; send it again once it is answered."]))
         messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
         messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
         // Videos and photos an agent sent, an album mixing both, and the owner's marks on it.

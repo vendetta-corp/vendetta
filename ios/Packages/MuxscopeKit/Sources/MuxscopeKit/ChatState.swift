@@ -480,8 +480,12 @@ public struct ChatState: Codable, Equatable, Sendable {
             }
         case "outcome":
             if let id = frame["id"].id, let outcome = Outcome(rawValue: frame["outcome"].string ?? "") {
+                // A refusal comes twice: first alone, then with why. As the
+                // server keeps it, each outcome replaces the reason.
+                let reason = outcome == .rejected ? frame["reason"].string.flatMap { $0.isEmpty ? nil : $0 } : nil
                 update(frame["topic"].string, id: id) {
                     $0.delivery = outcome == .accepted ? .accepted : .rejected
+                    $0.reason = reason
                 }
             }
         case "delivered":
@@ -624,6 +628,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                     let previous = list[index]
                     if message.from == .owner {
                         message.delivery = Self.delivery(previous, message)
+                        message.reason = Self.reason(previous, message)
                     }
                     if Self.sortKey(previous) != Self.sortKey(message) { sorted = false }
                     list[index] = message
@@ -633,6 +638,7 @@ public struct ChatState: Codable, Equatable, Sendable {
                     let index = list.firstIndex(where: { $0.clientId == client && $0.from == .owner })
                 {
                     message.delivery = Self.delivery(list[index], message)
+                    message.reason = Self.reason(list[index], message)
                     list.remove(at: index)
                     positions = nil
                 }
@@ -666,6 +672,13 @@ public struct ChatState: Codable, Equatable, Sendable {
     static func delivery(_ previous: Message, _ incoming: Message) -> Delivery? {
         if previous.delivery == .failed, !incoming.id.hasPrefix("local-") { return incoming.delivery }
         return later(previous.delivery, incoming.delivery)
+    }
+
+    /// Why a refused owner message was refused, as a new copy of it arrives:
+    /// the copy's own, else the one already known while it stays refused.
+    static func reason(_ previous: Message, _ incoming: Message) -> String? {
+        guard incoming.delivery == .rejected else { return nil }
+        return incoming.reason ?? previous.reason
     }
 
     /// What a send says when nothing confirmed it: the connection that carried

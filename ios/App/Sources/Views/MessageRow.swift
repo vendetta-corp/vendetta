@@ -224,7 +224,7 @@ struct DeliveryMark: View {
         case .accepted:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(Quiet.live).accessibilityLabel("Accepted")
         case .rejected:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(Quiet.alarm).accessibilityLabel("Rejected")
+            RefusalMark(message: message)
         case .failed where message.refusal != nil:
             // Refused for its project machine before anything reached it: the
             // worker's sentence, never a resend.
@@ -251,6 +251,86 @@ struct DeliveryMark: View {
         case .none:
             EmptyView()
         }
+    }
+}
+
+/// A refused message's mark: tapped, it says why the worker refused it.
+struct RefusalMark: View {
+    let message: Message
+    @State private var explaining = false
+
+    var body: some View {
+        Button { explaining = true } label: {
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(Quiet.alarm)
+                // A finger-sized target around the small mark, without moving it.
+                .padding(10)
+                .contentShape(Rectangle())
+                .padding(-10)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Not taken")
+        .accessibilityHint("Shows why")
+        .accessibilityIdentifier("delivery-rejected")
+        .sheet(isPresented: $explaining) {
+            RefusalSheet(message: message)
+                .presentationDetents([.height(220), .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+/// Why the worker refused an owner message, as it said, and Send again where
+/// the send can go again.
+struct RefusalSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let message: Message
+
+    /// The worker's reason, else what the mark says alone.
+    static func reason(_ message: Message) -> String {
+        message.reason ?? "The agent didn't take it"
+    }
+
+    private var reason: some View {
+        Text(Self.reason(message))
+            .font(Quiet.Fonts.label)
+            .foregroundStyle(Quiet.ink2)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("refusal-reason")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(Quiet.alarm)
+                Text("Not taken").font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
+            }
+            // A long reason scrolls; a short one sits under the heading.
+            ViewThatFits(in: .vertical) {
+                reason
+                ScrollView { reason }
+            }
+            Spacer(minLength: 0)
+            if message.offersSendAgain {
+                Button {
+                    dismiss()
+                    model.resend(message)
+                } label: {
+                    Label("Send again", systemImage: "arrow.clockwise")
+                        .font(Quiet.Fonts.label.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("refusal-send-again")
+            }
+        }
+        .padding(.horizontal, Quiet.Metrics.gutter)
+        .padding(.top, 24)
+        .padding(.bottom, 8)
+        .presentationBackground(Quiet.paper)
     }
 }
 

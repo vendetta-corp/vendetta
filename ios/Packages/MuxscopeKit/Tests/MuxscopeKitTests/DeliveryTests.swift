@@ -75,6 +75,64 @@ final class DeliveryTests: XCTestCase {
     }
 }
 
+/// Why the worker refused an owner message: on the message, and in a second
+/// `outcome` after the first said only `rejected`.
+final class RefusalReasonTests: XCTestCase {
+    func owner(_ id: String, _ fields: [String: JSON] = [:]) -> [String: JSON] {
+        var value: [String: JSON] = ["id": .string(id), "topic": "t1", "from": "owner", "ts": 5, "text": "Ship it"]
+        for (key, item) in fields { value[key] = item }
+        return value
+    }
+
+    func outcome(_ seq: Int, _ id: String, _ outcome: String, reason: String? = nil) -> JSON {
+        var frame: [String: JSON] = [
+            "type": "outcome", "seq": .number(Double(seq)), "topic": "t1", "id": .string(id), "outcome": .string(outcome),
+        ]
+        if let reason { frame["reason"] = .string(reason) }
+        return .object(frame)
+    }
+
+    func testTheReasonFollowsTheBareRefusal() {
+        var state = ChatState()
+        _ = state.apply(messageEvent(1, owner("1")))
+        _ = state.apply(outcome(2, "1", "rejected"))
+        XCTAssertEqual(state.find("t1", id: "1")?.delivery, .rejected)
+        XCTAssertNil(state.find("t1", id: "1")?.reason)
+        _ = state.apply(outcome(3, "1", "rejected", reason: "Deploy is waiting for approval.\nNothing was sent."))
+        XCTAssertEqual(state.find("t1", id: "1")?.delivery, .rejected)
+        XCTAssertEqual(state.find("t1", id: "1")?.reason, "Deploy is waiting for approval.\nNothing was sent.")
+        // A copy of it without a reason, as an echo, keeps the one known.
+        _ = state.apply(messageEvent(4, owner("1"), type: "edit"))
+        XCTAssertEqual(state.find("t1", id: "1")?.reason, "Deploy is waiting for approval.\nNothing was sent.")
+    }
+
+    func testALaterOutcomeDropsTheReason() {
+        var state = ChatState()
+        _ = state.apply(messageEvent(1, owner("1", ["outcome": "rejected", "reason": "The agent exited."])))
+        XCTAssertEqual(state.find("t1", id: "1")?.reason, "The agent exited.")
+        _ = state.apply(outcome(2, "1", "accepted"))
+        XCTAssertEqual(state.find("t1", id: "1")?.delivery, .accepted)
+        XCTAssertNil(state.find("t1", id: "1")?.reason)
+        // An accepted outcome never carries one, whatever the frame says.
+        _ = state.apply(outcome(3, "1", "accepted", reason: "stale"))
+        XCTAssertNil(state.find("t1", id: "1")?.reason)
+    }
+
+    func testASnapshotCarriesTheReason() {
+        var state = ChatState()
+        _ = state.apply([
+            "type": "snapshot", "epoch": "e1", "seq": 1, "groups": [], "topics": [], "root_read": "0", "queues": [],
+            "messages": [
+                wire(owner("1", ["outcome": "rejected", "reason": "The agent is waiting on an approval."])),
+                wire(owner("2", ["outcome": "accepted", "reason": "ignored"])),
+            ],
+        ])
+        XCTAssertEqual(state.find("t1", id: "1")?.delivery, .rejected)
+        XCTAssertEqual(state.find("t1", id: "1")?.reason, "The agent is waiting on an approval.")
+        XCTAssertNil(state.find("t1", id: "2")?.reason)
+    }
+}
+
 /// What became of an accepted prompt, as the server says in its edits.
 final class ReceiptTests: XCTestCase {
     func owner(_ id: String, _ fields: [String: JSON] = [:]) -> [String: JSON] {
