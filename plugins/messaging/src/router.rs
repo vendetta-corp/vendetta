@@ -7471,10 +7471,14 @@ impl Router {
             .context("Agent topic is unbound")?;
         self.show_history(&destination, agent);
         if self.state.topics[index].closed {
+            // The same process seen again, as after a worker restart, resumed nothing.
+            let resumed = self.state.topics[index].process_key != agent.process_key;
             self.state.topics[index].closed = false;
             self.state.topics[index].closing = false;
             self.save()?;
-            self.status_notice(&destination, "Agent resumed in this conversation.")?;
+            if resumed {
+                self.status_notice(&destination, "Agent resumed in this conversation.")?;
+            }
         }
         let shown = self.shown_state(index, agent);
         let showing = Agent {
@@ -7552,19 +7556,20 @@ impl Router {
                 self.state.topics[index].observed_ms = Some(agent.updated_ms);
             }
             self.save()?;
+            // An unknown state is passing, as while an agent resumes: the
+            // topic's name shows it, and input refused meanwhile says why.
             if state_changed
                 && !question_pending
                 && !(shown == AgentState::Approval && approval_shown)
                 && !matches!(
                     shown,
-                    AgentState::Idle | AgentState::Input | AgentState::Running
+                    AgentState::Idle
+                        | AgentState::Input
+                        | AgentState::Running
+                        | AgentState::Unknown
                 )
             {
-                if shown == AgentState::Unknown {
-                    self.status_notice(&destination, status(shown))?;
-                } else {
-                    self.notice(&destination, status(shown))?;
-                }
+                self.notice(&destination, status(shown))?;
             }
         }
         // An agent no longer running is shown as listed once its chat has
@@ -11934,6 +11939,29 @@ mod tests {
     }
 
     #[test]
+    fn a_topic_seen_again_says_resumed_only_when_another_process_took_it_back() {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let resumed = |harness: &Arc<Mutex<Harness>>| {
+            sent_text(harness)
+                .iter()
+                .filter(|text| text.contains("Agent resumed in this conversation"))
+                .count()
+        };
+        // The same process again, as after the worker restarted: nothing resumed.
+        router.state.topics[0].closed = true;
+        router.tick().unwrap();
+        assert!(!router.state.topics[0].closed);
+        assert_eq!(resumed(&harness), 0, "{:?}", sent_text(&harness));
+        // A new process took the conversation back.
+        router.state.topics[0].closed = true;
+        router.state.topics[0].process_key = "the-exited-process".into();
+        router.tick().unwrap();
+        assert!(!router.state.topics[0].closed);
+        assert_eq!(resumed(&harness), 1, "{:?}", sent_text(&harness));
+    }
+
+    #[test]
     fn brief_unknown_state_keeps_the_topic_quiet() {
         let (_directory, harness, mut router) = fixture("idle");
         router.tick().unwrap();
@@ -11951,11 +11979,8 @@ mod tests {
             .insert(key, Instant::now() - UNKNOWN_GRACE);
         let _ = router.tick();
         assert_eq!(router.state.topics[0].name, "○ project / Worker");
-        assert!(
-            sent_text(&harness)
-                .iter()
-                .any(|text| text.contains("Agent state is unknown"))
-        );
+        // Its name says so; nothing is posted into the topic.
+        assert_eq!(harness.lock().sent.len(), sent, "{:?}", sent_text(&harness));
     }
 
     #[test]
