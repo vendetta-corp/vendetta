@@ -469,6 +469,9 @@ fn serve_control(
                 } else if method == "narration" {
                     // The start's question whether the admin narrates: no test's.
                     Some(Ok(json!({"available": false})))
+                } else if method == "providers" {
+                    // The providers poll: a worker without the layer, unless a test says.
+                    Some(Err("Unknown method".into()))
                 } else {
                     reply(connection, &method, &params)
                 };

@@ -658,7 +658,7 @@ otherwise, changing nothing). A paired app device of the admin can therefore cau
 
 | Method | Notes |
 |---|---|
-| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?, capabilities: [{name, on, applied, available}]}]}`: the registry, with each person's project names and machine states over the link; never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
+| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?, providers}]}`: the registry, with each person's project names and machine states over the link; never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
 | `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
@@ -701,6 +701,36 @@ distinct uids: JSON `{me, people: [{name, display_name?, admin, socket}]}`. With
 a worker takes the people and socket names from it, a link names its person in its
 `hello`'s `plugin` as `peer:NAME`, and only this user may connect; the worker logs
 that it is set. Never set it outside tests.
+
+## Providers
+
+What a person can connect or is given: declared by plugins, plus the worker's own for
+what the admin gives this person (`claude-login`, `git-proxy`, `voice`, with
+`origin: "admin"`, on a person's worker only). Shapes and statuses are the app's
+([app protocol](app-protocol.md#providers)); the worker validates each declaration and
+keeps only known fields (an offer keeps its own, up to 2 KiB).
+
+| Method | Caller | Result |
+|---|---|---|
+| `set_providers {providers}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins and the worker's own; `origin` is always `own`); they end with its connection. Publishes `providers`. |
+| `providers {}` | any | `{version: 1, providers}`: the worker's own first, then the plugins', by id. |
+| `provider_call {provider, action, args?}` | any of this user's callers, agents included | The owning plugin's answer: the worker publishes `provider_call {call, provider}` and waits 30 s for `list`, 10 s otherwise (`provider_timeout`; never resent). One call per provider and action at a time (`provider_busy`). |
+| `provider_take {call}` | the owning plugin | `{call, provider, action, args}`, once. |
+| `provider_reply {call, result?, error?}` | the owning plugin | Answers a call it took. |
+| `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, seen inside as `/run/muxscope-providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
+
+Events: `providers` (topic `providers`), and `provider_call {call, provider}` (topic
+`provider_calls`), which names only a call's number: its plugin reads it with
+`provider_take`.
+
+For providers with a `git_host` offer, the worker keeps `<state>/providers/gitconfig`,
+including each one's `gitconfig`, in this user's git config (`include.path`, once, while
+any exists), and the same in each machine's folder, which the machine sees at
+`/run/muxscope-providers` and its image's `/etc/gitconfig` includes.
+
+Over a link, the admin asks a person's worker `provider_summaries {}`: their own
+providers' `id`, `name`, `icon`, and `state` (`status`, `account`), never a flow, an offer,
+or a credential. `providers` events on the link make the admin read them again.
 
 ## Claude proxy
 

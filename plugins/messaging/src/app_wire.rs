@@ -840,38 +840,121 @@ pub struct Instance {
     /// Their tailnet address, while the Tailscale plugin serves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<InstanceAddress>,
-    /// What they take from the admin, one entry per capability, in order.
-    pub capabilities: Vec<InstanceCapability>,
+    /// What the admin gives them (`origin: "admin"`, each with its switch,
+    /// `share` or `unshare`), then their own providers' state, as their
+    /// worker last said (`origin: "own"`, no actions).
+    pub providers: Vec<Provider>,
 }
 
-/// One of the admin's capabilities a person can take through the admin, on
-/// unless turned off (`people` action `share`, admin only).
+/// Something a person can connect or is given (docs/app-protocol.md,
+/// "Providers"), rendered from this data alone. Clients skip offer kinds,
+/// actions, and flow kinds they do not know, and show an unknown status as
+/// its `detail`.
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
 #[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstanceCapability {
-    pub name: CapabilityName,
-    /// They take it from the admin; off, they use their own.
-    pub on: bool,
-    /// The choice is set up on their side; until then an update is due.
-    pub applied: bool,
-    /// The admin has it configured to give.
-    pub available: bool,
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub icon: ProviderIcon,
+    /// `own`: this person connects it; `admin`: the admin gives it.
+    pub origin: String,
+    pub state: ProviderState,
+    /// What a device may do now: `connect`, `disconnect`, `cancel`, `submit`,
+    /// `share`, `unshare`, or ones a newer client knows.
+    pub actions: Vec<String>,
+    pub offers: Vec<ProviderOffer>,
+}
+
+/// A symbol from the fixed set (`code`, `git`, `cloud`, `key`, `mic`,
+/// `sparkles`, `server`, `person`, `box`; any other is drawn as `box`), or a
+/// small PNG or SVG data URL.
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderIcon {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 #[typeshare]
-// Built by the sharing surfaces (CONTRACT-sharing.md).
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CapabilityName {
-    /// The admin's Claude login, through the Claude proxy.
-    Claude,
-    /// The admin's git login for its git hosts.
-    Git,
-    /// The admin's transcription and narration.
-    Voice,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderState {
+    /// `not_connected`, `connecting`, `connected`, `error`, `shared`, `off`,
+    /// `unavailable`, or one a newer client knows.
+    pub status: String,
+    /// The account's name only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// While `connecting`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<ProviderFlow>,
+}
+
+/// How to connect: `device_code` (show `code`, open `url`), `open_url`, or
+/// `secret` (a field labelled `label`, sent with `submit`).
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderFlow {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<Millis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help_url: Option<String>,
+}
+
+/// What a provider serves: `project_source` (New project lists its items,
+/// `label`), `git_host` (`hosts`), or a kind a newer client knows.
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderOffer {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Vec<String>>,
+}
+
+/// `providers` → `list`, and the `providers` event.
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Providers {
+    pub version: u32,
+    pub providers: Vec<Provider>,
+}
+
+/// One item of a project source, from `call` with action `list`.
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub private: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_ms: Option<Millis>,
+    pub clone_url: String,
 }
 
 /// Where the Tailscale plugin serves an instance: by port, and at its own
@@ -1540,6 +1623,10 @@ pub struct Features {
     /// This device's person is the admin: it manages instances (People).
     #[serde(default)]
     pub admin: bool,
+    /// The providers layer's version (Settings → Connections, project
+    /// sources); absent from a server without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub providers: Option<u32>,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.

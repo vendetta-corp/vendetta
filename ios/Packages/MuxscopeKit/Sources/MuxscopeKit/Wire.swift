@@ -902,31 +902,99 @@ public struct WireInstanceAddress: Codable, Equatable, Sendable {
 	}
 }
 
-public enum WireCapabilityName: String, Codable, Equatable, Sendable {
-	/// The admin's Claude login, through the Claude proxy.
-	case claude
-	/// The admin's git login for its git hosts.
-	case git
-	/// The admin's transcription and narration.
-	case voice
+/// A symbol from the fixed set (`code`, `git`, `cloud`, `key`, `mic`,
+/// `sparkles`, `server`, `person`, `box`; any other is drawn as `box`), or a
+/// small PNG or SVG data URL.
+public struct WireProviderIcon: Codable, Equatable, Sendable {
+	public let symbol: String?
+	public let image: String?
+
+	public init(symbol: String?, image: String?) {
+		self.symbol = symbol
+		self.image = image
+	}
 }
 
-/// One of the admin's capabilities a person can take through the admin, on
-/// unless turned off (`people` action `share`, admin only).
-public struct WireInstanceCapability: Codable, Equatable, Sendable {
-	public let name: WireCapabilityName
-	/// They take it from the admin; off, they use their own.
-	public let on: Bool
-	/// The choice is set up on their side; until then an update is due.
-	public let applied: Bool
-	/// The admin has it configured to give.
-	public let available: Bool
+/// How to connect: `device_code` (show `code`, open `url`), `open_url`, or
+/// `secret` (a field labelled `label`, sent with `submit`).
+public struct WireProviderFlow: Codable, Equatable, Sendable {
+	public let kind: String
+	public let code: String?
+	public let url: String?
+	public let expires_ms: Int64?
+	public let label: String?
+	public let placeholder: String?
+	public let help_url: String?
 
-	public init(name: WireCapabilityName, on: Bool, applied: Bool, available: Bool) {
+	public init(kind: String, code: String?, url: String?, expires_ms: Int64?, label: String?, placeholder: String?, help_url: String?) {
+		self.kind = kind
+		self.code = code
+		self.url = url
+		self.expires_ms = expires_ms
+		self.label = label
+		self.placeholder = placeholder
+		self.help_url = help_url
+	}
+}
+
+public struct WireProviderState: Codable, Equatable, Sendable {
+	/// `not_connected`, `connecting`, `connected`, `error`, `shared`, `off`,
+	/// `unavailable`, or one a newer client knows.
+	public let status: String
+	/// The account's name only.
+	public let account: String?
+	public let detail: String?
+	/// While `connecting`.
+	public let flow: WireProviderFlow?
+
+	public init(status: String, account: String?, detail: String?, flow: WireProviderFlow?) {
+		self.status = status
+		self.account = account
+		self.detail = detail
+		self.flow = flow
+	}
+}
+
+/// What a provider serves: `project_source` (New project lists its items,
+/// `label`), `git_host` (`hosts`), or a kind a newer client knows.
+public struct WireProviderOffer: Codable, Equatable, Sendable {
+	public let kind: String
+	public let label: String?
+	public let hosts: [String]?
+
+	public init(kind: String, label: String?, hosts: [String]?) {
+		self.kind = kind
+		self.label = label
+		self.hosts = hosts
+	}
+}
+
+/// Something a person can connect or is given (docs/app-protocol.md,
+/// "Providers"), rendered from this data alone. Clients skip offer kinds,
+/// actions, and flow kinds they do not know, and show an unknown status as
+/// its `detail`.
+public struct WireProvider: Codable, Equatable, Sendable {
+	public let id: String
+	public let name: String
+	public let description: String?
+	public let icon: WireProviderIcon
+	/// `own`: this person connects it; `admin`: the admin gives it.
+	public let origin: String
+	public let state: WireProviderState
+	/// What a device may do now: `connect`, `disconnect`, `cancel`, `submit`,
+	/// `share`, `unshare`, or ones a newer client knows.
+	public let actions: [String]
+	public let offers: [WireProviderOffer]
+
+	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], offers: [WireProviderOffer]) {
+		self.id = id
 		self.name = name
-		self.on = on
-		self.applied = applied
-		self.available = available
+		self.description = description
+		self.icon = icon
+		self.origin = origin
+		self.state = state
+		self.actions = actions
+		self.offers = offers
 	}
 }
 
@@ -949,10 +1017,12 @@ public struct WireInstance: Codable, Equatable, Sendable {
 	public let projects: [WireInstanceProject]
 	/// Their tailnet address, while the Tailscale plugin serves it.
 	public let address: WireInstanceAddress?
-	/// What they take from the admin, one entry per capability, in order.
-	public let capabilities: [WireInstanceCapability]
+	/// What the admin gives them (`origin: "admin"`, each with its switch,
+	/// `share` or `unshare`), then their own providers' state, as their
+	/// worker last said (`origin: "own"`, no actions).
+	public let providers: [WireProvider]
 
-	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?, capabilities: [WireInstanceCapability]) {
+	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?, providers: [WireProvider]) {
 		self.name = name
 		self.display_name = display_name
 		self.uid = uid
@@ -965,7 +1035,37 @@ public struct WireInstance: Codable, Equatable, Sendable {
 		self.link = link
 		self.projects = projects
 		self.address = address
-		self.capabilities = capabilities
+		self.providers = providers
+	}
+}
+
+/// `providers` → `list`, and the `providers` event.
+public struct WireProviders: Codable, Equatable, Sendable {
+	public let version: UInt32
+	public let providers: [WireProvider]
+
+	public init(version: UInt32, providers: [WireProvider]) {
+		self.version = version
+		self.providers = providers
+	}
+}
+
+/// One item of a project source, from `call` with action `list`.
+public struct WireProviderItem: Codable, Equatable, Sendable {
+	public let id: String
+	public let title: String
+	public let subtitle: String?
+	public let `private`: Bool?
+	public let updated_ms: Int64?
+	public let clone_url: String
+
+	public init(id: String, title: String, subtitle: String?, private: Bool?, updated_ms: Int64?, clone_url: String) {
+		self.id = id
+		self.title = title
+		self.subtitle = subtitle
+		self.private = `private`
+		self.updated_ms = updated_ms
+		self.clone_url = clone_url
 	}
 }
 
@@ -1429,8 +1529,11 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let web_push_key: String?
 	/// This device's person is the admin: it manages instances (People).
 	public let admin: Bool?
+	/// The providers layer's version (Settings → Connections, project
+	/// sources); absent from a server without it.
+	public let providers: UInt32?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -1438,6 +1541,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.voice_max_seconds = voice_max_seconds
 		self.web_push_key = web_push_key
 		self.admin = admin
+		self.providers = providers
 	}
 }
 
