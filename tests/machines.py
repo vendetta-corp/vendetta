@@ -33,6 +33,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
+import github  # noqa: E402
 import owned_worker  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -213,7 +214,9 @@ def main():
     # Unix socket paths are short; the runtime folder stays in /tmp.
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxm-'))
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_RUNTIME_DIR=str(runtime_dir))
+               XDG_RUNTIME_DIR=str(runtime_dir),
+               # The worker's own git config, which a git-host provider includes into.
+               GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     marker = scratch / 'MARKER'
@@ -221,8 +224,15 @@ def main():
     (scratch / 'relay.py').write_text(RELAY)
     model, proxy_table = proxy_fixture(scratch)
     forge, git_table = git_fixture(scratch)
+    # A stand-in GitHub for the person's own GitHub provider.
+    github.state['root'] = scratch / 'github'
+    hub = github.http.server.ThreadingHTTPServer(('127.0.0.1', 0), github.GitHub)
+    threading.Thread(target=hub.serve_forever, daemon=True).start()
+    hub_url = f'http://127.0.0.1:{hub.server_address[1]}'
+    github_table = (f'\n[plugins.github]\nclient_id = "Ov23liTEST"\nweb = "{hub_url}"\n'
+                    f'api = "{hub_url}"\ngit = "{hub_url}"\n')
     config = scratch / 'config.toml'
-    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + git_table + f'''
+    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + git_table + github_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -540,7 +550,7 @@ print(",".join(reached))
             # The admin's git proxy: a machine made now clones with its repo's
             # own remote as origin, and pushes there from inside.
             includes = run([*inside, 'git', 'config', '--system', '--get-all', 'include.path']).stdout
-            assert includes.split() == ['/run/muxscope-claude/gitconfig'], includes
+            assert includes.split() == ['/run/muxscope-claude/gitconfig', '/run/muxscope-providers/gitconfig'], includes
             bare = git_proxy.forge['root'] / 'owner/gitdemo.git'
             quiet = {**env, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
             run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], env=quiet)
@@ -575,6 +585,30 @@ print(",".join(reached))
                     run([runtime, 'volume', 'rm', volume], check=False)
                 owned_worker.container_projects(env, {name: repo})
             print('PASS a new machine\'s clone has its repo\'s remote as origin and pushes there through the git proxy')
+
+            # The person's own GitHub: connected here, used inside the machine,
+            # its token never there.
+            hub_bare = github.state['root'] / github.LOGIN / 'app.git'
+            run(['git', 'init', '-q', '--bare', '-b', 'main', str(hub_bare)], env=quiet)
+            run(['git', '-C', str(repo), 'push', '-q', str(hub_bare), 'HEAD:refs/heads/main'], env=quiet)
+            github.state['approved'] = True
+            connected = run([str(BINARY), 'providers', 'connect', 'github'], env=env, timeout=120)
+            assert 'connected as octotest' in connected.stdout, connected.stdout
+            mounted = scratch / 'state/muxscope/machines' / name / 'providers/github/git.sock'
+            wait(mounted.exists, 'the GitHub socket in the machine\'s folder', timeout=30)
+            hub_remote = f'https://github.com/{github.LOGIN}/app.git'
+            listed = run([*inside, 'git', 'ls-remote', hub_remote]).stdout
+            assert 'refs/heads/main' in listed, listed
+            agent_git = ['git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x']
+            run([*inside, *agent_git, 'commit', '-q', '--allow-empty', '-m', 'to github'])
+            run([*inside, *agent_git, 'push', '-q', hub_remote, 'HEAD:refs/heads/from-machine'])
+            assert run(['git', '-C', str(hub_bare), 'log', '-1', '--format=%s', 'from-machine'],
+                       env=quiet).stdout.strip() == 'to github'
+            inside_text = run([*inside, 'sh', '-c', 'env; cat /run/muxscope-providers/*/gitconfig']).stdout
+            assert github.TOKEN not in inside_text, 'The GitHub token reached the machine'
+            run([str(BINARY), 'providers', 'disconnect', 'github'], env=env)
+            wait(lambda: not mounted.exists(), 'the GitHub socket to go', timeout=30)
+            print('PASS a machine pushes to github.com through the person\'s own GitHub, its token never inside')
 
             # The attach pane's runtime flags must let Ctrl+P through to the machine.
             pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],
@@ -684,6 +718,7 @@ print(",".join(reached))
         model.terminate()
         model.wait()
         forge.shutdown()
+        hub.shutdown()
         run([runtime, 'rm', '--force', container], check=False)
         for volume in (f'{container}-claude', f'{container}-state'):
             run([runtime, 'volume', 'rm', volume], check=False)
