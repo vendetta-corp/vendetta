@@ -37,7 +37,7 @@ struct HomeSummary: View {
         let asking = states.filter { $0 == .question }.count
         let approvals = states.filter { $0 == .approval }.count
         let running = states.filter { $0 == .running }.count
-        let due = model.listing.personalHub ? Self.due(model.tasks) : 0
+        let due = model.listing.personalHub && !model.simple ? Self.due(model.tasks) : 0
         if asking + approvals + running + due > 0 {
             // Narrow, the states that need the owner stay; the others go first.
             ViewThatFits(in: .horizontal) {

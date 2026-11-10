@@ -1971,7 +1971,8 @@ struct TeamTagMark: View {
     var followed = false
 
     var body: some View {
-        let tags = topic.map { TeamTag.tags(of: $0, in: model.listing.topics, nested: nested).filter(shows) } ?? []
+        // Simple mode has no teams to show.
+        let tags = model.simple ? [] : topic.map { TeamTag.tags(of: $0, in: model.listing.topics, nested: nested).filter(shows) } ?? []
         if !tags.isEmpty, let topic {
             if separated { Text("·").foregroundStyle(Quiet.faint) }
             ForEach(Array(tags.enumerated()), id: \.offset) { item in
@@ -2001,7 +2002,7 @@ struct ManagerLink: View {
     var part = TeamTagMark.Part.all
 
     var body: some View {
-        let tag = TeamTag.tags(of: topic, in: model.listing.topics).first { tag in
+        let tag = model.simple ? nil : TeamTag.tags(of: topic, in: model.listing.topics).first { tag in
             switch (part, tag) {
             case (.all, _), (.manager, .manager), (.member, .member): true
             default: false
