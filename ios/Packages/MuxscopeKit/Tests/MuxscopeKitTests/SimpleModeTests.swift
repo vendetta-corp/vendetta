@@ -75,4 +75,20 @@ final class SimpleModeTests: XCTestCase {
         XCTAssertEqual(SimpleHome.endedLine(preview: "  "), "Ended")
         XCTAssertEqual(SimpleHome.endedLine(preview: "All nodes are healthy."), "Ended · All nodes are healthy.")
     }
+
+    func testAFailedCreateSaysWhatWentWrongPlainly() {
+        let unreachable = "That repository wasn't found, or you can't reach it."
+        for log in [
+            "== qa-badclone: clone ==\nfatal: repository 'http://muxscope-git/x.git/' not found",
+            "remote: Repository not found.", "fatal: could not read Username for 'https://github.com'",
+            "fatal: Authentication failed for 'https://host/x.git/'", "The requested URL returned error: 403",
+            "The requested URL returned error: 401",
+        ] {
+            XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: log), unreachable, log)
+        }
+        XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "shop already exists"), "A project with that name already exists.")
+        XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "write: No space left on device"), "This computer is out of disk space.")
+        XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "podman: exit 125"), "Making the project didn't work.")
+        XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: nil), "Making the project didn't work.")
+    }
 }

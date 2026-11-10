@@ -277,6 +277,7 @@ struct LeaveShareDialog: ViewModifier {
 /// A job's steps: done, the one it is on with a spinner, the failed one with
 /// its error, and those to come; Retry reruns it, every step checking first.
 struct JobProgressView: View {
+    @Environment(AppModel.self) private var model
     var job: WireJob
     var retry: (() -> Void)?
 
@@ -310,13 +311,20 @@ struct JobProgressView: View {
                 .accessibilityIdentifier("job-step-\(step.id)")
             }
             if job.state == .failed {
-                if let error = job.error {
-                    Text(error)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                if model.simple && job.kind == .projectCreate {
+                    // Simple says what went wrong; the step's log waits behind Details.
+                    Text(plainJobFailure(kind: job.kind, error: job.error))
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("job-error")
+                        .accessibilityIdentifier("job-failure")
+                    if let error = job.error {
+                        DisclosureGroup("Details") { log(error) }
+                            .font(.footnote)
+                            .accessibilityIdentifier("job-details")
+                    }
+                } else if let error = job.error {
+                    log(error)
                 }
                 if let retry {
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)
@@ -326,6 +334,15 @@ struct JobProgressView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private func log(_ error: String) -> some View {
+        Text(error)
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("job-error")
     }
 }
 
