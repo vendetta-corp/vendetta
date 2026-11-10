@@ -1833,7 +1833,7 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
         .and_then(|status| crate::tailnet::target(status, "admin"))
         && let Some(note) = admin["note"].as_str()
     {
-        println!("You: {note}");
+        print!("{}", wrapped("You: ", "     ", note));
     }
     if rows.is_empty() {
         println!("No instances. Add one with `muxscope instance add NAME`.");
@@ -1851,7 +1851,7 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             row["version"].as_str().unwrap_or_default(),
         );
         if let Some(note) = row["address"]["note"].as_str() {
-            println!("    {note}");
+            print!("{}", wrapped("    ", "    ", note));
         }
     }
     // The policy snippet once, while any name waits for approval.
@@ -1866,6 +1866,31 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
         );
     }
     Ok(())
+}
+
+/// A note in lines of at most 96 columns, broken only between words, so an
+/// address such as `https://host:8743/` is never split across lines.
+fn wrapped(first: &str, rest: &str, text: &str) -> String {
+    const WIDTH: usize = 96;
+    let mut out = String::new();
+    let mut line = first.to_owned();
+    let mut empty = true;
+    for word in text.split_whitespace() {
+        if !empty && line.chars().count() + 1 + word.chars().count() > WIDTH {
+            out.push_str(&line);
+            out.push('\n');
+            line = rest.to_owned();
+            empty = true;
+        }
+        if !empty {
+            line.push(' ');
+        }
+        line.push_str(word);
+        empty = false;
+    }
+    out.push_str(&line);
+    out.push('\n');
+    out
 }
 
 /// The registry's instances, as `instance list --json` shows them.
@@ -2149,6 +2174,31 @@ mod tests {
             .unwrap(),
             ..Seen::default()
         }
+    }
+
+    #[test]
+    fn notes_wrap_between_words_and_keep_each_address_whole() {
+        let note = "muxscope.example.ts.net is waiting for approval: approve this machine \
+                    as its host at https://login.tailscale.com/admin/services. Or, once for every \
+                    name, add the policy snippet to the tailnet policy. Until then: \
+                    https://arch.example.ts.net:8743/";
+        let text = wrapped("You: ", "     ", note);
+        assert!(
+            text.lines().all(|line| line.chars().count() <= 96),
+            "{text}"
+        );
+        assert!(
+            text.lines()
+                .any(|line| line.ends_with("https://arch.example.ts.net:8743/"))
+        );
+        assert!(text.lines().skip(1).all(|line| line.starts_with("     ")));
+        assert_eq!(
+            text.split_whitespace().collect::<Vec<_>>().join(" "),
+            format!(
+                "You: {}",
+                note.split_whitespace().collect::<Vec<_>>().join(" ")
+            )
+        );
     }
 
     #[test]

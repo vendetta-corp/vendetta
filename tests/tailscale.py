@@ -78,6 +78,7 @@ def scenario(fixture, control, admin_port):
     check(admin['port_state'] == 'served' and admin['service'] == 'svc:muxscope', admin)
     check(admin['host'] == 'muxscope.test.ts.net', admin)
     check(admin['url'] == f'wss://arch.test.ts.net:{admin_port}/v1', admin)
+    check(admin['note'].endswith(f'Until then: https://arch.test.ts.net:{admin_port}/'), admin['note'])
     check(admin['note'].startswith('muxscope.test.ts.net is waiting for approval: approve this machine '
                                    'as its host at https://login.tailscale.com/admin/services.'),
           admin['note'])
@@ -115,6 +116,11 @@ def scenario(fixture, control, admin_port):
     listed = fixture.run('list').stdout
     check('waiting for approval' in listed and listed.count('"autoApprovers"') == 1
           and listed.startswith('You: muxscope.test.ts.net is waiting'), listed)
+    # Wrapped between words: each address stays whole on one line, the admin's with its port.
+    lines = listed.splitlines()
+    check(any(line.rstrip().endswith(f'https://arch.test.ts.net:{admin_port}/') for line in lines), listed)
+    check(any(line.rstrip().endswith(f'https://arch.test.ts.net:{port}/') for line in lines), listed)
+    check(all(len(line) <= 96 for line in lines if line.startswith(('You:', '    '))), listed)
     app_row = control.call('instances')['instances'][0]
     check(app_row['address']['state'] == 'waiting' and app_row['address']['note'] == note, app_row)
 
@@ -179,6 +185,13 @@ def scenario(fixture, control, admin_port):
     check(f'arch.test.ts.net:{admin_port}' in now['Web'] and 'svc:muxscope' in now['Services'], now)
     check(f'arch.test.ts.net:{blocked}' in now['Web'], 'another entry went')
     others_kept()
+    # Gone from the plugin's status and from the policy snippet, the admin's name kept.
+    status = control.call('tailnet')
+    check(not any(t['id'] == 'instance:ana' for t in status['targets']), status)
+    check('svc:muxscope-ana' not in (status.get('policy') or ''), status.get('policy'))
+    check('"svc:muxscope": ["tag:server"]' in (status.get('policy') or ''), status.get('policy'))
+    owned = json.loads((Path(fixture.env['XDG_STATE_HOME']) / 'muxscope/tailscale/owned.json').read_text())
+    check('svc:muxscope-ana' not in owned['services'] and port not in owned['ports'], owned)
     print('tailscale: ok')
 
 

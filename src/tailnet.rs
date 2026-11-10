@@ -379,6 +379,30 @@ mod tests {
     }
 
     #[test]
+    fn the_admins_note_names_its_port_address() {
+        let node =
+            json!({"host": "arch.example.ts.net", "tags": ["tag:ssh"], "ports": [8743]});
+        let admin = json!({"id": "admin", "port": 8743, "port_state": "served",
+            "service": "svc:muxscope", "host": "muxscope.example.ts.net", "state": "waiting"});
+        let address = address(&node, &admin);
+        assert_eq!(
+            address.port_url.as_deref(),
+            Some("wss://arch.example.ts.net:8743/v1")
+        );
+        assert!(
+            address
+                .note
+                .ends_with("Until then: https://arch.example.ts.net:8743/"),
+            "{}",
+            address.note
+        );
+        assert_eq!(
+            switch_to("wss://arch.example.ts.net:8743/v1", &address),
+            None
+        );
+    }
+
+    #[test]
     fn one_policy_snippet_covers_every_name() {
         let mut admin = target("answering");
         admin["id"] = json!("admin");
