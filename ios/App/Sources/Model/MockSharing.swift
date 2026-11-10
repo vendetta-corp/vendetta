@@ -666,28 +666,43 @@ final class MockSharing: @unchecked Sendable {
             guard let index else { return fail("unknown", "No such container project.") }
             let project = list[index]
             let repo = project["repo"]?.string ?? ""
-            let purge = args["purge"] == true
+            // As the worker's: its volumes and clone always go; the folder Muxscope made goes too,
+            // one the person brought only when asked; what would be lost is said first.
+            let folderOptional = project["origin"]?.string == "existing"
+            let deleteFolder = !folderOptional || args["delete_folder"] == true
             var lines = ["The container \(name ?? "")"]
             // As the worker's: each of its conversations, deleted with its chats.
             if owner == "georgi" && name == "garden" && !removedProjects.contains("garden") {
                 lines.append("Its conversation Watering schedule, with its chats and topics")
             }
-            if purge { lines.append("Its volumes and its clone of \(repo)") }
-            let unfetched = (project["unfetched"]?.array ?? []).compactMap(\.string)
-            if !unfetched.isEmpty { lines.append("Branches not fetched yet, which go with it: \(unfetched.joined(separator: ", "))") }
+            lines.append("Its volumes and its clone")
             let ending = given.filter { $0["project"]?.string == name }.compactMap { $0["name"]?.string }
             if !ending.isEmpty { lines.append("Shares that end: \(ending.joined(separator: ", "))") }
-            lines.append("\(repo) stays as it is.")
-            ok(["plan": .string("\(owner)|\(name ?? "")|\(purge)"), "lines": .array(lines.map(JSON.string))])
+            lines.append(
+                deleteFolder
+                    ? (folderOptional ? "Your folder \(repo), as you asked" : "Its folder \(repo), which Muxscope made")
+                    : "Your folder \(repo) stays")
+            var warnings: [String] = []
+            if deleteFolder && name == "garden" {
+                warnings.append("2 changes and 1 commit in \(repo) aren't pushed anywhere and will be lost")
+            }
+            let unfetched = (project["unfetched"]?.array ?? []).compactMap(\.string)
+            if !unfetched.isEmpty {
+                warnings.append(
+                    "In the machine, \(unfetched.count) \(unfetched.count == 1 ? "branch" : "branches") not fetched (\(unfetched.joined(separator: ", "))) \(unfetched.count == 1 ? "isn't" : "aren't") pushed anywhere and will be lost")
+            }
+            lines += warnings
+            ok([
+                "plan": .string("\(owner)|\(name ?? "")|\(deleteFolder)"), "lines": .array(lines.map(JSON.string)),
+                "warnings": .array(warnings.map(JSON.string)), "folder": .string(repo),
+                "folder_optional": .bool(folderOptional), "delete_folder": .bool(deleteFolder),
+            ])
         case "remove":
             let parts = (args["plan"].string ?? "").split(separator: "|").map(String.init)
             guard parts.count == 3, parts[0] == owner, let at = list.firstIndex(where: { $0["name"]?.string == parts[1] }) else {
                 return fail("changed", "This project changed; review the removal again.")
             }
-            let unfetched = (list[at]["unfetched"]?.array ?? []).compactMap(\.string)
-            if !unfetched.isEmpty && args["force"] != true {
-                return fail("unfetched", "Branches not fetched yet: \(unfetched.joined(separator: ", ")). Fetch them, or remove with force.")
-            }
+
             let target = parts[1]
             let steps = Self.projectRemoveSteps
             let job = startJob(socket, kind: "project_remove", instance: owner, target: target, steps: steps) {

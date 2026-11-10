@@ -127,7 +127,7 @@ struct PeopleView: View {
             RemovalSheet(
                 title: "Remove \(removal.person.display_name)?", warning: nil,
                 lines: removal.plan.lines, confirmName: removal.person.name, action: "Remove \(removal.person.display_name)"
-            ) { _ in
+            ) {
                 Task { await model.startJob(.removePerson(plan: removal.plan.plan)) }
             }
         }

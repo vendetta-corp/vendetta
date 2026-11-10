@@ -410,8 +410,8 @@ final class SharingTests: XCTestCase {
             SharingRequest.machine("start", instance: nil, name: "garden").fields,
             ["type": "projects", "action": "start", "args": ["name": "garden"]])
         XCTAssertEqual(
-            SharingRequest.removeProject(instance: nil, plan: "p", force: true).fields,
-            ["type": "projects", "action": "remove", "args": ["plan": "p", "force": true]])
+            SharingRequest.removeProject(instance: nil, plan: "p").fields,
+            ["type": "projects", "action": "remove", "args": ["plan": "p"]])
         XCTAssertEqual(
             SharingRequest.share(project: "groceries", person: "ben").fields,
             ["type": "shares", "action": "share", "args": ["project": "groceries", "person": "ben"]])
@@ -557,6 +557,30 @@ extension SharingTests {
         XCTAssertFalse(absent.canStart)
         XCTAssertEqual(ProjectStatus.failed.label, "not finished")
         XCTAssertEqual(ProjectStatus.running.label, "running")
+    }
+}
+
+extension SharingTests {
+    /// A removal plan says what would be lost apart from what goes, and whether the folder is the person's to keep.
+    func testARemovalPlanCarriesWhatWouldBeLost() throws {
+        let lost = "1 commit in /p isn't pushed anywhere and will be lost"
+        let plan = try XCTUnwrap(RemovalPlan([
+            "plan": "shop:1:ab", "lines": ["The container shop", .string(lost)], "warnings": [.string(lost)], "folder": "/p",
+            "folder_optional": true, "delete_folder": true,
+        ]))
+        XCTAssertEqual(plan.warnings, [lost])
+        XCTAssertEqual(plan.plainLines, ["The container shop"])
+        XCTAssertEqual(plan.folder, "/p")
+        XCTAssertTrue(plan.folderOptional && plan.deleteFolder)
+        XCTAssertEqual(
+            SharingRequest.removeProjectPlan(instance: nil, name: "shop", deleteFolder: true).fields,
+            ["type": "projects", "action": "remove_plan", "args": ["name": "shop", "delete_folder": true]])
+        XCTAssertEqual(
+            SharingRequest.removeProjectPlan(instance: nil, name: "shop", deleteFolder: false).fields,
+            ["type": "projects", "action": "remove_plan", "args": ["name": "shop"]])
+        XCTAssertEqual(
+            SharingRequest.removeProject(instance: "ana", plan: "p").fields,
+            ["type": "projects", "action": "remove", "args": ["plan": "p", "instance": "ana"]])
     }
 }
 

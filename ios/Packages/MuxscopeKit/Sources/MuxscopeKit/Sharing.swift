@@ -296,17 +296,31 @@ public let personNameTakenProblem = "Someone is already called that."
 public struct RemovalPlan: Equatable, Sendable {
     public var plan: String
     public var lines: [String]
+    /// What would be lost, said plainly before Remove; also among `lines`.
+    public var warnings: [String] = []
+    /// A container project's own folder, and whether keeping it is the
+    /// person's choice (a folder they brought).
+    public var folder: String?
+    public var folderOptional = false
+    public var deleteFolder = false
 
     public init?(_ value: JSON) {
         guard let plan = value["plan"].string else { return nil }
         self.plan = plan
         lines = (value["lines"].array ?? []).compactMap(\.string)
+        warnings = (value["warnings"].array ?? []).compactMap(\.string)
+        folder = value["folder"].string
+        folderOptional = value["folder_optional"].bool == true
+        deleteFolder = value["delete_folder"].bool == true
     }
 
     public init(plan: String, lines: [String]) {
         self.plan = plan
         self.lines = lines
     }
+
+    /// The lines that are not warnings, which show apart.
+    public var plainLines: [String] { lines.filter { !warnings.contains($0) } }
 }
 
 
@@ -471,8 +485,11 @@ public enum SharingRequest: Equatable, Sendable {
     case recreate(instance: String?, name: String)
     /// Finishes creating a recorded project that has no machine, from its own record.
     case finish(instance: String?, name: String)
-    case removeProjectPlan(instance: String?, name: String, purge: Bool)
-    case removeProject(instance: String?, plan: String, force: Bool)
+    /// The container, its volumes and clone, and its folder when Muxscope made it;
+    /// one the person brought only with `deleteFolder`.
+    case removeProjectPlan(instance: String?, name: String, deleteFolder: Bool)
+    /// As confirmed: the plan is the consent, what would be lost included.
+    case removeProject(instance: String?, plan: String)
     case shares
     /// Every job now: asked on each connection, since missed events are not replayed.
     case jobs
@@ -513,12 +530,12 @@ public enum SharingRequest: Equatable, Sendable {
         case .machine(let action, let instance, let name): return frame("projects", action, at(instance, ["name": .string(name)]))
         case .recreate(let instance, let name): return frame("projects", "recreate", at(instance, ["name": .string(name), "stop": true]))
         case .finish(let instance, let name): return frame("projects", "finish", at(instance, ["name": .string(name)]))
-        case .removeProjectPlan(let instance, let name, let purge):
-            return frame("projects", "remove_plan", at(instance, ["name": .string(name), "purge": .bool(purge)]))
-        case .removeProject(let instance, let plan, let force):
-            var args = at(instance, ["plan": .string(plan)])
-            if force { args["force"] = true }
-            return frame("projects", "remove", args)
+        case .removeProjectPlan(let instance, let name, let deleteFolder):
+            var args = at(instance, ["name": .string(name)])
+            if deleteFolder { args["delete_folder"] = true }
+            return frame("projects", "remove_plan", args)
+        case .removeProject(let instance, let plan):
+            return frame("projects", "remove", at(instance, ["plan": .string(plan)]))
         case .shares: return frame("shares", "list")
         case .jobs: return frame("jobs", "list")
         case .share(let project, let person):
