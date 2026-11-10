@@ -15,6 +15,8 @@ struct TopicListView: View {
     /// The chats as a tree or as a list of projects, remembered on this device.
     @AppStorage(ChatsLayout.storageKey) private var layout = ChatsLayout.tree
     @State private var newAgent: NewAgentTarget?
+    /// Simple mode: projects showing all their ended chats, not only the newest.
+    @State private var expandedEnded: Set<String> = []
     /// Making a container project: an empty repository or a clone.
     @State private var newContainer = false
     @State private var editingPins = false
@@ -54,13 +56,18 @@ struct TopicListView: View {
 
     var body: some View {
         Group {
-            switch tab {
+            // Simple has one home: chats by project, no History, no other layout.
+            switch model.simple ? .chats : tab {
             case .chats:
                 List {
                     Group {
                         HomeSummary()
-                        HomeTabs(tab: $tab, layout: $layout)
-                        rows
+                        if model.simple {
+                            simpleRows
+                        } else {
+                            HomeTabs(tab: $tab, layout: $layout)
+                            rows
+                        }
                     }
                     .quietListRows()
                 }
@@ -97,7 +104,7 @@ struct TopicListView: View {
         .modifier(
             TopicListChrome(
                 query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
-                editPins: { editingPins = true }))
+                editPins: { editingPins = true }, newProject: { newContainer = true }))
         .onChange(of: !searchActive && query.isEmpty) { _, left in
             // Cancelled: the next search starts on titles. Opening a chat keeps it.
             if left { scope = .initial }
@@ -166,6 +173,10 @@ struct TopicListView: View {
             guard model.isOnline else { return }
             model.refreshSchedules()
             if model.listing.personalHub { model.refreshTasks() }
+        }
+        .task(id: "\(model.isOnline)|\(model.simple)") {
+            // Simple's ended chats resume from history, read in the background.
+            if model.simple && model.isOnline && model.history.isEmpty { await model.refreshHistory() }
         }
         .task(id: query.isEmpty) {
             // Searching also finds exited conversations, such as a paused coach.
@@ -403,24 +414,158 @@ struct TopicListView: View {
         }
     }
 
+    /// Simple mode's home: the Master, then each project's chats, flat (a
+    /// team's members are ordinary chats), the ended ones greyed after the live
+    /// ones, the newest three until Show more; tapping one resumes it.
+    @ViewBuilder
+    private var simpleRows: some View {
+        let listing = model.listing
+        let filter = query.trimmingCharacters(in: .whitespaces)
+        let tree = model.pins.arrange(listing.tree(filter: filter, exited: true, starting: model.resumingTopics))
+            .withProjects(
+                model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
+                received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: filter)
+        let sections = SimpleHome.sections(tree, activity: listing.lastActive)
+        if let master = tree.master {
+            RouteLink(route: .topic(master.id), highlight: false, button: true) {
+                TopicRow(topic: master, title: "Master", icon: "crown.fill")
+            }
+            .listRowInsets(TopicRow.insets)
+            .accessibilityIdentifier("topic-master")
+            .modifier(ChatActions(topic: master, title: "Master", stop: { stopping = $0 }))
+        }
+        ForEach(sections) { section in
+            let folded = filter.isEmpty && collapsed.contains(section.title)
+            // A search shows every match.
+            let expanded = !filter.isEmpty || expandedEnded.contains(section.id)
+            Section {
+                if !folded {
+                    ForEach(section.live) { chatRow($0) }
+                    ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
+                    ForEach(section.shownEnded(expanded: expanded)) { endedRow($0) }
+                    let more = section.hiddenEnded(expanded: expanded)
+                    if more > 0 {
+                        Button {
+                            Haptics.select()
+                            withAnimation(.quietMotion) { expandedEnded.insert(section.id) }
+                        } label: {
+                            Text("Show \(more) more")
+                                .font(Quiet.Fonts.rowSecondary.weight(.medium))
+                                .foregroundStyle(Quiet.muted)
+                                .frame(minHeight: 36)
+                                .padding(.leading, Quiet.Metrics.mark + Quiet.Metrics.markGap)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowInsets(TopicRow.insets)
+                        .accessibilityIdentifier("ended-more-\(section.title)")
+                    }
+                }
+            } header: {
+                simpleHeader(section.section, folded: folded)
+            }
+        }
+        // A new agent in a project not listed yet waits under its name.
+        let shown = Set(sections.map(\.title))
+        let waiting = Array(Set(model.pendingAgents.map(\.project)).subtracting(shown)).sorted()
+        ForEach(waiting, id: \.self) { project in
+            Section {
+                ForEach(model.startingAgents(in: project)) { PendingAgentRow(agent: $0) }
+            } header: {
+                SectionLabel(title: project).padding(.bottom, 2).quietHeaderSurface()
+            }
+        }
+        if tree.master == nil && sections.isEmpty && waiting.isEmpty && filter.isEmpty {
+            if !model.synced && model.link != .online {
+                Section { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
+            } else {
+                ContentUnavailableView {
+                    Label("No chats yet", systemImage: "bubble.left.and.bubble.right")
+                } description: {
+                    Text("Start an agent in a project, and talk to it here.")
+                } actions: {
+                    Button("New Agent") { newAgent = .init() }.buttonStyle(.borderedProminent)
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    /// An ended chat in Simple mode: greyed, and a tap asks to resume it.
+    private func endedRow(_ topic: Topic) -> some View {
+        Button {
+            Haptics.select()
+            if let entry = model.history.first(where: { $0.topic == topic.id && $0.exited }) {
+                resuming = entry
+            } else {
+                model.show(.topic(topic.id))
+            }
+        } label: {
+            TopicRow(topic: topic, title: topic.title).opacity(0.55)
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(TopicRow.insets)
+        .modifier(ChatActions(topic: topic, title: topic.title, stop: { stopping = $0 }))
+        .accessibilityHint("Resumes this conversation")
+        .accessibilityIdentifier("ended-\(topic.id)")
+    }
+
+    /// A project's header in Simple mode: fold, its name and machine, and a new agent there.
+    private func simpleHeader(_ section: TreeSection, folded: Bool) -> some View {
+        VStack(spacing: Quiet.Metrics.sectionBelow) {
+            HStack(spacing: 2) {
+                Button {
+                    Haptics.select()
+                    withAnimation(.quietMotion) { toggle(section.title) }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Quiet.faint)
+                        .rotationEffect(.degrees(folded ? -90 : 0))
+                        .frame(minWidth: 22, minHeight: 32, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(folded ? "Show \(section.title)'s chats" : "Hide \(section.title)'s chats")
+                Button {
+                    Haptics.select()
+                    model.show(.project(section.title))
+                } label: {
+                    ProjectHeader(section: section, chevron: false, color: model.projectColor(section.title))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the project")
+                if model.startsAgents(in: section.title) {
+                    NewAgentHere(project: section.title) { newAgent = .init(project: section.title, here: true) }
+                }
+            }
+            Hairline()
+        }
+        .padding(.top, Quiet.Metrics.sectionAbove - 8)
+        .padding(.bottom, 2)
+        .quietHeaderSurface(EdgeInsets(top: 0, leading: Quiet.Metrics.gutter - 4, bottom: 0, trailing: Quiet.Metrics.gutter - 8))
+        .contextMenu { projectMenu(section.title) }
+    }
+
     /// A project's actions, from its label's `···` and its long press.
     @ViewBuilder
     private func projectMenu(_ project: String) -> some View {
         Button { model.show(.project(project)) } label: {
             Label("Open Project", systemImage: "folder")
         }
-        Button {
-            model.updatePins { $0.toggle(project: project) }
-        } label: {
-            model.pins.pinned(project: project)
-                ? Label("Unpin Project", systemImage: "pin.slash") : Label("Pin Project", systemImage: "pin")
+        if !model.simple {
+            Button {
+                model.updatePins { $0.toggle(project: project) }
+            } label: {
+                model.pins.pinned(project: project)
+                    ? Label("Unpin Project", systemImage: "pin.slash") : Label("Pin Project", systemImage: "pin")
+            }
         }
         if model.startsAgents(in: project) {
             Button { newAgent = .init(project: project, here: true) } label: {
                 Label("New Agent Here", systemImage: "plus.bubble")
             }
         }
-        if model.listing.personalHub {
+        if model.listing.personalHub && !model.simple {
             Button { model.show(.projectTasks(project)) } label: {
                 Label("Project Tasks", systemImage: "checklist")
             }
@@ -513,6 +658,7 @@ struct TopicListChrome: ViewModifier {
     @Binding var tab: HomeTab
     @Binding var selecting: Bool
     var editPins: () -> Void
+    var newProject: () -> Void = {}
 
     func body(content: Content) -> some View {
         let listing = model.listing
@@ -521,9 +667,10 @@ struct TopicListChrome: ViewModifier {
         // bottom, under the floating dock, where the two overlapped.
         .searchable(
             text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .always),
-            prompt: tab == .chats ? scope.prompt : "History")
+            prompt: model.simple ? "Chats and projects" : tab == .chats ? scope.prompt : "History")
         .searchScopes($scope) {
-            if tab == .chats {
+            // Simple finds chats and projects by name alone.
+            if tab == .chats && !model.simple {
                 ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
         }
@@ -553,6 +700,25 @@ struct TopicListChrome: ViewModifier {
     /// the dock holds the places and a new agent.
     @ToolbarContentBuilder
     private func items(_ listing: Listing) -> some ToolbarContent {
+        if model.simple {
+            // Simple: a new project is the one thing past the dock's.
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button(action: newProject) { Label("New Project", systemImage: "shippingbox") }
+                        .accessibilityIdentifier("home-new-project")
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("home-more")
+            }
+        } else {
+            advancedItems(listing)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func advancedItems(_ listing: Listing) -> some ToolbarContent {
         if listing.transcription {
         ToolbarItem(placement: .topBarTrailing) {
             Button {
@@ -1032,13 +1198,16 @@ struct ChatActions: ViewModifier {
                     }
                     .tint(.gray)
                 }
-                Button {
-                    Haptics.select()
-                    model.updatePins { $0.toggle(chat: topic.id) }
-                } label: {
-                    pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
+                // Pins are Advanced's: Simple keeps their order, without the action.
+                if !model.simple {
+                    Button {
+                        Haptics.select()
+                        model.updatePins { $0.toggle(chat: topic.id) }
+                    } label: {
+                        pinned ? Label("Unpin", systemImage: "pin.slash.fill") : Label("Pin", systemImage: "pin.fill")
+                    }
+                    .tint(.orange)
                 }
-                .tint(.orange)
                 if topic.access.drives {
                     Button {
                         Haptics.select()
@@ -1059,7 +1228,8 @@ struct ChatActions: ViewModifier {
     /// The shared list: Interrupt first where the terminal shows, so it never moves.
     @ViewBuilder private var items: some View {
         let sections = ChatAction.menu(
-            for: topic, interrupt: interrupt, pinned: model.pins.pinned(chat: topic.id), voice: model.listing.transcription)
+            for: topic, interrupt: interrupt, pinned: model.pins.pinned(chat: topic.id), voice: model.listing.transcription,
+            simple: model.simple)
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
             if index > 0 { Divider() }
             ForEach(section, id: \.self) { action in

@@ -29,10 +29,13 @@ struct UITestScenario {
         let credentials = paired
             ? StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "mock-device")
             : nil
-        return AppModel(
+        let model = AppModel(
             factory: MockServer(), keychain: MemoryCredentialStore(credentials),
             persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
+        // The scenarios show Advanced, all of it, unless `-UITestSimple 1` (MUX_SIMPLE=1) tests Simple.
+        model.simple = MockSharing.option("-UITestSimple", "MUX_SIMPLE") == "1"
+        return model
     }
 }
 

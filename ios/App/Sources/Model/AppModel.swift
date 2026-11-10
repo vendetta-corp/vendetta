@@ -275,6 +275,13 @@ final class AppModel {
     /// read, move, and tidy.
     private(set) var canvasExited = UserDefaults.standard.bool(forKey: AppModel.canvasExitedKey)
     static let canvasExitedKey = "canvasExited"
+    /// Simple mode: chats grouped by project and what a person needs to talk
+    /// to them, without models, managers, history, the board, tasks, or
+    /// schedules. This device's own choice, Simple until switched in Settings.
+    var simple: Bool = UserDefaults.standard.object(forKey: AppModel.simpleKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(simple, forKey: Self.simpleKey) }
+    }
+    static let simpleKey = "simpleMode"
     /// The heights, in rows, this device draws canvas windows at, by key; sent
     /// with every canvas read and move.
     @ObservationIgnored private(set) var canvasRows: [String: Int] = [:]

@@ -15,6 +15,16 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            // First: Simple until switched, on this device.
+            Toggle(isOn: Binding(get: { !model.simple }, set: { model.simple = !$0 })) {
+                SettingsLabel("Advanced", symbol: "slider.horizontal.3", color: .gray)
+            }
+            .accessibilityIdentifier("advanced-mode")
+            .quietSettingsRow()
+            note(
+                model.simple
+                    ? "Simple shows your chats by project and what you need to talk to them. Advanced adds models, managers, history, the overview, tasks, and schedules."
+                    : "Advanced: models, managers, history, the overview, tasks, and schedules. Turn it off for Simple, your chats by project and nothing more.")
             HStack(spacing: Quiet.Metrics.markGap) {
                 RowMark(state: nil, symbol: "server.rack", size: 48)
                 VStack(alignment: .leading, spacing: 3) {
@@ -50,12 +60,14 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings-people")
                 .quietSettingsRow()
-                NavigationLink(value: Route.claudeLogin) {
-                    SettingsLabel("Claude Login", symbol: "key", color: .orange)
+                if !model.simple {
+                    NavigationLink(value: Route.claudeLogin) {
+                        SettingsLabel("Claude Login", symbol: "key", color: .orange)
+                    }
+                    .accessibilityIdentifier("settings-claude-login")
+                    .quietSettingsRow()
                 }
-                .accessibilityIdentifier("settings-claude-login")
-                .quietSettingsRow()
-                note("People and the Claude login are yours to manage as this computer's admin.")
+                note(model.simple ? "People are yours to manage as this computer's admin." : "People and the Claude login are yours to manage as this computer's admin.")
             }
 
             SectionLabel(title: "Look").quietSettingsRow(separator: false)
@@ -69,32 +81,7 @@ struct SettingsView: View {
             AccentPicker().quietSettingsRow()
             note("Color: buttons, links, your message bubbles, and highlights.")
 
-            SectionLabel(title: "Chats").quietSettingsRow(separator: false)
-            Picker(selection: $projectLimit) {
-                ForEach(TopicListView.projectLimits, id: \.self) { limit in
-                    Text(limit == 0 ? "All" : "\(limit)").tag(limit)
-                }
-            } label: {
-                SettingsLabel("Agents per Project", symbol: "rectangle.stack", color: .orange)
-            }
-            .accessibilityIdentifier("project-limit")
-            .quietSettingsRow()
-            Toggle(isOn: $foldResponses) {
-                SettingsLabel("Collapse In-Between Responses", symbol: "rectangle.compress.vertical", color: .teal)
-            }
-            .accessibilityIdentifier("fold-responses")
-            .quietSettingsRow()
-            Toggle(isOn: $showThinking) {
-                SettingsLabel("Show Thinking", symbol: "brain", color: .purple)
-            }
-            .accessibilityIdentifier("show-thinking")
-            .quietSettingsRow()
-            Toggle(isOn: $showTools) {
-                SettingsLabel("Show Current Tools", symbol: "wrench.and.screwdriver", color: .gray)
-            }
-            .accessibilityIdentifier("show-tools")
-            .quietSettingsRow()
-            note("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label, and a working agent's current tool call in the bar above the message box; these two settings are this device's alone.")
+            if !model.simple { chatSettings }
 
             SectionLabel(title: "Notifications").quietSettingsRow(separator: false)
             Group {
@@ -149,6 +136,37 @@ struct SettingsView: View {
         .confirmationDialog("Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { model.unpair() }
         }
+    }
+
+    /// How chats show on this device; Advanced alone.
+    @ViewBuilder
+    private var chatSettings: some View {
+        SectionLabel(title: "Chats").quietSettingsRow(separator: false)
+        Picker(selection: $projectLimit) {
+            ForEach(TopicListView.projectLimits, id: \.self) { limit in
+                Text(limit == 0 ? "All" : "\(limit)").tag(limit)
+            }
+        } label: {
+            SettingsLabel("Agents per Project", symbol: "rectangle.stack", color: .orange)
+        }
+        .accessibilityIdentifier("project-limit")
+        .quietSettingsRow()
+        Toggle(isOn: $foldResponses) {
+            SettingsLabel("Collapse In-Between Responses", symbol: "rectangle.compress.vertical", color: .teal)
+        }
+        .accessibilityIdentifier("fold-responses")
+        .quietSettingsRow()
+        Toggle(isOn: $showThinking) {
+            SettingsLabel("Show Thinking", symbol: "brain", color: .purple)
+        }
+        .accessibilityIdentifier("show-thinking")
+        .quietSettingsRow()
+        Toggle(isOn: $showTools) {
+            SettingsLabel("Show Current Tools", symbol: "wrench.and.screwdriver", color: .gray)
+        }
+        .accessibilityIdentifier("show-tools")
+        .quietSettingsRow()
+        note("Each project lists this many agents before See all. What agents write between your prompt and their final reply folds into one row that still shows what they are working on; final replies are outlined. Thinking shows dimmed under its own label, and a working agent's current tool call in the bar above the message box; these two settings are this device's alone.")
     }
 
     private func note(_ text: LocalizedStringKey) -> some View {
