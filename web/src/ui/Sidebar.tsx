@@ -444,6 +444,12 @@ export const TopicRow = memo(function TopicRow({
             <span className="row__subtitle">
               <span className="row__draft">Draft:</span> {draft}
             </span>
+          ) : simple && topic.state === "exited" ? (
+            // Simple: an ended chat says so first, whatever was said in it last, a refused send included.
+            <span className="row__subtitle">
+              <span className="row__ended">Ended</span>
+              {latest && subtitle && subtitle !== stateLabel.exited ? ` · ${subtitle}` : ""}
+            </span>
           ) : stateWords ? (
             <TintedStatus state={topic.state} glyph={false} className="row__status">
               {subtitle}
