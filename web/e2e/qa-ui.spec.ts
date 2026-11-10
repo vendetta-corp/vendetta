@@ -202,3 +202,13 @@ test("a project page's Resume rows: on a phone nothing sits over the row's words
     expect(overlaps).toBe(false);
   }
 });
+
+test("the Overview's Lists sheet starts its heading at the sheet's edge, as its rows", async ({ page }) => {
+  await open(page, "#/overview");
+  await page.getByRole("button", { name: /Lists/ }).tap();
+  const heading = page.locator(".lists-sheet .overview__head h1");
+  await expect(heading).toBeVisible();
+  const title = (await heading.boundingBox())!;
+  const section = (await page.locator(".lists-sheet .overview__section h2, .lists-sheet .overview__section").first().boundingBox())!;
+  expect(Math.abs(title.x - section.x)).toBeLessThanOrEqual(2);
+});

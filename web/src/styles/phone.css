@@ -243,9 +243,6 @@
     min-height: 56px;
     padding-left: 60px;
   }
-  .shell.is-narrow .overview__head {
-    padding-left: 52px;
-  }
   .screen__head h1 {
     min-width: 0;
     overflow: hidden;
