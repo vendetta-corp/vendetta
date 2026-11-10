@@ -1597,7 +1597,20 @@ struct SimpleProjectHeader: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
                 .textCase(nil)
-            if let status = section.status, status != .running { ProjectStatusTag(status: status) }
+            // A container project always wears its mark; its state only when not running.
+            if let mark = SimpleHome.machineMark(status: section.status, machine: group?.machine) {
+                HStack(spacing: 3) {
+                    Image(systemName: "shippingbox")
+                    if let word = mark.word { Text(word) }
+                }
+                .font(Quiet.Fonts.chip)
+                .foregroundStyle(section.status == .failed ? Quiet.alarm : Quiet.muted)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(mark.word.map { "Machine \($0)" } ?? "Machine running")
+                .accessibilityIdentifier("project-machine-\(section.title)")
+            }
             if shared {
                 Image(systemName: "person.2")
                     .font(.caption2)
@@ -1609,8 +1622,13 @@ struct SimpleProjectHeader: View {
         .accessibilityIdentifier("project-\(section.title)")
     }
 
+    /// This person's own group of that name, or the sharer's.
+    private var group: ProjectGroup? {
+        model.listing.groups.values.first { $0.name == section.title }
+    }
+
     private var shared: Bool {
-        guard let group = model.listing.groups.values.first(where: { $0.name == section.title }) else { return false }
+        guard let group else { return false }
         return group.sharedBy != nil || !(model.shares?.given(project: section.title) ?? []).isEmpty
     }
 }

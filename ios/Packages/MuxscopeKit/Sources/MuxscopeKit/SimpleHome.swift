@@ -28,8 +28,25 @@ public struct SimpleSection: Equatable, Sendable, Identifiable {
     }
 }
 
+/// What a Simple project header says of a container project's machine: a
+/// container mark always, and its state's word only when it is not running.
+public struct SimpleMachineMark: Equatable, Sendable {
+    /// Nil while it runs.
+    public var word: String?
+
+    public init(word: String?) { self.word = word }
+}
+
 /// Simple mode's home: one list of chats grouped by project.
 public enum SimpleHome {
+    /// A project's machine mark: from its listed status (a container project
+    /// with no chats yet), else its group's machine; nil for a project with none.
+    public static func machineMark(status: ProjectStatus?, machine: WireAgentMachine?) -> SimpleMachineMark? {
+        if let status { return SimpleMachineMark(word: status == .running ? nil : status.label) }
+        if let machine { return SimpleMachineMark(word: machine.state == .running ? nil : machine.state.rawValue) }
+        return nil
+    }
+
     /// Ended chats shown in a project before "Show N more".
     public static let endedLimit = 3
 
