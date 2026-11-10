@@ -35,9 +35,6 @@ import {
   endedText,
   repeatsEnded,
   plainJobFailure,
-  parseCapabilities,
-  capabilityNote,
-  CAPABILITY,
 } from "./sharing";
 import type * as Wire from "./wire";
 
@@ -197,39 +194,23 @@ describe("parsers", () => {
     expect(parsePairing({})).toBeUndefined();
   });
 
-  test("what a person takes from the admin: known names in order, unknown ones left out, unsure read as not", () => {
+  test("a person's providers: what the admin gives, then their own, as the worker lists them", () => {
     const [ana] = parseInstances({
       instances: [
         {
           name: "ana",
-          capabilities: [
-            { name: "voice", on: false, applied: false, available: true },
-            { name: "printer", on: true, applied: true, available: true },
-            { name: "claude", on: true, applied: true, available: true },
-            { name: "git", on: true, applied: "yes", available: false },
-            { name: "claude", on: false, applied: true, available: true },
-            "voice",
+          providers: [
+            { id: "speech", name: "Speech", icon: { symbol: "mic" }, origin: "admin", state: { status: "off", detail: "Pending update" }, actions: ["share"], offers: [] },
+            { id: "acme", name: "Acme Code", icon: { symbol: "code" }, origin: "own", state: { status: "connected", account: "ana" }, actions: [], offers: [] },
+            { id: "BAD ID", name: "x", icon: {}, origin: "own", state: { status: "connected" }, actions: [], offers: [] },
           ],
         },
       ],
     });
-    expect(ana.capabilities).toEqual([
-      { name: "voice", on: false, applied: false, available: true },
-      { name: "claude", on: true, applied: true, available: true },
-      { name: "git", on: true, applied: false, available: false },
-    ]);
+    expect(ana.providers.map((p) => p.id)).toEqual(["speech", "acme"]);
     // An older worker lists none: no switches.
-    expect(parseInstances({ instances: [{ name: "b" }] })[0].capabilities).toEqual([]);
-    expect(parseCapabilities(null)).toEqual([]);
-    expect(Object.keys(CAPABILITY)).toEqual(["claude", "git", "voice"]);
-    expect(CAPABILITY.voice.label).toBe("Voice");
+    expect(parseInstances({ instances: [{ name: "b" }] })[0].providers).toEqual([]);
     expect(stepLabel("share", "instance_update")).toBe("Set up what they take from you");
-  });
-
-  test("a capability's note: not configured here before not yet set up there", () => {
-    expect(capabilityNote({ name: "claude", on: true, applied: true, available: true })).toBeUndefined();
-    expect(capabilityNote({ name: "voice", on: false, applied: false, available: true })).toBe("Pending update");
-    expect(capabilityNote({ name: "git", on: true, applied: false, available: false })).toBe("Not set up on your side");
   });
 
   test("container projects", () => {

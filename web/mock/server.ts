@@ -18,6 +18,7 @@ import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { createMarks } from "./marks";
 import { keepIntroTracks, subtitledVideo } from "./subs";
 import { createSharing } from "./sharing";
+import { createProviders } from "./providers";
 
 type J = Record<string, any>;
 
@@ -800,6 +801,7 @@ function reset() {
   for (const k of Object.keys(features)) delete features[k];
   Object.assign(features, INITIAL_FEATURES);
   sharing.install();
+  connections.reset();
   drops.clear();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
@@ -1657,13 +1659,15 @@ function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
 }
 
-const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY, transcription: true };
+const INITIAL_FEATURES = { personal_hub: true, narration: true, narration_rewrite: true, voice_max_seconds: 900, web_push_key: WEB_PUSH_KEY, transcription: true, providers: 1 };
 /** What the server offers; `/features` changes it for the next snapshot or welcome. */
 const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
 const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 /** People, shares, container projects, jobs, and the Claude login (mock/sharing.ts). */
 const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, machines });
+/** Made-up providers for Settings → Connections and New project (mock/providers.ts). */
+const connections = createProviders({ emit, out });
 sharing.install();
 
 /** The full state, without transcript history the client already holds by content key. */
@@ -1974,6 +1978,7 @@ function finishQuestion(d: Draft, cancelled: boolean, toast?: (text: string) => 
 function handle(ws: any, frame: J) {
   if (handlePush(frame, (text) => out(ws, text))) return;
   if (sharing.handle(ws, frame)) return;
+  if (connections.handle(ws, frame)) return;
   switch (frame.type) {
     case "ping":
       return out(ws, JSON.stringify({ type: "pong" }));
@@ -2847,6 +2852,8 @@ Bun.serve({
       masterInHistory = true;
       return new Response("listed");
     }
+    const provided = connections.route(url);
+    if (provided) return provided;
     const marked = marks.route(url);
     if (marked) return marked;
     const shared = sharing.route(url, () => {
@@ -3065,6 +3072,7 @@ Bun.serve({
       if (url.searchParams.get("web_push") === "off") delete features.web_push_key;
       // `admin=false`: a device of a person who is not the admin, with the sharing world on.
       const admin = url.searchParams.get("admin");
+      if (url.searchParams.get("providers") === "off") delete features.providers;
       if (admin === "false") delete features.admin;
       else if (admin) features.admin = true;
       return Response.json(features);

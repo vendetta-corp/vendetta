@@ -108,19 +108,19 @@ test.describe("people", () => {
     await expect(page.getByRole("region", { name: "Ana" })).toHaveCount(0, { timeout: 15_000 });
   });
 
-  test("what a person takes from the admin: Voice off runs its job, then the switch is the registry's", async ({ page }) => {
+  test("what a person takes from the admin: Speech off runs its job, then the switch is the registry's", async ({ page }) => {
     await open(page, "#/people");
     const ana = page.getByRole("region", { name: "Ana" });
     const takes = ana.getByRole("group", { name: "What Ana takes from you" });
-    const voice = takes.getByRole("switch", { name: "Voice" });
-    await expect(takes.getByRole("switch", { name: "Claude" })).toBeChecked();
+    const voice = takes.getByRole("switch", { name: "Speech" });
+    await expect(takes.getByRole("switch", { name: "Assistant" })).toBeChecked();
     await expect(voice).toBeChecked();
     // The admin has no git hosts: the switch shows, and says so.
-    await expect(takes.locator(".setting", { hasText: "Git" }).getByText("Not set up on your side")).toBeVisible();
+    await expect(takes.locator(".setting", { hasText: "Git hosts" }).getByText("Not set up on your side")).toBeVisible();
     // Boris was turned off, his side not updated yet.
     const boris = page.getByRole("group", { name: "What Boris takes from you" });
-    await expect(boris.getByRole("switch", { name: "Voice" })).not.toBeChecked();
-    await expect(boris.locator(".setting", { hasText: "Voice" }).getByText("Pending update")).toBeVisible();
+    await expect(boris.getByRole("switch", { name: "Speech" })).not.toBeChecked();
+    await expect(boris.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toBeVisible();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-advanced.png`, fullPage: true });
     await voice.click();
     await expect(takes.getByLabel("Set up what they take from you: running")).toBeVisible();
@@ -128,18 +128,18 @@ test.describe("people", () => {
     await expect(takes.locator(".job")).toHaveCount(0, { timeout: 15_000 });
     await expect(voice).toBeEnabled();
     await expect(voice).not.toBeChecked();
-    await expect(takes.locator(".setting", { hasText: "Voice" }).getByText("Pending update")).toHaveCount(0);
+    await expect(takes.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toHaveCount(0);
     const asked = (await (await fetch(`${MOCK}/sharing/jobs`)).json()) as { kind: string; target: string; state: string }[];
     expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done" });
     // Reopened, it is what the registry says.
     await page.reload();
-    await expect(page.getByRole("group", { name: "What Ana takes from you" }).getByRole("switch", { name: "Voice" })).not.toBeChecked();
+    await expect(page.getByRole("group", { name: "What Ana takes from you" }).getByRole("switch", { name: "Speech" })).not.toBeChecked();
   });
 
   test("a refused switch says why and stays as it was", async ({ page }) => {
     await open(page, "#/people", ["/sharing/share-refuse"]);
     const takes = page.getByRole("group", { name: "What Ana takes from you" });
-    const voice = takes.getByRole("switch", { name: "Voice" });
+    const voice = takes.getByRole("switch", { name: "Speech" });
     await voice.click();
     await expect(takes.getByRole("alert")).toContainText("sudo asks for a password");
     await expect(voice).toBeChecked();
