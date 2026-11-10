@@ -347,6 +347,8 @@ struct MachinePanel: View {
     @State private var confirmRecreate = false
     /// A start or stop asked for here, until the listed state shows it.
     @State private var change: MachineChange?
+    /// What the worker said a fetch did, shown under the actions.
+    @State private var said: String?
 
     var body: some View {
         let list = model.containerProjects[instance ?? ""]
@@ -406,7 +408,15 @@ struct MachinePanel: View {
                         Button { confirmRecreate = true } label: { Label("Recreate…", systemImage: "arrow.triangle.2.circlepath") }
                             .disabled(busy != nil)
                     } footer: {
-                        Text("Recreating makes a new container from the current image; the volumes and clone stay.")
+                        VStack(alignment: .leading, spacing: 6) {
+                            // What the last action said, here: a toast would be behind this sheet.
+                            if let said {
+                                Label(said, systemImage: "checkmark.circle")
+                                    .foregroundStyle(Quiet.ink2)
+                                    .accessibilityIdentifier("machine-said")
+                            }
+                            Text("Recreating makes a new container from the current image; the volumes and clone stay.")
+                        }
                     }
                     if let id = recreateJob, let job = model.jobs[id] {
                         Section("Recreating") { JobProgressView(job: job) { recreate() } }
@@ -501,6 +511,10 @@ struct MachinePanel: View {
                 if asked != nil { change = asked }
                 let outcome = await model.change(.machine(name, instance: instance, name: project), success: success(name, title))
                 busy = nil
+                // Fetch says what it brought over, in the worker's words.
+                if name == "fetch", case .done(let value) = outcome {
+                    said = value["said"].string ?? "Fetched"
+                }
                 if case .done = outcome {
                     await settle()
                 } else {
@@ -518,11 +532,12 @@ struct MachinePanel: View {
         .accessibilityIdentifier("machine-\(name)")
     }
 
-    /// What a done action says.
-    private func success(_ name: String, _ title: String) -> String {
+    /// What a done action says; Fetch's own sentence follows its reply.
+    private func success(_ name: String, _ title: String) -> String? {
         switch name {
         case "start": "\(project) is starting"
         case "stop": "\(project) is stopping"
+        case "fetch": nil
         default: "\(project): \(title.lowercased()) done"
         }
     }
