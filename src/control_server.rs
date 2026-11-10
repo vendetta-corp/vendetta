@@ -626,6 +626,12 @@ fn serve(
                 }
                 // Names, states, and counts only; never a token.
                 "claude_login" => Ok(crate::claude_proxy::status()),
+                // A machine about to start: the proxy reads its targets now,
+                // not at its next pass, so the socket and gitconfig are there.
+                "claude_proxy_sync" => {
+                    hub.lock().unwrap().publish(&Event::ClaudeProxyTargets);
+                    Ok(json!({}))
+                }
                 "test_notification" => {
                     notify(
                         hub,
