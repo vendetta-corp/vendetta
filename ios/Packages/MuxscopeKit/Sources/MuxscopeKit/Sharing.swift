@@ -659,3 +659,19 @@ public struct ClaudeLogin: Equatable, Sendable {
         return parts.isEmpty ? "Logged in" : parts.joined(separator: " · ")
     }
 }
+
+/// A failed job in plain words, for Simple mode: what went wrong, without the
+/// step's command and output (which stay behind Details).
+public func plainJobFailure(kind: WireJobKind, error: String?) -> String {
+    let error = (error ?? "").lowercased()
+    switch kind {
+    case .projectCreate:
+        let unreachable = ["not found", "could not read username", "authentication failed", "403", "401"]
+        if unreachable.contains(where: error.contains) { return "That repository wasn't found, or you can't reach it." }
+        if error.contains("already exists") { return "A project with that name already exists." }
+        if error.contains("no space left") { return "This computer is out of disk space." }
+        return "Making the project didn't work."
+    default:
+        return "That didn't work."
+    }
+}
