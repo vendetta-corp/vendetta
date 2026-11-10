@@ -192,6 +192,38 @@ make project                                   # regenerate the Xcode project (X
 make mobile-build-ipa IPA_OUTPUT=$PWD/Muxscope.ipa
 ```
 
+### Signed builds from CI
+
+Every `ios` workflow run (`.forgejo/workflows/ios.yml`, on the Mac runner) builds the
+unsigned IPA, signs it with each signing identity (`ios/scripts/ci-sign.sh`, using
+`sign-ipa.sh` and a pinned `rcodesign`), and publishes each as an install page on R2
+(`ios/scripts/publish-ota.py`):
+
+```
+https://ipa.gngeorgiev.dev/<prefix>/dev.gngeorgiev.muxscope/<version>/<build>/<sha256>.html
+```
+
+The links are in the run's `summary.txt` on the `ci-logs` branch (`install NAME: URL`). The
+version is `VERSION` plus the build, and the build is the run number plus 34.
+Signing runs whenever an IPA was built, even if a test failed.
+
+Repository secrets:
+
+| Secret | Holds |
+| --- | --- |
+| `IOS_SIGNING_<NAME>` | One identity: JSON with `p12` and `profile` (base64), `password`, and `prefix`, its R2 folder |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 key pair of a Cloudflare token with R2 object read and write on `gngeorgiev-ipa` only |
+
+To add an identity, put its `adhoc.p12`, `adhoc.password`, and `adhoc.mobileprovision` in a
+folder and store it under its own prefix, with a Forgejo token on stdin:
+
+```sh
+ios/scripts/set-signing-secret.py second /path/to/folder adhoc-second < forgejo-token
+```
+
+The next run signs with it too. Run the workflow by hand with `test_prefix` (for
+example `ci-test`) to publish under that folder instead.
+
 ## One protocol
 
 [app-protocol.md](app-protocol.md) describes the protocol. The server
