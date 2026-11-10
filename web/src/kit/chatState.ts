@@ -977,3 +977,16 @@ export function search(state: ChatState, query: string, options: { topic?: strin
 export function displayName(state: ChatState, topic?: string): string {
   return (topic && state.topics[topic]?.title) || "Muxscope";
 }
+
+/** The ended chats a Simple project shows before "Show N more". */
+export const SIMPLE_ENDED = 3;
+
+/**
+ * A project's chats as Simple mode lists them: no teams, every chat on its own,
+ * the live ones by latest activity, then the ended ones, newest first.
+ */
+export function simpleChats(state: ChatState, section: TreeSection): { live: Topic[]; ended: Topic[] } {
+  const newest = (left: Topic, right: Topic) => activity(state, right) - activity(state, left) || (left.id < right.id ? -1 : 1);
+  const topics = section.topics.filter((t) => !t.master);
+  return { live: topics.filter((t) => t.state !== "exited").sort(newest), ended: topics.filter((t) => t.state === "exited").sort(newest) };
+}

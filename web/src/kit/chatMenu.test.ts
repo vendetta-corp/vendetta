@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { RULE, chatMenu } from "./chatMenu";
 
 describe("a chat's menu", () => {
@@ -45,4 +45,29 @@ describe("a chat's menu", () => {
     expect(chatMenu({ interrupt: true, shared: { ...shared, state: "unreachable" } })).toEqual(["pin", "mute", RULE, "status", "usage", "terminal"]);
   });
 
+});
+
+describe("Simple mode's menus", () => {
+  const advanced = ["pin", "keep", "status", "usage", "terminal", "voiceMode", "picture", "interrupt", "removeFromManager", "teamChoices", "stopManaging"];
+  it("never offer an advanced action, for any chat", () => {
+    for (const options of [
+      { unread: true },
+      { master: true, interrupt: true },
+      { manager: true, member: true, interrupt: true },
+      { live: false },
+      { declared: true, startable: true },
+      { window: true },
+      { shared: { by: "Ana", state: "linked" as const } },
+    ]) {
+      const menu = chatMenu({ ...options, simple: true });
+      for (const action of advanced) expect(menu, JSON.stringify(options)).not.toContain(action);
+      expect(menu[0]).not.toBe(RULE);
+      expect(menu.at(-1)).not.toBe(RULE);
+      expect(menu.some((a, i) => a === RULE && menu[i + 1] === RULE)).toBe(false);
+    }
+  });
+  it("keep what a chat needs", () => {
+    expect(chatMenu({ unread: true, simple: true })).toEqual(["voice", "mute", "read", RULE, "rename", RULE, "stop", "delete"]);
+    expect(chatMenu({ live: false, simple: true })).toEqual(["voice", "mute", RULE, "rename", RULE, "delete"]);
+  });
 });
