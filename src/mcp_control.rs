@@ -3041,8 +3041,18 @@ impl Control {
     }
 
     fn canvas_windows_in(&mut self, ended: bool) -> Result<CanvasParts> {
+        // Agents in project machines are on the board, as they are in the
+        // overview: a nested call skips the machines' route, so ask it here.
+        let machines = if self.local_only {
+            None
+        } else {
+            crate::machines::route::route(self, "list_agents", &json!({}))?
+        };
+        let mut listing = match machines {
+            Some(listing) => listing,
+            None => self.call("list_agents", json!({}))?,
+        };
         // Agents other people share with the owner are on the board too.
-        let mut listing = self.call("list_agents", json!({}))?;
         if !self.local_only && !self.without_peers {
             let shared = crate::peers::route::shared_entries(self, false);
             if let Some(entries) = listing["agents"].as_array_mut() {
