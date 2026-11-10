@@ -2192,6 +2192,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-tailscale"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "muxscope-protocol",
+ "muxscope-ui-common",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "muxscope-tmux"
 version = "0.1.0"
 dependencies = [

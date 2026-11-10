@@ -153,6 +153,27 @@ impl System {
                 ensure!(poll(5, ok), "Processes of uid {uid} are still running");
                 return Ok(());
             }
+            Wait::Tailnet { id, served } => {
+                let id = id.clone();
+                let served = *served;
+                let client = muxscope_protocol::Client::connect(
+                    &muxscope_protocol::socket_path()?,
+                    "instance",
+                )
+                .context("The worker is not running")?;
+                client.call("tailscale_sync", serde_json::json!({}))?;
+                (
+                    60,
+                    Box::new(move || {
+                        crate::tailnet::read().is_some_and(|status| {
+                            match crate::tailnet::target(&status, &id) {
+                                Some(target) => served && target["port_state"] == "served",
+                                None => !served,
+                            }
+                        })
+                    }),
+                )
+            }
         };
         ensure!(poll(limit, ready), "Gave up after {limit} s: {wait}");
         Ok(())
@@ -594,6 +615,12 @@ pub(crate) enum Wait {
     Exit {
         uid: u32,
     },
+    /// The Tailscale plugin serving target `id`'s port, or no longer
+    /// serving it, after the worker tells it the targets changed.
+    Tailnet {
+        id: String,
+        served: bool,
+    },
 }
 
 impl fmt::Display for Wait {
@@ -608,6 +635,15 @@ impl fmt::Display for Wait {
                 f,
                 "(wait ≤15 s for uid {uid}'s processes to end, then sudo pkill -KILL -U {uid})"
             ),
+            Wait::Tailnet { id, served: true } => {
+                write!(f, "(wait ≤60 s for the Tailscale plugin to serve {id})")
+            }
+            Wait::Tailnet { id, served: false } => {
+                write!(
+                    f,
+                    "(wait ≤60 s for the Tailscale plugin to stop serving {id})"
+                )
+            }
         }
     }
 }

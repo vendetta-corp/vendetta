@@ -154,7 +154,9 @@ impl Router {
                 | Event::People
                 | Event::Jobs
                 | Event::ClaudeProxyTargets
-                | Event::ClaudeLogin => {}
+                | Event::ClaudeLogin
+                | Event::TailscaleTargets
+                | Event::Tailnet => {}
             }
         }
     }

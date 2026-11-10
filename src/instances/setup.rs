@@ -508,6 +508,58 @@ fn swap_directory(source: &Path, destination: &Path) -> Result<()> {
 }
 
 /// Write a file through a temporary beside it, so readers see old or new.
+/// `text` with `[plugins.messaging.app]`'s `public_url` line set to `url`,
+/// every other byte kept; `None` when that table has no such line.
+pub(crate) fn with_public_url(text: &str, url: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len() + url.len());
+    let mut inside = false;
+    let mut done = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            inside = trimmed == "[plugins.messaging.app]";
+        } else if inside
+            && !done
+            && trimmed
+                .strip_prefix("public_url")
+                .is_some_and(|rest| rest.trim_start().starts_with('='))
+        {
+            let ending = if line.ends_with('\n') { "\n" } else { "" };
+            out.push_str(&format!("public_url = \"{url}\"{ending}"));
+            done = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    let parsed: toml::Table = toml::from_str(&out).ok()?;
+    let set = parsed
+        .get("plugins")
+        .and_then(|v| v.get("messaging"))
+        .and_then(|v| v.get("app"))
+        .and_then(|v| v.get("public_url"))
+        .and_then(toml::Value::as_str)
+        == Some(url);
+    (done && set).then_some(out)
+}
+
+/// `instance set-url`, as the person: their app endpoint's address, which
+/// their `app pair` and page links read.
+pub(crate) fn set_url(home: &Path, url: &str) -> Result<()> {
+    ensure!(home.is_absolute(), "--home must be absolute");
+    ensure!(
+        url.starts_with("wss://") && !url.contains(['"', '\\', '\n']),
+        "--public-url is a wss:// address"
+    );
+    let path = home.join(".config/muxscope/config.toml");
+    let text = fs::read_to_string(&path).context("Read their config.toml")?;
+    let changed = with_public_url(&text, url)
+        .context("Their config has no [plugins.messaging.app] public_url line")?;
+    if changed != text {
+        write_replacing(&path, &changed, 0o644)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> {
     let directory = path.parent().context("No parent")?;
     fs::create_dir_all(directory)?;
@@ -524,6 +576,24 @@ pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_public_url_line_changes_and_nothing_else() {
+        let text = "# mine\n[plugins.messaging.app]\nlisten = \"127.0.0.1:8744\"\npublic_url = \"wss://a:8744/v1\"  # x\n\n[other]\npublic_url = \"keep\"\n";
+        let changed = with_public_url(text, "wss://n.t.ts.net/v1").unwrap();
+        assert_eq!(
+            changed,
+            "# mine\n[plugins.messaging.app]\nlisten = \"127.0.0.1:8744\"\npublic_url = \"wss://n.t.ts.net/v1\"\n\n[other]\npublic_url = \"keep\"\n"
+        );
+        assert_eq!(
+            with_public_url("[plugins.messaging.app]\nlisten = \"x\"\n", "wss://n/v1"),
+            None
+        );
+        assert_eq!(
+            with_public_url("public_url = \"top\"\n", "wss://n/v1"),
+            None
+        );
+    }
 
     fn admin() -> Admin {
         Admin {

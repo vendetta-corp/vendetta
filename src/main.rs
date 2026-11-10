@@ -37,6 +37,7 @@ mod mutes;
 mod names;
 mod navigation;
 mod peers;
+mod tailnet;
 mod teams;
 use muxscope_media as media;
 mod notifications;

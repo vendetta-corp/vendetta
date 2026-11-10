@@ -37,7 +37,7 @@ const HUD: &str = "hud";
 const HOST_KITTY: &str = "host-kitty";
 const SHORTCUTS: &str = "shortcuts";
 const WEBHOOKS: &str = "webhooks";
-const BUILTIN: [&str; 9] = [
+const BUILTIN: [&str; 10] = [
     MESSAGING,
     HUD_KITTY,
     DICTATION,
@@ -47,6 +47,7 @@ const BUILTIN: [&str; 9] = [
     SHORTCUTS,
     WEBHOOKS,
     crate::claude_proxy::PLUGIN,
+    crate::tailnet::PLUGIN,
 ];
 
 #[derive(Clone, Deserialize)]

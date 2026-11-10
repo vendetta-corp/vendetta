@@ -136,6 +136,14 @@ pub(crate) enum Command {
         #[arg(long, value_enum)]
         git: registry::Git,
     },
+    /// Run as the person: set their app endpoint's address.
+    #[command(hide = true)]
+    SetUrl {
+        #[arg(long)]
+        home: PathBuf,
+        #[arg(long)]
+        public_url: String,
+    },
     /// Run as the person: move the copied files into place.
     #[command(hide = true)]
     Place {
@@ -172,6 +180,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Place { home, stamp } => return setup::place(&home, &stamp),
         Command::ClaudeLogin { home, claude } => return setup::claude_login(&home, claude),
         Command::GitLogin { home, git } => return setup::git_login(&home, git),
+        Command::SetUrl { home, public_url } => return setup::set_url(&home, &public_url),
         _ => {}
     }
     let system = System::from_environment()?;
@@ -294,7 +303,8 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         | Command::Setup { .. }
         | Command::Place { .. }
         | Command::ClaudeLogin { .. }
-        | Command::GitLogin { .. } => unreachable!(),
+        | Command::GitLogin { .. }
+        | Command::SetUrl { .. } => unreachable!(),
     }
 }
 
@@ -393,6 +403,9 @@ struct Seen {
     active: Option<bool>,
     endpoint: bool,
     serve: Serve,
+    /// The Tailscale plugin's status, while it runs: it serves the ports,
+    /// and `serve` is not read.
+    tailnet: Option<serde_json::Value>,
     processes: usize,
     mounts: Vec<String>,
     temporary: Vec<String>,
@@ -451,6 +464,7 @@ fn observe(
     archive: Option<&str>,
 ) -> Result<Seen> {
     let entry = store.load()?.get(name).cloned();
+    let tailnet = crate::tailnet::read();
     let passwd = system.passwd()?;
     let user = passwd.iter().find(|user| user.name == name).cloned();
     let uid = user
@@ -494,7 +508,11 @@ fn observe(
         stamp,
         active,
         endpoint: port.is_some_and(system::endpoint_up),
-        serve: system.serve_status()?,
+        serve: match tailnet {
+            Some(_) => Serve::default(),
+            None => system.serve_status()?,
+        },
+        tailnet,
         processes: uid.map_or(0, |uid| system.processes(uid, None).len()),
         mounts: system.mounts_under(&home),
         temporary: uid.map_or(Vec::new(), |uid| system.temporary_files(uid)),
@@ -809,7 +827,7 @@ impl Plan<'_> {
                 Cmd::Wait(Wait::Endpoint(self.port)),
             ],
         ));
-        steps.push(serve_step(&seen.serve, self.port));
+        steps.push(serve_step(seen, name, self.port));
         steps.push(
             Step::new(
                 "ready",
@@ -878,15 +896,25 @@ impl Plan<'_> {
                 Vec::new(),
             )
             .internal(Internal::Removing),
-            Step::new(
-                "serve",
-                done_if(seen.serve.proxies.get(&self.port) != Some(&target)),
-                vec![Cmd::Tailscale(vec![
-                    "serve".into(),
-                    format!("--https={}", self.port),
-                    "off".into(),
-                ])],
-            ),
+            match &seen.tailnet {
+                Some(status) => {
+                    let id = format!("instance:{name}");
+                    Step::new(
+                        "serve",
+                        done_if(crate::tailnet::target(status, &id).is_none()),
+                        vec![Cmd::Wait(Wait::Tailnet { id, served: false })],
+                    )
+                }
+                None => Step::new(
+                    "serve",
+                    done_if(seen.serve.proxies.get(&self.port) != Some(&target)),
+                    vec![Cmd::Tailscale(vec![
+                        "serve".into(),
+                        format!("--https={}", self.port),
+                        "off".into(),
+                    ])],
+                ),
+            },
             Step::new(
                 "linger",
                 done_if(!seen.linger),
@@ -1118,7 +1146,27 @@ fn subids_step(seen: &Seen, name: &str) -> Step {
     Step::new("subids", done_if(uids && gids), vec![Cmd::sudo(usermod)])
 }
 
-fn serve_step(serve: &Serve, port: u16) -> Step {
+fn serve_step(seen: &Seen, name: &str, port: u16) -> Step {
+    if let Some(status) = &seen.tailnet {
+        // The Tailscale plugin serves it, at its port and its own name.
+        let id = format!("instance:{name}");
+        let status = match crate::tailnet::target(status, &id) {
+            Some(target) if target["port_state"] == "served" => Status::Done,
+            Some(target) if target["port_state"] == "taken" => Status::Blocked(format!(
+                "https:{port} is already served elsewhere: {}",
+                target["port_error"]
+                    .as_str()
+                    .unwrap_or("not this instance's")
+            )),
+            _ => Status::Todo,
+        };
+        return Step::new(
+            "serve",
+            status,
+            vec![Cmd::Wait(Wait::Tailnet { id, served: true })],
+        );
+    }
+    let serve = &seen.serve;
     let target = format!("http://127.0.0.1:{port}");
     let status = match serve.proxies.get(&port) {
         Some(proxy) if *proxy == target => Status::Done,
@@ -1291,9 +1339,17 @@ fn add(
     }
     let artifacts = Artifacts::find(&system.source)?;
     let (owner_url, owner_port) = owner_app(config)?;
-    let serve = system.serve_status()?;
     let mut taken = system.listening_ports();
-    taken.extend(&serve.ports);
+    match crate::tailnet::read() {
+        Some(status) => taken.extend(
+            status["node"]["ports"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|port| u16::try_from(port.as_u64()?).ok()),
+        ),
+        None => taken.extend(&system.serve_status()?.ports),
+    }
     taken.extend(registry.instances.iter().map(|i| i.port));
     taken.extend(owner_port);
     let port = choose_port(port, entry.as_ref().map(|e| e.port), &taken)?;
@@ -1550,7 +1606,17 @@ fn removal_lines(
     );
     both(subids.clone(), subids);
     let target = format!("http://127.0.0.1:{}", entry.port);
-    if seen.serve.proxies.get(&entry.port) == Some(&target) {
+    let plugin = seen
+        .tailnet
+        .as_ref()
+        .and_then(|status| crate::tailnet::target(status, &format!("instance:{name}")));
+    if let Some(served) = plugin {
+        let mut line = format!("tailscale serve https:{} → {target}", entry.port);
+        if let Some(service) = served["service"].as_str() {
+            line.push_str(&format!(", and {service}"));
+        }
+        both(line.clone(), line);
+    } else if seen.serve.proxies.get(&entry.port) == Some(&target) {
         let line = format!("tailscale serve https:{} → {target}", entry.port);
         both(line.clone(), line);
     }
@@ -1686,6 +1752,54 @@ fn remove(
     Ok(())
 }
 
+/// The Tailscale plugin's report moved `name`'s address (its name answers,
+/// or stopped answering): their config's `public_url`, which their `app pair`
+/// reads, then the registry. `switch` gives the new address for the current.
+pub(crate) fn follow_address(
+    name: &str,
+    switch: impl FnOnce(&str) -> Option<String>,
+) -> Result<()> {
+    let directory = muxscope_protocol::state_directory();
+    let Some(entry) = Store::peek(&directory)?.get(name).cloned() else {
+        return Ok(());
+    };
+    if entry.state != State::Ready {
+        return Ok(());
+    }
+    let Some(url) = switch(&entry.public_url) else {
+        return Ok(());
+    };
+    let system = System::from_environment()?;
+    if !system.sudo_without_password()? {
+        bail!("sudo asks for a password; run `muxscope instance update {name}`");
+    }
+    let store = Store::open(&directory)?;
+    let (_, user) = registered(&system, &store, name)?;
+    let home = format!("/home/{name}");
+    system.run(&Cmd::Sudo {
+        args: as_user(
+            name,
+            Some(user.uid),
+            &[
+                format!("{home}/.local/bin/muxscope"),
+                "instance".into(),
+                "set-url".into(),
+                "--home".into(),
+                home.clone(),
+                "--public-url".into(),
+                url.clone(),
+            ],
+        ),
+        tolerate: false,
+    })?;
+    store.update(name, |entry| {
+        entry.public_url = url.clone();
+        true
+    })?;
+    eprintln!("{name}'s address is now {url}");
+    Ok(())
+}
+
 fn rename(store: &Store, name: &str, display_name: &str) -> Result<()> {
     ensure!(
         muxscope_protocol::sharing::valid_display_name(display_name),
@@ -1728,6 +1842,9 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             row["endpoint"].as_str().unwrap_or_default(),
             row["version"].as_str().unwrap_or_default(),
         );
+        if let Some(note) = row["address"]["note"].as_str() {
+            println!("    {note}");
+        }
     }
     Ok(())
 }
@@ -1747,6 +1864,11 @@ pub(crate) fn sudo_without_password() -> Result<bool> {
 
 fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::Value>> {
     let registry = Store::peek(directory)?;
+    // In the worker its own status; in a terminal, the worker's.
+    let tailnet = match crate::tailnet::status() {
+        status if status["plugin"] == "running" => Some(status),
+        _ => crate::tailnet::read(),
+    };
     let artifacts = Artifacts::find(&system.source).ok();
     let passwd = system.passwd()?;
     let mut rows = Vec::new();
@@ -1785,6 +1907,19 @@ fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::
         let current = artifacts
             .as_ref()
             .is_some_and(|artifacts| instance.installed == artifacts.hashes);
+        // The Tailscale plugin's word on their address: its state, and what
+        // the owner should know, such as the one step an approval needs.
+        let address = tailnet.as_ref().and_then(|status| {
+            let target = crate::tailnet::target(status, &format!("instance:{}", instance.name))?;
+            Some(serde_json::json!({
+                "state": target["state"],
+                "service": target["service"],
+                "web_url": target["url"].as_str().map(system::web_url),
+                "port_web_url": target["port_url"].as_str().map(system::web_url),
+                "service_web_url": target["service_url"].as_str().map(system::web_url),
+                "note": target["note"],
+            }))
+        });
         rows.push(serde_json::json!({
             "name": instance.name,
             "display_name": instance.display_name.as_deref().unwrap_or(&instance.name),
@@ -1796,6 +1931,7 @@ fn rows(system: &System, directory: &std::path::Path) -> Result<Vec<serde_json::
             "endpoint": if endpoint { "up" } else { "down" },
             "version": version,
             "current": current,
+            "address": address,
         }));
     }
     Ok(rows)
@@ -2157,10 +2293,40 @@ mod tests {
         let serve =
             Serve::parse(r#"{"Web":{"h:8744":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9"}}}}}"#)
                 .unwrap();
+        let seen = Seen {
+            serve,
+            ..Seen::default()
+        };
         assert!(matches!(
-            serve_step(&serve, 8744).status,
+            serve_step(&seen, "ana", 8744).status,
             Status::Blocked(_)
         ));
+    }
+
+    #[test]
+    fn with_the_tailscale_plugin_its_report_decides_the_serve_steps() {
+        let status = |port_state: &str| {
+            serde_json::json!({"plugin": "running", "node": {}, "targets": [
+                {"id": "instance:ana", "port": 8744, "port_state": port_state}]})
+        };
+        let seen = |status: serde_json::Value| Seen {
+            tailnet: Some(status),
+            ..Seen::default()
+        };
+        let step = serve_step(&seen(status("served")), "ana", 8744);
+        assert_eq!(step.status, Status::Done);
+        let step = serve_step(&seen(status("missing")), "ana", 8744);
+        assert_eq!(step.status, Status::Todo);
+        assert!(matches!(
+            step.cmds[..],
+            [Cmd::Wait(Wait::Tailnet { served: true, .. })]
+        ));
+        assert!(matches!(
+            serve_step(&seen(status("taken")), "ana", 8744).status,
+            Status::Blocked(_)
+        ));
+        let empty = serde_json::json!({"plugin": "running", "node": {}, "targets": []});
+        assert_eq!(serve_step(&seen(empty), "ana", 8744).status, Status::Todo);
     }
 
     #[test]

@@ -160,6 +160,7 @@ main() {
     install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"
     install_binary target/release/muxscope-webhooks "$HOME/.local/bin/muxscope-webhooks"
     install_binary target/release/muxscope-claude-proxy "$HOME/.local/bin/muxscope-claude-proxy"
+    install_binary target/release/muxscope-tailscale "$HOME/.local/bin/muxscope-tailscale"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Muxscope app; this is its core.
         cargo build --release --locked -p muxscope-hud
