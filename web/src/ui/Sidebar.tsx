@@ -1274,6 +1274,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const live = useApp((s) => s.state);
   const [members, setMembers] = useState<string[]>(() => chosen ?? []);
   const [kind, setKind] = useState<AgentKind>(manager || members.length ? "manager" : "agent");
+  // Simple mode: a project and a first message, no type, provider, model, or effort.
+  const simple = useApp((s) => s.simple) && !manager && !members.length;
+  /** What the new agent is asked first, sent once it takes input. */
+  const [firstMessage, setFirstMessage] = useState("");
   // A team's manager starts where its first agent runs, unless a project was named.
   const [query, setQuery] = useState("");
   /** Opened from a project, the dialog offers it alone until asked for others. */
@@ -1327,7 +1331,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   }, [listId, highlighted]);
   const managing = kind === "manager";
   // A project is chosen for a manager, and for an agent whose project was named.
-  const picking = managing || project !== undefined;
+  const picking = managing || simple || project !== undefined;
   const chosenProject = projects?.find((p) => p.name === place);
   const lone = !others && !searching && found.length === 1 && found[0].name === project;
   const projectLabel = managing
@@ -1361,7 +1365,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     if (problem) return;
     setStarting(launchKey(p));
     // A machine's agent is Claude: the server's default may be another provider its image lacks.
-    const launch = { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? "claude" : provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
+    // Simple mode leaves the provider and its model and effort to the server, but for a machine's Claude.
+    const launch = simple
+      ? { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? "claude" : undefined, ...(p.group ? { group: p.group } : {}), prompt: firstMessage }
+      : { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? "claude" : provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -1369,7 +1376,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     if (managing && chosen) store.endSelecting();
     if (outcome.kind === "done") onClose();
   };
-  const pick = (p: LaunchProject) => (managing ? setPlace(p.name) : void start(p));
+  const pick = (p: LaunchProject) => (managing || simple ? setPlace(p.name) : void start(p));
   const findKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -1391,11 +1398,12 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         picking && (
           <>
             {managing && starting !== null && <span className="muted small dialog__note">It reads its brief before Muxscope answers.</span>}
+            {simple && starting !== null && firstMessage.trim() && <span className="muted small dialog__note">It gets your message once it is ready.</span>}
             <Button onClick={onClose}>{starting !== null ? "Close" : "Cancel"}</Button>
             <Button
               variant="primary"
               busy={starting !== null}
-              disabled={!chosenProject || !!problem || starting !== null}
+              disabled={!chosenProject || (!simple && !!problem) || starting !== null}
               label={!managing && chosenProject ? `Start the agent in ${chosenProject.name}` : undefined}
               onClick={() => chosenProject && start(chosenProject)}
             >
@@ -1405,6 +1413,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         )
       }
     >
+      {!simple && (
       <div className="launch-choices">
         {!members.length && (
           <>
@@ -1494,6 +1503,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           </>
         )}
       </div>
+      )}
       <label className="field">
         <span className="field__label">{projectLabel}</span>
         <span className="search">
@@ -1562,9 +1572,9 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
               {!runs(p) && <span className="project-option__live muted small">Claude only</span>}
-              {!managing && starting === launchKey(p) ? (
+              {!managing && !simple && starting === launchKey(p) ? (
                 <Spinner label={`Starting an agent in ${p.name}`} />
-              ) : !managing && p.name === project ? (
+              ) : !managing && !simple && p.name === project ? (
                 <span className="project-option__start">Start</span>
               ) : picking && place === p.name ? (
                 <Check size={16} className="project-option__check" aria-hidden />
@@ -1592,7 +1602,26 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           }}
         />
       )}
-      <p className="muted small">{launchNote(placeKind, managing)}</p>
+      {simple && (
+        <label className="field">
+          <span className="field__label">First message</span>
+          <textarea
+            value={firstMessage}
+            onChange={(e) => setFirstMessage(e.target.value)}
+            rows={3}
+            placeholder="What should it do? (optional)"
+            aria-label="First message"
+            disabled={starting !== null}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && chosenProject && starting === null) {
+                e.preventDefault();
+                void start(chosenProject);
+              }
+            }}
+          />
+        </label>
+      )}
+      {!simple && <p className="muted small">{launchNote(placeKind, managing)}</p>}
     </Dialog>
   );
 }
