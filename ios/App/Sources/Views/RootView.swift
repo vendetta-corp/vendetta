@@ -107,17 +107,48 @@ struct RouteDestination: View {
         switch route {
         case .topic(let topic): ChatView(topic: topic)
         case .project(let project): ProjectView(project: project)
-        case .tasks: TasksView()
-        case .task(let id): TasksView(open: id)
-        case .projectTasks(let project): TasksView(project: project)
-        case .schedules: SchedulesView()
-        case .projectSchedules(let project): SchedulesView(project: project)
-        case .schedule(let id): ScheduleDetailView(id: id)
+        case .tasks: TasksView().modifier(AdvancedNote())
+        case .task(let id): TasksView(open: id).modifier(AdvancedNote())
+        case .projectTasks(let project): TasksView(project: project).modifier(AdvancedNote())
+        case .schedules: SchedulesView().modifier(AdvancedNote())
+        case .projectSchedules(let project): SchedulesView(project: project).modifier(AdvancedNote())
+        case .schedule(let id): ScheduleDetailView(id: id).modifier(AdvancedNote())
         case .settings: SettingsView()
         case .people: PeopleView()
         case .sharing: SharesView()
-        case .claudeLogin: ClaudeLoginView()
-        case .overview: CanvasScreen()
+        case .claudeLogin: ClaudeLoginView().modifier(AdvancedNote())
+        case .overview: CanvasScreen().modifier(AdvancedNote())
+        }
+    }
+}
+
+/// A screen Simple mode leaves out, reached by a link or a notification
+/// anyway: it opens as usual, under a note saying so with the switch.
+struct AdvancedNote: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            if model.simple {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(Quiet.ink2)
+                    Text("This is in Advanced mode.")
+                        .font(Quiet.Fonts.rowSecondary)
+                        .foregroundStyle(Quiet.ink)
+                    Spacer(minLength: 4)
+                    Button("Switch to Advanced") {
+                        Haptics.select()
+                        withAnimation(.quietMotion) { model.simple = false }
+                    }
+                    .font(Quiet.Fonts.rowSecondary.weight(.semibold))
+                    .accessibilityIdentifier("advanced-note-switch")
+                }
+                .padding(.horizontal, Quiet.Metrics.gutter)
+                .padding(.vertical, 10)
+                .background(Quiet.paper2)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("advanced-note")
+            }
         }
     }
 }
