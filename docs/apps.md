@@ -200,11 +200,13 @@ unsigned IPA, signs it with each signing identity (`ios/scripts/ci-sign.sh`, usi
 (`ios/scripts/publish-ota.py`):
 
 ```
-https://ipa.gngeorgiev.dev/<prefix>/dev.gngeorgiev.muxscope/<version>/<build>/<sha256>.html
+https://ipa.gngeorgiev.dev/<prefix>/<version>/<build>/<sha256>.html
 ```
 
 Each identity signs with its own profile's bundle ID, team, and push environment, so each
-phone gets its own link: `adhoc` is the owner's iPhone and `adhoc-2` a second phone's. The links are in the run's `summary.txt` on the `ci-logs` branch (`install NAME: URL`). The
+phone gets its own link: prefix `adhoc/dev.gngeorgiev.muxscope` is the owner's iPhone and
+`adhoc/dev.gngeorgiev.muxscope-2` a second phone's. The links are in the run's `summary.txt` on
+the `ci-logs` branch (`install NAME: URL`). The
 version is `VERSION` plus the build, and the build is the run number plus 34.
 Signing runs whenever an IPA was built, even if a test failed.
 
@@ -219,7 +221,7 @@ To add an identity, put its `adhoc.p12`, `adhoc.password`, and `adhoc.mobileprov
 folder and store it under its own prefix, with a Forgejo token on stdin:
 
 ```sh
-ios/scripts/set-signing-secret.py second /path/to/folder adhoc-2 < forgejo-token
+ios/scripts/set-signing-secret.py second /path/to/folder adhoc/dev.gngeorgiev.muxscope-2 < forgejo-token
 ```
 
 The next run signs with it too. Run the workflow by hand with `test_prefix` (for
