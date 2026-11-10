@@ -67,7 +67,7 @@ messaging is explicitly configured.
 - `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
-- `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each machine, each instance's host Claude and machines) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each machine, each instance's host Claude and machines) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `git.rs` is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -501,6 +501,14 @@ messaging is explicitly configured.
   refreshes the login (`claude auth status`, once per expiry). Every target's Claude runs
   socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
   file; machines keep their own network for the agents' work.
+- The admin's git login never leaves `muxscope-claude-proxy` either: its token comes from the
+  configured `TokenSource` (run as the admin, with the host's `env` and the session bus), is held
+  in memory only, and goes only to `https://HOST` for a configured host. A target reaches it only
+  through its own `git.sock` (`SO_PEERCRED`), which forwards only git's smart-HTTP clone, fetch, and
+  push for `OWNER/REPO` (no push with `push = false`), drops the client's credentials and the
+  host's cookies, and never answers `401`. An instance's git config includes the proxy's
+  `gitconfig` once (`--git proxy`, the default) or not at all (`--git own`); a machine's
+  `/etc/gitconfig` includes the mounted one.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,
@@ -581,6 +589,13 @@ allow list, the token swap, real Claude in socket mode with the Mod in its own n
 namespace, refresh, a failed refresh, the plugin's restart, a target's removal, and no token in
 any log; machine changes run `tests/machines.py`, whose machines reach a host model only through
 the proxy, after the image build's check.
+Git proxy changes also run `python3 tests/git_proxy.py`, which has an owned worker supervise the
+real plugin on a synthetic token command and a loopback stand-in git host (`git http-backend` behind
+a Basic login check): real git clones, lists, and pushes through a target's `git.sock` by https and
+ssh remotes, a `push = false` host, refusals that never reach the host, the host's cookies kept back,
+a rotated token loaded again, a failing token command, the status, the target's removal, and no
+token in any log; `tests/machines.py` pushes from inside a machine, and `tests/instances.py`
+checks the git step.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.

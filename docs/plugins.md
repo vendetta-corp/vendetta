@@ -18,7 +18,7 @@ plugin can ask but never decide.
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Muxscope and its plugins offer by name | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
-| `claude-proxy` | Your Claude login for machines and instances, through one Unix socket each, never a copy | `[plugins.claude-proxy]` | [Machines](machines.md#your-claude-login) |
+| `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
@@ -31,6 +31,45 @@ yourself.
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
 different thing: they run inside an agent to report its status. See
 [Install](install.md#provider-integrations).
+
+### Claude proxy
+
+```toml
+[plugins.claude-proxy]
+# credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written
+# claude = "~/.local/bin/claude"               # runs `claude auth status` near expiry
+
+# Your git login for a host, for every machine and every instance that takes it.
+[plugins.claude-proxy.git.hosts."git.example.dev"]
+username = "you"
+token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }
+env = { PROTON_PASS_AGENT_REASON = "Muxscope git proxy" }  # set for the command only
+push = true                                    # false: clone and fetch only
+```
+
+The token command runs as you, in the plugin, on the first git request; its output is
+kept in memory only, never written or logged, and its stderr is dropped. It runs with
+the plugin's environment, each `env` variable over it, and, when neither names one, your
+session bus (`DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`), which a password manager
+needs: set its settings (for Proton Pass, `PROTON_PASS_KEY_PROVIDER` and
+`PROTON_PASS_LINUX_KEYRING`) in `env`. A command that fails is not run again for 30
+seconds; git sees `502` and the plugin's log says the login is unavailable. A token the host
+refuses (`401`) is loaded again once it is 15 seconds old; git sees `403` until then.
+Change the command to change the token, then restart the worker.
+
+Each target (a machine, an instance's host, an instance's machine) gets `git.sock` and a
+`gitconfig` beside `claude.sock`. The `gitconfig` sends each listed host's `https://`,
+`ssh://git@`, and `git@HOST:` remotes to `http://muxscope-git/HOST/` through `git.sock`
+as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
+git's clone, fetch, and push requests (`info/refs`, `git-upload-pack`,
+`git-receive-pack`) for `OWNER/REPO` on a listed host. It drops the client's
+credentials, cookies, and framing, adds `Authorization: Basic` with your username and
+token, and streams to `https://HOST`. It answers itself with `403` for anything else
+(the host's API, Git LFS, a push to a host with `push = false`), and keeps the host's
+cookies and challenges from the client. Each target has at most 8 git connections, a
+uid 24, and the plugin 64. Each request is logged with its target, host, repo, status,
+and size, never a header or body. See [machines](machines.md#your-git-login) and
+[instances](instances.md#git).
 
 ## Turning one on
 

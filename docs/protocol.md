@@ -676,19 +676,21 @@ that it is set. Never set it outside tests.
 ## Claude proxy
 
 The `claude-proxy` plugin serves the admin's Claude login to each target (a machine, an
-instance's host Claude, an instance's machine) on a Unix socket of its own. These carry
-names, states, and counts, never a token.
+instance's host Claude, an instance's machine) on a Unix socket of its own, and with
+`[plugins.claude-proxy.git]` the admin's git login on another beside it
+([plugins](plugins.md#claude-proxy)). These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine"\|"instance", instance, machine, dir, uid}]}`: each target's socket folder and the uid its peer must have: the admin's machines, each instance's host Claude, and each instance's machines, as the admin's link lists them or `claude_target` asked. Empty on an instance. |
+| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine"\|"instance", instance, machine, dir, inside, uid, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/muxscope-claude` in a machine), the uid its peer must have, and which logins it gets: the admin's machines, each instance's host and machines (as the admin's link lists them or `claude_target` asked) when the instance takes the admin's Claude or git login. Empty on an instance. |
+| `claude_proxy_sync {}` | any | Publishes `claude_proxy`, so the plugin rereads its targets now; `muxscope machine` calls it before a machine starts. `{}`. |
 | `claude_target {machine}` | any, on an instance (`muxscope machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
 | `claude_proxy_report {source, targets}` | the supervised `claude-proxy` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
 | `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. Each target: `{id, kind, instance, machine, state, last_used_ms,
-requests, input_tokens, output_tokens, error}`, `state` one of `waiting`, `ready`,
+requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms}`, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another uid in the
 last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and

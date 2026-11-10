@@ -7,7 +7,8 @@ apps. Projects stay local unless you list them.
 
 Inside, Claude Code runs with `bypassPermissions`: it never asks for approval, and the
 container is the boundary. It uses your Claude login through the [Claude
-proxy](#your-claude-login): no token is ever inside the machine.
+proxy](#your-claude-login), and git to your git hosts uses your [git
+login](#your-git-login): no token is ever inside the machine.
 
 ## Set up
 
@@ -118,6 +119,24 @@ Anthropic, streamed. Everything else is refused.
   forwarder inside the machine, which relays it to the same socket. In token mode
   Claude does not fetch your account's policy.
 - Unix socket paths are at most 107 bytes: keep `XDG_STATE_HOME` short.
+
+## Your git login
+
+With `[plugins.claude-proxy.git]` (see [plugins](plugins.md#claude-proxy)), the same
+plugin serves your git login for the hosts it lists. Each machine's folder gets `git.sock`
+and a `gitconfig`, which the image's `/etc/gitconfig` includes. It rewrites each host's
+`https://HOST/`, `ssh://git@HOST/`, and `git@HOST:` remotes to `http://muxscope-git/HOST/`,
+reached through `git.sock` as a SOCKS proxy. The proxy adds your token and forwards only
+git's clone, fetch, and push (smart HTTP) to `https://HOST`. Everything else is refused,
+Git LFS included.
+
+- Agents in a machine clone, fetch, and push every repo your login can, as you. A host with
+  `push = false` takes clones and fetches only.
+- A machine made with the git login has its clone's `origin` set to your repo's own
+  remote when that remote is on one of the hosts, so agents can `git push origin`. An older
+  machine's `origin` stays your repo's path.
+- `muxscope claude-proxy status` counts each machine's git requests and refusals.
+- Without the plugin's git table, git in a machine has no login, as before.
 
 ## Branches
 
