@@ -7235,8 +7235,8 @@ button.task__body:hover {
   .message__actions {
     opacity: 1;
   }
-  :root.js .row__delete {
-    opacity: 1;
+  .row:has(> .row__more) .row__body {
+    padding-right: 28px;
   }
 }
 @media (pointer: coarse) {
@@ -7246,8 +7246,14 @@ button.task__body:hover {
   .message__actions {
     opacity: 1;
   }
-  :root.js .row__delete {
-    opacity: 1;
+  /* A finger deletes by swiping the row or from its menu, as on iOS: shown always, the button sat over the row's words. */
+  .row .row__delete,
+  .row span.row__delete {
+    display: none;
+  }
+  /* Its actions button always shows here: the row's words end before it. */
+  .row:has(> .row__more) .row__body {
+    padding-right: 28px;
   }
 }
 @media (max-width: 600px) {
