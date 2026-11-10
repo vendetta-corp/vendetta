@@ -678,17 +678,19 @@ def main():
                 found = next((f for f in seen if predicate(f)), None)
                 return found or client.until(lambda f: seen.append(f) or predicate(f), description, timeout)
 
-            def notice(start):
-                return frame(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
-                             and f['message']['text'].startswith(start), f'notice {start!r}')['message']
-
             # One clip fails: the send fails whole and nothing reaches the agent.
             received.clear()
             failed = send_spoken('owned-spoken-fails', [clip(2, [1]), clip(FAILS, [2])])
             assert failed['type'] == 'sent', failed
             outcome = frame(lambda f: f['type'] == 'outcome' and f['id'] == failed['id'], 'outcome')
             assert outcome['outcome'] == 'rejected', outcome
-            notice('Transcribing the spoken note of mark 2 failed')
+            # Why rides on the message itself, in a second outcome (docs/app-protocol.md): no notice.
+            why = frame(lambda f: f['type'] == 'outcome' and f['id'] == failed['id'] and f.get('reason'),
+                        'the refusal reason')
+            assert why['reason'].startswith('Transcribing the spoken note of mark 2 failed'), why
+            assert not any(f['type'] == 'message' and f['message'].get('topic') == chat
+                           and f['message']['from'] != 'owner'
+                           and f['message']['text'].startswith('Transcribing') for f in seen), 'a notice in the chat'
             assert not received, received
             print('PASS a failing clip fails the spoken send whole; nothing reaches the agent')
 
