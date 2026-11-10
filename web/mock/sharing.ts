@@ -286,7 +286,7 @@ export function createSharing(d: SharingDeps) {
       if (run !== generation) return;
       job.step = steps[i];
       if (failAt === steps[i]) {
-        Object.assign(job, { state: "failed", error: `${steps[i]}: exit status 1\n${failAt === "image" ? "podman build: no space left on device" : "the command failed"}`, ended_ms: Date.now() });
+        Object.assign(job, { state: "failed", error: failAt === "clone" ? `== ${target}: clone ==\nfatal: repository 'http://muxscope-git/${target}.git/' not found` : `${steps[i]}: exit status 1\n${failAt === "image" ? "podman build: no space left on device" : "the command failed"}`, ended_ms: Date.now() });
         return announceJobs();
       }
       if (i === steps.length - 1) {

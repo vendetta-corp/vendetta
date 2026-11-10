@@ -528,3 +528,15 @@ export const endedText = (ended: { by: string; what: string }): string => `${end
 export function repeatsEnded(text: string, recent: { by: string }[]): boolean {
   return recent.some((r) => text.startsWith(`${r.by} stopped sharing `));
 }
+
+/**
+ * What a failed job means, in a sentence for Simple mode; its log stays
+ * behind Details. Only a project's creation has more than a generic one.
+ */
+export function plainJobFailure(kind: string, error = ""): string {
+  if (kind !== "project_create") return "That didn't work.";
+  if (/not found|could not read Username|Authentication failed|\b40[13]\b/i.test(error)) return "That repository wasn't found, or you can't reach it.";
+  if (/already exists/i.test(error)) return "A project with that name already exists.";
+  if (/No space left/i.test(error)) return "This computer is out of disk space.";
+  return "Making the project didn't work.";
+}

@@ -157,6 +157,22 @@ for (const size of sizes) {
       await expect(sheet.getByRole("textbox", { name: /URL/ })).toBeVisible();
     });
 
+    test(`a failed clone says so plainly, its log behind Details (${size.name})`, async ({ page }) => {
+      await open(page, "#/", ["/sharing?on", "/sharing/job-fail?step=clone"]);
+      await press(page.locator(".sidebar").getByRole("button", { name: "More" }).first());
+      await press(page.getByRole("menuitem", { name: "New project" }));
+      const sheet = page.locator("dialog[open]").last();
+      await press(sheet.getByRole("button", { name: "Copy from a Git URL instead" }));
+      await sheet.getByRole("textbox", { name: /URL/ }).fill("https://git.example.com/me/nowhere.git");
+      await press(sheet.getByRole("button", { name: "Create" }));
+      await expect(sheet.getByText("That repository wasn't found, or you can't reach it.")).toBeVisible({ timeout: 15_000 });
+      const log = sheet.locator(".job__error");
+      await expect(log).toBeHidden();
+      await press(sheet.getByText("Details", { exact: true }));
+      await expect(log).toContainText("not found");
+      await shot(page, "clone-failed");
+    });
+
     test(`the Machine sheet is its state, Start or Stop, and Remove (${size.name})`, async ({ page }) => {
       await open(page, "#/project/groceries", ["/sharing?on"]);
       const main = page.getByRole("main", { name: "groceries" });
