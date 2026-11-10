@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""The Tailscale plugin against stand-ins: never the real tailscale, sudo, or tailnet.
+
+An owned worker supervises the real `muxscope-tailscale` with the stand-in
+`tailscale` and `curl` (tests/stand_in_instances.py), whose `approved` file
+says which service names answer, and `muxscope instance` makes an instance on
+the stand-ins' fake root. Checked: the admin's port entry taken over and every
+other entry left alone; an instance served by port and by name through the
+plugin, never by `muxscope` itself; a name waiting for approval, with the
+one-time step, while the port address stays in use; the switch once it
+answers (the registry, their config, the admin's config); the fallback to the
+port when it stops answering and on an untagged node; and removal clearing
+only the instance's entries.
+"""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import owned_worker  # noqa: E402
+from instances import Fixture, check, free_port  # noqa: E402
+
+OTHERS = {
+    'TCP': {'443': {'HTTPS': True}, '6984': {'HTTPS': True}},
+    'Web': {
+        'arch.test.ts.net:443': {'Handlers': {'/fermata/': {'Path': '/srv/fermata'}}},
+        'arch.test.ts.net:6984': {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:5984'}}},
+    },
+}
+
+
+def wait(what, ready, timeout=60):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = ready()
+        if value:
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError(f'timed out waiting for {what}')
+        time.sleep(0.2)
+
+
+def target(control, id):
+    status = control.call('tailnet')
+    if status.get('plugin') != 'running':
+        return None
+    return next((t for t in status['targets'] if t['id'] == id), None)
+
+
+def scenario(fixture, control, admin_port):
+    base = fixture.base
+    serve_file = base / 'serve.json'
+
+    def serve():
+        return json.loads(serve_file.read_text())
+
+    def others_kept():
+        now = serve()
+        for port, entry in OTHERS['TCP'].items():
+            check(now['TCP'].get(port) == entry, f'port {port} changed: {now}')
+        for host, entry in OTHERS['Web'].items():
+            check(now['Web'].get(host) == entry, f'{host} changed: {now}')
+
+    def sync():
+        control.call('tailscale_sync')
+
+    # The admin's existing port entry is taken over; its name waits.
+    admin = wait('the admin target', lambda: (t := target(control, 'admin')) and
+                 t.get('state') == 'waiting' and t)
+    check(admin['port_state'] == 'served' and admin['service'] == 'svc:muxscope', admin)
+    check(admin['host'] == 'muxscope.test.ts.net', admin)
+    check(admin['url'] == f'wss://arch.test.ts.net:{admin_port}/v1', admin)
+    check('waiting for approval' in admin['note'] and
+          'https://login.tailscale.com/admin/services' in admin['note'] and
+          '"svc:muxscope": ["tag:server"]' in admin['note'], admin['note'])
+    others_kept()
+    check(serve()['Services']['svc:muxscope']['Web']['muxscope.test.ts.net:443']['Handlers']['/']
+          ['Proxy'] == f'http://127.0.0.1:{admin_port}', serve())
+
+    # An instance: served by the plugin, at its port and its name.
+    port = free_port()
+    fixture.commands()
+    fixture.run('add', 'ana', '--port', str(port))
+    logged = fixture.commands()
+    check(not [c for c in logged if c.startswith('sudo tailscale')],
+          f'muxscope ran tailscale itself: {logged}')
+    check(f'tailscale serve --bg --https={port} http://127.0.0.1:{port}' in logged, logged)
+    check(any(c.startswith('tailscale serve --service=svc:muxscope-ana --https=443') for c in logged),
+          logged)
+    others_kept()
+    port_url = f'wss://arch.test.ts.net:{port}/v1'
+    name_url = 'wss://muxscope-ana.test.ts.net/v1'
+    check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
+    config = fixture.root / 'home/ana/.config/muxscope/config.toml'
+    check(f'public_url = "{port_url}"' in config.read_text(), config.read_text())
+    row = wait('ana waiting', lambda: (r := fixture.listed()['ana'])['address'] and
+               r['address']['state'] == 'waiting' and r)
+    check(row['web'] == f'https://arch.test.ts.net:{port}/', row)
+    note = row['address']['note']
+    check('muxscope-ana.test.ts.net is waiting for approval' in note and
+          '"svc:muxscope-ana": ["tag:server"]' in note and
+          f'Until then: https://arch.test.ts.net:{port}/' in note, note)
+    listed = fixture.run('list').stdout
+    check('waiting for approval' in listed, listed)
+    app_row = control.call('instances')['instances'][0]
+    check(app_row['address']['state'] == 'waiting' and app_row['address']['note'] == note, app_row)
+
+    # Approved: the name answers, and becomes their address; the port stays served.
+    (base / 'approved').write_text('muxscope-ana.test.ts.net\n')
+    sync()
+    wait('ana switched', lambda: fixture.entry('ana')['public_url'] == name_url)
+    wait('their config switched', lambda: f'public_url = "{name_url}"' in config.read_text())
+    row = fixture.listed()['ana']
+    check(row['address']['state'] == 'answering' and row['web'] == 'https://muxscope-ana.test.ts.net/',
+          row)
+    check(f'the port address https://arch.test.ts.net:{port}/ keeps working' in row['address']['note'], row)
+    check(serve()['Web'][f'arch.test.ts.net:{port}']['Handlers']['/']['Proxy'] ==
+          f'http://127.0.0.1:{port}', 'the port entry went')
+
+    # The admin's name approved too: their own config's public_url follows.
+    (base / 'approved').write_text('muxscope-ana.test.ts.net\nmuxscope.test.ts.net\n')
+    sync()
+    wait('the admin switched',
+         lambda: 'public_url = "wss://muxscope.test.ts.net/v1"' in fixture.config.read_text())
+    check('[plugins.tailscale]' in fixture.config.read_text(), 'the rest of the config went')
+    check(f'arch.test.ts.net:{admin_port}' in serve()['Web'], 'the admin port entry went')
+
+    # The name stops answering: after three misses, back to the port.
+    (base / 'approved').write_text('muxscope.test.ts.net\n')
+    sync()
+    time.sleep(1)
+    check(fixture.entry('ana')['public_url'] == name_url, 'one miss switched back')
+    for _ in range(3):
+        sync()
+        time.sleep(0.5)
+    wait('ana back on the port', lambda: fixture.entry('ana')['public_url'] == port_url, timeout=90)
+    wait('their config back', lambda: f'public_url = "{port_url}"' in config.read_text())
+
+    # An untagged node: no names at all, and the port in use.
+    (base / 'tags').write_text('')
+    sync()
+    row = wait('unavailable', lambda: (r := fixture.listed()['ana'])['address']['state'] ==
+               'unavailable' and r)
+    check('needs a tagged host' in row['address']['note'] or 'no tag' in row['address']['note'], row)
+    check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
+    (base / 'tags').write_text('tag:server\n')
+
+    # A port someone else serves is never taken.
+    blocked = free_port()
+    now = serve()
+    now['TCP'][str(blocked)] = {'HTTPS': True}
+    now['Web'][f'arch.test.ts.net:{blocked}'] = {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:9'}}}
+    serve_file.write_text(json.dumps(now))
+    failed = fixture.run('add', 'cat', '--port', str(blocked), ok=False)
+    said = failed.stdout + failed.stderr
+    check(f'served to http://127.0.0.1:9' in said or f'Port {blocked} is in use' in said, said)
+
+    # Removal clears only the instance's entries.
+    fixture.commands()
+    fixture.run('remove', 'ana', '--confirm', 'ana')
+    logged = fixture.commands()
+    check(not [c for c in logged if c.startswith('sudo tailscale')], logged)
+    now = serve()
+    check('svc:muxscope-ana' not in now.get('Services', {}), now)
+    check(f'arch.test.ts.net:{port}' not in now['Web'], now)
+    check(f'arch.test.ts.net:{admin_port}' in now['Web'] and 'svc:muxscope' in now['Services'], now)
+    check(f'arch.test.ts.net:{blocked}' in now['Web'], 'another entry went')
+    others_kept()
+    print('tailscale: ok')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--binary', default=str(HERE.parent / 'target/debug/muxscope'))
+    options = parser.parse_args()
+    binary = Path(options.binary).resolve()
+    plugin = binary.parent / 'muxscope-tailscale'
+    check(plugin.exists(), f'build {plugin} first')
+    with tempfile.TemporaryDirectory(prefix='mx-tailscale-', dir=HERE.parent / 'target') as base:
+        base = Path(base)
+        fixture = Fixture(base, binary)
+        runtime = Path(tempfile.mkdtemp(prefix='mxt-'))
+        try:
+            (base / 'bin/curl').symlink_to(HERE / 'stand_in_instances.py')
+            (base / 'tags').write_text('tag:server\n')
+            admin_port = free_port()
+            served = json.loads(json.dumps(OTHERS))
+            served['TCP'][str(admin_port)] = {'HTTPS': True}
+            served['Web'][f'arch.test.ts.net:{admin_port}'] = {
+                'Handlers': {'/': {'Proxy': f'http://127.0.0.1:{admin_port}'}}}
+            (base / 'serve.json').write_text(json.dumps(served))
+            fixture.config.write_text(
+                f'[plugins.messaging.app]\nlisten = "127.0.0.1:{admin_port}"\n'
+                f'public_url = "wss://arch.test.ts.net:{admin_port}/v1"\n\n'
+                '[plugins.tailscale]\n'
+                f'command = ["{plugin}"]\n'
+                f'tailscale = ["{base}/bin/tailscale"]\n'
+                f'curl = "{base}/bin/curl"\n')
+            (runtime / 'run').mkdir(mode=0o700)
+            fixture.env['XDG_RUNTIME_DIR'] = str(runtime / 'run')
+            fixture.env['XDG_CONFIG_HOME'] = str(base / 'xdg-config')
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(owned_worker.worker(
+                    binary, runtime / 'no-tmux.sock', fixture.config, fixture.env,
+                    base / 'worker.log'))
+                control = owned_worker.Control(fixture.env, name='app')
+                try:
+                    scenario(fixture, control, admin_port)
+                except BaseException:
+                    print((base / 'worker.log').read_text(errors='replace')[-6000:], file=sys.stderr)
+                    raise
+        finally:
+            fixture.stop_workers()
+            shutil.rmtree(runtime, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except AssertionError as error:
+        print(f'tailscale: FAILED: {error}', file=sys.stderr)
+        sys.exit(1)
