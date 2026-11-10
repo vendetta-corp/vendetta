@@ -2052,3 +2052,54 @@ fn a_burst_of_calls_waits_its_turn_and_every_one_is_answered() {
         "a refused call ran"
     );
 }
+
+/// A project another person shares is a group here before it has any agent,
+/// named for its sharer, so the person sees it and can start one there.
+#[test]
+fn a_received_project_with_no_agents_is_a_group_named_for_its_sharer() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let _calls = fake_control(socket_path.clone(), |method, _| match method {
+        "shares" => Some(Ok(json!({"given": [], "received": [
+            {"id": "s-1", "project": "qa-hello", "person": "test", "by": "Test", "state": "linked"}
+        ]}))),
+        "people" => Some(Ok(
+            json!({"me": {"name": "qa1", "display_name": "QA", "admin": false},
+                                   "people": []}),
+        )),
+        _ => Some(Ok(json!({}))),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()), false);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"shares","request":"s","action":"list"}),
+    );
+    let mut group = None;
+    let mut listed = None;
+    for _ in 0..200 {
+        let value = next(&mut socket);
+        if value["type"] == "group" && value["group"]["name"] == "qa-hello" {
+            group = Some(value["group"].clone());
+        }
+        if value["type"] == "shares_result" {
+            listed = Some(value["value"].clone());
+        }
+        if group.is_some() && listed.is_some() {
+            break;
+        }
+    }
+    let (group, listed) = (
+        group.expect("no group event"),
+        listed.expect("no shares reply"),
+    );
+    assert_eq!(group["shared_by"], "Test", "{group}");
+    assert_eq!(listed["received"][0]["group"], group["id"], "{listed}");
+    // Asked again, it is the same group.
+    write(
+        &mut socket,
+        json!({"type":"shares","request":"t","action":"list"}),
+    );
+    let again = next_of(&mut socket, "shares_result");
+    assert_eq!(again["value"]["received"][0]["group"], group["id"]);
+}

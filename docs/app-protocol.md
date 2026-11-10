@@ -649,7 +649,9 @@ does `people` and `shares`, and `jobs_result`'s `value` is `{jobs}`.
 `shares {request, action, args?}` replies `shares_result` the same way:
 
 - `list` → `{given: [{id, project, person, name, created_ms}], received: [{id, project,
-  group?, by, state}]}`.
+  group?, by, state}]}`. Each received project is a group here (`group`, its `shared_by`
+  the sharer) whether or not any agent ran in it yet: list it, and offer it in New agent
+  while `state` is `linked`; an agent started with its `group` starts at the sharer's.
 - `share {project, person}`: a whole container project, in full (`not_container`
   otherwise; clients offer Share only on those). The share sheet is per project: pick a
   person, Share, and the current shares with Remove.

@@ -75,6 +75,8 @@ final class MockSharing: @unchecked Sendable {
         received = [
             ["id": "r-ana-recipes", "project": "recipes", "group": "g-peer-ana-recipes", "person": "ana", "by": "Ana"],
             ["id": "r-boris-trip", "project": "trip", "group": "g-peer-boris-trip", "person": "boris", "by": "Boris"],
+            // Shared before any agent ran in it: listed all the same.
+            ["id": "r-ana-qa-hello", "project": "qa-hello", "group": "g-peer-ana-qa-hello", "person": "ana", "by": "Ana"],
         ]
         instances = [
             [
@@ -112,6 +114,7 @@ final class MockSharing: @unchecked Sendable {
         receivedGroups = [
             ["id": "g-peer-ana-recipes", "name": "recipes", "shared_by": "Ana", "machine": ["name": "recipes", "state": "running"]],
             ["id": "g-peer-boris-trip", "name": "trip", "shared_by": "Boris", "machine": ["name": "trip", "state": "running"]],
+            ["id": "g-peer-ana-qa-hello", "name": "qa-hello", "shared_by": "Ana"],
         ]
         receivedTopics = [
             ("ts1", "Meal plan", "idle", "g-peer-ana-recipes"), ("ts2", "Shopping list", "running", "g-peer-ana-recipes"),

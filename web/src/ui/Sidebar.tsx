@@ -5,7 +5,7 @@ import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, CalendarClock, Check,
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
-import { type Choice, choiceArgs, keepChoice, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, startable, stateLabel, toolText } from "../kit/models";
 import { groupingQuestions, isResolvedMenu } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
@@ -1164,7 +1164,11 @@ function liveIn(state: chat.ChatState): Map<string, number> {
 export function NewAgentDialog({ project, members: chosen, manager = false, onClose }: { project?: string; members?: string[]; manager?: boolean; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
   const containers = useApp((s) => s.containers[""]);
-  const projects = useMemo(() => (listed ? launchProjects(listed, containers ?? []) : containers?.length ? launchProjects([], containers) : undefined), [listed, containers]);
+  const received = useApp((s) => s.state.shares?.received);
+  const projects = useMemo(
+    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], manager ? [] : (received ?? [])) : undefined),
+    [listed, containers, received, manager],
+  );
   /** A project made here, then offered with the others. */
   const [making, setMaking] = useState(false);
   const projectsError = useApp((s) => s.projectsError);
@@ -1249,10 +1253,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   };
   /** Enter in a typed model's field moves on to the project. */
   const toProject = () => projectField.current?.focus();
-  const start = async (p: { name: string; cwd: string }) => {
+  const start = async (p: LaunchProject) => {
     if (problem) return;
-    setStarting(p.name);
-    const launch = { project: p.name, cwd: p.cwd, provider: provider || undefined, ...choiceArgs(choice) };
+    setStarting(launchKey(p));
+    const launch = { project: p.name, cwd: p.cwd, provider: provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -1260,7 +1264,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     if (managing && chosen) store.endSelecting();
     if (outcome.kind === "done") onClose();
   };
-  const pick = (p: { name: string; cwd: string }) => (managing ? setPlace(p.name) : void start(p));
+  const pick = (p: LaunchProject) => (managing ? setPlace(p.name) : void start(p));
   const findKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -1439,7 +1443,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               id={`${listId}-${i}`}
               aria-selected={managing ? isPlace : i === highlighted}
               tabIndex={-1}
-              key={p.name}
+              key={launchKey(p)}
               className={cx("project-option", i === highlighted && "is-active", isPlace && "is-chosen")}
               disabled={starting !== null}
               onMouseMove={() => i !== highlighted && setActive(i)}
@@ -1448,10 +1452,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               <Folder size={16} aria-hidden />
               <span className="project-option__text">
                 <span className="project-option__name">{highlight(p.name, query)}</span>
-                <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>
+                {p.by ? <span className="muted small">Shared by {p.by}</span> : <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
-              {!managing && starting === p.name ? (
+              {!managing && starting === launchKey(p) ? (
                 <Spinner label={`Starting an agent in ${p.name}`} />
               ) : !managing && p.name === project ? (
                 <span className="project-option__start">Start</span>

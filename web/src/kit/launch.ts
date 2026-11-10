@@ -119,10 +119,10 @@ export function shortPath(path: string): string {
  * name containing it, then a folder containing it, each in the server's order
  * (most recently used first). Every project, in that order, without a search.
  */
-export function rankProjects(projects: readonly ProjectSession[], query: string): ProjectSession[] {
+export function rankProjects<P extends ProjectSession>(projects: readonly P[], query: string): P[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...projects];
-  const tiers: ProjectSession[][] = [[], [], []];
+  const tiers: P[][] = [[], [], []];
   for (const project of projects) {
     const name = project.name.toLowerCase();
     if (name.startsWith(q)) tiers[0].push(project);
@@ -137,8 +137,17 @@ export function rankProjects(projects: readonly ProjectSession[], query: string)
  * container projects it does not list yet, as a fresh Muxscope has none of
  * the first until an agent starts in one. One being made is not ready to.
  */
-export function launchProjects(projects: readonly ProjectSession[], containers: readonly Wire.ContainerProject[]): ProjectSession[] {
+export function launchProjects(projects: readonly ProjectSession[], containers: readonly Wire.ContainerProject[], received: readonly Wire.ReceivedShare[] = []): LaunchProject[] {
   const listed = new Set(projects.map((p) => p.name));
   const ready = containers.filter((c) => c.state !== "absent" && c.repo && !listed.has(c.name));
-  return [...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo }))];
+  // Projects others share with this person, agents or not, while their Muxscope is linked:
+  // an agent there starts at the sharer's, named by the project's group here.
+  const shared = received.filter((r): r is Wire.ReceivedShare & { group: string } => !!r.group && r.state === "linked");
+  return [...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo })), ...shared.map((r) => ({ name: r.project, cwd: "", group: r.group, by: r.by }))];
 }
+
+/** A project a new agent can start in; one another person shares names its `group` here and who shares it. */
+export type LaunchProject = ProjectSession & { group?: string; by?: string };
+
+/** A project's key among those offered: a shared one may have an own one's name. */
+export const launchKey = (p: LaunchProject) => p.group ?? p.name;

@@ -274,7 +274,7 @@ fn jobs(value: &Value) -> Value {
 
 /// `shares {}` with each received project's group here.
 fn shares(shared: &Shared, value: &Value) -> Value {
-    let hub = shared.hub.lock();
+    let mut hub = shared.hub.lock();
     let given: Vec<wire::Share> = value["given"]
         .as_array()
         .into_iter()
@@ -287,15 +287,35 @@ fn shares(shared: &Shared, value: &Value) -> Value {
         .flatten()
         .filter_map(|share| {
             let mut share = share.clone();
+            // Each received project is a group here, agents or not, so the
+            // person can see it and start one there.
             if let (Some(person), Some(project)) =
                 (share["person"].as_str(), share["project"].as_str())
-                && let Some(group) = hub.group_of(&crate::shared_project(person, project))
             {
-                share["group"] = json!(group);
+                let key = crate::shared_project(person, project);
+                let by = share["by"].as_str().unwrap_or(person).to_owned();
+                match hub.received_group(&key, &by) {
+                    Ok(group) => share["group"] = json!(group),
+                    Err(error) => eprintln!("app: no group for a received project: {error:#}"),
+                }
             }
             serde_json::from_value(share).ok()
         })
         .collect();
+    let current = value["received"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|share| {
+            Some(crate::shared_project(
+                share["person"].as_str()?,
+                share["project"].as_str()?,
+            ))
+        })
+        .collect();
+    hub.keep_received(&current);
+    drop(hub);
+    shared.hub.changed.notify_all();
     json!(wire::Shares { given, received })
 }
 

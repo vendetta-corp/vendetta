@@ -185,4 +185,17 @@ final class NewAgentTests: XCTestCase {
     func testNoSessionsIsAnEmptyList() {
         XCTAssertEqual(ProjectSession.list(["sessions": []]), [])
     }
+
+    func testAProjectSharedBeforeAnyAgentRanIsOfferedByItsGroupWhileLinked() {
+        let received = [
+            WireReceivedShare(id: "s1", project: "qa-hello", group: "g7", by: "Test", state: .linked),
+            WireReceivedShare(id: "s2", project: "trip", group: "g8", by: "Boris", state: .unreachable),
+            WireReceivedShare(id: "s3", project: "nogroup", group: nil, by: "Ana", state: .linked),
+        ]
+        let own = ProjectSession(name: "qa-hello", cwd: "/home/qa1/projects/qa-hello")
+        let offered = ProjectSession.launchable([own], containers: [], received: received)
+        XCTAssertEqual(offered, [own, ProjectSession(name: "qa-hello", cwd: "", group: "g7", sharedBy: "Test")])
+        // An own project and a shared one of the same name are each their own row.
+        XCTAssertEqual(offered.map(\.id), ["qa-hello", "g7"])
+    }
 }

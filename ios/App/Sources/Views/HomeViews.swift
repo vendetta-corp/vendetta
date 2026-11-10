@@ -544,7 +544,9 @@ struct NewAgentSheet: View {
     /// The server's projects, then this person's own container projects it
     /// does not list yet, so one just made can be picked.
     private var launchProjects: [ProjectSession] {
-        ProjectSession.launchable(model.projects, containers: model.containerProjects[""] ?? [])
+        ProjectSession.launchable(
+            model.projects, containers: model.containerProjects[""] ?? [],
+            received: kind == .manager ? [] : (model.shares?.received ?? []))
     }
 
     /// The provider the choices are for: the chosen one, or the default.
@@ -684,8 +686,12 @@ struct NewAgentSheet: View {
                         Image(systemName: "folder.fill").foregroundStyle(.tint).frame(width: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(session.name).font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
-                            Text(session.shortPath)
-                                .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            if let by = session.sharedBy {
+                                Text("Shared by \(by)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            } else {
+                                Text(session.shortPath)
+                                    .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
                         }
                         Spacer(minLength: 4)
                         if let count = live[session.name], count > 0 {
@@ -696,7 +702,7 @@ struct NewAgentSheet: View {
                                 .padding(.vertical, 2)
                                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                         }
-                        if starting == session.name && !managing {
+                        if starting == session.id && !managing {
                             ProgressView()
                         } else if here && !managing && session.name == project {
                             Text("Start").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
@@ -709,7 +715,7 @@ struct NewAgentSheet: View {
                 .disabled(starting != nil)
                 .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
                 .accessibilityHint(managing ? "Starts the manager in this project" : "Starts an agent in this project")
-                .accessibilityIdentifier("new-agent-project-\(session.name)")
+                .accessibilityIdentifier("new-agent-project-\(session.id)")
             }
             if !otherProjects && query.isEmpty {
                 Button {
@@ -788,7 +794,7 @@ struct NewAgentSheet: View {
     }
 
     private func start(_ session: ProjectSession) {
-        starting = session.name
+        starting = session.id
         Task {
             let started = await model.startAgent(in: session, provider: provider.isEmpty ? nil : provider, pick: pick)
             starting = nil

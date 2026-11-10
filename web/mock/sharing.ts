@@ -91,6 +91,8 @@ export function createSharing(d: SharingDeps) {
     received = [
       { id: "r-ana-recipes", project: "recipes", group: "g-peer-ana-recipes", person: "ana", by: "Ana" },
       { id: "r-boris-trip", project: "trip", group: "g-peer-boris-trip", person: "boris", by: "Boris" },
+      // Shared before any agent ran in it: listed all the same.
+      { id: "r-ana-qa-hello", project: "qa-hello", group: "g-peer-ana-qa-hello", person: "ana", by: "Ana" },
     ];
     instances = [
       {
@@ -144,6 +146,7 @@ export function createSharing(d: SharingDeps) {
     d.groups.push(
       { id: "g-peer-ana-recipes", name: "recipes", shared_by: "Ana", machine: { name: "recipes", state: "running" } },
       { id: "g-peer-boris-trip", name: "trip", shared_by: "Boris", machine: { name: "trip", state: "running" } },
+      { id: "g-peer-ana-qa-hello", name: "qa-hello", shared_by: "Ana" },
     );
     const shared = (id: string, title: string, group: string, state: string, share: string, person: string, machine: string, ago: number) => {
       sharedTopics[id] = { share, person };
