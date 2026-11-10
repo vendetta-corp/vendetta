@@ -202,6 +202,9 @@ checkouts = "{checkouts}"
                                                          {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done' and seen[-1] == 'forget', (ended, seen)
             assert run([runtime, 'container', 'inspect', f'{prefix}plain'], check=False).returncode != 0
+            for volume in ('claude', 'state'):
+                assert run([runtime, 'volume', 'inspect', f'{prefix}plain-{volume}'],
+                           check=False).returncode != 0, f'purge left the {volume} volume'
             assert (plain / 'notes.txt').exists() and (plain / '.git').exists(), 'the checkout went'
             assert listed('plain') is None
             print('PASS removal as planned keeps the checkout')
@@ -292,8 +295,9 @@ checkouts = "{checkouts}"
                                                       {'plan': plan['plan'], 'force': True})['job'])
             assert ended['state'] == 'done', ended
             assert not clone.exists() and listed('origin') is None
-            assert run([runtime, 'volume', 'inspect', f'{prefix}origin-claude'],
-                       check=False).returncode != 0
+            for volume in ('claude', 'state'):
+                assert run([runtime, 'volume', 'inspect', f'{prefix}origin-{volume}'],
+                           check=False).returncode != 0, f'purge left the {volume} volume'
             assert (cloned / '.git').exists(), 'the checkout went'
             print('PASS removal keeps unfetched work unless forced, and only as planned')
 

@@ -628,13 +628,14 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
         <JobProgress job={job} />
       ) : (
         <>
-          <div className="setting">
-            <div className="setting__text">
+          {/* Its words toggle it as well as the switch. */}
+          <label className="setting setting--toggle">
+            <span className="setting__text">
               <strong>Purge</strong>
               <span className="small muted">Also remove its volumes and its clone. The project’s own folder always stays.</span>
-            </div>
+            </span>
             <Switch checked={purge} label="Purge" onChange={setPurge} />
-          </div>
+          </label>
           {!plan && <SkeletonRows count={2} label="Planning" />}
           {plan && (
             <ul className="confirm__items">
