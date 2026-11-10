@@ -183,6 +183,17 @@
   cursor: default;
   color: var(--color-muted);
 }
+.person__takes {
+  display: grid;
+  gap: var(--space-2xs);
+}
+.person__takes ul {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .person__actions {
   display: flex;
   flex-wrap: wrap;

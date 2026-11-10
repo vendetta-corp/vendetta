@@ -14,6 +14,7 @@
 //   /sharing/prompt?topic=t9&text=…
 //                                 Ana prompts a chat of a project Georgi shares with her
 //   /sharing/job-fail?step=image  the next job fails at that step
+//   /sharing/share-refuse         the next `share` is refused (sudo_password)
 //   /sharing/jobs                 the jobs so far
 type J = any;
 
@@ -46,6 +47,9 @@ const REMOVE_STEPS = ["removing", "serve", "linger", "processes", "mounts", "fil
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
 const PROJECT_REMOVE_STEPS = ["shares", "container", "folder", "forget"];
 const STEP_MS = 600;
+/** What a person takes from the admin; the admin here has no git hosts configured. */
+const capabilities = (over: Record<string, J> = {}): J[] =>
+  ["claude", "git", "voice"].map((name) => ({ name, on: true, applied: true, available: name !== "git", ...over[name] }));
 
 /** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
 function machineName(typed: string): string | undefined {
@@ -72,6 +76,7 @@ export function createSharing(d: SharingDeps) {
   let projects: Record<string, J[]> = {};
   let jobs: J[] = [];
   let failStep: string | undefined;
+  let refuseShare = false;
   let nextJob = 1;
   let nextShare = 1;
   let generation = 0;
@@ -99,6 +104,7 @@ export function createSharing(d: SharingDeps) {
         name: "ana", display_name: "Ana", uid: 1001, port: 8798, web_url: "https://host.tailnet.ts.net:8798", state: "ready",
         worker_running: true, endpoint_up: true, current: true, link: "linked",
         projects: [{ name: "recipes", machine: { name: "recipes", state: "running" } }, { name: "notes" }],
+        capabilities: capabilities(),
         address: {
           state: "waiting", service: "svc:muxscope-ana", web_url: "https://host.tailnet.ts.net:8798/", port_web_url: "https://host.tailnet.ts.net:8798/",
           note: "muxscope-ana.tailnet.ts.net is waiting for approval. First define svc:muxscope-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name muxscope-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
@@ -108,6 +114,8 @@ export function createSharing(d: SharingDeps) {
       {
         name: "boris", display_name: "Boris", uid: 1002, port: 8799, web_url: "https://host.tailnet.ts.net:8799", state: "ready",
         worker_running: false, endpoint_up: false, current: false, link: "unreachable", projects: [],
+        // Turned off here, but their side not updated since.
+        capabilities: capabilities({ voice: { on: false, applied: false } }),
       },
     ];
     projects = {
@@ -122,6 +130,7 @@ export function createSharing(d: SharingDeps) {
     };
     jobs = [];
     failStep = undefined;
+    refuseShare = false;
     generation += 1;
     for (const k of Object.keys(sharedTopics)) delete sharedTopics[k];
   }
@@ -336,7 +345,7 @@ export function createSharing(d: SharingDeps) {
             const display = String(args.display_name ?? "") || name[0].toUpperCase() + name.slice(1);
             const job: J = startJob("instance_add", undefined, name, INSTANCE_STEPS, () => {
               const web_url = `https://host.tailnet.ts.net:${8800 + instances.length}`;
-              instances.push({ name, display_name: display, uid: 1003 + instances.length, port: 8800 + instances.length, web_url, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [] });
+              instances.push({ name, display_name: display, uid: 1003 + instances.length, port: 8800 + instances.length, web_url, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], capabilities: capabilities() });
               people.push({ name, display_name: display, admin: false, me: false, state: "linked" });
               projects[name] = [];
               // As the worker: Done carries the first code once their Muxscope linked;
@@ -361,6 +370,22 @@ export function createSharing(d: SharingDeps) {
             if (args.name && !instanceOf(target)) return fail("unknown", "No such person."), true;
             const job = startJob("instance_update", undefined, target, UPDATE_STEPS, () => {
               for (const i of instances) if (!args.name || i.name === target) i.current = true;
+            });
+            return ok({ job: job.id }), true;
+          }
+          case "share": {
+            const instance = instanceOf(String(args.name ?? ""));
+            if (!instance) return fail("unknown", "No such person."), true;
+            const capability = instance.capabilities.find((c: J) => c.name === args.capability);
+            if (!capability) return fail("unknown_capability", `There is no ${args.capability} to share.`), true;
+            if (typeof args.on !== "boolean") return fail("invalid", "Missing on"), true;
+            if (refuseShare) {
+              refuseShare = false;
+              return fail("sudo_password", `Run \`muxscope instance update ${instance.name}\` in a terminal once: sudo asks for a password.`), true;
+            }
+            const on = args.on;
+            const job = startJob("instance_update", undefined, instance.name, ["share", "restart", "ready"], () => {
+              Object.assign(capability, { on, applied: true });
             });
             return ok({ job: job.id }), true;
           }
@@ -678,6 +703,9 @@ export function createSharing(d: SharingDeps) {
       case "/sharing/job-fail":
         failStep = q("step") || "image";
         return new Response(`failing at ${failStep}`);
+      case "/sharing/share-refuse":
+        refuseShare = true;
+        return new Response("refusing the next share");
       case "/sharing/jobs":
         return Response.json(jobs);
     }

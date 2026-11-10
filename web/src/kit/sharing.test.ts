@@ -35,6 +35,9 @@ import {
   endedText,
   repeatsEnded,
   plainJobFailure,
+  parseCapabilities,
+  capabilityNote,
+  CAPABILITY,
 } from "./sharing";
 import type * as Wire from "./wire";
 
@@ -192,6 +195,41 @@ describe("parsers", () => {
     expect(ana.projects).toEqual([{ name: "garden", machine: { name: "garden", state: "stopped" } }, { name: "notes" }]);
     expect(parsePairing({ code: "123-456", qr: "muxscope://pair?x", web_url: "https://x", expires_ms: 7 })?.code).toBe("123-456");
     expect(parsePairing({})).toBeUndefined();
+  });
+
+  test("what a person takes from the admin: known names in order, unknown ones left out, unsure read as not", () => {
+    const [ana] = parseInstances({
+      instances: [
+        {
+          name: "ana",
+          capabilities: [
+            { name: "voice", on: false, applied: false, available: true },
+            { name: "printer", on: true, applied: true, available: true },
+            { name: "claude", on: true, applied: true, available: true },
+            { name: "git", on: true, applied: "yes", available: false },
+            { name: "claude", on: false, applied: true, available: true },
+            "voice",
+          ],
+        },
+      ],
+    });
+    expect(ana.capabilities).toEqual([
+      { name: "voice", on: false, applied: false, available: true },
+      { name: "claude", on: true, applied: true, available: true },
+      { name: "git", on: true, applied: false, available: false },
+    ]);
+    // An older worker lists none: no switches.
+    expect(parseInstances({ instances: [{ name: "b" }] })[0].capabilities).toEqual([]);
+    expect(parseCapabilities(null)).toEqual([]);
+    expect(Object.keys(CAPABILITY)).toEqual(["claude", "git", "voice"]);
+    expect(CAPABILITY.voice.label).toBe("Voice");
+    expect(stepLabel("share", "instance_update")).toBe("Set up what they take from you");
+  });
+
+  test("a capability's note: not configured here before not yet set up there", () => {
+    expect(capabilityNote({ name: "claude", on: true, applied: true, available: true })).toBeUndefined();
+    expect(capabilityNote({ name: "voice", on: false, applied: false, available: true })).toBe("Pending update");
+    expect(capabilityNote({ name: "git", on: true, applied: false, available: false })).toBe("Not set up on your side");
   });
 
   test("container projects", () => {

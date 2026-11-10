@@ -30,6 +30,10 @@ import {
   tokens,
   type LoginTarget,
   plainJobFailure,
+  CAPABILITY,
+  capabilityNote,
+  type CapabilityName,
+  type Instance,
 } from "../kit/sharing";
 import { relative } from "../kit/time";
 import { type RequestOutcome, store, useApp } from "../model/store";
@@ -297,6 +301,7 @@ export function People() {
                   <Button size="sm" variant="ghost" label="Copy policy snippet" icon={<Copy size={14} />} onClick={() => void navigator.clipboard?.writeText(i.address!.policy!).then(() => store.showToast("Policy snippet copied"))} />
                 </details>
               )}
+              <PersonCapabilities instance={i} />
               {!simple && <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
                 {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
                 {i.projects.map((p) =>
@@ -355,6 +360,82 @@ export function People() {
       {renaming && <RenamePersonDialog {...renaming} onClose={() => setRenaming(undefined)} />}
       {machine && <MachinePanel project={machine.project} instance={machine.instance} owner={machine.display} onClose={() => setMachine(undefined)} />}
     </main>
+  );
+}
+
+/**
+ * What a person takes from the admin: one switch per capability the worker
+ * lists. A switch sends `share` and follows its job; once the job ends it shows
+ * the registry again, as `instances` says, never what was asked.
+ */
+function PersonCapabilities({ instance }: { instance: Instance }) {
+  const simple = useApp((s) => s.simple);
+  const [asked, setAsked] = useState<{ name: CapabilityName; on: boolean; job?: string }>();
+  const [refusal, setRefusal] = useState<string>();
+  const [failed, setFailed] = useState<string>();
+  const job = useJob(asked?.job);
+  const sending = useApp((s) => !!asked && s.sharingBusy.has(`share:${instance.name}:${asked.name}`));
+  const working = sending || job?.state === "running" || (!!asked?.job && !job);
+  // Once the job ended, the registry as People reads it again; until that arrives, no new switch.
+  const [rereading, setRereading] = useState<CapabilityName>();
+  useEffect(() => {
+    if (!job || job.state === "running") return;
+    if (job.state === "failed") setFailed(job.id);
+    setRereading(asked?.name);
+    setAsked(undefined);
+  }, [job?.state]);
+  useEffect(() => setRereading(undefined), [instance]);
+  useEffect(() => {
+    if (!rereading) return;
+    // A reread that never arrives frees the switches all the same.
+    const t = setTimeout(() => setRereading(undefined), 10_000);
+    return () => clearTimeout(t);
+  }, [rereading]);
+  const failedJob = useJob(failed);
+  if (!instance.capabilities.length) return null;
+  const share = async (name: CapabilityName, on: boolean) => {
+    setRefusal(undefined);
+    setFailed(undefined);
+    setAsked({ name, on });
+    const outcome = await store.sharing("people", "share", { name: instance.name, capability: name, on }, `share:${instance.name}:${name}`, undefined, 60, true);
+    const id = jobId(outcome);
+    if (id) {
+      setAsked({ name, on, job: id });
+      return;
+    }
+    setAsked(undefined);
+    if (outcome.kind === "failed") setRefusal(outcome.message);
+    void store.refreshInstances();
+  };
+  return (
+    <div className="person__takes" role="group" aria-label={`What ${instance.display_name} takes from you`}>
+      <span className="small muted">Takes from you</span>
+      <ul>
+        {instance.capabilities.map((c) => {
+          const known = CAPABILITY[c.name];
+          const pending = asked?.name === c.name && working ? asked : undefined;
+          const note = capabilityNote(c);
+          return (
+            <li key={c.name} className="setting">
+              <div className="setting__text">
+                <strong>{known.label}</strong>
+                {!simple && <span className="small muted">{known.detail}</span>}
+                {note && <span className="small muted">{note}</span>}
+              </div>
+              {(pending || rereading === c.name) && <Spinner size={13} label="Working" />}
+              <Switch checked={pending ? pending.on : c.on} label={known.label} disabled={working || !!rereading} onChange={(on) => void share(c.name, on)} />
+            </li>
+          );
+        })}
+      </ul>
+      {job?.state === "running" && <JobProgress job={job} />}
+      {failedJob?.state === "failed" && <JobProgress job={failedJob} />}
+      {refusal && (
+        <p className="small tone-alarm-text" role="alert">
+          {refusal}
+        </p>
+      )}
+    </div>
   );
 }
 
