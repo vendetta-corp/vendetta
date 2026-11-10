@@ -136,6 +136,7 @@ where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?,frame_rate?}]` (`duration` a voice note's or
 spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `reason`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
+`interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
@@ -799,9 +800,10 @@ terminal (`interrupt_agent`); the agent keeps running and waits for the next
 prompt. Claude, omp, and OpenCode take it natively, also outside tmux; other
 agents get Ctrl+C in their terminal. It is refused unless the agent is
 running, and while a question or approval is open. It replies `{}` once the
-agent took it; the chat's `topic` event then shows the agent ready. Nothing is
-added to the chat, and messages sent during the turn and the chat's queue go
-on as after any turn. `ok: false` means nothing was interrupted, unless it is
+agent took it; the chat's `topic` event then shows the agent ready, and the
+chat's newest message gets `interrupted: true` in an `edit`, so every device
+marks where the turn was cut short. Nothing is added to the chat, and messages
+sent during the turn and the chat's queue go on as after any turn. `ok: false` means nothing was interrupted, unless it is
 `uncertain`.
 
 `avatar` sets a chat's picture, for any chat but the root: `{topic, emoji}`
