@@ -44,3 +44,19 @@ test("after removing a project, its Machine sheet closes and its page goes home"
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.getByText("isn’t a container project")).toHaveCount(0);
 });
+
+test("#7 the Machine sheet says Stopping… and Starting… plainly until the machine is so, never the link's error", async ({ page }) => {
+  await open(page, "#/project/groceries", ["/sharing?on"]);
+  await page.getByRole("button", { name: "Machine" }).tap();
+  const state = sheet(page).locator(".facts dd").first();
+  await expect(state).toHaveText("Running");
+  await sheet(page).getByRole("button", { name: "Stop" }).tap();
+  await expect(state).toHaveText("Stopping…");
+  await expect(sheet(page).getByText("event channel closed")).toHaveCount(0);
+  await expect(state).toHaveText("Stopped", { timeout: 10_000 });
+  await sheet(page).getByRole("button", { name: "Start" }).tap();
+  await expect(state).toHaveText("Starting…");
+  // Its next action is already the started machine's.
+  await expect(sheet(page).getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(state).toHaveText("Running", { timeout: 10_000 });
+});
