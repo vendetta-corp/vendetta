@@ -60,8 +60,9 @@ struct PeopleView: View {
                 }
                 ForEach(instances, id: \.name) { person in
                     Section {
-                        PersonRow(person: person)
-                        ForEach(person.projects, id: \.name) { project in
+                        PersonRow(person: person, simple: model.simple)
+                        // Simple mode counts their projects instead of listing each machine.
+                        ForEach(model.simple ? [] : person.projects, id: \.name) { project in
                             Button {
                                 if project.machine != nil { machine = MachineFor(instance: person.name, project: project.name) }
                             } label: {
@@ -80,7 +81,12 @@ struct PeopleView: View {
                             .accessibilityIdentifier("person-project-\(person.name)-\(project.name)")
                         }
                     } footer: {
-                        if person.projects.isEmpty { Text("No projects yet.") }
+                        if person.projects.isEmpty {
+                            Text("No projects yet.")
+                        } else if model.simple {
+                            Text(person.projects.count == 1 ? "1 project" : "\(person.projects.count) projects")
+                                .accessibilityIdentifier("person-projects-\(person.name)")
+                        }
                     }
                     .contextMenu { menu(person) }
                 }
@@ -100,8 +106,10 @@ struct PeopleView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Add Person…", systemImage: "person.badge.plus") { adding = true }
-                    Button("Update Everyone", systemImage: "arrow.up.circle") { update(nil) }
-                        .disabled(instances?.isEmpty ?? true)
+                    if !model.simple {
+                        Button("Update Everyone", systemImage: "arrow.up.circle") { update(nil) }
+                            .disabled(instances?.isEmpty ?? true)
+                    }
                 } label: {
                     Image(systemName: "plus")
                 }
@@ -151,7 +159,9 @@ struct PeopleView: View {
         Button("New Pairing Code", systemImage: "qrcode") {
             pairing = PairingFor(name: person.name, displayName: person.display_name)
         }
-        Button("Update", systemImage: "arrow.up.circle") { update(person.name) }
+        if !model.simple {
+            Button("Update", systemImage: "arrow.up.circle") { update(person.name) }
+        }
         Button("Rename…", systemImage: "pencil") {
             newName = person.display_name
             renaming = person
@@ -187,6 +197,8 @@ struct PeopleView: View {
 /// the actions as a menu.
 struct PersonRow: View {
     var person: WireInstance
+    /// Simple mode: their name and whether their Muxscope is up, without the Linux name or version.
+    var simple = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -195,11 +207,17 @@ struct PersonRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(person.display_name).font(.body.weight(.semibold))
-                    Text(person.name).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    if !simple {
+                        Text(person.name).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
                 }
                 HStack(spacing: 5) {
                     Circle().fill(person.up ? Color.green : Color.orange).frame(width: 7, height: 7)
-                    Text(person.status).font(.caption).foregroundStyle(person.current ? Color.secondary : Color.orange)
+                    if simple {
+                        Text(person.up ? "Up" : "Not reachable").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(person.status).font(.caption).foregroundStyle(person.current ? Color.secondary : Color.orange)
+                    }
                 }
                 if let address = person.address {
                     Text(address.shown)
