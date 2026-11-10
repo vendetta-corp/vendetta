@@ -33,17 +33,33 @@ function useWidth(): number {
   return width;
 }
 
+/** The topmost open dialog, kept current as dialogs open, close, and go. */
+function useTopDialog(): HTMLDialogElement | null {
+  const [top, setTop] = useState<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    const read = () => {
+      const open = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
+      setTop(open[open.length - 1] ?? null);
+    };
+    const watch = new MutationObserver(read);
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+    read();
+    return () => watch.disconnect();
+  }, []);
+  return top;
+}
+
 function Toast() {
   const toast = useApp((s) => s.toast);
-  if (!toast) return null;
   // Inside the topmost open dialog, if any: a modal dialog's backdrop covers, and makes inert, all else.
-  const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
-  const host = dialogs[dialogs.length - 1] ?? document.body;
+  // When it closes, the toast goes back to the page, so what an action said outlives its dialog.
+  const dialog = useTopDialog();
+  if (!toast) return null;
   return createPortal(
     <div className={cx("toast", toast.error && "toast--error", toast.warning && "toast--warning")} role={toast.error || toast.warning ? "alert" : "status"} onClick={() => store.dismissToast()}>
       {toast.text}
     </div>,
-    host,
+    dialog ?? document.body,
   );
 }
 
