@@ -686,7 +686,13 @@ export function createSharing(d: SharingDeps) {
     d.topics[topic].peerMachine = { name: share.project, state: "running" };
   }
 
-  return { install, installEmpty, adopt, topicFields, refusal, agentsRefusal, handle, route, isShared: (topic: string) => on && !!sharedTopics[topic] };
+  /** Back to the sharing world a fresh mock starts with. */
+  function off() {
+    on = !!process.env.MOCK_SHARING;
+    before = undefined;
+  }
+
+  return { off, install, installEmpty, adopt, topicFields, refusal, agentsRefusal, handle, route, isShared: (topic: string) => on && !!sharedTopics[topic] };
 }
 
 const mealPlanPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meal plan</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}li{padding:4px 0}</style></head><body><h1>Meal plan</h1><ol><li>Monday: lentil curry</li><li>Tuesday: pasta e fagioli</li><li>Wednesday: shakshuka</li><li>Thursday: tofu stir-fry</li><li>Friday: pizza</li></ol></body></html>`;

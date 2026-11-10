@@ -2810,6 +2810,8 @@ Bun.serve({
   hostname: "127.0.0.1",
   fetch(request, server) {
     if (new URL(request.url).pathname === "/reset") {
+      // A test that wants the sharing world turns it on after this, so one never leaks into the next.
+      sharing.off();
       reset();
       resetLink();
       return new Response("reset");
