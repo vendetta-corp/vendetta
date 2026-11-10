@@ -31,3 +31,16 @@ test("#4 an existing folder the worker refuses says why in the dialog", async ({
   await sheet(page).getByRole("textbox", { name: "Folder" }).fill("~/projects/notes");
   await expect(sheet(page).getByRole("alert")).toHaveCount(0);
 });
+
+test("after removing a project, its Machine sheet closes and its page goes home", async ({ page }) => {
+  await open(page, "#/project/groceries", ["/sharing?on"]);
+  await page.getByRole("button", { name: "Machine" }).tap();
+  await sheet(page).getByRole("button", { name: "Remove" }).tap();
+  const plan = page.getByRole("dialog", { name: /Remove groceries/ });
+  await expect(plan.locator(".confirm__items li").first()).toBeVisible();
+  await plan.getByRole("button", { name: "Remove", exact: true }).tap();
+  await expect(page.getByText("Removed groceries")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.getByText("isn’t a container project")).toHaveCount(0);
+});
