@@ -884,14 +884,18 @@ public struct WireInstanceAddress: Codable, Equatable, Sendable {
 	/// A sentence to show as is: the address, or the one step the owner
 	/// takes for an approval.
 	public let note: String
+	/// While it waits: the tailnet policy that approves every current name
+	/// at once, to show as code.
+	public let policy: String?
 
-	public init(state: String, service: String?, web_url: String?, port_web_url: String?, service_web_url: String?, note: String) {
+	public init(state: String, service: String?, web_url: String?, port_web_url: String?, service_web_url: String?, note: String, policy: String?) {
 		self.state = state
 		self.service = service
 		self.web_url = web_url
 		self.port_web_url = port_web_url
 		self.service_web_url = service_web_url
 		self.note = note
+		self.policy = policy
 	}
 }
 

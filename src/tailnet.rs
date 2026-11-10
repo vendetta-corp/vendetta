@@ -137,6 +137,7 @@ pub fn status() -> Value {
         return json!({"plugin": "unavailable", "node": null, "targets": []});
     };
     let node = report["node"].clone();
+    let policy = policy(&report);
     if let Some(targets) = report["targets"].as_array_mut() {
         for target in targets {
             let address = address(&node, target);
@@ -144,10 +145,46 @@ pub fn status() -> Value {
             target["service_url"] = json!(address.service_url);
             target["url"] = json!(address.url);
             target["note"] = json!(address.note);
+            if target["state"] == "waiting" {
+                target["policy"] = json!(policy);
+            }
         }
     }
+    report["policy"] = json!(policy);
     report["plugin"] = json!("running");
     report
+}
+
+/// The tailnet policy that approves this machine as every current name's host
+/// and lets members reach them, to add once: `autoApprovers.services` for
+/// each, and one grant. `None` without names or a tag.
+pub fn policy(report: &Value) -> Option<String> {
+    let tag = report["node"]["tags"]
+        .as_array()
+        .and_then(|tags| tags.first())
+        .and_then(Value::as_str)?;
+    let mut services: Vec<&str> = report["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|target| target["service"].as_str())
+        .collect();
+    services.sort_unstable();
+    services.dedup();
+    if services.is_empty() {
+        return None;
+    }
+    let quoted = |text: &str| serde_json::to_string(text).unwrap_or_default();
+    let approvers: Vec<String> = services
+        .iter()
+        .map(|service| format!("      {}: [{}]", quoted(service), quoted(tag)))
+        .collect();
+    let names: Vec<String> = services.iter().map(|service| quoted(service)).collect();
+    Some(format!(
+        "\"autoApprovers\": {{\n  \"services\": {{\n{}\n  }}\n}},\n\"grants\": [\n  {{\"src\": [\"autogroup:member\"], \"dst\": [{}], \"ip\": [\"tcp:443\"]}}\n]",
+        approvers.join(",\n").replace("      ", "    "),
+        names.join(", ")
+    ))
 }
 
 /// The status as a client reads it: from this worker, or `None` without
@@ -215,20 +252,11 @@ pub fn address(node: &Value, target: &Value) -> Address {
                 .map(|url| format!("; the port address {} keeps working.", web(url)))
                 .unwrap_or_else(|| ".".into())
         ),
-        Some("waiting") => {
-            let tag = node["tags"]
-                .as_array()
-                .and_then(|tags| tags.first())
-                .and_then(Value::as_str)
-                .unwrap_or("tag:YOUR-TAG");
-            format!(
-                "{name} is waiting for approval. Once, as a tailnet admin: approve this machine as \
-                 its host at {ADMIN_CONSOLE}, or add \"{service}\": [\"{tag}\"] under \
-                 autoApprovers.services in the tailnet policy. If the policy does not already let \
-                 people reach it, also add the grant {{\"src\": [\"autogroup:member\"], \"dst\": \
-                 [\"{service}\"], \"ip\": [\"443\"]}}.{until}"
-            )
-        }
+        Some("waiting") => format!(
+            "{name} is waiting for approval: approve this machine as its host at \
+             {ADMIN_CONSOLE}. Or, once for every name, add the policy snippet to the tailnet \
+             policy.{until}"
+        ),
         Some("unavailable") => format!(
             "{} cannot be served: {}.{until}",
             if name.is_empty() { "Its name" } else { name },
@@ -332,13 +360,9 @@ mod tests {
     fn a_name_is_used_only_once_it_answers() {
         let waiting = address(&node(), &target("waiting"));
         assert_eq!(waiting.url.as_deref(), Some("wss://arch.t.ts.net:8744/v1"));
-        assert!(waiting.note.contains("waiting for approval"));
-        assert!(waiting.note.contains(ADMIN_CONSOLE));
-        assert!(
-            waiting
-                .note
-                .contains("\"svc:muxscope-ana\": [\"tag:server\"]")
-        );
+        assert!(waiting.note.starts_with(&format!(
+            "muxscope-ana.t.ts.net is waiting for approval: approve this machine as its host at {ADMIN_CONSOLE}."
+        )));
         assert!(waiting.note.contains("https://arch.t.ts.net:8744/"));
         let answering = address(&node(), &target("answering"));
         assert_eq!(
@@ -352,6 +376,25 @@ mod tests {
         );
         let off = address(&node(), &target("unavailable"));
         assert_eq!(off.url.as_deref(), Some("wss://arch.t.ts.net:8744/v1"));
+    }
+
+    #[test]
+    fn one_policy_snippet_covers_every_name() {
+        let mut admin = target("answering");
+        admin["id"] = json!("admin");
+        admin["service"] = json!("svc:muxscope");
+        let report = json!({"node": node(), "targets": [target("waiting"), admin,
+            {"id": "instance:bo", "port": 8745, "state": "off"}]});
+        let snippet = policy(&report).unwrap();
+        assert_eq!(
+            snippet,
+            "\"autoApprovers\": {\n  \"services\": {\n    \"svc:muxscope\": [\"tag:server\"],\n    \"svc:muxscope-ana\": [\"tag:server\"]\n  }\n},\n\"grants\": [\n  {\"src\": [\"autogroup:member\"], \"dst\": [\"svc:muxscope\", \"svc:muxscope-ana\"], \"ip\": [\"tcp:443\"]}\n]"
+        );
+        let parsed: Value = serde_json::from_str(&format!("{{{snippet}}}")).unwrap();
+        assert_eq!(parsed["grants"][0]["dst"][1], "svc:muxscope-ana");
+        let mut untagged = report.clone();
+        untagged["node"]["tags"] = json!([]);
+        assert_eq!(policy(&untagged), None);
     }
 
     #[test]

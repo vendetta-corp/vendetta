@@ -862,6 +862,10 @@ pub struct InstanceAddress {
     /// A sentence to show as is: the address, or the one step the owner
     /// takes for an approval.
     pub note: String,
+    /// While it waits: the tailnet policy that approves every current name
+    /// at once, to show as code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
 }
 
 #[typeshare]

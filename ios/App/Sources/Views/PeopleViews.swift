@@ -208,6 +208,14 @@ struct PersonRow: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("person-address-\(person.name)")
+                    if let policy = address.policy {
+                        Text(policy)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel("Policy snippet for every name")
+                    }
                 }
             }
             Spacer()

@@ -101,7 +101,8 @@ export function createSharing(d: SharingDeps) {
         projects: [{ name: "recipes", machine: { name: "recipes", state: "running" } }, { name: "notes" }],
         address: {
           state: "waiting", service: "svc:muxscope-ana", web_url: "https://host.tailnet.ts.net:8798/", port_web_url: "https://host.tailnet.ts.net:8798/",
-          note: 'muxscope-ana.tailnet.ts.net is waiting for approval. Once, as a tailnet admin: approve this machine as its host at https://login.tailscale.com/admin/services, or add "svc:muxscope-ana": ["tag:server"] under autoApprovers.services in the tailnet policy. Until then: https://host.tailnet.ts.net:8798/',
+          note: "muxscope-ana.tailnet.ts.net is waiting for approval: approve this machine as its host at https://login.tailscale.com/admin/services. Or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
+          policy: '"autoApprovers": {\n  "services": {\n    "svc:muxscope": ["tag:server"],\n    "svc:muxscope-ana": ["tag:server"]\n  }\n},\n"grants": [\n  {"src": ["autogroup:member"], "dst": ["svc:muxscope", "svc:muxscope-ana"], "ip": ["tcp:443"]}\n]',
         },
       },
       {

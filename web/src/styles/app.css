@@ -7181,6 +7181,14 @@ button.task__body:hover {
 .pairing__or {
   text-align: center;
 }
+.person__policy pre {
+  margin: var(--space-2xs) 0;
+  padding: var(--space-xs);
+  overflow-x: auto;
+  background: var(--color-paper-3);
+  border-radius: 3px;
+  white-space: pre;
+}
 .pairing__other {
   justify-self: start;
 }

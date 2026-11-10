@@ -302,7 +302,7 @@ final class SharingTests: XCTestCase {
                     "address": [
                         "state": "waiting", "service": "svc:muxscope-ben", "web_url": "https://desk:8745/",
                         "port_web_url": "https://desk:8745/", "service_web_url": nil,
-                        "note": "muxscope-ben.t.ts.net is waiting for approval.",
+                        "note": "muxscope-ben.t.ts.net is waiting for approval.", "policy": "P",
                     ],
                 ],
             ]
@@ -311,6 +311,7 @@ final class SharingTests: XCTestCase {
         XCTAssertNil(instances[0].address)
         XCTAssertEqual(instances[1].address?.shown, "Waiting for approval. muxscope-ben.t.ts.net is waiting for approval.")
         XCTAssertEqual(instances[1].address?.service, "svc:muxscope-ben")
+        XCTAssertEqual(instances[1].address?.policy, "P")
         XCTAssertEqual(instances.map(\.status), ["Up · Current", "Worker down · Update available · incomplete: service"])
         XCTAssertEqual(instances[0].projects[0].machine?.state, .stopped)
         XCTAssertNil(instances[0].projects[1].machine)

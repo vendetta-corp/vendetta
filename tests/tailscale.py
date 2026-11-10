@@ -78,9 +78,11 @@ def scenario(fixture, control, admin_port):
     check(admin['port_state'] == 'served' and admin['service'] == 'svc:muxscope', admin)
     check(admin['host'] == 'muxscope.test.ts.net', admin)
     check(admin['url'] == f'wss://arch.test.ts.net:{admin_port}/v1', admin)
-    check('waiting for approval' in admin['note'] and
-          'https://login.tailscale.com/admin/services' in admin['note'] and
-          '"svc:muxscope": ["tag:server"]' in admin['note'], admin['note'])
+    check(admin['note'].startswith('muxscope.test.ts.net is waiting for approval: approve this machine '
+                                   'as its host at https://login.tailscale.com/admin/services.'),
+          admin['note'])
+    check('"svc:muxscope": ["tag:server"]' in admin['policy'] and '"tcp:443"' in admin['policy'],
+          admin)
     others_kept()
     check(serve()['Services']['svc:muxscope']['Web']['muxscope.test.ts.net:443']['Handlers']['/']
           ['Proxy'] == f'http://127.0.0.1:{admin_port}', serve())
@@ -106,10 +108,13 @@ def scenario(fixture, control, admin_port):
     check(row['web'] == f'https://arch.test.ts.net:{port}/', row)
     note = row['address']['note']
     check('muxscope-ana.test.ts.net is waiting for approval' in note and
-          '"svc:muxscope-ana": ["tag:server"]' in note and
           f'Until then: https://arch.test.ts.net:{port}/' in note, note)
+    policy = row['address']['policy']
+    check('"svc:muxscope": ["tag:server"]' in policy and '"svc:muxscope-ana": ["tag:server"]' in policy
+          and '"dst": ["svc:muxscope", "svc:muxscope-ana"], "ip": ["tcp:443"]' in policy, policy)
     listed = fixture.run('list').stdout
-    check('waiting for approval' in listed, listed)
+    check('waiting for approval' in listed and listed.count('"autoApprovers"') == 1
+          and listed.startswith('You: muxscope.test.ts.net is waiting'), listed)
     app_row = control.call('instances')['instances'][0]
     check(app_row['address']['state'] == 'waiting' and app_row['address']['note'] == note, app_row)
 
