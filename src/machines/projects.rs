@@ -32,6 +32,13 @@ pub struct Entry {
     pub memory: Option<String>,
     pub origin: Origin,
     pub created_ms: i64,
+    /// A clone's URL, so a create cut off before its clone can finish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Its create is under way: set as it begins, cleared once it ends, done
+    /// or failed. Still set with no create running, one was cut off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub creating: bool,
 }
 
 pub type Projects = BTreeMap<String, Entry>;
@@ -137,6 +144,8 @@ mod tests {
                     memory: None,
                     origin: Origin::New,
                     created_ms: 1,
+                    url: None,
+                    creating: false,
                 },
             );
             Ok(())

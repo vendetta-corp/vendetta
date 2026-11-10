@@ -498,7 +498,9 @@ impl Link {
         match known.state {
             Some(MachineState::Stopped) => bail!("machine_stopped: {name} is stopped"),
             None => {
-                bail!("machine_stopped: {name} has no container: muxscope machine create {name}")
+                bail!(
+                    "machine_stopped: {name} was never finished: finish creating it, or remove it"
+                )
             }
             Some(MachineState::Unavailable) => bail!(
                 "machine_unavailable: {}",

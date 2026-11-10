@@ -650,6 +650,7 @@ callers).
 | Method | Notes |
 |---|---|
 | `container_projects {instance?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares: [{id, person}], error?}]}`, `state` as `list_machines`, or `absent`. |
+| `container_project_finish {instance?, name}` | Finishes a recorded project that has no machine, from its own record, as a `project_create` job: a create that failed, or that the worker's end cut off (which the worker finishes itself as it starts). Until then its machine methods are refused: "NAME was never finished: finish creating it, or remove it". |
 | `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `muxscope_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin in an instance; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
 | `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `muxscope machine`: `{name, said}`. |
 | `machine_recreate {instance?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |

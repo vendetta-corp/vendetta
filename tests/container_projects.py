@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,21 @@ def wait(predicate, what, timeout=60):
     while not predicate():
         assert time.monotonic() < deadline, f'timed out waiting for {what}'
         time.sleep(0.2)
+
+
+def processes_naming(word):
+    """Processes whose command line names `word`, but this test."""
+    found = []
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            argv = (entry / 'cmdline').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if any(word.encode() in part for part in argv):
+            found.append(int(entry.name))
+    return found
 
 
 def wait_job(control, job, timeout=120):
@@ -90,9 +106,12 @@ def main():
     checkouts = scratch / 'projects'
     # The runtime, through a wrapper whose image build fails while a flag file is there.
     fail_build = scratch / 'fail-build'
+    # And whose container create waits while another is there, for a worker cut off mid-create.
+    hold_create = scratch / 'hold-create'
     wrapper = stand_ins / 'runtime'
     wrapper.write_text(f'#!/bin/sh\nif [ "$1" = build ] && [ -e {fail_build} ]; then\n'
                        f'  echo "stand-in: the image build failed" >&2; exit 1\nfi\n'
+                       f'if [ "$1" = create ]; then while [ -e {hold_create} ]; do sleep 0.2; done; fi\n'
                        f'exec {shutil.which(runtime)} "$@"\n')
     wrapper.chmod(0o755)
     config = scratch / 'config.toml'
@@ -104,7 +123,7 @@ prefix = "{prefix}"
 memory = "1g"
 checkouts = "{checkouts}"
 ''')
-    names = ['retry', 'plain', 'fresh-start', 'origin']
+    names = ['retry', 'plain', 'fresh-start', 'origin', 'cut-off']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -125,8 +144,16 @@ checkouts = "{checkouts}"
             assert ended['state'] == 'failed' and ended['step'] == 'image', ended
             assert 'image build failed' in ended['error'], ended
             assert listed('retry')['state'] == 'absent', listed('retry')
+            # Never finished: its machine actions say so in the apps' words, and it can still go.
+            for method, args in (('machine_start', {'name': 'retry'}),
+                                 ('machine_recreate', {'name': 'retry', 'stop': True})):
+                refused = control.call(method, args, error=True)
+                assert refused == 'retry was never finished: finish creating it, or remove it', refused
+            plan = control.call('container_project_remove_plan', {'name': 'retry', 'purge': False})
+            assert plan['lines'][0].startswith('No container'), plan
             fail_build.unlink()
-            job = control.call('container_project_create', request)['job']
+            # Finish creating: from its own record, as the apps' Retry asks it.
+            job = control.call('container_project_finish', {'name': 'retry'})['job']
             ended, seen = wait_job(control, job, timeout=1500)
             assert ended['state'] == 'done', ended
             assert 'image' in seen, seen
@@ -304,6 +331,46 @@ checkouts = "{checkouts}"
             listing = json.loads(run([str(BINARY), '--config', str(config), 'machine', 'project',
                                       'list'], env=env).stdout)
             assert listing == {'projects': []}, listing
+            control.close()
+
+        # A create cut off by the worker's restart, as a deploy does it (QA N1).
+        hold_create.touch()
+        with owned_worker.worker(BINARY, runtime_dir / 'no-tmux.sock', config, env,
+                                 scratch / 'worker.log') as process:
+            control = owned_worker.Control(env, name='app')
+            job = control.call('container_project_create', {'from': {'new': 'cut-off'}})['job']
+            wait(lambda: next(j for j in control.call('jobs')['jobs'] if j['id'] == job['id'])
+                 .get('step') == 'create', 'the create to reach its container', timeout=300)
+            control.close()
+            # Its service ends with every process in it.
+            for pid in [process.pid, *processes_naming('cut-off')]:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+            process.wait()
+        hold_create.unlink()
+        with owned_worker.worker(BINARY, runtime_dir / 'no-tmux.sock', config, env,
+                                 scratch / 'worker.log'):
+            control = owned_worker.Control(env, name='app')
+
+            def listed(name):
+                return next((p for p in control.call('container_projects')['projects']
+                             if p['name'] == name), None)
+            # The new worker finishes it: one job, then a running machine.
+            def resumed_job():
+                return next((j for j in control.call('jobs')['jobs']
+                             if j['kind'] == 'project_create' and j['target'] == 'cut-off'), None)
+            wait(resumed_job, 'the cut-off create was not resumed', timeout=60)
+            resumed = resumed_job()
+            ended, _ = wait_job(control, resumed, timeout=300)
+            assert ended['state'] == 'done', ended
+            wait(lambda: (listed('cut-off') or {}).get('state') == 'running', 'cut-off running')
+            stored = json.loads((machines / 'projects.json').read_text())
+            assert 'creating' not in stored['cut-off'], stored
+            print('PASS a create cut off by the worker\'s restart is finished by the next worker')
+            plan = control.call('container_project_remove_plan', {'name': 'cut-off', 'purge': True})
+            ended, _ = wait_job(control, control.call('container_project_remove',
+                                                      {'plan': plan['plan']})['job'])
+            assert ended['state'] == 'done', ended
             control.close()
     finally:
         for name in names:

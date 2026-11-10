@@ -45,6 +45,7 @@ const METHODS: &[&str] = &[
     "instance_rename",
     "container_projects",
     "container_project_create",
+    "container_project_finish",
     "container_project_remove_plan",
     "container_project_remove",
     "machine_start",
@@ -57,6 +58,10 @@ const METHODS: &[&str] = &[
 /// Starts the worker's jobs, which tell its subscribers each step.
 pub fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
     jobs::start(publish);
+    // A create the last worker's end cut off is finished, not left half made.
+    let _ = std::thread::Builder::new()
+        .name("resume-creates".into())
+        .spawn(resume_cut_off);
 }
 
 fn publish(event: Event) {
@@ -197,6 +202,11 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             crate::machines::container::listing(&machines)
         }
         "container_project_create" => project_create(args),
+        "container_project_finish" => {
+            let name = machine_name(args)?;
+            let (source, memory) = crate::machines::container::recorded_source(name)?;
+            create_job(source, false, false, memory)
+        }
         "container_project_remove_plan" => {
             require_owner(control, name)?;
             let name = machine_name(args)?;
@@ -214,6 +224,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         "machine_recreate" => {
             let name = machine_name(args)?.to_owned();
+            unfinished(&name)?;
             let stop = args["stop"].as_bool().unwrap_or(false);
             // Said before any job, in the apps' words: they confirm and send `stop`.
             ensure!(
@@ -237,6 +248,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
             let machine = machine_name(args)?;
+            unfinished(machine)?;
             let verb = name.trim_start_matches("machine_");
             let mut argv = vec!["machine", verb, "--", machine];
             if verb == "update"
@@ -410,6 +422,62 @@ fn project_create(args: &Value) -> Result<Value> {
     let make_git = args["make_git"].as_bool().unwrap_or(false);
     let remote = args["remote"].as_bool().unwrap_or(false);
     let memory = args["memory"].as_str().map(str::to_owned);
+    create_job(source, make_git, remote, memory)
+}
+
+/// A recorded project whose machine was never made: its machine actions
+/// are refused, in the apps' words, before anything runs.
+fn unfinished(name: &str) -> Result<()> {
+    let config = crate::master_start::config_path().map(ToOwned::to_owned);
+    let recorded =
+        crate::machines::projects::read(&muxscope_protocol::state_directory())?.contains_key(name);
+    ensure!(
+        !recorded || crate::machines::container::made(config, name)?,
+        "{name} was never finished: finish creating it, or remove it"
+    );
+    Ok(())
+}
+
+/// Finishes each create a restart cut off, once, as its own job; a create
+/// that failed on its own waits for the person's Retry.
+fn resume_cut_off() {
+    let config = crate::master_start::config_path().map(ToOwned::to_owned);
+    for name in crate::machines::container::cut_off(config) {
+        // A create still running, outside the worker that started it, is not cut off.
+        if create_running(&name) {
+            continue;
+        }
+        let resumed = crate::machines::container::recorded_source(&name)
+            .and_then(|(source, memory)| create_job(source, false, false, memory));
+        if let Err(error) = resumed {
+            eprintln!("Could not finish creating {name}: {error:#}");
+        }
+    }
+}
+
+/// Whether a `muxscope machine project add` for `name` runs now.
+fn create_running(name: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let Ok(argv) = std::fs::read(entry.path().join("cmdline")) else {
+            return false;
+        };
+        let words: Vec<&[u8]> = argv.split(|byte| *byte == 0).collect();
+        words
+            .windows(2)
+            .any(|pair| pair == [b"project".as_slice(), b"add".as_slice()])
+            && words.contains(&name.as_bytes())
+    })
+}
+
+fn create_job(
+    source: Source,
+    make_git: bool,
+    remote: bool,
+    memory: Option<String>,
+) -> Result<Value> {
     // Checked now, so the app hears `not_git` before any job.
     let plan = crate::machines::container::resolve(
         crate::master_start::config_path().map(ToOwned::to_owned),

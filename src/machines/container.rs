@@ -403,9 +403,18 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     let name = &plan.name;
     let state = muxscope_protocol::state_directory();
     step(name, "config");
+    let url = match &plan.source {
+        Source::Clone { url, .. } => Some(url.clone()),
+        _ => None,
+    };
     projects::update(&state, |list| {
-        match list.get(name) {
-            Some(entry) if entry.repo == plan.repo && entry.origin == plan.origin => {}
+        match list.get_mut(name) {
+            Some(entry) if entry.repo == plan.repo && entry.origin == plan.origin => {
+                entry.creating = true;
+                if entry.url.is_none() {
+                    entry.url = url;
+                }
+            }
             Some(_) => bail!("{name} is already a container project"),
             None => {
                 list.insert(
@@ -415,12 +424,78 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
                         memory: plan.memory.clone(),
                         origin: plan.origin,
                         created_ms: chrono::Utc::now().timestamp_millis(),
+                        url,
+                        creating: true,
                     },
                 );
             }
         }
         Ok(())
     })?;
+    // Ended, done or failed, it is no longer under way; cut off, it stays so.
+    let result = create_steps(config, plan);
+    projects::update(&state, |list| {
+        if let Some(entry) = list.get_mut(name) {
+            entry.creating = false;
+        }
+        Ok(())
+    })?;
+    result
+}
+
+/// What a recorded project's create would be made again from, to finish it.
+pub fn recorded_source(name: &str) -> Result<(Source, Option<String>)> {
+    let state = muxscope_protocol::state_directory();
+    let entry = projects::read(&state)?
+        .get(name)
+        .cloned()
+        .with_context(|| format!("{name} is not a container project"))?;
+    let source = match entry.origin {
+        Origin::Existing => Source::Existing(entry.repo),
+        Origin::New => Source::New(name.to_owned()),
+        Origin::Clone => Source::Clone {
+            url: entry.url.with_context(|| {
+                format!(
+                    "{name} was cloned before Muxscope kept its URL: remove it and clone it again"
+                )
+            })?,
+            name: Some(name.to_owned()),
+        },
+    };
+    Ok((source, entry.memory))
+}
+
+/// Recorded projects whose create was cut off, with no machine yet.
+pub fn cut_off(config: Option<PathBuf>) -> Vec<String> {
+    let state = muxscope_protocol::state_directory();
+    let Ok(projects) = projects::read(&state) else {
+        return Vec::new();
+    };
+    let Ok(context) = Machines::load(config) else {
+        return Vec::new();
+    };
+    projects
+        .into_iter()
+        .filter(|(_, entry)| entry.creating)
+        .filter(|(name, _)| {
+            context
+                .machine(name)
+                .and_then(|machine| context.owned(&machine))
+                .is_ok_and(|owned| owned.is_none())
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Whether a recorded project has its machine; false for one never finished.
+pub fn made(config: Option<PathBuf>, name: &str) -> Result<bool> {
+    let context = Machines::load(config)?;
+    let machine = context.machine(name)?;
+    Ok(context.owned(&machine)?.is_some())
+}
+
+fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
+    let name = &plan.name;
     let context = Machines::load(config)?;
     step(name, "image");
     if !cli::image_current(&context)? {
