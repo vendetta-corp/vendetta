@@ -124,10 +124,14 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                     json!({"instance": args["instance"], "name": text("name")?,
                            "purge": args["purge"].as_bool().unwrap_or(false)}),
                 )),
+                // In the person's Muxscope whose plan it is, as remove_plan was.
                 "remove" => Ok((
                     "container_project_remove",
-                    json!({"plan": plan()?, "force": args["force"].as_bool().unwrap_or(false)}),
+                    json!({"instance": args["instance"], "plan": plan()?,
+                           "force": args["force"].as_bool().unwrap_or(false)}),
                 )),
+                // A create a restart cut off, or that failed: finished from its record.
+                "finish" => Ok(("container_project_finish", picked(&["instance", "name"]))),
                 _ => bail!("Unsupported projects action"),
             }
         }
@@ -585,5 +589,38 @@ mod tests {
         // Their Muxscope did not link in time: no code, and the app offers a new one.
         assert!(listed["jobs"][1].get("pairing").is_none());
         assert!(listed["jobs"][0].get("result").is_none());
+    }
+
+    #[test]
+    fn another_person_s_project_is_removed_and_finished_in_their_muxscope() {
+        let (method, args) = call(
+            "projects",
+            "remove",
+            &json!({"instance": "qa2", "plan": "\"qa2-proj:0:abc\""}),
+            true,
+        )
+        .unwrap();
+        assert_eq!(method, "container_project_remove");
+        assert_eq!(args["instance"], "qa2");
+        let (method, args) = call(
+            "projects",
+            "finish",
+            &json!({"instance": "qa2", "name": "qa2-proj"}),
+            true,
+        )
+        .unwrap();
+        assert_eq!(method, "container_project_finish");
+        assert_eq!(args, json!({"instance": "qa2", "name": "qa2-proj"}));
+        // One's own needs no admin.
+        assert!(call("projects", "finish", &json!({"name": "mine"}), false).is_ok());
+        assert!(
+            call(
+                "projects",
+                "finish",
+                &json!({"instance": "qa2", "name": "x"}),
+                false
+            )
+            .is_err()
+        );
     }
 }
