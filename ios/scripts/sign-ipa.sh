@@ -6,7 +6,8 @@
 # Requires rcodesign (apple-codesign) and openssl.
 set -euo pipefail
 INPUT=$(realpath "${1:?usage: sign-ipa.sh unsigned.ipa signed.ipa}")
-OUTPUT=$(realpath -m "${2:?usage: sign-ipa.sh unsigned.ipa signed.ipa}")
+OUTPUT=${2:?usage: sign-ipa.sh unsigned.ipa signed.ipa}
+OUTPUT=$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")
 DIR=${SIGNING_DIR:-$HOME/.local/share/muxscope-ios/signing}
 umask 077
 WORK=$(mktemp -d)
