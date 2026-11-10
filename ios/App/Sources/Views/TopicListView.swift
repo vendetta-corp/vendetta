@@ -15,8 +15,8 @@ struct TopicListView: View {
     /// The chats as a tree or as a list of projects, remembered on this device.
     @AppStorage(ChatsLayout.storageKey) private var layout = ChatsLayout.tree
     @State private var newAgent: NewAgentTarget?
-    /// Simple mode: projects showing all their ended chats, not only the newest.
-    @State private var expandedEnded: Set<String> = []
+    /// Simple mode: projects showing all their chats, not only the newest.
+    @State private var expandedChats: Set<String> = []
     /// Making a container project: an empty repository or a clone.
     @State private var newContainer = false
     @State private var editingPins = false
@@ -173,10 +173,6 @@ struct TopicListView: View {
             guard model.isOnline else { return }
             model.refreshSchedules()
             if model.listing.personalHub { model.refreshTasks() }
-        }
-        .task(id: "\(model.isOnline)|\(model.simple)") {
-            // Simple's ended chats resume from history, read in the background.
-            if model.simple && model.isOnline && model.history.isEmpty { await model.refreshHistory() }
         }
         .task(id: query.isEmpty) {
             // Searching also finds exited conversations, such as a paused coach.
@@ -415,8 +411,9 @@ struct TopicListView: View {
     }
 
     /// Simple mode's home: the Master, then each project's chats, flat (a
-    /// team's members are ordinary chats), the ended ones greyed after the live
-    /// ones, the newest three until Show more; tapping one resumes it.
+    /// team's members are ordinary chats), newest first whether their agents
+    /// run or not, the newest six and every one working or needing the person
+    /// until Show more.
     @ViewBuilder
     private var simpleRows: some View {
         let listing = model.listing
@@ -437,17 +434,16 @@ struct TopicListView: View {
         ForEach(sections) { section in
             let folded = filter.isEmpty && collapsed.contains(section.title)
             // A search shows every match.
-            let expanded = !filter.isEmpty || expandedEnded.contains(section.id)
+            let expanded = !filter.isEmpty || expandedChats.contains(section.id)
             Section {
                 if !folded {
-                    ForEach(section.live) { chatRow($0) }
                     ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
-                    ForEach(section.shownEnded(expanded: expanded)) { endedRow($0) }
-                    let more = section.hiddenEnded(expanded: expanded)
+                    ForEach(section.shown(expanded: expanded)) { chatRow($0) }
+                    let more = section.hidden(expanded: expanded)
                     if more > 0 {
                         Button {
                             Haptics.select()
-                            withAnimation(.quietMotion) { expandedEnded.insert(section.id) }
+                            withAnimation(.quietMotion) { expandedChats.insert(section.id) }
                         } label: {
                             Text("Show \(more) more")
                                 .font(Quiet.Fonts.rowSecondary.weight(.medium))
@@ -457,7 +453,7 @@ struct TopicListView: View {
                         }
                         .buttonStyle(.plain)
                         .listRowInsets(TopicRow.insets)
-                        .accessibilityIdentifier("ended-more-\(section.title)")
+                        .accessibilityIdentifier("chats-more-\(section.title)")
                     }
                 }
             } header: {
@@ -488,11 +484,6 @@ struct TopicListView: View {
                 .listRowBackground(Color.clear)
             }
         }
-    }
-
-    /// An ended chat in Simple mode: greyed, and a tap asks to resume it.
-    private func endedRow(_ topic: Topic) -> some View {
-        EndedChatRow(topic: topic, resume: { resuming = $0 }, stop: { stopping = $0 })
     }
 
     /// A project's header in Simple mode: fold, its name and machine, and a new agent there.
@@ -1178,7 +1169,10 @@ struct ChatActions: ViewModifier {
                     Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
                         .tint(.red)
                 }
-                if topic.state != .exited && topic.access.manages {
+                // Simple stops an agent only while it works.
+                if (model.simple ? topic.state == .running || topic.state == .starting : topic.state != .exited)
+                    && topic.access.manages
+                {
                     Button { stop(topic) } label: {
                         topic.declared != nil ? Label("Pause", systemImage: "pause.circle") : Label("Stop", systemImage: "stop.circle")
                     }
@@ -1721,8 +1715,6 @@ struct TopicRow: View {
     private var nested: Bool { depth > 0 }
     /// A manager's team, whose control beside the row stands for the manager's mark.
     var team: TeamFold? = nil
-    /// Simple mode's ended chat: its second line says so first.
-    var ended = false
     /// The rows pad themselves (`Quiet.Metrics.rowPad`); the list adds the gutter.
     static let insets = EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter)
 
@@ -1733,12 +1725,15 @@ struct TopicRow: View {
         return insets
     }
 
+    /// The state the row draws: Simple's, where idle and exited look alike.
+    private var state: AgentState { model.simple ? SimpleState.shown(topic.state) : topic.state }
+
     var body: some View {
         // Its chat's feed: the row redraws when its chat changes, not when any does.
         let feed = model.feed(topic.id)
         let latest = feed.latest
         let unread = feed.unread
-        let asked = topic.state == .question ? OpenQuestion(feed.messages) : nil
+        let asked = state == .question ? OpenQuestion(feed.messages) : nil
         if typeSize.isAccessibilitySize {
             // Very large text: one item per line instead of truncating side by side.
             VStack(alignment: .leading, spacing: 6) {
@@ -1758,21 +1753,21 @@ struct TopicRow: View {
                 }
                 HStack(spacing: 6) { TeamTagMark(topic: topic, nested: nested) }
                 DeletesIn(deletesMs: topic.deletesMs)
-                if topic.state.needsAttention {
-                    TintedStatus(state: topic.state, text: status(asked), lineLimit: 3)
+                if state.needsAttention {
+                    TintedStatus(state: state, text: status(asked), lineLimit: 3)
                     if let body = asked?.body { questionInset(body) }
-                } else if topic.state == .starting {
+                } else if state == .starting {
                     StartingLabel()
                 } else {
                     let words = subtitle(latest)
                     Text(words).font(Quiet.Fonts.rowSecondary)
-                        .foregroundStyle(stateWords(words) ? topic.state.tone : secondaryInk(unread)).lineLimit(3)
+                        .foregroundStyle(stateWords(words) ? state.tone : secondaryInk(unread)).lineLimit(3)
                 }
                 if let latest { age(latest.date) }
             }
             .padding(.vertical, Quiet.Metrics.rowPad)
             .accessibilityElement(children: .combine)
-            .accessibilityValue("\(ended ? "Ended" : topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+            .accessibilityValue("\(state.label)\(unread > 0 ? ", \(unread) unread" : "")")
         } else {
             compact(latest: latest, unread: unread, asked: asked)
         }
@@ -1809,10 +1804,10 @@ struct TopicRow: View {
                     // The name keeps the first line; its team tag leads the second.
                     TeamTagMark(topic: topic, nested: nested, followed: true)
                         .font(Quiet.Fonts.rowSecondary)
-                    if topic.state.needsAttention {
+                    if state.needsAttention {
                         // The mark's corner shows the glyph; the words carry the colour.
-                        TintedStatus(state: topic.state, text: status(asked), lineLimit: 2, glyph: false)
-                    } else if topic.state == .starting {
+                        TintedStatus(state: state, text: status(asked), lineLimit: 2, glyph: false)
+                    } else if state == .starting {
                         StartingLabel()
                     } else if let declared = topic.declared, let label = declared.stateLabel {
                         // Paused or failed: its file waits for the owner to start it.
@@ -1826,7 +1821,7 @@ struct TopicRow: View {
                         let words = subtitle(latest)
                         Text(words)
                             .font(Quiet.Fonts.rowSecondary)
-                            .foregroundStyle(stateWords(words) ? topic.state.tone : secondaryInk(unread))
+                            .foregroundStyle(stateWords(words) ? state.tone : secondaryInk(unread))
                             .lineLimit(2)
                     }
                     Spacer(minLength: 4)
@@ -1840,7 +1835,7 @@ struct TopicRow: View {
         .frame(minHeight: nested ? Quiet.Metrics.row1 : Quiet.Metrics.row2, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue("\(ended ? "Ended" : topic.state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+        .accessibilityValue("\(state.label)\(unread > 0 ? ", \(unread) unread" : "")")
     }
 
     /// The chat's picture, the Master's crown, a manager's team glyph on its
@@ -1849,10 +1844,10 @@ struct TopicRow: View {
         let manager = topic.manager && topic.picture == nil && icon == nil
         let color = manager ? model.managerColor(topic) : nil
         return RowMark(
-            state: topic.state,
+            state: state,
             symbol: manager ? "person.2.fill" : icon.map { $0.replacingOccurrences(of: ".fill", with: "") },
             picture: topic.picture, size: size,
-            dimmed: topic.machine?.dimmed == true || !topic.access.reachable, bare: true,
+            dimmed: (topic.machine?.dimmed == true && !model.simple) || !topic.access.reachable, bare: true,
             tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
     }
 
@@ -1868,7 +1863,7 @@ struct TopicRow: View {
 
     /// The second line is the state itself ("Running", "Ready"), not the agent's words: it takes the state's tone.
     private func stateWords(_ words: String) -> Bool {
-        (topic.state == .running || topic.state == .idle) && words == topic.state.label
+        (state == .running || state == .idle) && words == state.label
     }
 
     /// Linear's bare age (`2m`, `1d`), redrawn each minute.
@@ -1885,7 +1880,7 @@ struct TopicRow: View {
     /// What waits on the owner, in its tone: the question's first line when the chat has it.
     private func status(_ asked: OpenQuestion?) -> String {
         if let head = asked?.head { return "Asks: \(head)" }
-        return topic.state.label
+        return state.label
     }
 
     /// The rest of the question, set apart; tapping still opens the chat.
@@ -1898,9 +1893,8 @@ struct TopicRow: View {
     }
 
     func subtitle(_ latest: Message?) -> String {
-        if ended { return SimpleHome.endedLine(preview: latest?.rowPreview(state: topic.state)) }
-        if topic.state.needsAttention { return topic.state.label }
-        return latest?.rowPreview(state: topic.state) ?? topic.state.label
+        if state.needsAttention { return state.label }
+        return latest?.rowPreview(state: state) ?? state.label
     }
 }
 
@@ -2179,6 +2173,7 @@ struct KeptMark: View {
 /// The project machine an agent runs in: a box and its name, dimmed with its
 /// state when the machine is not running. Nothing for the computer's own agents.
 struct MachineMark: View {
+    @Environment(AppModel.self) private var model
     var machine: WireAgentMachine?
     var size: CGFloat? = nil
     /// Where a header shows the name and the state apart, each says one.
@@ -2187,19 +2182,21 @@ struct MachineMark: View {
 
     var body: some View {
         if let machine {
+            // A chat in Simple never says whether its agent sleeps: its machine shows as one, never stopped.
+            let dimmed = machine.dimmed && !model.simple
             HStack(spacing: 2) {
-                Image(systemName: machine.dimmed ? "shippingbox" : "shippingbox.fill")
+                Image(systemName: dimmed ? "shippingbox" : "shippingbox.fill")
                 if name { Text(machine.name).lineLimit(1) }
                 // The name gives way first: the state always shows.
-                if state, let label = machine.stateLabel { Text(name ? "· \(label)" : label).lineLimit(1).fixedSize() }
+                if state, !model.simple, let label = machine.stateLabel { Text(name ? "· \(label)" : label).lineLimit(1).fixedSize() }
             }
             .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
             .foregroundStyle(.secondary)
-            .opacity(machine.dimmed ? 0.6 : 1)
+            .opacity(dimmed ? 0.6 : 1)
             // The title keeps its room first.
             .layoutPriority(-1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(machine.accessibilityLabel)
+            .accessibilityLabel(model.simple ? "Machine \(machine.name)" : machine.accessibilityLabel)
             .accessibilityIdentifier("machine-mark")
         }
     }
@@ -2416,33 +2413,6 @@ struct QuickActions: View {
     }
 }
 
-
-/// An ended chat in Simple mode: greyed, and a tap asks to resume it, or
-/// opens it while its conversation is not in the history yet.
-struct EndedChatRow: View {
-    @Environment(AppModel.self) private var model
-    var topic: Topic
-    var resume: (HistoryEntry) -> Void
-    var stop: (Topic) -> Void
-
-    var body: some View {
-        Button {
-            Haptics.select()
-            if let entry = model.history.first(where: { $0.topic == topic.id && $0.exited }) {
-                resume(entry)
-            } else {
-                model.show(.topic(topic.id))
-            }
-        } label: {
-            TopicRow(topic: topic, title: topic.title, ended: true).opacity(0.55)
-        }
-        .buttonStyle(.plain)
-        .listRowInsets(TopicRow.insets)
-        .modifier(ChatActions(topic: topic, title: topic.title, stop: stop))
-        .accessibilityHint("Resumes this conversation")
-        .accessibilityIdentifier("ended-\(topic.id)")
-    }
-}
 
 /// How the Chats list shows the agents: as the tree of projects and their
 /// chats, or as projects alone, each opening onto its agents.

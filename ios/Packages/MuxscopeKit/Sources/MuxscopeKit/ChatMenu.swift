@@ -38,7 +38,10 @@ public enum ChatAction: String, CaseIterable, Sendable {
     ) -> [[ChatAction]] {
         let sections = fullMenu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice)
         guard simple else { return sections }
-        return sections.map { $0.filter { !simpleHidden.contains($0) } }.filter { !$0.isEmpty }
+        // Simple stops an agent only while it works, as the composer's Stop.
+        let working = topic.state == .running || topic.state == .starting
+        return sections.map { $0.filter { !simpleHidden.contains($0) && (working || $0 != .stop) } }
+            .filter { !$0.isEmpty }
     }
 
     /// What Simple mode leaves to Advanced: pins, keeping, an agent's status and
@@ -46,7 +49,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// composer), and anything about teams.
     public static let simpleHidden: Set<ChatAction> = [
         .interrupt, .pin, .unpin, .keep, .unkeep, .status, .terminal, .picture,
-        .removeFromManager, .teamChoices, .stopManaging,
+        .removeFromManager, .teamChoices, .stopManaging, .start,
     ]
 
     static func fullMenu(
