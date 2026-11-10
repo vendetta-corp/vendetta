@@ -2,7 +2,8 @@
 """Publish a signed IPA as an over-the-air install page on R2 (ipa.gngeorgiev.dev).
 
 Usage: publish-ota.py SIGNED.ipa PREFIX
-  Uploads PREFIX/dev.gngeorgiev.muxscope/<version>/<build>/<sha256>.{ipa,plist,html},
+  Uploads PREFIX/<version>/<build>/<sha256>.{ipa,plist,html}, PREFIX being the identity's
+  folder, such as adhoc/dev.gngeorgiev.muxscope,
   checks each through the public URL, and prints the install page's URL last.
 
 Credentials come from the environment: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, an R2
@@ -117,7 +118,7 @@ def main():
     ipa, prefix = sys.argv[1], sys.argv[2].strip("/")
     info = info_plist(ipa)
     version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
-    folder = f"{prefix}/{APP}/{version}/{build}"
+    folder = f"{prefix}/{version}/{build}"
     out, page = files(ipa, f"{PUBLIC}/{folder}/", version, build)
     for name, (data, content_type) in out.items():
         print(f"{put(f'{folder}/{name}', data, content_type)} {folder}/{name}")
