@@ -608,8 +608,8 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
   worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?}]}`: each
   person's projects and machines, never their chats. `address`, while the
   [Tailscale plugin](plugins.md#tailscale) runs: `{state: "answering"|"waiting"|"unavailable"|"off",
-  service?, web_url?, port_web_url?, service_web_url?, note}`; show `note` as is, and say
-  "Waiting for approval" while `waiting`.
+  service?, web_url?, port_web_url?, service_web_url?, note, policy?}`; show `note` as is,
+  say "Waiting for approval" while `waiting`, and `policy` as code.
 - `add {name, display_name?}` → `{job}`; then `jobs` events until it is `done`, which
   waits for their Muxscope to link and carries its first `pairing` (as `pair` gives it):
   show it at once. A job done without one (their Muxscope was slow to start) offers `pair`.

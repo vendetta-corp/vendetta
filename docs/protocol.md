@@ -716,4 +716,5 @@ when it stops answering, only between those two addresses.
 Each target: `{id, port, port_state: "served"|"taken"|"failed"|"unknown", port_error?,
 service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?}`. `waiting` is
 served but not answering, as before a tailnet admin approves it. `note` is a sentence for
-the owner, the one-time approval step among them.
+the owner, the one-time approval step among them. `policy` (top level, and on each
+`waiting` target) is the tailnet policy that approves every current name at once.
