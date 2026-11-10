@@ -348,6 +348,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                                 Topic::Shares,
                                 Topic::Jobs,
                                 Topic::ClaudeLogin,
+                                Topic::Machines,
                             ])?;
                             Ok(client)
                         })
@@ -404,7 +405,11 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                 }
                 let login =
                     changed.contains(&Event::ClaudeLogin) && shared.admin.load(Ordering::Acquire);
-                if (frames.is_empty() && !login) || shared.active.load(Ordering::Acquire) == 0 {
+                // A machine changed state: devices read their container projects again.
+                let machines = changed.contains(&Event::Machines);
+                if (frames.is_empty() && !login && !machines)
+                    || shared.active.load(Ordering::Acquire) == 0
+                {
                     // Nobody to tell; a device asks for each list when it connects.
                     last = [None, None, None];
                     continue;
@@ -419,6 +424,9 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                 }
                 if login {
                     hub.emit(json!({"type": "claude_login"}));
+                }
+                if machines {
+                    hub.emit(json!({"type": "machines"}));
                 }
                 drop(hub);
                 shared.hub.changed.notify_all();

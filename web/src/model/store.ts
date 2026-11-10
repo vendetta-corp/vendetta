@@ -931,6 +931,10 @@ export class AppStore {
         case "claudeLogin":
           if (this.claudeLogin || this.claudeLoginError) void this.refreshClaudeLogin();
           break;
+        case "machines":
+          // Each list shown is read again: a recreated machine reads running once it does.
+          for (const instance of Object.keys(this.containers)) void this.refreshContainers(instance || undefined);
+          break;
         case "narrationPart":
           this.requests.get(effect.request)?.part?.(effect);
           break;

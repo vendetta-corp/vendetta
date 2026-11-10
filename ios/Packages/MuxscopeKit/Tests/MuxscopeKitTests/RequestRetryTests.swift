@@ -43,3 +43,11 @@ final class RequestRetryTests: XCTestCase {
         XCTAssertEqual(RequestRetry.busyPauses, RequestRetry.busyPauses.sorted())
     }
 }
+
+/// A machine changing state reads the container projects again.
+final class MachinesEventTests: XCTestCase {
+    func testAMachinesEventAsksForTheProjectsAgain() {
+        var state = ChatState()
+        XCTAssertEqual(state.apply(["type": "machines", "seq": 1]), [.machinesChanged])
+    }
+}

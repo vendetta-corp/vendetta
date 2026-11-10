@@ -747,6 +747,11 @@ final class AppModel {
                 for instance in changed { Task { await refreshContainerProjects(instance: instance) } }
             case .claudeLoginChanged:
                 if claudeLogin != nil { Task { await refreshClaudeLogin() } }
+            case .machinesChanged:
+                // Each list shown is read again: a recreated machine reads running once it does.
+                for instance in containerProjects.keys {
+                    Task { await refreshContainerProjects(instance: instance.isEmpty ? nil : instance) }
+                }
             case .pushRegistered:
                 break
             case .getMessage(let topic, let id):
