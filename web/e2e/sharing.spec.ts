@@ -256,7 +256,7 @@ test.describe("container projects", () => {
   test("a new container project's failing step shows its output, and Retry runs it again", async ({ page }) => {
     await open(page, "#/", ["/sharing/job-fail?step=image"]);
     await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "New container project" }).click();
+    await page.getByRole("menuitem", { name: "New project" }).click();
     await dialog(page).getByRole("radio", { name: "Clone URL" }).click();
     await dialog(page).getByLabel("Repository URL").fill("https://git.example.com/me/shop.git");
     await expect(dialog(page).getByText("Makes ~/projects/shop")).toBeVisible();
@@ -270,7 +270,7 @@ test.describe("container projects", () => {
   test("a name that is taken once folded is refused in the dialog, saying what it became", async ({ page }) => {
     await open(page);
     await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "New container project" }).click();
+    await page.getByRole("menuitem", { name: "New project" }).click();
     await dialog(page).getByLabel("Project name").fill("Groceries");
     await expect(dialog(page).getByText("Makes ~/projects/groceries")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Create" }).click();
@@ -284,7 +284,7 @@ test.describe("container projects", () => {
   test("the admin picks whose new project it is", async ({ page }) => {
     await open(page);
     await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "New container project" }).click();
+    await page.getByRole("menuitem", { name: "New project" }).click();
     const whose = dialog(page).getByLabel("Whose project");
     await expect(whose.locator("option")).toHaveText(["Georgi (you)", "Ana", "Boris"]);
   });

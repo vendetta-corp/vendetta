@@ -23,7 +23,7 @@ for (const size of [
       await open(page);
       const press = (l: ReturnType<Page["locator"]>) => (size.touch ? l.tap() : l.click());
       await press(page.getByRole("button", { name: "More" }).first());
-      await press(page.getByRole("menuitem", { name: "New container project" }));
+      await press(page.getByRole("menuitem", { name: "New project" }));
       const sheet = page.locator("dialog[open]");
       await sheet.getByRole("textbox", { name: "Project name" }).fill("groceries");
       await press(sheet.getByRole("button", { name: "Create" }));
