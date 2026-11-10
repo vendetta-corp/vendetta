@@ -498,6 +498,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let edited: Int64?
 	/// What an owner voice note said, once transcribed and submitted.
 	public let transcript: String?
+	/// The owner interrupted the agent's turn from the app after this message, the chat's newest then.
+	public let interrupted: Bool?
 	/// Read back from the agent's transcript: never unread, and a live copy wins.
 	public let history: Bool?
 	/// Web links in the text, in order and without repeats.
@@ -535,7 +537,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// without `mark` for the message's own text.
 	public let spoken: [WireSpoken]?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -560,6 +562,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.receipt = receipt
 		self.edited = edited
 		self.transcript = transcript
+		self.interrupted = interrupted
 		self.history = history
 		self.links = links
 		self.same = same
