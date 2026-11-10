@@ -47,6 +47,11 @@ for (const size of sizes) {
       // A manager's members are chats of their own in their project: no team tags or nesting.
       await expect(home.locator(".row--member, .team-tag--manager, .manager-mark")).toHaveCount(0);
       await expect(home.getByText("Manager", { exact: true })).toHaveCount(0);
+      // A chat in a stopped machine looks like any other: its machine is not said to be stopped.
+      const watering = home.locator(".row", { hasText: "Watering plan" });
+      await expect(watering).toBeVisible();
+      await expect(watering).not.toContainText(/stopped|Ended|Exited/);
+      await expect(watering.locator(".q-mark")).not.toHaveClass(/is-dim/);
       // A container project always wears its machine's mark; its state is named only when not running.
       const groceries = home.getByRole("region", { name: "groceries", exact: true }).locator(".project");
       await expect(groceries.getByRole("img", { name: "Machine groceries" })).toBeVisible();
@@ -97,6 +102,17 @@ for (const size of sizes) {
       await shot(page, "resuming");
       await expect(chat.locator(".message--agent", { hasText: "Here is my answer to Are the nodes still healthy?" })).toBeVisible({ timeout: 15_000 });
       await expect(chat.locator(".working")).toHaveCount(0);
+    });
+
+    test(`writing to a chat in a stopped machine starts it and answers (${size.name})`, async ({ page }) => {
+      await open(page, "#/topic/t10", ["/sharing?on"]);
+      const chat = page.getByRole("main", { name: "Watering plan" });
+      await expect(chat.locator(".chat__head")).not.toContainText(/stopped|Exited/);
+      await chat.getByLabel("Message", { exact: true }).fill("Water the tomatoes?");
+      await chat.getByLabel("Message", { exact: true }).press("Enter");
+      await expect(chat.locator(".working__label")).toHaveText("Starting…");
+      await expect(chat.locator(".message--agent", { hasText: "Here is my answer to Water the tomatoes?" })).toBeVisible({ timeout: 15_000 });
+      await expect(chat.locator(".message--owner", { hasText: "Water the tomatoes?" }).getByRole("status")).toHaveCount(0);
     });
 
     test(`a refused send says why in the worker's words (${size.name})`, async ({ page }) => {

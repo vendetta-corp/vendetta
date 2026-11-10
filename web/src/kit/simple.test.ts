@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, simpleChats, tree } from "./chatState";
-import { type Message, fromWire, simpleState, simpleWorking } from "./models";
+import { type Message, fromWire, simpleMachine, simpleState, simpleWorking } from "./models";
 import type { Topic } from "./models";
 
 const topic = (id: string, state: Topic["state"], createdMs: number, extra: Partial<Topic> = {}): Topic => ({
@@ -65,5 +65,13 @@ describe("Simple's working line", () => {
     expect(simpleWorking("exited", [sent(10_000, "rejected")], 11_000)).toBeUndefined();
     expect(simpleWorking("exited", [sent(10_000)], 10_000 + 121_000)).toBeUndefined();
     expect(simpleWorking("exited", [], 0)).toBeUndefined();
+  });
+});
+
+describe("Simple's machine marks", () => {
+  it("show a stopped machine, which the next message starts, as running; anything else as it is", () => {
+    expect(simpleMachine({ name: "garden", state: "stopped" })).toEqual({ name: "garden", state: "running" });
+    expect(simpleMachine({ name: "garden", state: "unreachable" })).toEqual({ name: "garden", state: "unreachable" });
+    expect(simpleMachine(undefined)).toBeUndefined();
   });
 });

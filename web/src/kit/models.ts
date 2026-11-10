@@ -56,6 +56,11 @@ export function simpleState(state: AgentState): AgentState {
   return "idle";
 }
 
+/** A chat's machine as Simple shows it: a stopped one, which the next message starts, looks running. */
+export function simpleMachine(machine: AgentMachine | undefined): AgentMachine | undefined {
+  return machine?.state === "stopped" ? { ...machine, state: "running" } : machine;
+}
+
 /** How long after a message to a conversation that is not running Simple says it starts. */
 export const SIMPLE_RESUME_MS = 120_000;
 

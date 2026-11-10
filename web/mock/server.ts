@@ -1989,7 +1989,9 @@ function handle(ws: any, frame: J) {
       // `/fail?request=send` refuses sends, as the server does an attachment it cannot take.
       if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message, ...(failures.send.reason && { reason: failures.send.reason }) }));
       // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
-      const refused = sharing.refusal(topic, "shared") ?? machineRefusal(topic ?? undefined);
+      // A conversation that exited in a stopped machine resumes, which starts the machine, as the worker does.
+      const resumesMachine = !!topic && topics[topic]?.state === "exited" && machines[topic]?.state === "stopped";
+      const refused = sharing.refusal(topic, "shared") ?? (resumesMachine ? undefined : machineRefusal(topic ?? undefined));
       if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
       if (marks.send(ws, frame)) return;
       const atts = frame.attachments ?? [];
@@ -2039,6 +2041,13 @@ function handle(ws: any, frame: J) {
       }
       // A prompt to a conversation that is not running resumes it first, as messaging does: starting, then the turn.
       if (topic && topics[topic].state === "exited") {
+        if (resumesMachine) {
+          const name = machines[topic].name;
+          for (const other of Object.keys(machines).filter((t) => machines[t].name === name)) {
+            machines[other] = { name, state: "running" };
+            emit({ type: "topic", topic: topics[other] });
+          }
+        }
         later(() => setState(topic, "starting"), 1200);
         later(() => turn(topic, frame.text ?? ""), 2400);
         return;
