@@ -884,8 +884,9 @@ export function ShareSheet({ project, shareable: can, onClose }: { project: stri
   const current = (given ?? []).filter((s) => s.project === project);
   // Whom it can go to: those who do not have it yet.
   const choices = people.filter((p) => !current.some((s) => s.person === p.name));
+  // Nobody is picked for the person: Share straight away shared with whoever came first, the admin.
   useEffect(() => {
-    if (!choices.some((p) => p.name === person)) setPerson(choices[0]?.name ?? "");
+    if (person && !choices.some((p) => p.name === person)) setPerson("");
   }, [choices.length]);
   const share = async () => {
     const name = people.find((p) => p.name === person)?.display_name ?? person;
@@ -906,6 +907,9 @@ export function ShareSheet({ project, shareable: can, onClose }: { project: stri
               <label className="field">
                 <span className="field__label">Person</span>
                 <select className="setting__select" value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person">
+                  <option value="" disabled>
+                    Choose a person
+                  </option>
                   {choices.map((p) => (
                     <option key={p.name} value={p.name}>
                       {p.display_name}

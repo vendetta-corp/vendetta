@@ -245,7 +245,12 @@ test.describe("shares", () => {
     const list = dialog(page).getByRole("list", { name: "Shared with" });
     await expect(list.locator("li", { hasText: "Ana" })).toBeVisible();
     // Ana has it already, so Boris is the one left to give it to.
-    await expect(dialog(page).getByLabel("Person", { exact: true }).locator("option")).toHaveText(["Boris (not reachable)"]);
+    const person = dialog(page).getByLabel("Person", { exact: true });
+    await expect(person.locator("option")).toHaveText(["Choose a person", "Boris (not reachable)"]);
+    // Nobody is picked for them: Share waits for a person.
+    await expect(person).toHaveValue("");
+    await expect(dialog(page).getByRole("button", { name: "Share", exact: true })).toBeDisabled();
+    await person.selectOption("boris");
     await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
     await expect(page.getByText("Shared groceries with Boris")).toBeVisible();
     await expect(list.locator("li", { hasText: "Boris" })).toBeVisible();
