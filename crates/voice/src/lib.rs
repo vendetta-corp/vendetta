@@ -22,6 +22,24 @@ const MAX_TOKEN_BYTES: usize = 4 * 1024;
 /// ElevenLabs carries a piece's intonation on from at most three before it.
 const STITCHED: usize = 3;
 pub const ENDPOINT: &str = "https://api.elevenlabs.io/v1/text-to-speech";
+
+/// The text-to-speech endpoint: ElevenLabs', or, for tests only, a stand-in
+/// at an `http://` loopback address.
+pub fn endpoint(custom: Option<&str>) -> Result<String> {
+    let Some(custom) = custom else {
+        return Ok(ENDPOINT.into());
+    };
+    let loopback = custom
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|authority| authority.rsplit_once(':').map(|(host, _)| host))
+        .is_some_and(|host| host == "127.0.0.1" || host == "localhost" || host == "[::1]");
+    ensure!(
+        custom == ENDPOINT || loopback,
+        "narration.endpoint is only for tests: an http:// loopback address and port"
+    );
+    Ok(custom.trim_end_matches('/').to_owned())
+}
 /// `mp3_44100_128` is 128 kbit/s.
 const MP3_BYTES_PER_SECOND: f64 = 16_000.0;
 

@@ -41,7 +41,7 @@ const OFFER_REPLY: Duration = Duration::from_secs(5);
 /// How long a person's worker waits for its link to the admin before saying
 /// the admin offers nothing.
 const LINK_WAIT: Duration = Duration::from_secs(10);
-const OFFER_FRESH: Duration = Duration::from_secs(30);
+const OFFER_FRESH: Duration = Duration::from_secs(10);
 
 /// The admin's narration, from its `[plugins.messaging.narration]`: the voice
 /// and, when the rewrite is a provider preset, the preset a person's own
@@ -78,6 +78,8 @@ struct NarrationTable {
     #[serde(default = "muxscope_voice::default_timeout")]
     timeout_seconds: u64,
     rewrite: Option<RewriteTable>,
+    /// Tests only: a stand-in voice service on loopback.
+    endpoint: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -111,10 +113,16 @@ pub fn offer_narration(messaging: Option<&crate::plugins::Plugin>) {
         model: table.model,
         timeout_seconds: table.timeout_seconds,
     };
-    if let Err(error) = settings.validate() {
-        eprintln!("Narration for people unavailable: {error:#}");
-        return;
-    }
+    let endpoint = match settings
+        .validate()
+        .and_then(|()| muxscope_voice::endpoint(table.endpoint.as_deref()))
+    {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            eprintln!("Narration for people unavailable: {error:#}");
+            return;
+        }
+    };
     // Only a preset crosses: a command is the admin's own program.
     let rewrite = table
         .rewrite
@@ -130,7 +138,7 @@ pub fn offer_narration(messaging: Option<&crate::plugins::Plugin>) {
             preset
         });
     *narration().lock().unwrap() = Some(Narration {
-        voice: ElevenLabs::new(&settings, muxscope_voice::ENDPOINT),
+        voice: ElevenLabs::new(&settings, &endpoint),
         rewrite,
     });
 }
@@ -233,6 +241,27 @@ fn expire(open: &mut HashMap<u64, Open>) {
     open.retain(|_, reading| reading.used.elapsed() < READING_IDLE);
 }
 
+/// The bytes base64 `text` holds, without decoding it.
+fn decoded_len(text: &str) -> usize {
+    let padding = text
+        .bytes()
+        .rev()
+        .take(2)
+        .filter(|byte| *byte == b'=')
+        .count();
+    (text.len() / 4 * 3 + [0, 0, 1, 2][text.len() % 4]).saturating_sub(padding)
+}
+
+/// Refuses a recording over [`MAX_PERSON_AUDIO`], before it goes anywhere.
+fn too_large(audio: &str) -> Result<()> {
+    ensure!(
+        decoded_len(audio) <= MAX_PERSON_AUDIO,
+        "voice_too_large: a recording sent to the admin is at most {} MiB",
+        MAX_PERSON_AUDIO / (1024 * 1024)
+    );
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TranscribeRequest {
@@ -273,11 +302,7 @@ fn transcribe(
         (1..=MAX_AUDIO_SECONDS).contains(&request.max_seconds),
         "max_seconds is 1 to {MAX_AUDIO_SECONDS}"
     );
-    ensure!(
-        request.audio.len() <= MAX_PERSON_AUDIO.div_ceil(3) * 4,
-        "voice_too_large: a recording sent to the admin is at most {} MiB",
-        MAX_PERSON_AUDIO / (1024 * 1024)
-    );
+    too_large(&request.audio)?;
     let _slot = TRANSCRIPTIONS
         .take(&person.name, PERSON_TRANSCRIPTIONS, PEOPLE_TRANSCRIPTIONS)
         .context(
@@ -440,11 +465,7 @@ pub fn admin_offer() -> Option<Value> {
 /// that a stop closes, which stops the admin's service too.
 pub fn transcribe_via_admin(params: Value, stop: &AtomicBool) -> Result<Value> {
     let audio = params["audio"].as_str().context("audio is required")?;
-    ensure!(
-        audio.len() <= MAX_PERSON_AUDIO.div_ceil(3) * 4,
-        "voice_too_large: a recording sent to the admin is at most {} MiB",
-        MAX_PERSON_AUDIO / (1024 * 1024)
-    );
+    too_large(audio)?;
     let (peers, link) = admin_link()?;
     let client = Arc::new(link.connect_fresh(&peers)?);
     let (sender, reply) = mpsc::channel();
@@ -485,6 +506,27 @@ pub fn narrate_via_admin(method: &str, params: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_is_measured_by_its_bytes() {
+        for size in [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            1000,
+            MAX_PERSON_AUDIO,
+            MAX_PERSON_AUDIO + 1,
+        ] {
+            let encoded = STANDARD.encode(vec![0u8; size]);
+            assert_eq!(decoded_len(&encoded), size, "{size}");
+        }
+        assert!(too_large(&STANDARD.encode(vec![0u8; MAX_PERSON_AUDIO])).is_ok());
+        let over = too_large(&STANDARD.encode(vec![0u8; MAX_PERSON_AUDIO + 1])).unwrap_err();
+        assert!(over.to_string().starts_with("voice_too_large"), "{over}");
+    }
 
     #[test]
     fn counts_bound_each_person_and_everyone() {
