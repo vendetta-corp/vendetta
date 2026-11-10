@@ -248,6 +248,14 @@ extension WireInstance {
     }
 }
 
+extension WireInstanceAddress {
+    /// Its tailnet name waits for a tailnet admin's approval.
+    public var waiting: Bool { state == "waiting" }
+
+    /// The plugin's sentence, led by what to do while it waits.
+    public var shown: String { waiting ? "Waiting for approval. \(note)" : note }
+}
+
 /// A display name the worker takes: 1 to 40 characters, with no newline,
 /// quote, or control character. Nil when it is fine.
 public func displayNameProblem(_ name: String) -> String? {

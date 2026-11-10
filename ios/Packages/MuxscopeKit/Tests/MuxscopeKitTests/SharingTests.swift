@@ -299,10 +299,18 @@ final class SharingTests: XCTestCase {
                     "name": "ben", "display_name": "Ben", "port": 8745, "web_url": "https://desk:8745",
                     "state": "incomplete: service", "worker_running": false, "endpoint_up": false, "current": false,
                     "link": "unreachable", "projects": [],
+                    "address": [
+                        "state": "waiting", "service": "svc:muxscope-ben", "web_url": "https://desk:8745/",
+                        "port_web_url": "https://desk:8745/", "service_web_url": nil,
+                        "note": "muxscope-ben.t.ts.net is waiting for approval.",
+                    ],
                 ],
             ]
         ]
         let instances = WireInstance.list(value)
+        XCTAssertNil(instances[0].address)
+        XCTAssertEqual(instances[1].address?.shown, "Waiting for approval. muxscope-ben.t.ts.net is waiting for approval.")
+        XCTAssertEqual(instances[1].address?.service, "svc:muxscope-ben")
         XCTAssertEqual(instances.map(\.status), ["Up · Current", "Worker down · Update available · incomplete: service"])
         XCTAssertEqual(instances[0].projects[0].machine?.state, .stopped)
         XCTAssertNil(instances[0].projects[1].machine)

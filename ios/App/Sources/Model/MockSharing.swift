@@ -83,6 +83,10 @@ final class MockSharing: @unchecked Sendable {
                 "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8798, "web_url": "https://host.tailnet.ts.net:8798",
                 "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                 "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
+                "address": [
+                    "state": "waiting", "service": "svc:muxscope-ana", "web_url": "https://host.tailnet.ts.net:8798/",
+                    "note": "muxscope-ana.tailnet.ts.net is waiting for approval. Once, as a tailnet admin: approve this machine as its host at https://login.tailscale.com/admin/services. Until then: https://host.tailnet.ts.net:8798/",
+                ],
             ],
             [
                 "name": "boris", "display_name": "Boris", "uid": 1002, "port": 8799, "web_url": "https://host.tailnet.ts.net:8799",
