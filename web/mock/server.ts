@@ -2341,13 +2341,19 @@ function handle(ws: any, frame: J) {
           }, 300);
         }
         case "interrupt": {
-          // Escape in the agent's terminal: the turn ends and the agent waits for the next prompt, then the chat says so; nothing is added to it.
+          // Escape in the agent's terminal: the turn ends and the agent waits for the next prompt, then the chat says so; nothing is added to it, its newest message is marked.
           const topic = topics[frame.args?.topic];
           if (!topic) return fail("That chat has no agent to interrupt");
           if (topic.state === "question") return fail("A question is waiting; answer or cancel it first. Nothing was interrupted.");
           if (topic.state === "approval") return fail("An approval is waiting in the agent's terminal; resolve it there first. Nothing was interrupted.");
           if (topic.state !== "running") return fail("The agent isn't working on a turn. Nothing was interrupted.");
           turns[topic.id] = (turns[topic.id] ?? 0) + 1;
+          // As the plugin: the chat's newest message keeps where the turn was cut short.
+          const newest = messages.filter((m) => m.topic === topic.id).at(-1);
+          if (newest && !newest.interrupted) {
+            newest.interrupted = true;
+            emit({ type: "edit", message: newest });
+          }
           ok({});
           return later(() => {
             if (topics[topic.id]?.state !== "running") return;

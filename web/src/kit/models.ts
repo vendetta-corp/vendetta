@@ -363,6 +363,8 @@ export interface Message {
   history?: boolean;
   /** What an owner voice note said, once transcribed and submitted. */
   transcript?: string;
+  /** The owner interrupted the turn after this message, from any device. */
+  interrupted?: boolean;
   /** Web links in the text. */
   links?: string[];
   /** The server's revision of the message, which `progress` events build on. */
@@ -459,6 +461,7 @@ export function fromWire(message: Wire.Message): Message {
     ...(message.spoken?.length ? { spoken: message.spoken } : {}),
     history: history || undefined,
     transcript: message.transcript,
+    ...(message.interrupted ? { interrupted: true } : {}),
     links: message.links,
     same: message.same,
     alert: message.from === "agent" ? alertSound(message.alert) : undefined,
@@ -805,4 +808,19 @@ export function markLine(mark: Wire.Mark, marked: Wire.BlobRef[], spoken?: Wire.
   if (mark.note) parts.push(mark.note);
   if (said) parts.push(`🎤 ${said}`);
   return parts.join(" — ");
+}
+
+/**
+ * The shown messages an "Interrupted" mark goes under: each interrupted
+ * message's own place, or, for one not shown (the working line's status),
+ * the last shown message at or before it.
+ */
+export function interruptedAt(all: readonly Message[], shown: readonly Message[]): Set<string> {
+  const ids = new Set<string>();
+  for (const message of all) {
+    if (!message.interrupted) continue;
+    const at = [...shown].reverse().find((m) => m.id === message.id || m.ts <= message.ts);
+    if (at) ids.add(at.id);
+  }
+  return ids;
 }
