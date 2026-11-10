@@ -374,6 +374,8 @@ struct MachinePanel: View {
         let list = model.containerProjects[instance ?? ""]
         let machine = list?.first { $0.name == project }
         let error = model.containerProjectsError[instance ?? ""]
+        // Simple mode's words for updating its machine.
+        let update = MachineUpdateConfirm(project: project, running: machine?.state == .running)
         NavigationStack {
             Form {
                 if let machine {
@@ -542,20 +544,22 @@ struct MachinePanel: View {
                 }
             }
             .confirmationDialog(
-                model.simple ? "Update \(project)’s machine?" : "Recreate \(project)?", isPresented: $confirmRecreate,
+                model.simple ? update.title : "Recreate \(project)?", isPresented: $confirmRecreate,
                 titleVisibility: .visible
             ) {
                 Button(
-                    model.simple
-                        ? (machine?.state == .running ? "Stop and Update" : "Update")
-                        : (machine?.state == .running ? "Stop and Recreate" : "Recreate"),
+                    model.simple ? update.button : (machine?.state == .running ? "Stop and Recreate" : "Recreate"),
                     role: .destructive
                 ) { recreate() }
             } message: {
-                Text(
-                    machine?.state == .running
-                        ? "It stops first, so its agents end; their conversations stay and resume in the new container."
-                        : "It starts again on Muxscope's current image, keeping its login, conversations, and clone.")
+                if model.simple {
+                    Text(update.message)
+                } else {
+                    Text(
+                        machine?.state == .running
+                            ? "It stops first, so its agents end; their conversations stay and resume in the new container."
+                            : "It starts again on Muxscope's current image, keeping its login, conversations, and clone.")
+                }
             }
             .sheet(item: $plan) { plan in
                 RemovalSheet(

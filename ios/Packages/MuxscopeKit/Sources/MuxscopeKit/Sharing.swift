@@ -675,3 +675,17 @@ public func plainJobFailure(kind: WireJobKind, error: String?) -> String {
         return "That didn't work."
     }
 }
+
+/// Simple mode's confirmation of updating a machine (a recreate on the new image).
+public struct MachineUpdateConfirm: Equatable, Sendable {
+    public var title: String
+    public var message: String
+    public var button: String
+
+    public init(project: String, running: Bool) {
+        title = "Update \(project)?"
+        message = (running ? "It stops first, so its agents end. " : "")
+            + "It starts again with the new version, keeping its conversations and files."
+        button = running ? "Stop and Update" : "Update"
+    }
+}
