@@ -73,6 +73,8 @@ connections always scan afresh.
 | `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
 | `claude_proxy` | The [Claude proxy](#claude-proxy)'s targets changed; it rereads `claude_proxy_targets`. |
 | `claude_login` | The Claude proxy reported; reread `claude_login`. |
+| `tailscale` | The [Tailscale](#tailscale) plugin's targets changed; it rereads `tailscale_targets`. |
+| `tailnet` | The Tailscale plugin reported; reread `tailnet`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -631,7 +633,7 @@ otherwise, changing nothing). A paired app device of the admin can therefore cau
 
 | Method | Notes |
 |---|---|
-| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}]}]}`: the registry, with each person's project names and machine states over the link; never their chats. |
+| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?}]}`: the registry, with each person's project names and machine states over the link; never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
 | `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
@@ -695,3 +697,23 @@ requests, input_tokens, output_tokens, error, git_requests, git_refused, git_las
 last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and
 every 10 seconds.
+
+## Tailscale
+
+The `tailscale` plugin serves each target (the admin's app endpoint, each instance's) on
+the tailnet by port and at its own name ([plugins](plugins.md#tailscale)). The worker
+switches a target's `public_url` to its name once the name answers, and back to its port
+when it stops answering, only between those two addresses.
+
+| Method | Callers | Result |
+|---|---|---|
+| `tailscale_targets {}` | the supervised `tailscale` plugin | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the admin's `[plugins.messaging.app] listen` port while messaging is enabled, and every instance not being removed. |
+| `tailscale_sync {}` | any | Publishes `tailscale`, so the plugin passes now; `instance add` and `remove` call it, then wait on `tailnet`. `{}`. |
+| `tailscale_report {node, targets}` | the supervised `tailscale` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `tailnet`. |
+| `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
+
+`node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.
+Each target: `{id, port, port_state: "served"|"taken"|"failed"|"unknown", port_error?,
+service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?}`. `waiting` is
+served but not answering, as before a tailnet admin approves it. `note` is a sentence for
+the owner, the one-time approval step among them.

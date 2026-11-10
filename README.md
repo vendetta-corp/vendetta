@@ -217,6 +217,8 @@ muxscope-messaging app pair
 ```
 
 Then open `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code.
+`[plugins.tailscale]` serves it for you, and at `https://muxscope.your-tailnet.ts.net/`
+once that name is approved ([plugins](docs/plugins.md#tailscale)).
 There is no App Store build of the iPhone app yet;
 [build it yourself](docs/apps.md#ios-app) on a Mac.
 

@@ -45,6 +45,9 @@ Every step checks before it acts, so rerunning a command that failed finishes it
   (`~/.gitconfig`, or `~/.config/git/config` when only that exists), once: your [git
   login](#git).
 - `sudo tailscale serve --bg --https=PORT http://127.0.0.1:PORT`, and a pairing code.
+  With the [Tailscale plugin](plugins.md#tailscale), the plugin serves the port instead,
+  and their own name (`muxscope-ana.TAILNET`) beside it, which becomes their address once
+  a tailnet admin approves it; `list` shows what it waits for.
 
 A consumer Claude subscription is for one person: serving another person's Claude from
 yours is account sharing under Anthropic's terms. It is your call; `instance login`

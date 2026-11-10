@@ -150,6 +150,10 @@ muxscope-messaging app devices   # list paired devices
 muxscope-messaging app revoke ID # disconnect a device
 ```
 
+With `[plugins.tailscale]` ([plugins](plugins.md#tailscale)) you skip the `tailscale serve`
+line: the plugin serves the port, and `https://muxscope.your-tailnet.ts.net/` beside it,
+which becomes your `public_url` once a tailnet admin approves it.
+
 Every connection needs a paired device token. Messages and media stay in the
 plugin's memory, apart from the private cache of files handed to agents; each device
 keeps its own history. Pins and chat pictures persist.
