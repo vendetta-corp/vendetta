@@ -16,6 +16,8 @@ export default defineConfig({
     viewport: { width: 1600, height: 1000 },
     colorScheme: "dark",
     permissions: ["microphone", "clipboard-read", "clipboard-write"],
+    // The suite covers everything, so its pages start in Advanced; e2e/simple.spec.ts starts fresh, in Simple.
+    storageState: { cookies: [], origins: [{ origin: `http://localhost:${web}`, localStorage: [{ name: "muxscope.simple", value: "false" }] }] },
   },
   projects: [
     {

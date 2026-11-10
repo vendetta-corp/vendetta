@@ -342,6 +342,12 @@ export class AppStore {
   foldResponses: boolean = readLocal("foldResponses", false);
   /** The agent's thinking shows in chats, styled apart; this device's choice. */
   showThinking: boolean = readLocal("showThinking", true);
+  /**
+   * Simple mode, this device's own and the default: chats by project, a project and a
+   * first message for a new agent, and none of models, managers, history, the overview,
+   * tasks, or schedules. Advanced shows everything.
+   */
+  simple: boolean = readLocal("simple", true);
   /** A running agent's tool calls in flight show in its chat's working line; this device's choice. */
   showCurrentTools: boolean = readLocal("showCurrentTools", true);
   /** Chats a project lists before "See all"; 0 lists them all. */
@@ -1343,6 +1349,12 @@ export class AppStore {
   setFoldResponses(value: boolean) {
     this.foldResponses = value;
     writeLocal("foldResponses", value);
+    this.changed();
+  }
+
+  setSimple(value: boolean) {
+    this.simple = value;
+    writeLocal("simple", value);
     this.changed();
   }
 
