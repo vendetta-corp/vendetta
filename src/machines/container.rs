@@ -49,6 +49,14 @@ fn home() -> Result<PathBuf> {
     ))
 }
 
+/// A folder as people type it: `~` is this person's home.
+fn in_home(home: &Path, folder: &Path) -> PathBuf {
+    match folder.strip_prefix("~") {
+        Ok(rest) => home.join(rest),
+        Err(_) => folder.to_path_buf(),
+    }
+}
+
 /// Git as this person, in their own folders.
 fn git() -> Process {
     let mut command = Process::new("git");
@@ -145,7 +153,7 @@ pub fn resolve(
     let projects = super::expand_home(&config_loaded.machines.checkouts);
     let (typed, name, repo, origin, make_git) = match &source {
         Source::Existing(folder) => {
-            let folder = std::fs::canonicalize(folder)
+            let folder = std::fs::canonicalize(in_home(&home, folder))
                 .with_context(|| format!("{} does not exist", folder.display()))?;
             ensure!(folder.is_dir(), "{} is not a folder", folder.display());
             if remote {
@@ -635,6 +643,19 @@ pub fn listing(machines: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_folder_typed_with_a_tilde_is_in_the_person_s_home() {
+        let home = Path::new("/home/ana");
+        assert_eq!(
+            in_home(home, Path::new("~/projects/x")),
+            Path::new("/home/ana/projects/x")
+        );
+        assert_eq!(in_home(home, Path::new("~")), Path::new("/home/ana"));
+        assert_eq!(in_home(home, Path::new("/srv/x")), Path::new("/srv/x"));
+        // Another user's home is not this one's.
+        assert_eq!(in_home(home, Path::new("~bob/x")), Path::new("~bob/x"));
+    }
+
     use super::*;
 
     #[test]
