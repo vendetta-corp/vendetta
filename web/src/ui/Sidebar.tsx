@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
 import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, keepChoice, launchKey, launchNote, launchPlace, launchProjects, modelProblem, providerChoices, rankProjects, resumeNote, shortPath, teamArg } from "../kit/launch";
-import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, startable, stateLabel, toolText } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, rowPreview, simpleState, startable, stateLabel, toolText } from "../kit/models";
 import { groupingQuestions, isResolvedMenu } from "../kit/question";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type DeletionPlan, type HistoryEntry, type Launch, LAUNCHABLE_PROVIDERS, arrange, deletionTargets, historyMatches, resumeKey, shownEntry, withLaunches } from "../kit/support";
@@ -238,17 +238,19 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
     }
   };
+  // Simple offers Stop only while the agent works, as the composer does.
+  const working = topic.state === "running" || topic.state === "starting";
   // A finger's swipe on its row, as the iOS chat list: Read to the right; Delete, Stop, Pin, and Voice Note to the left.
   const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
       ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => onConfirm(deleteConfirmation(topic)) }] : []),
-      ...(topic.state !== "exited" && !topic.shared ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" && !topic.shared && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
       ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
       ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
-  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple }).map((action) => (action === RULE ? separator : item(action)));
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
   return {
     swipes,
     onContextMenu: menu.fromContext,
@@ -364,7 +366,7 @@ function useAsking(topic: Topic): string | undefined {
 }
 
 export const TopicRow = memo(function TopicRow({
-  topic,
+  topic: given,
   title,
   pinned,
   selected,
@@ -379,7 +381,7 @@ export const TopicRow = memo(function TopicRow({
   foldable = true,
   onOpen,
 }: TeamProps & {
-  /** What a tap does instead of opening the chat: Simple mode resumes an ended one. */
+  /** What a tap does instead of opening the chat. */
   onOpen?: () => void;
   topic: Topic;
   title: string;
@@ -392,6 +394,9 @@ export const TopicRow = memo(function TopicRow({
   /** Chooses the row while the list selects agents; without it, the row is never chosen. */
   onPick?: (topic: string, event: React.MouseEvent) => void;
 }) {
+  // Simple never tells a ready agent from one that is not running.
+  const simpleMode = useApp((s) => s.simple);
+  const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const draft = useApp((s) => s.drafts[topic.id]);
@@ -443,12 +448,6 @@ export const TopicRow = memo(function TopicRow({
           ) : draft ? (
             <span className="row__subtitle">
               <span className="row__draft">Draft:</span> {draft}
-            </span>
-          ) : simple && topic.state === "exited" ? (
-            // Simple: an ended chat says so first, whatever was said in it last, a refused send included.
-            <span className="row__subtitle">
-              <span className="row__ended">Ended</span>
-              {latest && subtitle && subtitle !== stateLabel.exited ? ` · ${subtitle}` : ""}
             </span>
           ) : stateWords ? (
             <TintedStatus state={topic.state} glyph={false} className="row__status">
@@ -930,22 +929,6 @@ function useSummaries() {
  * views, or history. A project's ended chats follow its live ones, greyed,
  * the newest few shown; tapping one resumes it.
  */
-/** Simple mode's tap on an ended chat: confirm resuming its conversation, else open the chat. */
-export function useResumeEnded(onConfirm: (c: Confirmation) => void) {
-  const online = useApp((s) => s.link.kind === "online");
-  useEffect(() => {
-    // Ended chats resume from their history entries.
-    if (online && !store.history && !store.historyLoading) store.refreshHistory();
-  }, [online]);
-  return async (topic: Topic) => {
-    // Tapped before the history came: read it first, never opening the chat by mistake.
-    if (!store.history) await store.refreshHistory();
-    const entry = store.history?.find((e) => e.topic === topic.id && e.exited);
-    if (entry) onConfirm(resumeConfirmation(entry));
-    else store.show({ kind: "topic", topic: topic.id });
-  };
-}
-
 function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgent: (p?: string) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
   const state = s.view;
@@ -956,29 +939,25 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
     () => arrange(chat.withProjects(withLaunches(chat.tree(state, query, true), query ? [] : s.launches), state, containers ?? [], query), s.pins),
     [state, query, s.launches, containers, s.pins],
   );
-  /** Projects whose every ended chat shows. */
+  /** Projects whose every chat shows. */
   const [more, setMore] = useState<ReadonlySet<string>>(new Set());
-  const resume = useResumeEnded(onConfirm);
   const empty = !tree.master && !tree.sections.length;
   return (
     <div className="list" aria-label="Chats">
       {tree.master && !query && <TopicRow topic={tree.master} title="Master" pinned={false} selected={selected === tree.master.id} onConfirm={onConfirm} query="" />}
       {tree.sections.map((section) => {
         const hidden = !query && s.collapsedProjects.includes(section.title);
-        const { live, ended } = chat.simpleChats(state, section);
-        const shownEnded = more.has(section.id) || query ? ended : ended.slice(0, chat.SIMPLE_ENDED);
+        const { shown, hidden: more_ } = chat.simpleChats(state, section);
+        const all = more.has(section.id) || query;
+        const listed = all ? [...shown, ...more_].sort((a, b) => chat.activity(state, b) - chat.activity(state, a)) : shown;
         return (
           <section key={section.id} className="group" aria-label={section.title}>
             <ProjectHeader section={section} collapsed={hidden} pinned={false} onNewAgent={onNewAgent} />
             {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
-            {!hidden && live.map((topic) => <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} />)}
-            {!hidden &&
-              shownEnded.map((topic) => (
-                <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} onOpen={() => void resume(topic)} />
-              ))}
-            {!hidden && shownEnded.length < ended.length && (
+            {!hidden && listed.map((topic) => <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} />)}
+            {!hidden && !all && more_.length > 0 && (
               <button type="button" className="see-all" onClick={() => setMore(new Set(more).add(section.id))}>
-                <ChevronDown size={15} aria-hidden /> Show {ended.length - shownEnded.length} more
+                <ChevronDown size={15} aria-hidden /> Show {more_.length} more
               </button>
             )}
           </section>
