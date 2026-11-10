@@ -7657,3 +7657,7 @@ li.file-info__pending .file-info__detail {
 .chosen-project .link-button {
   margin-left: auto;
 }
+.row__ended {
+  color: var(--q-muted);
+  font-weight: 500;
+}

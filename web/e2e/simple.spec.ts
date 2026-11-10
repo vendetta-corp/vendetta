@@ -65,6 +65,7 @@ for (const size of sizes) {
       const project = page.locator(".sidebar").getByRole("region", { name: "muxscope", exact: true });
       const ended = project.locator(".row", { hasText: "Health check" });
       await expect(ended).toBeVisible();
+      await expect(ended.locator(".row__subtitle")).toHaveText(/^Ended · All nodes are healthy/);
       // No auto-delete countdown, no counts, and a running machine is not named in its header.
       await expect(page.locator(".sidebar .deletes-in")).toHaveCount(0);
       await expect(page.locator(".sidebar .project__counts")).toHaveCount(0);
