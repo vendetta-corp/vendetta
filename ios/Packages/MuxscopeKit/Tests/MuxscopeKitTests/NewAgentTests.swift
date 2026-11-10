@@ -185,9 +185,14 @@ final class NewAgentTests: XCTestCase {
     func testAContainerProjectWhoseCreateIsDoneIsOffered() {
         let done = WireJob(
             id: "j1", kind: .projectCreate, instance: nil, target: "soup", step: "ready", steps: ["ready"], state: .done,
-            error: nil, started_ms: 1, ended_ms: 2)
+            error: nil, started_ms: 1, ended_ms: 2, pairing: nil)
         XCTAssertEqual(
             ProjectSession.launchable([], containers: [container("soup", .absent)], jobs: Jobs([done])).map(\.name), ["soup"])
+        // Beside a project another person shares: both are offered.
+        let share = WireReceivedShare(id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", state: .linked)
+        XCTAssertEqual(
+            ProjectSession.launchable([], containers: [container("soup", .absent)], received: [share], jobs: Jobs([done])).map(\.id),
+            ["soup", "g-ana-recipes"])
     }
 
     /// The worker answers `list_tmux_sessions` with no sessions when no tmux runs.

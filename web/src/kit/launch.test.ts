@@ -142,8 +142,11 @@ describe("launchProjects", () => {
   it("leaves out one still being made", () => {
     expect(launchProjects([], [container("soup", "absent")])).toEqual([]);
     // Unless its create job is done: the list is a moment behind.
-    const done = { id: "j", kind: "project_create", target: "soup", steps: [], state: "done", started_ms: 1 } as unknown as NonNullable<Parameters<typeof launchProjects>[2]>[number];
-    expect(launchProjects([], [container("soup", "absent")], [done]).map((p) => p.name)).toEqual(["soup"]);
+    const done = { id: "j", kind: "project_create", target: "soup", steps: [], state: "done", started_ms: 1 } as unknown as NonNullable<Parameters<typeof launchProjects>[3]>[number];
+    expect(launchProjects([], [container("soup", "absent")], [], [done]).map((p) => p.name)).toEqual(["soup"]);
+    // Beside a project another person shares: both are offered, each by its own key.
+    const share = { id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", state: "linked" } as NonNullable<Parameters<typeof launchProjects>[2]>[number];
+    expect(launchProjects([], [container("soup", "absent")], [share], [done]).map(launchKey)).toEqual(["soup", "g-ana-recipes"]);
   });
 });
 
