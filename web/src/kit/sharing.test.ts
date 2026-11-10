@@ -344,6 +344,21 @@ describe("job steps", () => {
     for (const [kind, steps] of REAL) for (const step of steps) expect(step in STEP_LABEL || stepLabel(step, kind) !== stepLabel(step), `${kind} ${step}`).toBe(true);
     expect(stepLabel("restart", "project_create")).toBe("Start with the computer");
     expect(stepLabel("restart", "instance_update")).toBe("Restart their Muxscope");
+    // Removing a person never reads as adding them.
+    const removing = REAL.find(([kind]) => kind === "instance_remove")![1].map((step) => stepLabel(step, "instance_remove"));
+    expect(removing).toEqual([
+      "Mark them as leaving",
+      "Stop serving their apps",
+      "Stop running their services while logged out",
+      "Stop their processes",
+      "Unmount their folders",
+      "Remove their files",
+      "Take back their container IDs",
+      "Remove their Linux user",
+      "Remove their home",
+      "Forget them",
+    ]);
+    for (const step of REAL.find(([kind]) => kind === "instance_add")![1]) expect(removing).not.toContain(stepLabel(step, "instance_add"));
     expect(stepLabel("brand_new")).toBe("Brand new");
   });
 });

@@ -42,7 +42,7 @@ const INITIAL_PEOPLE: J[] = [
 
 const INSTANCE_STEPS = ["record", "user", "groups", "home", "linger", "subids", "copy", "setup", "claude_socket", "worker", "serve", "ready"];
 const UPDATE_STEPS = ["copy", "setup", "claude_socket", "worker", "ready"];
-const REMOVE_STEPS = ["shares", "worker", "linger", "user", "home", "claude_socket", "record"];
+const REMOVE_STEPS = ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"];
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
 const PROJECT_REMOVE_STEPS = ["shares", "container", "volumes", "clone"];
 const STEP_MS = 600;
