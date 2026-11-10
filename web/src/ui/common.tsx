@@ -185,6 +185,7 @@ export function MemberTag({ name, manager, className, color }: { name: string; m
  * `part` draws only one of them, for a row that puts the member tag on its own line.
  */
 export function TeamTags({ topic, nested = false, link = false, part, className }: { topic?: string; nested?: boolean; link?: boolean; part?: "manager" | "member"; className?: string }) {
+  const simple = useApp((s) => s.simple);
   const manager = useApp((s) => isManager(topic ? s.state.topics[topic] : undefined));
   const size = useApp((s) => (manager && topic ? teamSize(s.state, topic) : 0));
   const lead = useApp((s) => (nested ? undefined : memberTag(s.state, topic)));
@@ -192,6 +193,8 @@ export function TeamTags({ topic, nested = false, link = false, part, className 
   const own = useManagerColor(manager ? topic : undefined);
   const leadTopic = useApp((s) => (topic ? s.state.topics[topic]?.managedBy : undefined));
   const leads = useManagerColor(lead ? leadTopic : undefined);
+  // Simple mode has no teams to show.
+  if (simple) return null;
   const managerTag = manager && part !== "member" ? <ManagerTag className={className} color={own} title={`Manager of ${size} agent${size === 1 ? "" : "s"}`} /> : null;
   // A sub-manager wears both: Manager, and its own manager's name where it is not beneath it.
   const memberChip = lead && part !== "manager" ? <MemberTag name={lead} manager={leadId} className={className} color={leads} /> : null;

@@ -1769,7 +1769,8 @@ function StatusSummary() {
     const n = { question: 0, approval: 0, running: 0 };
     for (const t of Object.values(s.view.topics)) if (t.state === "question" || t.state === "approval" || t.state === "running") n[t.state]++;
     const now = new Date();
-    const late = s.tasks?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled" && overdue(t, now)).length ?? 0;
+    // Tasks are Advanced's.
+    const late = s.simple ? 0 : s.tasks?.tasks.filter((t) => t.status !== "done" && t.status !== "canceled" && overdue(t, now)).length ?? 0;
     return `${n.question} ${n.approval} ${n.running} ${late}`;
   });
   const [question, approval, running, late] = key.split(" ").map(Number);
