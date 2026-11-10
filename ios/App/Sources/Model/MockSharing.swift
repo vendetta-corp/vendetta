@@ -85,7 +85,7 @@ final class MockSharing: @unchecked Sendable {
                 "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
                 "address": [
                     "state": "waiting", "service": "svc:muxscope-ana", "web_url": "https://host.tailnet.ts.net:8798/",
-                    "note": "muxscope-ana.tailnet.ts.net is waiting for approval: approve this machine as its host at https://login.tailscale.com/admin/services. Or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
+                    "note": "muxscope-ana.tailnet.ts.net is waiting for approval. First define svc:muxscope-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name muxscope-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
                     "policy": "\"autoApprovers\": {\"services\": {\"svc:muxscope-ana\": [\"tag:server\"]}},\n\"grants\": [{\"src\": [\"autogroup:member\"], \"dst\": [\"svc:muxscope-ana\"], \"ip\": [\"tcp:443\"]}]",
                 ],
             ],

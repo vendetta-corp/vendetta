@@ -718,6 +718,7 @@ when it stops answering, only between those two addresses.
 `node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.
 Each target: `{id, port, port_state: "served"|"taken"|"failed"|"unknown", port_error?,
 service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?}`. `waiting` is
-served but not answering, as before a tailnet admin approves it. `note` is a sentence for
-the owner, the one-time approval step among them. `policy` (top level, and on each
+served but not answering, as before a tailnet admin defines its Service and approves its
+host. `note` is a sentence for the owner, its one-time steps among them: define `svc:NAME`
+with endpoint `tcp:443`, then approve this machine as its host or add the policy. `policy` (top level, and on each
 `waiting` target) is the tailnet policy that approves every current name at once.

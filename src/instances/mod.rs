@@ -1861,8 +1861,21 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             .as_array()
             .is_some_and(|targets| targets.iter().any(|t| t["state"] == "waiting"))
     {
+        // Each name is defined once by an admin before its host can be approved.
+        let mut services: Vec<&str> = status["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| target["state"] == "waiting")
+            .filter_map(|target| target["service"].as_str())
+            .collect();
+        services.sort_unstable();
+        services.dedup();
         println!(
-            "\nOnce, for every name: add this to the tailnet policy (its autoApprovers and grants):\n{policy}"
+            "\nFirst define each waiting name in the admin console, Services, Advertise, Define a Service, \
+             with endpoint tcp:443: {}.\nThen, once for every name: add this to the tailnet policy \
+             (its autoApprovers and grants):\n{policy}",
+            services.join(", ")
         );
     }
     Ok(())
@@ -2178,10 +2191,11 @@ mod tests {
 
     #[test]
     fn notes_wrap_between_words_and_keep_each_address_whole() {
-        let note = "muxscope.example.ts.net is waiting for approval: approve this machine \
-                    as its host at https://login.tailscale.com/admin/services. Or, once for every \
-                    name, add the policy snippet to the tailnet policy. Until then: \
-                    https://arch.example.ts.net:8743/";
+        let note = "muxscope.example.ts.net is waiting for approval. First define \
+                    svc:muxscope at https://login.tailscale.com/admin/services (Advertise, then \
+                    Define a Service: name muxscope, endpoint tcp:443). Then approve arch as its \
+                    host there, or, once for every name, add the policy snippet to the tailnet \
+                    policy. Until then: https://arch.example.ts.net:8743/";
         let text = wrapped("You: ", "     ", note);
         assert!(
             text.lines().all(|line| line.chars().count() <= 96),
