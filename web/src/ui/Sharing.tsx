@@ -529,6 +529,8 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   const p = list?.find((x) => x.name === project);
   const [id, setId] = useState<string>();
   const [recreating, setRecreating] = useState(false);
+  // Simple mode: its state, agents, Start or Stop, Remove, and Update once its image is old.
+  const simple = useApp((s) => s.simple);
   /** The project being removed, as it was: once it goes from the list, its removal still shows. */
   const [removing, setRemoving] = useState<ContainerProject>();
   const job = useJob(id);
@@ -584,27 +586,31 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
                 {expecting ? expecting.label : CONTAINER_STATE[p.state]}
               </dd>
             </div>
-            <div>
-              <dt>Repository</dt>
-              <dd className="mono small">{p.repo}</dd>
-            </div>
-            <div>
-              <dt>Began as</dt>
-              <dd>{p.origin === "clone" ? "A clone" : p.origin === "new" ? "A new repository" : "An existing project"}</dd>
-            </div>
+            {!simple && (
+              <>
+                <div>
+                  <dt>Repository</dt>
+                  <dd className="mono small">{p.repo}</dd>
+                </div>
+                <div>
+                  <dt>Began as</dt>
+                  <dd>{p.origin === "clone" ? "A clone" : p.origin === "new" ? "A new repository" : "An existing project"}</dd>
+                </div>
+              </>
+            )}
             <div>
               <dt>Agents</dt>
               <dd className="num">{p.agents}</dd>
             </div>
-            {p.memory && (
+            {p.memory && !simple && (
               <div>
                 <dt>Memory</dt>
                 <dd className="mono">{p.memory}</dd>
               </div>
             )}
           </dl>
-          {!p.image_current && !absent && <p className="small tone-ask-text">Muxscope was updated: recreate the machine to run its new image.</p>}
-          {p.unfetched?.length ? (
+          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Muxscope was updated: update the machine to use it." : "Muxscope was updated: recreate the machine to run its new image."}</p>}
+          {p.unfetched?.length && !simple ? (
             <p className="small muted">
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
             </p>
@@ -629,19 +635,20 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
                 Start
               </Button>
             )}
-            {!absent && (
-              <>
-                <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
-                  Fetch
-                </Button>
-                <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
-                  Recreate
-                </Button>
-              </>
+            {!absent && !simple && (
+              <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
+                Fetch
+              </Button>
+            )}
+            {/* Simple mode recreates only to update an old image, and says so. */}
+            {!absent && (!simple || !p.image_current) && (
+              <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
+                {simple ? "Update the machine" : "Recreate"}
+              </Button>
             )}
             <span className="screen__spacer" />
             <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setRemoving(p)}>
-              Remove
+              {simple ? "Remove project" : "Remove"}
             </Button>
           </div>
         </>
@@ -767,6 +774,8 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const people = useApp((s) => s.state.people ?? NOBODY);
   const instances = useApp((s) => s.instances);
   const [from, setFrom] = useState<ContainerFrom>(existing ? "existing" : "new");
+  // Simple mode: a name, or a Git URL instead; no folder of one's own, and only one's own project.
+  const simple = useApp((s) => s.simple) && !existing;
   const [instance, setInstance] = useState("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -854,7 +863,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
       ) : (
         <>
           {/* One's own project runs in one's own machine; the admin picks whose for a new one. */}
-          {admin && !existing && others.length > 0 && (
+          {admin && !existing && !simple && others.length > 0 && (
             <label className="field">
               <span className="field__label">Whose</span>
               <select className="setting__select" value={instance} onChange={(e) => setInstance(e.target.value)} aria-label="Whose project">
@@ -867,7 +876,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
               </select>
             </label>
           )}
-          {!existing && (
+          {!existing && !simple && (
             <Segmented
               label="Start from"
               value={from}
@@ -905,6 +914,11 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
                 {typed && !folded ? "Use some letters or digits." : folded ? `Makes ~/projects/${folded}` : "In ~/projects, under the name you type."}
               </span>
             </label>
+          )}
+          {simple && (
+            <button type="button" className="link-button" onClick={() => setFrom(from === "clone" ? "new" : "clone")}>
+              {from === "clone" ? "Start an empty project instead" : "Copy from a Git URL instead"}
+            </button>
           )}
           {refused && (
             <p className="field__help is-error container-refused" role="alert">
