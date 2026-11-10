@@ -91,4 +91,14 @@ final class SimpleModeTests: XCTestCase {
         XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "podman: exit 125"), "Making the project didn't work.")
         XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: nil), "Making the project didn't work.")
     }
+
+    func testUpdatingAMachineIsConfirmedInPlainWords() {
+        let stopped = MachineUpdateConfirm(project: "my-shop", running: false)
+        XCTAssertEqual(stopped.title, "Update my-shop?")
+        XCTAssertEqual(stopped.message, "It starts again with the new version, keeping its conversations and files.")
+        XCTAssertEqual(stopped.button, "Update")
+        let running = MachineUpdateConfirm(project: "my-shop", running: true)
+        XCTAssertEqual(running.message, "It stops first, so its agents end. It starts again with the new version, keeping its conversations and files.")
+        XCTAssertEqual(running.button, "Stop and Update")
+    }
 }
