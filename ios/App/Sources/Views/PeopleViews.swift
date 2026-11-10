@@ -117,7 +117,7 @@ struct PeopleView: View {
         .sheet(item: $machine) { MachinePanel(instance: $0.instance, project: $0.project).environment(model) }
         .sheet(item: $removal) { removal in
             RemovalSheet(
-                title: "Remove \(removal.person.display_name)?", warning: removalWarning(removal.person.display_name),
+                title: "Remove \(removal.person.display_name)?", warning: nil,
                 lines: removal.plan.lines, confirmName: removal.person.name, action: "Remove \(removal.person.display_name)"
             ) { _ in
                 Task { await model.startJob(.removePerson(plan: removal.plan.plan)) }

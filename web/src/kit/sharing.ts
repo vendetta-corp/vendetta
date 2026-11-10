@@ -202,6 +202,16 @@ const STEP_LABEL_BY_KIND: Partial<Record<Wire.JobKind, Record<string, string>>> 
   project_create: { restart: "Start with the computer" },
   instance_update: { restart: "Restart their Muxscope" },
   instance_add: { restart: "Restart their Muxscope" },
+  // Removing a person undoes what adding them did.
+  instance_remove: {
+    serve: "Stop serving their apps",
+    linger: "Stop running their services while logged out",
+    subids: "Take back their container IDs",
+    user: "Remove their Linux user",
+    home: "Remove their home",
+    forget: "Forget them",
+  },
+  project_remove: { forget: "Forget the project" },
 };
 
 export const stepLabel = (step: string | undefined, kind?: Wire.JobKind): string =>
@@ -431,11 +441,6 @@ export const REFUSAL_TEXT: Partial<Record<Wire.Refusal, string>> = {
   sudo_password: "Run `muxscope instance add NAME` in a terminal once: sudo needs a password here.",
   admin_only: "Only the admin can do that.",
 };
-
-/** The removal a person's name must be typed for: their home goes. */
-export function removalWarning(person: string): string {
-  return `${person}’s home goes: their conversations, chats, paired devices, Claude login, and their container projects with their clones.`;
-}
 
 /**
  * The machine name a typed project name becomes, as the worker folds it

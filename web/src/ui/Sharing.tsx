@@ -17,7 +17,6 @@ import {
   cloneName,
   inputBlocked,
   jobSteps,
-  removalWarning,
   shareable,
   sharedWith,
   stepLabel,
@@ -454,7 +453,6 @@ function RemovePersonDialog({ name, display, plan, onClose }: { name: string; di
         <JobProgress job={job} />
       ) : (
         <>
-          <p className="remove__warning">{removalWarning(display)}</p>
           {plan.lines.length > 0 && (
             <ul className="confirm__items">
               {plan.lines.map((line, i) => (

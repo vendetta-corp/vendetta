@@ -335,9 +335,6 @@ final class SharingTests: XCTestCase {
         let plan = RemovalPlan(["plan": "p-1", "lines": ["User ana and /home/ana", "2 paired devices"]])
         XCTAssertEqual(plan, RemovalPlan(plan: "p-1", lines: ["User ana and /home/ana", "2 paired devices"]))
         XCTAssertNil(RemovalPlan(["lines": []]))
-        XCTAssertEqual(
-            removalWarning("Ana"),
-            "Ana's home goes: their conversations, chats, paired devices, and their container projects with their clones.")
     }
 
     // MARK: Container projects

@@ -75,7 +75,8 @@ test.describe("people", () => {
   test("removing a person shows the plan and needs their name typed", async ({ page }) => {
     await open(page, "#/people");
     await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "Remove" }).click();
-    await expect(dialog(page).getByText("Ana’s home goes")).toBeVisible();
+    // The worker's plan says what goes, once.
+    await expect(dialog(page).getByText("Ana's home goes")).toHaveCount(1);
     const remove = dialog(page).getByRole("button", { name: "Remove Ana" });
     await expect(remove).toBeDisabled();
     await dialog(page).getByLabel("Type ana to confirm").fill("ana");
