@@ -20,6 +20,8 @@ pub const MOUNT: &str = "/run/muxscope-claude";
 /// The `muxscope` a machine's processes run, which runs the MCP bridge there.
 pub const MACHINE_BRIDGE: &str = "/usr/local/bin/muxscope";
 pub const SOCKET: &str = "claude.sock";
+/// The folder of what the admin shares, in each target.
+pub const SHARED: &str = "shared";
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
 /// Token mode: the forwarder's loopback address inside a machine, and the
