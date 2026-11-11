@@ -13,7 +13,7 @@ import MuxscopeKit
 ///   -UITestJobFail image          the next job fails at that step
 ///   -UITestRevokeAfter 4          Ana ends the recipes share after 4 seconds
 ///   -UITestPromptAfter 4          Ana prompts Grocery list after 4 seconds
-///   -UITestShareRefuse            switching a provider needs sudo's password (MUX_SHARE_REFUSE)
+///   -UITestShareRefuse            switching a provider is refused: their Muxscope is out of reach (MUX_SHARE_REFUSE)
 final class MockSharing: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockSharing()
 
@@ -21,10 +21,10 @@ final class MockSharing: @unchecked Sendable {
         ProcessInfo.processInfo.arguments.contains("-UITestSharing") || ProcessInfo.processInfo.environment["MUX_SHARING"] != nil
     }
 
-    // The worker's own steps (src/admin, src/machines/container.rs).
-    static let instanceSteps = ["record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve", "ready"]
-    static let updateSteps = ["copy", "setup", "restart", "machines", "installed"]
-    static let removeSteps = ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]
+    // The worker's own steps (src/instances, src/machines/container.rs).
+    static let instanceSteps = ["record", "units", "folder", "worker", "serve", "ready", "master"]
+    static let updateSteps = ["units", "folder", "restart", "machines"]
+    static let removeSteps = ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]
     static let projectSteps = ["config", "image", "clone", "claude", "create", "restart", "ready"]
     static let projectRemoveSteps = ["shares", "container", "forget"]
     static let stepSeconds = 0.6
@@ -81,7 +81,7 @@ final class MockSharing: @unchecked Sendable {
         ]
         instances = [
             [
-                "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8798, "web_url": "https://host.tailnet.ts.net:8798",
+                "name": "ana", "display_name": "Ana", "port": 8798, "web_url": "https://host.tailnet.ts.net:8798",
                 "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                 "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
                 "providers": MockProviders.peopleProviders(gitApplied: false, own: "ana-lee"),
@@ -92,7 +92,7 @@ final class MockSharing: @unchecked Sendable {
                 ],
             ],
             [
-                "name": "boris", "display_name": "Boris", "uid": 1002, "port": 8799, "web_url": "https://host.tailnet.ts.net:8799",
+                "name": "boris", "display_name": "Boris", "port": 8799, "web_url": "https://host.tailnet.ts.net:8799",
                 "state": "ready", "worker_running": false, "endpoint_up": false, "current": false, "link": "unreachable",
                 "projects": [], "providers": MockProviders.peopleProviders(model: false),
             ],
@@ -469,15 +469,14 @@ final class MockSharing: @unchecked Sendable {
             ok(MockSharedItems.shared.reload(name))
         case "add":
             guard instanceNameProblem(name) == nil else {
-                return fail("invalid", "A name is lowercase letters, digits, and dashes, starting with a letter.")
+                return fail("invalid", "Lowercase letters, digits, dashes, and underscores, starting with a letter.")
             }
             if instance(name) != nil || name == "georgi" { return fail("exists", "\(name) already exists.") }
-            if name == "nosudo" { return fail("sudo_password", "Run `muxscope instance add nosudo` in a terminal once: sudo asks for a password.") }
             let display = args["display_name"].string.flatMap { $0.isEmpty ? nil : $0 } ?? name.prefix(1).uppercased() + name.dropFirst()
             let job = startJob(socket, kind: "instance_add", instance: nil, target: name, steps: Self.instanceSteps) {
                 let port = 8800 + self.instances.count
                 self.instances.append([
-                    "name": .string(name), "display_name": .string(display), "uid": .number(Double(1003 + self.instances.count)),
+                    "name": .string(name), "display_name": .string(display),
                     "port": .number(Double(port)), "web_url": .string("https://host.tailnet.ts.net:\(port)"), "state": "ready",
                     "worker_running": true, "endpoint_up": true, "current": true, "link": "linked", "projects": [],
                     "providers": MockProviders.peopleProviders(),
@@ -527,7 +526,7 @@ final class MockSharing: @unchecked Sendable {
             }
             let on = args["on"].bool ?? true
             if MockSharing.option("-UITestShareRefuse", "MUX_SHARE_REFUSE") != nil {
-                return fail("sudo_password", "Run `muxscope instance update \(name)` in a terminal once: sudo asks for a password.")
+                return fail("peer_unreachable", "\(instance(name)?["display_name"]?.string ?? name)'s Muxscope is not reachable.")
             }
             let job = startJob(socket, kind: "instance_update", instance: nil, target: name, steps: Self.updateSteps) {
                 for index in self.instances.indices where self.instances[index]["name"]?.string == name {
@@ -544,14 +543,14 @@ final class MockSharing: @unchecked Sendable {
         case "remove_plan":
             guard let found = instance(name) else { return fail("unknown", "No such person.") }
             let display = found["display_name"]?.string ?? name
-            let uid = found["uid"]?.number.map { String(Int($0)) } ?? "?"
             ok([
                 "plan": .string("plan-\(name)"),
                 "lines": [
-                    .string("\(display)'s home goes: their conversations, chats, paired devices, and their container projects with their clones."),
-                    .string("Linux user \(name) (uid \(uid)) and its home /home/\(name)"),
+                    .string("\(display)'s folder goes: their conversations, chats, paired devices, and their container projects with their clones."),
+                    .string("Their Muxscope and the services that run it"),
+                    .string("Their containers and volumes"),
                     .string("Shares to and from \(display)"),
-                    .string("Their Claude socket directory /var/lib/muxscope-claude/\(name)"),
+                    .string("Their Claude and git access"),
                 ],
             ])
         case "remove":

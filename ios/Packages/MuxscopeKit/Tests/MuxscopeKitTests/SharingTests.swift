@@ -153,7 +153,7 @@ final class SharingTests: XCTestCase {
                     "people": [
                         ["name": "georgi", "display_name": "Georgi", "admin": true, "me": true, "state": "linked"],
                         ["name": "ana", "display_name": "Ana", "admin": false, "me": false, "state": "linked"],
-                        ["name": "eve", "display_name": "Eve", "admin": false, "me": false, "state": "squatted"],
+                        ["name": "eve", "display_name": "Eve", "admin": false, "me": false, "state": "unreachable"],
                     ],
                 ],
             ],
@@ -161,7 +161,7 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(batch.first, .shares(.none))
         guard case .people(let people) = try XCTUnwrap(batch.last) else { return XCTFail("no people") }
         XCTAssertEqual(people.me?.name, "georgi")
-        XCTAssertEqual(people.others.map(\.name), ["ana"], "nobody shares with themselves or a squatted name")
+        XCTAssertEqual(people.others.map(\.name), ["ana", "eve"], "nobody shares with themselves")
         XCTAssertEqual(people.displayName("ana"), "Ana")
         XCTAssertEqual(state.apply(["type": "claude_login", "seq": 8]), [.claudeLoginChanged])
     }
@@ -215,10 +215,10 @@ final class SharingTests: XCTestCase {
             "jobs": [
                 [
                     "id": "j1", "kind": "instance_add", "instance": nil, "target": "mira", "step": nil,
-                    "steps": ["user", "home"], "state": "running", "started_ms": 10,
+                    "steps": ["record", "units"], "state": "running", "started_ms": 10,
                 ],
                 // As the plugin sends it: both left out.
-                ["id": "j2", "kind": "instance_add", "target": "ana", "steps": ["user"], "state": "running", "started_ms": 5],
+                ["id": "j2", "kind": "instance_add", "target": "ana", "steps": ["record"], "state": "running", "started_ms": 5],
             ],
         ])
         guard case .jobs(let jobs) = events.first else { return XCTFail("no jobs event: \(events)") }
@@ -239,32 +239,35 @@ final class SharingTests: XCTestCase {
         XCTAssertTrue(result.ok)
     }
 
-    /// Every step the worker names (src/admin, src/machines/container.rs) has its own title.
+    /// Every step the worker names (src/instances, src/machines/container.rs) has its own title.
     func testEveryWorkerStepHasATitleForItsJob() {
         let jobs: [(WireJobKind, [String])] = [
             (.projectCreate, ["config", "image", "clone", "claude", "create", "restart", "ready"]),
             (.projectRemove, ["shares", "container", "forget"]),
             (.machineRecreate, ["recreate"]),
-            (.instanceAdd, ["record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve", "ready"]),
-            (.instanceUpdate, ["copy", "setup", "restart", "installed"]),
-            (.instanceRemove, ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]),
+            (.instanceAdd, ["record", "units", "folder", "worker", "serve", "ready", "master"]),
+            (.instanceUpdate, ["units", "folder", "restart", "machines"]),
+            (.instanceRemove, ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]),
         ]
         for (kind, steps) in jobs {
             for step in steps {
                 let title = WireJob.stepTitle(step, kind: kind)
                 let fallback = step.prefix(1).uppercased() + step.dropFirst()
-                // "Ready" and "Installed" are their own words already.
-                if !["ready", "installed"].contains(step) {
+                // "Ready" is its own word already.
+                if step != "ready" || kind == .instanceAdd {
                     XCTAssertNotEqual(title, fallback, "\(kind) \(step) falls back to its name")
                 }
             }
         }
         XCTAssertEqual(WireJob.stepTitle("restart", kind: .projectCreate), "Start it after a reboot")
-        XCTAssertEqual(WireJob.stepTitle("restart", kind: .instanceUpdate), "Restart their worker")
-        XCTAssertEqual(WireJob.stepTitle("user", kind: .instanceAdd), "Create the user")
+        XCTAssertEqual(WireJob.stepTitle("restart", kind: .instanceUpdate), "Restart their Muxscope")
+        XCTAssertEqual(WireJob.stepTitle("units", kind: .instanceAdd), "Set up the services that run their Muxscope")
+        XCTAssertEqual(WireJob.stepTitle("master", kind: .instanceAdd), "Make their Master")
+        XCTAssertEqual(WireJob.stepTitle("ready", kind: .instanceAdd), "Mark them ready")
+        XCTAssertEqual(WireJob.stepTitle("machines", kind: .instanceUpdate), "Move their stopped machines to the new image")
         XCTAssertEqual(WireJob.stepTitle("forget", kind: .projectRemove), "Forget the project")
         // A person's removal says what goes, never an add step.
-        for step in ["serve", "linger", "subids", "user", "home"] {
+        for step in ["serve", "machines", "worker", "folder"] {
             XCTAssertNotEqual(WireJob.stepTitle(step, kind: .instanceRemove), WireJob.stepTitle(step, kind: .instanceAdd), step)
         }
     }
@@ -291,7 +294,7 @@ final class SharingTests: XCTestCase {
         let value: JSON = [
             "instances": [
                 [
-                    "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8744, "web_url": "https://desk:8744",
+                    "name": "ana", "display_name": "Ana", "port": 8744, "web_url": "https://desk:8744",
                     "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                     "projects": [["name": "garden", "machine": ["name": "garden", "state": "stopped"]], ["name": "notes"]],
                     "providers": [],
@@ -326,7 +329,7 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(displayNameProblem("Ana\nB"), "No quotes or line breaks.")
         XCTAssertNil(instanceNameProblem("ana-2"))
         XCTAssertEqual(instanceNameProblem("Ana"), "Start with a lowercase letter.")
-        XCTAssertEqual(instanceNameProblem("ana b"), "Lowercase letters, digits, - and _ only.")
+        XCTAssertEqual(instanceNameProblem("ana b"), "Lowercase letters, digits, dashes, and underscores.")
         XCTAssertEqual(instanceNameProblem(""), "Give a name.")
     }
 
@@ -476,12 +479,12 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(ToolCall(wire: WireToolCall(name: "Bash", detail: " ls ", done: nil)).detail, "ls")
     }
 
-    /// Add Person refuses, as typed, a Linux or display name someone has.
+    /// Add Person refuses, as typed, a name or display name someone has.
     func testANewPersonsNameSomeoneHasIsRefused() {
         let people = [WirePerson(name: "test", display_name: "Test", admin: false, me: false, state: .linked)]
         let instances = [
             WireInstance(
-                name: "nora", display_name: "Nora", uid: 1001, port: 8744, web_url: "https://h:8744", state: "ready",
+                name: "nora", display_name: "Nora", port: 8744, web_url: "https://h:8744", state: "ready",
                 worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil,
                 providers: [])
         ]
