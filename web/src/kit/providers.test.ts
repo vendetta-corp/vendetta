@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
-import { buttons, flowOf, iconSymbol, isSwitch, ownLine, parseIcon, parseProvider, parseProviderItems, parseProviders, projectSources, remaining, statusLine, statusTone } from "./providers";
+import { OWN_MACHINES, parseInstances, parseMachinesShared } from "./sharing";
+import { buttons, entryEveryone, entryGroups, entryStatus, entrySwitch, flowOf, needsReload, parseEntries, reloadSummary, iconSymbol, isSwitch, ownLine, parseIcon, parseProvider, parseProviderItems, parseProviders, projectSources, remaining, statusLine, statusTone } from "./providers";
 
 const base = { id: "acme", name: "Acme Code", icon: { symbol: "code" }, origin: "own", state: { status: "not_connected" }, actions: ["connect"], offers: [] };
 const provider = (over: Record<string, unknown> = {}) => parseProvider({ ...base, ...over })!;
@@ -123,5 +124,86 @@ describe("providers", () => {
     expect(state.providers?.map((p) => p.id)).toEqual(["acme"]);
     [state] = chat.apply(state, { type: "welcome", epoch: "e", device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false } });
     expect(state.providersVersion).toBeUndefined();
+  });
+
+  describe("items", () => {
+    const rows = [
+      { id: "mcp:one", title: "one", subtitle: "Server", status: "shared", detail: "Runs as you", everyone: false, actions: ["unshare", "share_all"] },
+      { id: "skill:two", title: "two", subtitle: "Recipe", status: "off", detail: "Writes things", actions: ["share", "share_all", "levitate"] },
+      { id: "skill:three", title: "three", subtitle: "Recipe", status: "shared", everyone: true, actions: ["unshare_all"] },
+      { id: "skill:four", title: "four", subtitle: "Recipe", status: "unavailable", detail: "Holds something secret-shaped", actions: [] },
+      { id: "skill:five", title: "five", status: "glowing", detail: "Glows in the dark", actions: [] },
+      { id: "skill:six", title: "six", subtitle: "Recipe", status: "own", detail: "Theirs", actions: ["unshare"] },
+      { id: "skill:two", title: "again", status: "off", actions: [] },
+      { id: "skill:seven", status: "off" },
+      { title: "eight", status: "off" },
+      { id: "skill:nine", title: "nine" },
+      "nope",
+    ];
+
+    test("a provider's rows: malformed ones and repeats left out, unknown actions skipped", () => {
+      const p = provider({ items: rows });
+      expect(p.items?.map((i) => i.id)).toEqual(["mcp:one", "skill:two", "skill:three", "skill:four", "skill:five", "skill:six"]);
+      expect(p.items?.[1]).toEqual({ id: "skill:two", title: "two", subtitle: "Recipe", status: "off", detail: "Writes things", everyone: false, actions: ["share", "share_all"] });
+      expect(provider({}).items).toBeUndefined();
+      expect(provider({ items: "nope" }).items).toBeUndefined();
+      expect(parseEntries([])).toEqual([]);
+    });
+
+    test("status words, and an unknown one read as its detail", () => {
+      const [one, two, three, four, five, six] = parseEntries(rows);
+      expect(entryStatus(one)).toEqual({ text: "Shared", tone: "live", known: true });
+      expect(entryStatus(two).text).toBe("Off");
+      expect(entryStatus(three).text).toBe("Shared with everyone");
+      expect(entryStatus(four).text).toBe("Unavailable");
+      expect(entryStatus(six).text).toBe("Theirs wins");
+      expect(entryStatus(five)).toEqual({ text: "Glows in the dark", tone: "muted", known: false });
+    });
+
+    test("switches from the actions: on when picked, locked while everyone has it, none without them", () => {
+      const [one, two, three, four, , six] = parseEntries(rows);
+      expect(entrySwitch(one)).toEqual({ on: true, locked: false });
+      expect(entrySwitch(two)).toEqual({ on: false, locked: false });
+      expect(entrySwitch(three)).toEqual({ on: true, locked: true });
+      expect(entrySwitch(four)).toBeUndefined();
+      expect(entrySwitch(six)).toEqual({ on: true, locked: false });
+      expect(entryEveryone(one)).toEqual({ on: false });
+      expect(entryEveryone(three)).toEqual({ on: true });
+      expect(entryEveryone(six)).toBeUndefined();
+      expect(needsReload(one)).toBe(true);
+      expect(needsReload(two)).toBe(false);
+    });
+
+    test("grouped by subtitle in order, and searched by title, detail, or group", () => {
+      const entries = parseEntries(rows);
+      expect(entryGroups(entries).map((g) => [g.title, g.entries.map((e) => e.title)])).toEqual([
+        ["Server", ["one"]],
+        ["Recipe", ["two", "three", "four", "six"]],
+        ["", ["five"]],
+      ]);
+      expect(entryGroups(entries, " WRITES ").map((g) => g.entries.map((e) => e.title))).toEqual([["two"]]);
+      expect(entryGroups(entries, "server").map((g) => g.title)).toEqual(["Server"]);
+      expect(entryGroups(entries, "zzz")).toEqual([]);
+    });
+
+    test("a reload's answer in one line, one person's or everyone's", () => {
+      expect(reloadSummary({ name: "ana", sessions: [{ key: "a", state: "reloaded" }, { key: "b", state: "pending" }, { key: "c", state: "pending" }, { key: "d", state: "by_hand" }] })).toBe(
+        "1 reloaded · 2 reload when idle · 1 started by hand, told to restart",
+      );
+      expect(reloadSummary({ item: "mcp:one", on: true, reloads: [{ name: "ana", sessions: [{ key: "a", state: "pending" }] }, { name: "ben", error: "not reachable" }] })).toBe("1 reloads when idle · 1 person not reached");
+      expect(reloadSummary({ name: "ana", sessions: [] })).toBe("No running conversation needed a reload");
+      expect(reloadSummary({ sessions: [{ state: "melted" }] })).toBe("1 melted");
+    });
+
+    test("instances carry the admin's own container projects' picker, and each person's rows", () => {
+      const shared = { ...base, id: "picks", name: "Picks", origin: "admin", state: { status: "off", detail: "Nothing shared" }, actions: ["reload", "warp"], items: rows.slice(0, 2) };
+      const value = { instances: [{ name: "ana", display_name: "Ana", providers: [shared] }], machines_shared: shared };
+      const [ana] = parseInstances(value);
+      expect(ana.providers[0].items?.map((i) => i.id)).toEqual(["mcp:one", "skill:two"]);
+      expect(ana.providers[0].actions).toEqual(["reload"]);
+      expect(parseMachinesShared(value)?.items?.length).toBe(2);
+      expect(parseMachinesShared({ instances: [] })).toBeUndefined();
+      expect(OWN_MACHINES).toBe("_machines");
+    });
   });
 });

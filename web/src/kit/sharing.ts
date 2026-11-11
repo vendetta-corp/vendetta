@@ -2,7 +2,7 @@
 // app wire says of them, parsed so a value this client cannot read is left out
 // rather than guessed (docs/app-protocol.md, People through Claude login).
 import { type AgentMachine, arr, num, obj, parseMachine, str } from "./models";
-import { parseProviderList } from "./providers";
+import { type Provider, parseProvider, parseProviderList } from "./providers";
 import type * as Wire from "./wire";
 
 export type PeerState = Wire.PeerState;
@@ -15,7 +15,8 @@ export type ReceivedShare = Wire.ReceivedShare;
 export type Shares = Wire.Shares;
 export type Person = Wire.Person;
 export type Job = Wire.Job;
-export type Instance = Wire.Instance;
+/** An instance, its providers with their rows. */
+export type Instance = Omit<Wire.Instance, "providers"> & { providers: Provider[] };
 export type Pairing = Wire.Pairing;
 export type ContainerProject = Wire.ContainerProject;
 
@@ -256,6 +257,14 @@ export function parseInstances(value: unknown): Instance[] {
     ];
   });
 }
+
+/** `instances`' `machines_shared`: what the admin picks for their own container projects (`name: "_machines"`). */
+export function parseMachinesShared(value: unknown): Provider | undefined {
+  return parseProvider(obj(value).machines_shared);
+}
+
+/** The name `people` share and reload take for the admin's own container projects. */
+export const OWN_MACHINES = "_machines";
 
 /** An instance's tailnet address from the Tailscale plugin, when it runs. */
 function parseAddress(value: unknown): Wire.InstanceAddress | undefined {
