@@ -2913,6 +2913,11 @@ impl Transport for App {
 
     fn create_group(&mut self, project: &str) -> Result<String> {
         let mut state = self.hub.lock();
+        // A project has one group: the app may have made it already, as for a
+        // project shared with this person before any of its agents ran.
+        if let Some(id) = state.group_of(project) {
+            return Ok(id);
+        }
         let id = format!("g{}", state.next_id());
         state.persisted.groups.insert(id.clone(), project.into());
         state.save()?;
