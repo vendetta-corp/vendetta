@@ -19,7 +19,8 @@ bridged, run as the admin with the admin's environment and headers, which never
 reach her side; a skill holding a secret is never shared; the admin's changes
 reach her without restarts (a new skill listed, an edited one copied again, a
 changed server listed again through `list_changed`, a removed one empty and
-refused); a name her worker says is her own wins over the admin's; everyone's
+refused); the host's Claude folders are never taken as hers, and her Connections
+list what she is given; everyone's
 picks reach her and bo but ana's alone never reach bo; a reload asked for her
 answers; unsharing takes it away; and no mark or token reaches a log.
 
@@ -309,13 +310,16 @@ def main():
         assert not any(s['name'] == 'web' for s in georgi.call('share_items')['mcp'])
         print('PASS a server the admin removes leaves ana: empty, refused, and gone from her plugin')
 
-        # Her worker says which names are her own (`shared_status`'s clashes):
-        # it reads the Claude folder its environment names.
-        skill(own_skills, 'notes', 'Her own notes')
-        wait(lambda: skills_of(ana_plugin) == [], 'the admin\'s notes stayed beside ana\'s own', timeout=40)
+        # The host's Claude folders are the admin's: never a person's own, so a
+        # skill there of the same name never holds the admin's pick back.
+        skill(own_skills, 'notes', 'The admin\'s own notes')
+        time.sleep(20)
+        assert skills_of(ana_plugin) == ['notes'], 'the host\'s skill was taken as hers'
         shutil.rmtree(own_skills / 'notes')
-        wait(lambda: skills_of(ana_plugin) == ['notes'], 'the admin\'s notes did not come back', timeout=40)
-        print('PASS a name ana\'s worker says is her own wins over the admin\'s')
+        # Her Connections list what she is given, from her machine's shared folder.
+        given = next((p for p in ana.call('providers')['providers'] if p['id'] == 'shared-tools'), None)
+        assert given and any(i['title'] == 'notes' for i in given['items']), given
+        print('PASS the host\'s Claude folders are never hers; her Connections list what she is given')
 
         georgi.call('instance_share_item', {'everyone': True, 'item': 'skill:linked', 'on': True})
         wait(lambda: skills_of(ana_plugin) == ['linked', 'notes'] and skills_of(bo_plugin) == ['linked'],

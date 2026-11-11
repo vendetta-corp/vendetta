@@ -40,6 +40,20 @@ pub fn local_dir() -> Option<PathBuf> {
         .then(|| Path::new(crate::claude_proxy::MOUNT).join("shared"))
 }
 
+/// A person's shared folder as the admin's proxy keeps it in each of their
+/// machines' targets: the same picks in each, so any one shows them.
+fn person_shared() -> Option<PathBuf> {
+    let person = crate::person::current()?;
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(person.root.join("targets/machines"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path().join(crate::claude_proxy::SHARED))
+        .filter(|path| path.join("plugin").is_dir())
+        .collect();
+    folders.sort();
+    folders.into_iter().next()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Digests {
     skills: String,
@@ -510,6 +524,11 @@ fn follow_machines() -> bool {
 /// admin's of the same name. Read from their Claude's skills folders and its
 /// user-scope servers; only the names asked about are said.
 pub fn clashes(names: &Value) -> Value {
+    // A person's own Claude lives only in their machines; the host's Claude
+    // folders are the admin's, whose names are never a person's own.
+    if crate::person::is_person() {
+        return json!({"skills": [], "mcp": []});
+    }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let config = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
@@ -561,7 +580,7 @@ pub fn clashes(names: &Value) -> Value {
 /// What this person is given, for their Connections: each shared skill and
 /// server by name, read from their shared folder.
 pub fn provider(admin: &str) -> Option<Value> {
-    let dir = local_dir()?;
+    let dir = local_dir().or_else(person_shared)?;
     let plugin = dir.join("plugin");
     if !plugin.is_dir() {
         return None;
