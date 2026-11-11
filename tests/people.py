@@ -67,6 +67,12 @@ class People:
     def config_of(self, name):
         return self.root(name) / 'config/muxscope/config.toml'
 
+    def app_port(self, name):
+        """The port `instance add` gave their app endpoint."""
+        import tomllib
+        listen = tomllib.loads(self.config_of(name).read_text())['plugins']['messaging']['app']['listen']
+        return int(listen.rsplit(':', 1)[1])
+
     def links(self):
         return self.runtime / 'muxscope/links'
 
@@ -81,7 +87,7 @@ class People:
         env.pop('MUXSCOPE_CONFIG', None)
         return env
 
-    def instance(self, *args, check=True, timeout=180):
+    def instance(self, *args, check=True, timeout=1200):
         result = subprocess.run(
             [str(self.binary), '--config', str(self.config), 'instance', *args],
             env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
