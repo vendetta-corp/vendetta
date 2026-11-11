@@ -520,11 +520,14 @@ with tempfile.TemporaryDirectory(prefix='muxscope-canvas-') as temp:
         assert note['detail'] == 'Write the canvas report' and note['project'] == 'gamma', note
         assert [(window['provider'], window['project']) for window in started] == [('omp', 'gamma')], started
         # Fitted again (z alternates fit and 100%), the board shows the new frame.
-        for _ in range(3):
-            key('z')
-            time.sleep(0.3)
-            if '◷ canvas-daily' in screen() and '%' in screen() and '100%' not in screen():
+        # Each press waits for its redraw: one that lands before the chooser
+        # has the new frame leaves the board where the next press undoes it.
+        for _ in range(6):
+            if '◷ canvas-daily' in screen():
                 break
+            key('z')
+            with contextlib.suppress(AssertionError):
+                wait_for(lambda: '◷ canvas-daily' in screen(), 'the schedule note', timeout=2)
         wait_for(lambda: '◷ canvas-daily' in screen(), 'the board did not draw the schedule note')
         # Tab reaches each frame's first window, the note in its frame; a
         # message key on a note says what it is and opens nothing.
