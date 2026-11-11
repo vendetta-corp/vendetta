@@ -47,6 +47,14 @@ struct PeopleView: View {
                     }
                 }
             }
+            if let machines = model.machinesShared {
+                Section {
+                    ProviderEntriesLink(provider: machines, owner: WireInstance.machines)
+                    if machines.reloads { ProviderReloadButton(owner: WireInstance.machines, whom: "your container projects") }
+                } header: {
+                    Text("Your container projects")
+                }
+            }
             if let instances {
                 if instances.isEmpty {
                     ContentUnavailableView {
@@ -66,6 +74,11 @@ struct PeopleView: View {
                         }
                         ForEach(person.otherProviders, id: \.id) { provider in
                             ProviderStatusLine(person: person, provider: provider)
+                        }
+                        // The admin's tools picked one by one: their own screen, with a reload when offered.
+                        ForEach(person.itemProviders, id: \.id) { provider in
+                            ProviderEntriesLink(provider: provider, owner: person.name)
+                            if provider.reloads { ProviderReloadButton(owner: person.name, whom: person.display_name) }
                         }
                         if let refusal = model.providerSwitches.refusals[person.name] {
                             Text(refusal)

@@ -447,7 +447,26 @@ final class MockSharing: @unchecked Sendable {
         let name = args["name"].string ?? ""
         switch action {
         case "instances":
-            ok(["instances": .array(instances.map(JSON.object))])
+            ok([
+                "instances": .array(instances.map { person in
+                    var person = person
+                    // The admin's tools, each picked for them or not, after what the admin gives.
+                    if let name = person["name"]?.string {
+                        person["providers"] = .array((person["providers"]?.array ?? []) + [MockSharedItems.shared.provider(name)])
+                    }
+                    return .object(person)
+                }),
+                "machines_shared": MockSharedItems.shared.provider(MockSharedItems.machines),
+            ])
+        case "share" where args["item"].string != nil:
+            switch MockSharedItems.shared.share(args) {
+            case .success(let value): ok(value)
+            case .failure(let refusal): fail("invalid", refusal.message)
+            }
+        case "reload":
+            guard name == MockSharedItems.machines || instance(name) != nil else { return fail("unknown", "No such person.") }
+            if instance(name)?["link"]?.string == "unreachable" { return fail("peer_unreachable", "Their Muxscope is not reachable.") }
+            ok(MockSharedItems.shared.reload(name))
         case "add":
             guard instanceNameProblem(name) == nil else {
                 return fail("invalid", "A name is lowercase letters, digits, and dashes, starting with a letter.")
