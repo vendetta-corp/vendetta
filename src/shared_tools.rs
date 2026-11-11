@@ -479,6 +479,7 @@ pub fn provider(person: &str) -> Value {
         .get(person)
         .cloned()
         .unwrap_or_default();
+    let in_use = crate::claude_proxy::mcp_in_use(person);
     let mut list = Vec::new();
     let mut on = 0;
     for kind in [Kind::Mcp, Kind::Skill] {
@@ -510,6 +511,9 @@ pub fn provider(person: &str) -> Value {
             } else {
                 item["description"].clone()
             };
+            if status == "shared" && kind == Kind::Mcp {
+                detail = with_sessions(detail, in_use.get(name).copied().unwrap_or(0));
+            }
             if status == "shared" {
                 let own = machines_with_own(person, kind, name);
                 if !own.is_empty() {
@@ -589,6 +593,18 @@ pub fn provider(person: &str) -> Value {
     })
 }
 
+/// A shared server's detail with how many sessions use it now, if any.
+fn with_sessions(detail: Value, sessions: u64) -> Value {
+    if sessions == 0 {
+        return detail;
+    }
+    json!(format!(
+        "{} · in use by {sessions} session{}",
+        detail.as_str().unwrap_or_default(),
+        if sessions == 1 { "" } else { "s" }
+    ))
+}
+
 /// A share call from the apps or the CLI: `{name, item, on}` or
 /// `{name, item, everyone, on}`.
 pub fn share_call(args: &Value) -> Result<Value> {
@@ -659,6 +675,20 @@ mod tests {
         assert!(picks.everyone.mcp.is_empty() && picks.machines.mcp.is_empty());
         assert!(!picks.people.contains_key("ana"), "an empty person goes");
         assert_eq!(picked_ids(&picks).len(), 2);
+    }
+
+    #[test]
+    fn a_shared_servers_detail_counts_its_sessions() {
+        let runs = json!("Runs as you: they can use it as you can");
+        assert_eq!(with_sessions(runs.clone(), 0), runs);
+        assert_eq!(
+            with_sessions(runs.clone(), 1),
+            "Runs as you: they can use it as you can · in use by 1 session"
+        );
+        assert_eq!(
+            with_sessions(runs, 3),
+            "Runs as you: they can use it as you can · in use by 3 sessions"
+        );
     }
 
     #[test]

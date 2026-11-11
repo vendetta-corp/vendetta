@@ -112,6 +112,8 @@ until you pick it.
   from YOU". Their next message in it is not cached. A session it cannot reach (no Mod
   connection, or the reload is refused or never confirmed) gets "Restart this conversation
   to use the new tools from YOU" in its chat instead, once.
+- People's picker says how many of their sessions (host and machines) use each shared
+  server now.
 - A person's own skill or server of the same name wins: yours is left out for them. The same
   holds in each machine, theirs and your container projects': one with its own of a name
   keeps it, and the picker says where.

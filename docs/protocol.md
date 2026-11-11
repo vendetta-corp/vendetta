@@ -750,7 +750,7 @@ instance's host Claude, an instance's machine) on a Unix socket of its own, and 
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. Each target: `{id, kind, instance, machine, state, last_used_ms,
-requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms}`, `state` one of `waiting`, `ready`,
+requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms, mcp_in_use}`, `mcp_in_use` `{NAME: count}` the Claude sessions connected to each shared server now, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another uid in the
 last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and

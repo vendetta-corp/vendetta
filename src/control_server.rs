@@ -708,10 +708,16 @@ fn serve(
                 }
                 "claude_proxy_report" => {
                     proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_report")?;
+                    let in_use = crate::claude_proxy::mcp_in_use_all();
                     let changed = crate::claude_proxy::report(params)?;
                     proxy_reported = true;
                     if changed {
-                        hub.lock().unwrap().publish(&Event::ClaudeLogin);
+                        let mut hub = hub.lock().unwrap();
+                        hub.publish(&Event::ClaudeLogin);
+                        // People show how many sessions use each shared server.
+                        if crate::claude_proxy::mcp_in_use_all() != in_use {
+                            hub.publish(&Event::People);
+                        }
                     }
                     Ok(json!({}))
                 }
