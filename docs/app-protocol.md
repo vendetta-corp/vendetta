@@ -55,7 +55,9 @@ Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos and videos
-as [private copies](#photos-videos-and-audio).
+as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
+history is read again from its conversation's transcript, an exited one's too, so a
+device paired later sees it.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its

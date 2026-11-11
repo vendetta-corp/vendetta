@@ -337,7 +337,11 @@ fn by_id(
         !target.history
             || matches!(
                 method,
-                "resume_agent" | "agent_info" | "agent_commands" | "rename_agent"
+                "resume_agent"
+                    | "agent_info"
+                    | "agent_commands"
+                    | "rename_agent"
+                    | "read_agent_history"
             ),
         "Unknown agent handle; call list_agents first"
     );

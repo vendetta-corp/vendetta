@@ -27,6 +27,8 @@ const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TOPICS: usize = 4096;
 const MAX_PROJECTS: usize = 4096;
 const TOPICS_PER_TICK: usize = 8;
+/// Exited chats whose history a tick reads from their transcripts.
+const EXITED_HISTORY_PER_TICK: usize = 2;
 const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 /// Prompts and final replies read for a new turn's prompts: its own and the
@@ -3531,6 +3533,7 @@ impl Router {
                 failed = true;
             }
             self.sync_chats(agents);
+            self.show_exited_history(agents);
         }
         self.active()?;
         // Claim metadata has no prompt. After interruption, explain instead of replaying it.
@@ -7510,6 +7513,91 @@ impl Router {
                 self.history_shown.remove(&agent.conversation_key);
             } else {
                 eprintln!("Conversation history unavailable for an app topic: {error:#}");
+            }
+        }
+    }
+
+    /// A chat whose conversation has exited shows its history too, read once
+    /// from its transcript, so a device that comes after a restart sees it;
+    /// a few chats a tick. Failures only cost the backfill; a machine that
+    /// cannot answer now is asked again later.
+    fn show_exited_history(&mut self, agents: &[Agent]) {
+        if !self.transport.wants_history() {
+            return;
+        }
+        let waiting: Vec<(String, String, Destination)> = self
+            .state
+            .topics
+            .iter()
+            .filter(|topic| {
+                !topic.deleted
+                    && !topic.superseded
+                    && Provider::parse(&topic.provider).is_some_and(Provider::has_transcripts)
+                    && !self.history_shown.contains(&topic.conversation_key)
+                    && !agents
+                        .iter()
+                        .any(|agent| agent.conversation_key == topic.conversation_key)
+            })
+            .filter_map(|topic| {
+                Some((
+                    topic.conversation_key.clone(),
+                    topic.process_key.clone(),
+                    topic.destination.clone()?,
+                ))
+            })
+            .take(EXITED_HISTORY_PER_TICK)
+            .collect();
+        for (key, process_key, destination) in waiting {
+            self.history_shown.insert(key.clone());
+            let result = (|| -> Result<()> {
+                let listed = self.call("list_history", json!({"conversation_key": key}))?;
+                let entries = listed["entries"].as_array().cloned().unwrap_or_default();
+                let Some(entry) = entries
+                    .iter()
+                    .filter(|entry| entry["conversation_key"] == key.as_str())
+                    .find(|entry| entry["process_key"] == process_key.as_str())
+                    .or_else(|| {
+                        entries
+                            .iter()
+                            .find(|entry| entry["conversation_key"] == key.as_str())
+                    })
+                else {
+                    return Ok(());
+                };
+                let id = entry["id"]
+                    .as_str()
+                    .context("A history entry without an id")?;
+                let read = self.call(
+                    "read_agent_history",
+                    json!({"id": id, "responses": true, "reasoning": true}),
+                )?;
+                let mut messages: Vec<super::HistoryEntry> =
+                    serde_json::from_value(read["messages"].clone())?;
+                self.label_prompts(&key, &mut messages);
+                // A machine's files are inside it; its replies show as text.
+                let cwd = entry["cwd"].as_str().unwrap_or_default();
+                if self.transport.takes_media()
+                    && entry.get("machine").is_none_or(Value::is_null)
+                    && !cwd.is_empty()
+                {
+                    for message in messages
+                        .iter_mut()
+                        .filter(|message| !message.owner && !message.response)
+                    {
+                        message.files = super::replies::reply_files(&message.text, Path::new(cwd));
+                    }
+                }
+                self.transport.show_history(&destination, &messages)
+            })();
+            if let Err(error) = result {
+                if error.downcast_ref::<super::HistoryDeferred>().is_some()
+                    || machines::refused(&error).is_some()
+                {
+                    // Over this tick's budget, or a machine not answering: later.
+                    self.history_shown.remove(&key);
+                } else {
+                    eprintln!("An exited chat's history is unavailable: {error:#}");
+                }
             }
         }
     }
