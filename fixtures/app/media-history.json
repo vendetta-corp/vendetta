@@ -56,6 +56,7 @@
           "master": false,
           "muted": false,
           "read": "0",
+          "reload_pending": false,
           "state": "idle",
           "title": "Fix it"
         }
