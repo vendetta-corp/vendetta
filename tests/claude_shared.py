@@ -240,6 +240,47 @@ claude_json = "{claude_json}"
         assert request, 'the edited skill did not reach her session'
         print('PASS an edited skill reaches ana\'s idle session by a plain plugin reload, the same process')
 
+        # A new skill shared with her running session.
+        helper_one = lambda: sorted(p.name for p in (scratch / 'a/state/muxscope').glob(
+            f'claude-native-{pid_one}-*.json'))
+        before_probe = helper_one()
+        skill(skills, 'probe', 'PROBE-DESCRIPTION-NEW')
+        wait(lambda: any(s['name'] == 'probe' for s in georgi.call('share_items')['skills']),
+             'the new skill never reached the picker', timeout=30)
+        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:probe', 'on': True})
+        wait(lambda: (ana_plugin / 'skills/probe/SKILL.md').exists(), 'ana never got probe')
+        wait(lambda: helper_one() != before_probe, 'her session never reloaded for the new skill', timeout=60)
+        wait(lambda: ready(ana, pid_one), 'ana\'s session did not settle', timeout=60)
+        changed = 'The skills shared with this session changed'
+
+        def via_mod(text):
+            seen = len(requests)
+            receipt = ana.call('send_message', {'id': ready(ana, pid_one)['id'], 'text': text})
+            assert receipt.get('submitted') is True, receipt
+            wait(lambda: any(text in text_of(r) for r in requests[seen:]), f'{text} never ran', timeout=60)
+            time.sleep(3)
+            wait(lambda: ready(ana, pid_one), 'ana\'s session did not settle', timeout=60)
+            return next(r for r in requests[seen:] if text in text_of(r))
+
+        request = via_mod('PROBE VIA MOD')
+        assert 'shared:probe: PROBE-DESCRIPTION-NEW' in text_of(request), 'a Muxscope prompt never told of the new skill'
+        assert 'shared:notes' not in text_of(request).split(changed)[1].split('system-reminder')[0], \
+            'a skill Claude listed with a typed prompt was told again'
+        assert text_of(request).index(changed) < text_of(request).index('PROBE VIA MOD'), 'told after the prompt'
+        request = via_mod('PROBE AGAIN')
+        assert text_of(request).count(changed) == 1, 'the new skill was told twice'
+        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:probe', 'on': False})
+        before_probe = helper_one()
+        wait(lambda: not (ana_plugin / 'skills/probe').exists(), 'probe stayed with ana')
+        wait(lambda: helper_one() != before_probe, 'her session never reloaded for the removed skill', timeout=60)
+        wait(lambda: ready(ana, pid_one), 'ana\'s session did not settle', timeout=60)
+        request = via_mod('PROBE GONE')
+        gone = text_of(request)[text_of(request).rfind('No longer available:'):]
+        assert gone.startswith('No longer available:') and '- shared:probe' in gone[:60], \
+            'a Muxscope prompt never told it went'
+        print('PASS a running session learns a newly shared skill, and one unshared, once, before its next '
+              'Muxscope prompt')
+
         # A second session of hers runs a long turn while the server comes.
         start('ana', 'two')
         two = wait(lambda: next((a for a in agents(ana) if a['pid'] != pid_one), None),

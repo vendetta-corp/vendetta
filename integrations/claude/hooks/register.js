@@ -9,6 +9,7 @@ function nativeApi($) {
     session: {
       id: () => $.session.id(), cwd: () => $.session.cwd(), turns: () => $.session.turns(),
       usage: () => $.session.usage(),
+      append: input => $.session.append(input),
     },
     http: { fetch: (url, init) => $.http.fetch(url, init) },
     process: { spawn: request => $.process.spawn(request) },
@@ -20,6 +21,9 @@ function nativeApi($) {
     prompt: { submit: input => $.prompt.submit(input) },
     turn: { abort: input => $.turn.abort(input) },
     command: { run: input => $.command.run(input), list: () => $.command.list() },
+    // The plugin folders Claude loads, among them the admin's shared one.
+    pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
+    fs: { read: path => $.fs.read(path), list: path => $.fs.list(path) },
     model: { complete: request => $.model.complete(request) },
     agent: { list: () => $.agent.list() },
     held: {
@@ -29,6 +33,10 @@ function nativeApi($) {
     titled: {
       get: () => $.state.get({ plugin: 'muxscope', key: 'titled' }),
       set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'titled' }, value, { ifVersion: version }),
+    },
+    skills: {
+      get: () => $.state.get({ plugin: 'muxscope', key: 'skills' }),
+      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'skills' }, value, { ifVersion: version }),
     },
   };
 }
@@ -70,6 +78,8 @@ export const register = on => {
     const result = await next(e);
     readiness.start(e.isInteractive);
     await bridge.markTitled(api);
+    // The shared skills the model was listed at start; kept across reloads.
+    await bridge.skillsAtStart(api);
     await bind(api);
     await bridge.flushHeld(api);
     // Startup/resume alone does not prove an idle native input surface.
@@ -202,6 +212,14 @@ export const register = on => {
   });
 
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));
+
+  // Claude listed the main loop's skills itself (with a typed prompt): the
+  // shared ones it has now are told, and need no reminder.
+  on('session.append', { door: 'attachment' }, async ($, e, next) => {
+    const result = await next(e);
+    if (e.message.name === 'skill_listing' && e.agentId === undefined) void bridge.skillsListed(nativeApi($));
+    return result;
+  });
 
   // An interrupted turn ends at its next step, with no request sent.
   on('turn.step', async function* ($, e, next) {
