@@ -16,6 +16,7 @@
 //   /sharing/job-fail?step=image  the next job fails at that step
 //   /sharing/share-refuse         the next `share` is refused (sudo_password)
 //   /sharing/jobs                 the jobs so far
+//   /sharing/picks                what the admin picked of their tools, and the reloads asked
 type J = any;
 
 export interface SharingDeps {
@@ -55,8 +56,83 @@ const GIVEN: Record<string, J> = {
   githosts: { name: "Git hosts", description: "Your git login for your git hosts", icon: { symbol: "git" } },
   speech: { name: "Speech", description: "Your transcription and narration", icon: { symbol: "mic" } },
 };
+/**
+ * The admin's own tools a person takes one by one (the wire's `items`), all
+ * made up: no client names one. Two servers (`mcp:` ids, which need a reload
+ * to reach running conversations) and several recipes, one refused, one with a
+ * status no client knows and an action none knows.
+ */
+const TOOLS: J[] = [
+  { kind: "mcp", name: "almanac", state: "ok" },
+  { kind: "mcp", name: "switchboard", state: "ok" },
+  { kind: "skill", name: "brewing", description: "Steeps, ferments, and bottles", state: "ok" },
+  { kind: "skill", name: "juggling", description: "Keeps three things in the air", state: "ok" },
+  { kind: "skill", name: "knots", description: "Ties and unties them", state: "ok" },
+  { kind: "skill", name: "ledger", description: "Books the accounts", state: "refused", reason: "Refused: ledger/notes.md looks like it holds a secret" },
+  { kind: "skill", name: "mapmaking", description: "Draws maps of anywhere", state: "ok" },
+  { kind: "skill", name: "origami", description: "Folds paper into cranes", state: "ok" },
+  { kind: "skill", name: "sundials", description: "Tells time by the sun", state: "ok" },
+  { kind: "skill", name: "telescopes", description: "Grinds lenses", state: "ok", status: "polishing", detail: "Being copied again" },
+  { kind: "skill", name: "typesetting", description: "Sets pages in lead", state: "ok", extra: ["levitate"] },
+];
+const TOOLS_PROVIDER = "toolbox";
+const OWN_MACHINES = "_machines";
+const toolId = (t: J) => `${t.kind}:${t.name}`;
+
+/** Who has what: picks per person (and the admin's own machines), everyone's, theirs that win, and conversations waiting for a reload. */
+function initialPicks(): J {
+  return {
+    people: { ana: ["mcp:almanac", "skill:brewing", "skill:knots"], boris: [] } as Record<string, string[]>,
+    machines: ["skill:origami"],
+    everyone: ["skill:mapmaking"],
+    own: { ana: ["skill:knots"] } as Record<string, string[]>,
+    stale: { ana: 1 } as Record<string, number>,
+    reloads: [] as J[],
+  };
+}
+
+/** The provider the admin's People screen shows for a person (or their own machines), as the worker builds it. */
+function toolsProvider(picks: J, person: string): J {
+  const machines = person === OWN_MACHINES;
+  const own: string[] = machines ? picks.machines : picks.people[person] ?? [];
+  const theirs: string[] = picks.own[person] ?? [];
+  let on = 0;
+  const items = TOOLS.map((t) => {
+    const id = toolId(t);
+    const everyone = !machines && picks.everyone.includes(id);
+    const picked = own.includes(id) || everyone;
+    const available = t.state === "ok";
+    const status = t.status ?? (!available ? "unavailable" : picked && theirs.includes(id) ? "own" : picked ? "shared" : "off");
+    if (status === "shared") on += 1;
+    const detail = !available ? t.reason : status === "own" ? "They have their own of this name, which wins" : t.detail ?? (t.kind === "mcp" ? "Runs as you: they can use it as you can" : t.description);
+    const actions: string[] = [];
+    if (available || own.includes(id)) {
+      if (everyone) actions.push("unshare_all");
+      else {
+        actions.push(own.includes(id) ? "unshare" : "share");
+        if (!machines && available) actions.push("share_all");
+      }
+    }
+    return { id, title: t.name, subtitle: t.kind === "mcp" ? "MCP server" : "Skill", status, detail, everyone, actions: [...actions, ...(t.extra ?? [])] };
+  });
+  const stale = picks.stale[person] ?? 0;
+  let detail = on === 0 ? "Nothing shared. Pick each one to share it" : `${on} shared`;
+  if (stale > 0) detail += ` · ${stale} running conversation${stale === 1 ? "" : "s"} get new tools after a reload`;
+  return {
+    id: TOOLS_PROVIDER,
+    name: "Workshop tools",
+    description: "Yours, one by one: nothing is shared until you pick it",
+    icon: { symbol: "box" },
+    origin: "admin",
+    state: { status: on > 0 ? "shared" : "off", detail },
+    actions: stale > 0 ? ["reload", "teleport"] : ["teleport"],
+    offers: [],
+    items,
+  };
+}
+
 /** An instance as `instances` gives it: what the admin gives as providers with their switch, then their own. */
-function wireInstance(i: J): J {
+function wireInstance(i: J, picks?: J): J {
   const { capabilities: caps, own, ...rest } = structuredClone(i);
   const given = caps.map((c: J) => ({
     id: c.name,
@@ -66,7 +142,8 @@ function wireInstance(i: J): J {
     actions: [c.on ? "unshare" : "share"],
     offers: [],
   }));
-  return { ...rest, providers: [...given, ...(own ?? []).map((p: J) => ({ icon: { symbol: "code" }, origin: "own", actions: [], offers: [], ...p }))] };
+  const tools = picks ? [toolsProvider(picks, i.name)] : [];
+  return { ...rest, providers: [...given, ...tools, ...(own ?? []).map((p: J) => ({ icon: { symbol: "code" }, origin: "own", actions: [], offers: [], ...p }))] };
 }
 
 /** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
@@ -98,6 +175,7 @@ export function createSharing(d: SharingDeps) {
   let nextJob = 1;
   let nextShare = 1;
   let generation = 0;
+  let picks: J = initialPicks();
 
   /** Received shares' chats, by chat: the sharer and the project's group. */
   const sharedTopics: Record<string, { share: string; person: string }> = {};
@@ -151,6 +229,7 @@ export function createSharing(d: SharingDeps) {
     jobs = [];
     failStep = undefined;
     refuseShare = false;
+    picks = initialPicks();
     generation += 1;
     for (const k of Object.keys(sharedTopics)) delete sharedTopics[k];
   }
@@ -356,7 +435,7 @@ export function createSharing(d: SharingDeps) {
         if (!admin) return fail("admin_only", "Only the admin's devices can do this."), true;
         switch (frame.action) {
           case "instances":
-            return ok({ instances: instances.map(wireInstance) }), true;
+            return ok({ instances: instances.map((i) => wireInstance(i, picks)), machines_shared: toolsProvider(picks, OWN_MACHINES) }), true;
           case "add": {
             const name = String(args.name ?? "");
             if (!/^[a-z][a-z0-9-]{0,30}$/.test(name)) return fail("invalid", "A name is lowercase letters, digits, and dashes, starting with a letter."), true;
@@ -394,6 +473,7 @@ export function createSharing(d: SharingDeps) {
             return ok({ job: job.id }), true;
           }
           case "share": {
+            if (args.item !== undefined && args.item !== null) return shareTool(args, ok, fail), true;
             const instance = instanceOf(String(args.name ?? ""));
             if (!instance) return fail("unknown", "No such person."), true;
             const capability = instance.capabilities.find((c: J) => c.name === args.provider);
@@ -408,6 +488,11 @@ export function createSharing(d: SharingDeps) {
               Object.assign(capability, { on, applied: true });
             });
             return ok({ job: job.id }), true;
+          }
+          case "reload": {
+            const name = String(args.name ?? "");
+            if (name !== OWN_MACHINES && !instanceOf(name)) return fail("unknown", "No such person."), true;
+            return ok(reloadOf(name)), true;
           }
           case "remove_plan": {
             const instance = instanceOf(String(args.name ?? ""));
@@ -684,6 +769,39 @@ export function createSharing(d: SharingDeps) {
     }
   }
 
+  /** Their conversations that predate what is shared: one reloads now, the rest once idle. */
+  function reloadOf(name: string): J {
+    const stale = picks.stale[name] ?? 0;
+    picks.stale[name] = 0;
+    picks.reloads.push({ name });
+    const sessions = Array.from({ length: stale }, (_, n) => ({ key: `${name}-${n}`, state: n === 0 ? "reloaded" : "pending" }));
+    d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
+    return { name, sessions };
+  }
+
+  /** `share` with an `item`: one of the admin's tools on or off for a person, their own machines, or everyone; at once, no job. */
+  function shareTool(args: J, ok: (value?: J) => void, fail: (reason: string, message: string) => void) {
+    const item = String(args.item);
+    const tool = TOOLS.find((t) => toolId(t) === item);
+    if (!tool) return fail("invalid", `There is no ${item} to share.`);
+    if (typeof args.on !== "boolean") return fail("invalid", "Missing on");
+    const name = String(args.name ?? "");
+    const everyone = args.everyone === true;
+    if (!everyone && name !== OWN_MACHINES && !instances.some((i) => i.name === name)) return fail("unknown", "No such person.");
+    if (args.on && tool.state !== "ok") return fail("invalid", `${tool.name} can't be shared: ${tool.reason}`);
+    const list: string[] = everyone ? picks.everyone : name === OWN_MACHINES ? picks.machines : (picks.people[name] ??= []);
+    const at = list.indexOf(item);
+    if (args.on && at < 0) list.push(item);
+    if (!args.on && at >= 0) list.splice(at, 1);
+    // A server turned on reaches running conversations only after a reload.
+    const reached = everyone ? instances.map((i) => i.name) : [name];
+    if (args.on && tool.kind === "mcp") for (const n of reached) picks.stale[n] = (picks.stale[n] ?? 0) + 2;
+    const result: J = { item, on: args.on };
+    if (args.reload === true) result.reloads = reached.map(reloadOf);
+    d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
+    ok(result);
+  }
+
   /** Answers `/sharing…`; undefined for any other path. `reset` restores every fixture. */
   function route(url: URL, reset: () => void): Response | undefined {
     if (url.pathname === "/sharing") {
@@ -728,6 +846,8 @@ export function createSharing(d: SharingDeps) {
         return new Response("refusing the next share");
       case "/sharing/jobs":
         return Response.json(jobs);
+      case "/sharing/picks":
+        return Response.json(picks);
     }
     return new Response("Not found", { status: 404 });
   }

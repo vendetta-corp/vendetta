@@ -1,8 +1,9 @@
 // The mock's providers (docs/app-protocol.md "Providers"), all made up so the
 // client is shown to render them from data alone: Acme Code (a device code, a
 // project source, a git host), Vault (a secret), Weather (a flow kind and an
-// offer kind no client knows), a provider the admin gives, and Lab (a status
-// no client knows, with its own image icon).
+// offer kind no client knows), a provider the admin gives, Lab (a status
+// no client knows, with its own image icon), and the admin's tools picked for
+// this person, listed read-only beneath their provider (`items`).
 //   /providers/authorize?id=acme     the person entered the code (or was connected already): Acme Code connects
 //   /providers/reset                 every provider as it started
 type J = any;
@@ -67,6 +68,22 @@ function initial(): J[] {
       state: { status: "shared", detail: "From Georgi" },
       actions: [],
       offers: [],
+    },
+    {
+      id: "given-tools",
+      name: "Tools from Georgi",
+      icon: { symbol: "box" },
+      origin: "admin",
+      state: { status: "shared", detail: "4 from Georgi" },
+      actions: [],
+      offers: [],
+      items: [
+        { id: "mcp:almanac", title: "almanac", subtitle: "MCP server", status: "shared", detail: "Runs as Georgi", actions: [] },
+        { id: "skill:brewing", title: "brewing", subtitle: "Skill", status: "shared", detail: "Steeps, ferments, and bottles", actions: [] },
+        { id: "skill:knots", title: "knots", subtitle: "Skill", status: "shared", detail: "Ties and unties them", actions: ["share", "levitate"] },
+        { id: "skill:telescopes", title: "telescopes", subtitle: "Skill", status: "polishing", detail: "Being copied again", actions: [] },
+        { id: "broken" },
+      ],
     },
     {
       id: "lab",
