@@ -23,9 +23,10 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
 
 ## Once, before the first person
 
-- Rootless Podman, and `[machines] runtime = "podman"` in your config.
-- The machine image: `muxscope machine image build`. People's machines run yours;
-  `instance update` builds it again when your install changed.
+- Rootless Podman. People's machines always run in it, on an image `instance add` builds
+  for them (`people/image.json`) and `instance update` builds again after an install,
+  whatever runtime your own machines use. Without a Master (`[people] master = false`),
+  the image is built by the first `update` after they have a machine.
 - `loginctl enable-linger`, so your user manager, and their Muxscope with it, keeps
   running when you log out.
 - For their addresses on your tailnet: `sudo tailscale set --operator=$USER`, so

@@ -176,11 +176,27 @@ pub struct Built {
     pub id: String,
 }
 
+/// Where this worker's machines' image is recorded: the admin's own in
+/// `machines/image.json`; a person's, the admin's `people/image.json`.
+pub fn built_file(state: &Path) -> PathBuf {
+    match crate::person::current() {
+        Some(person) => person
+            .root
+            .parent()
+            .map_or_else(|| state.join("people"), Path::to_path_buf)
+            .join("image.json"),
+        None => state.join("machines/image.json"),
+    }
+}
+
 pub struct Machines {
     pub settings: Settings,
     pub runtime: Runtime,
     pub state: PathBuf,
     pub instance: String,
+    /// Where `image build` records what it made: people's machines run the
+    /// image the admin builds for them, in Podman, whatever the admin's own run.
+    pub built: PathBuf,
 }
 
 impl Machines {
@@ -190,6 +206,26 @@ impl Machines {
         Ok(Self {
             runtime: Runtime::new(&settings)?,
             instance: super::instance(&state),
+            built: built_file(&state),
+            settings,
+            state,
+        })
+    }
+
+    /// The admin's context for people's image: rootless Podman, recorded in
+    /// `people/image.json`, never the admin's own machines' image.
+    pub fn for_people(config: Option<PathBuf>) -> Result<Self> {
+        let mut settings = super::settings(config)?;
+        if settings.runtime != super::Kind::Podman {
+            settings.runtime = super::Kind::Podman;
+            settings.runtime_path = None;
+        }
+        settings.projects.clear();
+        let state = muxscope_protocol::state_directory();
+        Ok(Self {
+            runtime: Runtime::new(&settings)?,
+            instance: super::instance(&state),
+            built: crate::person::people_root(&state).join("image.json"),
             settings,
             state,
         })
@@ -199,17 +235,8 @@ impl Machines {
         Machine::new(&self.settings, name, &self.state)
     }
 
-    /// What `image build` made last: a person's machines run the admin's.
     fn built_path(&self) -> PathBuf {
-        match crate::person::current() {
-            Some(person) => person
-                .root
-                .parent()
-                .and_then(Path::parent)
-                .unwrap_or(&self.state)
-                .join("machines/image.json"),
-            None => self.state.join("machines/image.json"),
-        }
+        self.built.clone()
     }
 
     pub fn built(&self) -> Result<Option<Built>> {
@@ -528,12 +555,15 @@ fn built_matches(context: &Machines, built: &Built, hash: &str) -> Result<bool> 
     Ok(ours)
 }
 
-/// Whether the image last built is this install's and still there.
+/// Whether the image last built is this install's and still there. A
+/// person's machines run whatever the admin built last, while it is there:
+/// only the admin builds, and `instance update` builds again.
 pub fn image_current(context: &Machines) -> Result<bool> {
     let Some(built) = context.built()? else {
         return Ok(false);
     };
-    Ok(built_is_current(context, &built)? && context.runtime.image_id(&built.tag)?.is_some())
+    let ours = crate::person::is_person() || built_is_current(context, &built)?;
+    Ok(ours && context.runtime.image_id(&built.tag)?.is_some())
 }
 
 /// The Claude version a tag pins (`…-claudeVERSION[-token]`), if any.
@@ -611,7 +641,7 @@ fn build_context(directory: &Path) -> Result<String> {
 pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
     if crate::person::is_person() {
         bail!(
-            "image_unavailable: the admin builds the machine image people's machines run              (muxscope machine image build, or muxscope instance update)"
+            "image_unavailable: the admin builds people's machine image: muxscope instance update"
         );
     }
     let directory = context
@@ -1344,6 +1374,7 @@ mod tests {
             },
             state: PathBuf::from("/nonexistent"),
             instance: String::new(),
+            built: PathBuf::from("/nonexistent/image.json"),
         };
         let prefix = tag_prefix(&context, "abc123");
         let built = |tag: String| Built {

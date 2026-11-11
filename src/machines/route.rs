@@ -521,6 +521,7 @@ fn list_machines(links: &Links) -> Result<Value> {
         },
         state: muxscope_protocol::state_directory(),
         instance: String::new(),
+        built: super::cli::built_file(&muxscope_protocol::state_directory()),
     };
     // An image built by an earlier install is not current, whatever runs it.
     let built = context

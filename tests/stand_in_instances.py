@@ -97,6 +97,10 @@ def systemctl(args):
     if verb == 'is-enabled':
         return 0 if all(enabled(unit) for unit in units) else 1
     UNITS.mkdir(exist_ok=True)
+    if verb == 'enable' and units[0] != '--now':
+        for unit in units:
+            (UNITS / f'{unit}.enabled').touch()
+        return 0
     if verb == 'enable' and units[0] == '--now':
         for unit in units[1:]:
             (UNITS / f'{unit}.enabled').touch()
