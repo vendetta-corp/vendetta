@@ -654,7 +654,7 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
         "{} already exists",
         machine.container
     );
-    for volume in [&machine.claude_volume, &machine.state_volume] {
+    for volume in machine.volumes() {
         ensure!(
             !context.runtime.volume_exists(volume)?,
             "The volume {volume} already exists"
@@ -685,7 +685,7 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
         .env_remove("GIT_WORK_TREE");
     checked(clone, "Cloning the project")?;
     set_origin(machine)?;
-    for volume in [&machine.claude_volume, &machine.state_volume] {
+    for volume in machine.volumes() {
         context.runtime.checked(
             &strings(&[
                 "volume",
@@ -863,7 +863,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
         checked(clone, "Cloning the project")?;
         set_origin(machine)?;
     }
-    for volume in [&machine.claude_volume, &machine.state_volume] {
+    for volume in machine.volumes() {
         match context.runtime.volume_owner(volume)? {
             Some((instance, owner)) => ensure!(
                 instance == context.instance && owner == machine.name,
@@ -1071,7 +1071,7 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
                 "Cannot tell which branches were fetched ({error:#}); pass --force to purge anyway"
             ),
         }
-        for volume in [&machine.claude_volume, &machine.state_volume] {
+        for volume in machine.volumes() {
             if let Some((instance, owner)) = context.runtime.volume_owner(volume)? {
                 ensure!(
                     instance == context.instance && owner == machine.name,
@@ -1088,7 +1088,7 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
         )?;
     }
     if purge {
-        for volume in [&machine.claude_volume, &machine.state_volume] {
+        for volume in machine.volumes() {
             if context.runtime.volume_owner(volume)?.is_some() {
                 context
                     .runtime

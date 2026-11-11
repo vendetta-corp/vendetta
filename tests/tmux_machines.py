@@ -351,7 +351,7 @@ listen = "{relay_socket}"
         if client:
             client.terminate()
         run([runtime, 'rm', '--force', container], check=False)
-        for volume in (f'{container}-claude', f'{container}-state'):
+        for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
             run([runtime, 'volume', 'rm', volume], check=False)
         if tag and not options.keep_image:
             run([runtime, 'image', 'rm', tag], check=False)

@@ -33,8 +33,16 @@ COPY --chown=root:root --chmod=0755 muxscope muxscope-host-tmux /usr/local/bin/
 COPY --chown=root:root --chmod=0755 entrypoint.sh /usr/local/bin/muxscope-entrypoint
 USER agent
 WORKDIR /home/agent
-ENV PATH=/usr/local/bin:/usr/bin:/bin \
+# ~/.local/share is a volume: tools agents install for their own MCP servers
+# (uv, pipx, npm) stay across recreate, as their Claude config does.
+ENV PATH=/usr/local/bin:/usr/bin:/bin:/home/agent/.local/share/bin:/home/agent/.local/share/npm/bin \
     LANG=C.UTF-8 \
+    npm_config_prefix=/home/agent/.local/share/npm \
+    UV_TOOL_DIR=/home/agent/.local/share/uv/tools \
+    UV_TOOL_BIN_DIR=/home/agent/.local/share/bin \
+    PIPX_HOME=/home/agent/.local/share/pipx \
+    PIPX_BIN_DIR=/home/agent/.local/share/bin \
+    CLAUDE_CODE_PLUGIN_DIRS=/run/muxscope-claude/shared/plugin \
     CLAUDE_CONFIG_DIR=/home/agent/.claude \
     XDG_STATE_HOME=/home/agent/.local/state \
     XDG_RUNTIME_DIR=/tmp/runtime-agent \

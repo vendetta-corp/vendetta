@@ -602,8 +602,8 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         });
     }
     lines.push(format!(
-        "Its volumes {} and {}: its Claude login, transcripts, and history",
-        machine.claude_volume, machine.state_volume
+        "Its volumes {}, {}, and {}: its Claude login, transcripts, history, and installed tools",
+        machine.claude_volume, machine.state_volume, machine.tools_volume
     ));
     lines.push(format!("Its clone, {}", machine.clone.display()));
     let directory = crate::peers::identity::directory(&state, None).ok();

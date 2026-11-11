@@ -240,7 +240,7 @@ checkouts = "{checkouts}"
                                                          {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done' and seen[-1] == 'forget', (ended, seen)
             assert run([runtime, 'container', 'inspect', f'{prefix}plain'], check=False).returncode != 0
-            for volume in ('claude', 'state'):
+            for volume in ('claude', 'state', 'tools'):
                 assert run([runtime, 'volume', 'inspect', f'{prefix}plain-{volume}'],
                            check=False).returncode != 0, f'purge left the {volume} volume'
             assert (plain / 'notes.txt').exists() and (plain / '.git').exists(), 'the checkout went'
@@ -337,7 +337,7 @@ checkouts = "{checkouts}"
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
             assert not clone.exists() and listed('origin') is None
-            for volume in ('claude', 'state'):
+            for volume in ('claude', 'state', 'tools'):
                 assert run([runtime, 'volume', 'inspect', f'{prefix}origin-{volume}'],
                            check=False).returncode != 0, f'purge left the {volume} volume'
             assert not cloned.exists(), 'the clone Muxscope made stayed'
@@ -391,7 +391,7 @@ checkouts = "{checkouts}"
         for name in names:
             container = prefix + name
             run([runtime, 'rm', '--force', container], check=False)
-            for volume in (f'{container}-claude', f'{container}-state'):
+            for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
                 run([runtime, 'volume', 'rm', volume], check=False)
         if tag:
             run([runtime, 'image', 'rm', tag], check=False)
