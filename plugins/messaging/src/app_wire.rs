@@ -747,7 +747,7 @@ pub struct Shares {
 #[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
-    /// Their Linux user's name; what shares name.
+    /// Their name on this computer; what shares name.
     pub name: String,
     pub display_name: String,
     pub admin: bool,
@@ -825,7 +825,7 @@ pub struct InstancesResult {
     pub machines_shared: Option<Provider>,
 }
 
-/// One person's instance, as the admin's People screen lists it.
+/// One person, as the admin's People screen lists it.
 #[typeshare]
 // Built by the sharing surfaces (CONTRACT-sharing.md).
 #[allow(dead_code)]
@@ -833,11 +833,10 @@ pub struct InstancesResult {
 pub struct Instance {
     pub name: String,
     pub display_name: String,
-    pub uid: Option<u32>,
     pub port: u16,
     /// Their web client's address.
     pub web_url: String,
-    /// `ready`, or `incomplete: STEP`, or `user missing`.
+    /// `ready`, `incomplete: STEP`, or `removing: STEP`.
     pub state: String,
     pub worker_running: bool,
     pub endpoint_up: bool,
@@ -1467,9 +1466,6 @@ pub enum Refusal {
     /// The folder is not a git repository; `make_git` makes it one.
     #[serde(rename = "not_git")]
     NotGit,
-    /// The admin's `sudo` asks for a password.
-    #[serde(rename = "sudo_password")]
-    SudoPassword,
     /// Only the admin's devices manage instances.
     #[serde(rename = "admin_only")]
     AdminOnly,
@@ -1493,7 +1489,6 @@ impl Refusal {
             "peer_unsupported" => Self::PeerUnsupported,
             "not_container" => Self::NotContainer,
             "not_git" => Self::NotGit,
-            "sudo_password" => Self::SudoPassword,
             "admin_only" => Self::AdminOnly,
             _ => return None,
         };
@@ -1523,7 +1518,6 @@ impl Refusal {
             Self::PeerUnsupported => "Shares do not support this.",
             Self::NotContainer => "Only container projects and their chats can be shared.",
             Self::NotGit => "This folder is not a git repository.",
-            Self::SudoPassword => "sudo asks for a password; run it in a terminal once.",
             Self::AdminOnly => "Only the admin's devices can do this.",
         }
     }
@@ -2522,7 +2516,6 @@ mod tests {
             ("sharer_only", Refusal::SharerOnly),
             ("machine_busy", Refusal::Busy),
             ("not_git", Refusal::NotGit),
-            ("sudo_password", Refusal::SudoPassword),
         ] {
             assert_eq!(Refusal::parse(&format!("{code}: x")), Some((reason, "x")));
         }
