@@ -254,7 +254,10 @@ muxscope machine project list
 muxscope machine project remove NAME --confirm NAME           # its folder goes if Muxscope made it
 ```
 
-Each prints its steps; running a failed one again finishes it. The owner's
+Each prints its steps; running a failed one again finishes it.
+In a machine, install what your own MCP servers need under `~/.local/share` (uv, pipx,
+and npm already put tools there): it stays when the machine is recreated, as your
+`claude mcp add` servers and `~/.claude/skills` do. The owner's
 instances (other people's Muxscope on this computer) are theirs to manage
 from the apps or `muxscope instance` in a terminal. For the admin, `--instance PERSON`
 runs the same in that person's Muxscope, as them.

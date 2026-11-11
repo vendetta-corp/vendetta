@@ -397,6 +397,13 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # token = { command = ["/home/you/bin/forge-token"] } # Prints the token; kept in memory only.
 # env = { PROTON_PASS_AGENT_REASON = "Muxscope git proxy" } # Set for the command only.
 # push = true # false: clone and fetch only.
+# Your skills and MCP servers, shared one by one from People or `muxscope instance pick`
+# (docs/plugins.md#skills-and-mcp-servers-you-share). These are the defaults.
+# [plugins.claude-proxy.share]
+# claude_dir = "~/.claude"
+# agents_dir = "~/.agents"
+# claude_json = "~/.claude.json"
+# reviewed = [] # "SKILL/PATH:SHA256" of a file the secret scan flagged that you checked.
 
 # Your app endpoint and each instance's on the tailnet, by port and at its own name
 # (svc:muxscope, svc:muxscope-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).

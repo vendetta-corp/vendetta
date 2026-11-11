@@ -73,6 +73,44 @@ uid 24, and the plugin 64. Each request is logged with its target, host, repo, s
 and size, never a header or body. See [machines](machines.md#your-git-login) and
 [instances](instances.md#git).
 
+### Skills and MCP servers you share
+
+The same plugin reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
+and enabled plugins') and MCP servers (`~/.claude.json`'s user scope and enabled plugins')
+and shares the ones you pick, one by one, with each person, everyone, or your own
+container projects: People in the apps, or `muxscope instance pick`. Nothing is shared
+until you pick it.
+
+```toml
+[plugins.claude-proxy.share]           # optional: these are the defaults
+# claude_dir = "~/.claude"
+# agents_dir = "~/.agents"
+# claude_json = "~/.claude.json"
+# reviewed = ["glab/references/troubleshooting.md:SHA256"]  # a flagged file you checked
+```
+
+- **Skills** are copied into each target's `shared/plugin`, a Claude plugin its Claude
+  loads (`CLAUDE_CODE_PLUGIN_DIRS`), listed as `shared:NAME`. A skill with a file named like
+  a credential (`.env`, `*.pem`, `*credentials*`, …), something shaped like a token or a
+  private key, a link outside it, or more than 32 MiB or 4,000 files is never shared; the
+  picker says which file. A flagged file you checked is cleared by its path and its
+  content's SHA-256 in `reviewed`; any change flags it again.
+- **MCP servers** run on your side, as you: a stdio server is started for each connection
+  with its command and environment, an HTTP one reached with its `headers` (or what its
+  `headersHelper` prints). The target's Claude runs `muxscope mcp-bridge SOCKET`, its tools
+  named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server
+  with Claude's own sign-in (`oauth`) or the old SSE transport can't be shared. **A shared
+  server acts as you**: whoever you share it with can do with it what you can.
+- Your changes reach everyone at once, with no restart: a new skill or server shows in the
+  picker; an edited skill is copied again and each idle session reloads its plugins; a
+  changed server is restarted and the bridge tells Claude to list its tools again; a
+  removed one goes. A running conversation gets a newly shared server only once reloaded:
+  People's "Reload their sessions" (or `muxscope instance reload NAME`) runs
+  `/reload-plugins --force` in each of their sessions that predate it, once idle, never one
+  working, asking, or awaiting approval, and their chat says "Reloaded to pick up new tools
+  from YOU". Their next message in it is not cached.
+- A person's own skill or server of the same name wins: yours is left out for them.
+
 ### Tailscale
 
 ```toml

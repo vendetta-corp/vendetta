@@ -68,6 +68,12 @@ messaging is explicitly configured.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
 - `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each machine, each instance's host Claude and machines) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `git.rs` is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `src/shared_tools.rs`: the admin's skills and MCP servers picked one by one (`shared-items.json`), the
+  picker as a provider with items, and each target's picks; `plugins/claude-proxy/src/share/` reads them
+  as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
+  plugin (`deliver.rs`), and runs shared servers as the admin for `muxscope mcp-bridge` (`bridge.rs`,
+  and `src/mcp_bridge.rs` on the target's side). `src/shared_reload.rs` is a person's (or machine's) side:
+  plugin reloads, the admin's reload request, own names that win, and `agent_notes`.
 - `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
 - `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
 - `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each instance's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` for an instance, through `instance set-url` as them).
@@ -532,6 +538,19 @@ messaging is explicitly configured.
   side gets a socket, a link method, or a marker, never a token or key. A person's own setting,
   where they have one, wins. `instance list` and the People screen show each person's. These are
   providers with `origin: "admin"`; the apps render every provider from data alone and name none.
+- The admin's skills and MCP servers are the exception to a person having the admin's
+  capabilities by default: none is shared until the admin picks it for that person, for
+  everyone, or for the admin's own container projects. A shared MCP server runs as the
+  admin, on the admin's side, reached only through the target's socket (`SO_PEERCRED`);
+  its command, arguments, environment, URL, and headers never leave `muxscope-claude-proxy`.
+  A skill with a credential-named file or secret-shaped content is never shared. A person's
+  own skill or server of the same name wins. The admin's changes reach people with no
+  restart: skills by an idle session's plain plugin reload, a changed server by the bridge's
+  reconnect and `list_changed`. A newly shared server reaches a running session only by the
+  admin's reload request: `/reload-plugins --force` in that person's sessions that predate
+  it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
+  registering again, then one note in its chat; never sent again on its own, and never
+  another person's session.
 - A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
   what the admin shares: each person connects their own account, its credential stays in their
   user (0600, in memory, never logged), and never reaches their worker's other callers, the link,
@@ -651,6 +670,14 @@ which has two owned workers on the peer seam: an admin with a stand-in `[transcr
 and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice
 from it. A recording is transcribed and pieces are read through the admin, the person's app device
 gets the voice features and a reading, limits refuse, and either side turning voice off gives none.
+Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, which has owned
+workers for an admin and a person on the peer seam, the real plugin reading fixture skills and
+stand-in stdio and HTTP MCP servers: nothing shared until picked, the bridge running servers as
+the admin with nothing of theirs on the person's side, the admin's changes with no restart, own
+names winning, everyone's picks, and unsharing; and `python3 tests/claude_shared.py`, which has
+real Claude in the person's environment on a synthetic model take a shared skill, reload for an
+edit and for a new server in place, a busy session only once idle, and leave another's alone.
+`tests/machines.py` checks a machine gets what is picked for it and keeps its own across recreate.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.
