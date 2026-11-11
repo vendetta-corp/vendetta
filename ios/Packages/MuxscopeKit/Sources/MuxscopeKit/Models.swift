@@ -144,6 +144,10 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var muted = false
     /// The owner keeps the conversation: auto-delete never removes it.
     public var kept = false
+    /// The agent's Claude session reloads for new tools the admin shared once it
+    /// is idle; it is working, asking, or waiting on approval now. Live state,
+    /// never saved.
+    public var reloadPending = false
     /// When auto-delete will remove this stopped conversation; only while it
     /// is exited, not kept, and would be.
     public var deletesMs: Int64?
@@ -166,7 +170,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
+        kept: Bool = false, reloadPending: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
         shared: WireSharedFrom? = nil, shares: [WireShareTo] = []
     ) {
         self.id = id
@@ -183,6 +187,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.pins = pins
         self.muted = muted
         self.kept = kept
+        self.reloadPending = reloadPending
         self.deletesMs = state == .exited && !kept ? deletesMs : nil
         self.machine = machine
         self.declared = declared
@@ -197,7 +202,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept,
-            deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [])
     }
 

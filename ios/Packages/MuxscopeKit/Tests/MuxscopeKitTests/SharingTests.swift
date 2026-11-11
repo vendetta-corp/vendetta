@@ -10,7 +10,7 @@ final class SharingTests: XCTestCase {
     func topic(_ fields: [String: JSON] = [:]) -> JSON {
         var topic: [String: JSON] = [
             "id": "t1", "title": "Grocery list", "state": "idle", "group": "g", "master": false, "manager": false,
-            "read": "0", "created_ms": 0, "muted": false, "kept": false,
+            "read": "0", "created_ms": 0, "muted": false, "kept": false, "reload_pending": false,
         ]
         for (key, value) in fields { topic[key] = value }
         return .object(topic)
