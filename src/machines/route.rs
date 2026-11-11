@@ -979,10 +979,10 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
 }
 
 /// The machine project a launch names, if any.
-fn machine_project(links: &Links, args: &Value) -> Option<Arc<Link>> {
+fn machine_project(links: &Arc<Links>, args: &Value) -> Option<Arc<Link>> {
     let project = text(args, "project");
     if !project.is_empty() {
-        return links.get(project);
+        return links.get_fresh(project);
     }
     let cwd = text(args, "cwd");
     links.all().into_iter().find(|link| {

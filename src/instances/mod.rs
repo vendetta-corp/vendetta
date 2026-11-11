@@ -366,6 +366,8 @@ struct Seen {
     machines: Vec<String>,
     /// Their Master's container project exists.
     master: bool,
+    /// Their worker lists a conversation in that project: the Master.
+    master_agent: bool,
     /// People's machine image is this install's, in Podman.
     image: bool,
     targets: bool,
@@ -513,6 +515,7 @@ fn observe(
         },
         tailnet,
         master: projects.iter().any(|project| project == setup::MASTER),
+        master_agent: master_listed(name),
         image: crate::machines::cli::Machines::for_people(admin.config.clone())
             .and_then(|context| crate::machines::cli::image_current(&context))
             .unwrap_or(false),
@@ -606,10 +609,13 @@ impl Plan<'_> {
         ];
         steps.push(Step::new(
             "master",
-            done_if(!self.master || seen.master),
-            vec![
-                Cmd::person(name, ["machine", "project", "add", setup::MASTER, "--new"]),
-                Cmd::person(
+            // Done only once their worker lists the Master, not when its project exists.
+            done_if(!self.master || seen.master_agent),
+            [
+                (!seen.master).then(|| {
+                    Cmd::person(name, ["machine", "project", "add", setup::MASTER, "--new"])
+                }),
+                Some(Cmd::person(
                     name,
                     [
                         "agent",
@@ -621,8 +627,12 @@ impl Plan<'_> {
                         "--name",
                         "Master",
                     ],
-                ),
-            ],
+                )),
+                Some(Cmd::Wait(Wait::Master(name.to_owned()))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         ));
         steps.push(Step::new(
             "pair",
@@ -788,6 +798,34 @@ impl Plan<'_> {
         );
         steps
     }
+}
+
+/// Whether `name`'s worker lists a conversation in their Master's project,
+/// live or exited: their Master. False while their worker cannot be asked.
+pub(crate) fn master_listed(name: &str) -> bool {
+    let Ok(runtime) = crate::person::admin_runtime() else {
+        return false;
+    };
+    let socket = muxscope_protocol::socket_path_in(
+        &crate::person::runtime(&runtime, name),
+        &crate::person::state_directory(&root_of(name)),
+    );
+    let Ok(client) = muxscope_protocol::Client::connect(&socket, "instance") else {
+        return false;
+    };
+    let in_master = |listing: &serde_json::Value, field: &str| {
+        listing[field].as_array().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry["project"] == setup::MASTER)
+        })
+    };
+    client
+        .call("list_agents", serde_json::json!({}))
+        .is_ok_and(|listing| in_master(&listing, "agents"))
+        || client
+            .call("list_history", serde_json::json!({}))
+            .is_ok_and(|listing| in_master(&listing, "entries"))
 }
 
 /// Where a kept folder's machine volumes are exported: beside it.
@@ -1978,6 +2016,31 @@ mod tests {
             shown.contains(&"tailscale serve --bg --https=8744 http://127.0.0.1:8744".to_owned())
         );
         assert!(shown.contains(&"muxscope person ana machine project add master --new".to_owned()));
+    }
+
+    #[test]
+    fn the_master_step_is_done_only_once_the_master_is_listed() {
+        let master = |seen: &Seen| {
+            let steps = plan().add(seen, &HashSet::new());
+            let step = steps.into_iter().find(|s| s.name == "master").unwrap();
+            let shown: Vec<String> = step.cmds.iter().map(ToString::to_string).collect();
+            (step.status, shown)
+        };
+        // Its project made, its Master not: only the Master is made, then waited for.
+        let (status, shown) = master(&Seen {
+            master: true,
+            ..Default::default()
+        });
+        assert_eq!(status, Status::Todo);
+        assert!(!shown.iter().any(|line| line.contains("project add")), "{shown:?}");
+        assert!(shown.iter().any(|line| line.contains("agent create --project master")));
+        assert!(shown.last().unwrap().contains("to list their Master"), "{shown:?}");
+        let (status, _) = master(&Seen {
+            master: true,
+            master_agent: true,
+            ..Default::default()
+        });
+        assert_eq!(status, Status::Done);
     }
 
     #[test]

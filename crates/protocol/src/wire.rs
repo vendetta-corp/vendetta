@@ -221,14 +221,20 @@ pub fn read_frame_within<R: BufRead>(reader: &mut R, limit: usize) -> Result<Opt
 pub fn socket_path() -> Result<PathBuf> {
     let runtime =
         crate::runtime_directory().context("XDG_RUNTIME_DIR is required for the control socket")?;
+    Ok(socket_path_in(&runtime, &crate::state_directory()))
+}
+
+/// The control socket of the worker of `state` whose runtime folder is
+/// `runtime`, as that worker names it.
+pub fn socket_path_in(runtime: &std::path::Path, state: &std::path::Path) -> PathBuf {
     // FNV-1a keeps the path short enough for sockaddr_un.
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in crate::state_directory().as_os_str().as_encoded_bytes() {
+    for byte in state.as_os_str().as_encoded_bytes() {
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
-    Ok(runtime
+    runtime
         .join("muxscope/control")
-        .join(format!("{hash:016x}.sock")))
+        .join(format!("{hash:016x}.sock"))
 }
 
 #[cfg(test)]

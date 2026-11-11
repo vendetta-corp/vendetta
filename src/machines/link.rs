@@ -883,6 +883,20 @@ impl Links {
         self.links.lock().unwrap().get(name).cloned()
     }
 
+    /// The link of `name`, reading the projects again first when it has
+    /// none yet: a project just added is linked before its first launch.
+    pub fn get_fresh(self: &Arc<Self>, name: &str) -> Option<Arc<Link>> {
+        if let Some(link) = self.get(name) {
+            return Some(link);
+        }
+        if let Ok(settings) = self.settings()
+            && settings.projects.contains_key(name)
+        {
+            self.poll(&settings);
+        }
+        self.get(name)
+    }
+
     pub fn all(&self) -> Vec<Arc<Link>> {
         let mut links: Vec<_> = self.links.lock().unwrap().values().cloned().collect();
         links.sort_by(|a, b| a.machine.name.cmp(&b.machine.name));
