@@ -33,6 +33,7 @@ mod lifecycle;
 mod machines;
 mod machines_ui;
 mod master_start;
+mod mcp_bridge;
 mod mcp_control;
 mod mcp_messages;
 mod mutes;
@@ -63,6 +64,8 @@ mod screen;
 mod server;
 mod session_profiles;
 mod session_ui;
+mod shared_reload;
+mod shared_tools;
 mod shortcut;
 mod tasks_ui;
 mod terminal;
@@ -237,6 +240,10 @@ enum Action {
         #[arg(long, default_value = "/run/muxscope-claude/claude.sock")]
         socket: PathBuf,
     },
+    /// The MCP server Claude runs for one the admin shares: relays it to the
+    /// admin's proxy socket, which runs it as the admin.
+    #[command(hide = true)]
+    McpBridge { socket: PathBuf },
     /// Run optional desktop/ntfy alerts and configured agent messaging.
     Notify {
         #[command(subcommand)]
@@ -356,6 +363,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::ClaudeForward { listen, socket }) = &cli.command {
         return claude_proxy::forward(listen, socket);
+    }
+    if let Some(Action::McpBridge { socket }) = &cli.command {
+        return mcp_bridge::run(socket);
     }
     if let Some(Action::Project { command }) = cli.command {
         return project_file::command(command);

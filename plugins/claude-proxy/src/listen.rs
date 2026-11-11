@@ -218,7 +218,7 @@ pub type Handler = Arc<dyn Fn(UnixStream) + Send + Sync>;
 /// uid, while its slots last, goes to `handler` on a thread of its own.
 pub fn listen(
     spot: &Spot,
-    socket: &'static str,
+    socket: &str,
     slots: &Arc<Slots>,
     my_uid: u32,
     busy: Option<&'static str>,

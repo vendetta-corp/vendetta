@@ -2096,7 +2096,8 @@ impl Control {
             "tmux_session_name":"","managed":false,"launch_token":launch_token,
             "server_key":identity.server,"source":agent.source,
             "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
-            "window_name":"","starting":codex::starting(agent.updated_ms, &identity.start)});
+            "window_name":"","starting":codex::starting(agent.updated_ms, &identity.start),
+            "reload_pending":crate::shared_reload::pending(&process_key)});
         if let Some(pane) = pane {
             for (key, value) in [
                 ("project", json!(pane.project())),

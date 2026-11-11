@@ -539,6 +539,24 @@ impl Session {
                 Ok(json!({"providers": crate::connections::summaries()}))
             }
             "claude_target" => self.claude_target(params),
+            // The admin's shared skills and servers: this person's sessions
+            // reload for them once idle, and which names are their own.
+            "reload_sessions" => {
+                ensure!(
+                    self.person.admin,
+                    "admin_only: only the admin reloads a person's sessions for what they share"
+                );
+                crate::shared_reload::request(Some(&self.person.display_name))
+            }
+            "shared_status" => {
+                ensure!(
+                    self.person.admin,
+                    "admin_only: only the admin asks what is shared with a person"
+                );
+                let mut status = crate::shared_reload::status();
+                status["clashes"] = crate::shared_reload::clashes(&params["names"]);
+                Ok(status)
+            }
             "voice_offer" | "transcribe" | "narrate_start" | "narrate_piece" | "narrate_end" => {
                 ensure!(
                     self.directory().me.admin,

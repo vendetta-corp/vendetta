@@ -574,6 +574,7 @@ fn serve(
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let mut proxy_reported = false;
+    let mut shares_reported = false;
     let mut declared_providers = false;
     let mut tailnet_reported = false;
     let result = (|| -> Result<()> {
@@ -714,8 +715,40 @@ fn serve(
                     }
                     Ok(json!({}))
                 }
+                // Names, descriptions, and states of the admin's skills and
+                // MCP servers; never a definition.
+                "share_items_report" => {
+                    proxy_plugin(supervision.plugin(peer_pid), "share_items_report")?;
+                    let changed = crate::shared_tools::report(params)?;
+                    shares_reported = true;
+                    if changed {
+                        let mut hub = hub.lock().unwrap();
+                        hub.publish(&Event::People);
+                        hub.publish(&Event::ClaudeProxyTargets);
+                    }
+                    Ok(json!({}))
+                }
                 // Names, states, and counts only; never a token.
                 "claude_login" => Ok(crate::claude_proxy::status()),
+                // One-line notes for agents' chats, such as a reload for new tools.
+                "agent_notes" => Ok(crate::shared_reload::notes()),
+                // In a machine, from its host: its sessions reload for new tools.
+                "shared_reload" => {
+                    ensure!(
+                        std::env::var_os(crate::machines::INSIDE_ENV).is_some(),
+                        "shared_reload is a machine's, asked by its host"
+                    );
+                    crate::shared_reload::request(params["from"].as_str())
+                }
+                "shared_reload_status" => {
+                    ensure!(
+                        std::env::var_os(crate::machines::INSIDE_ENV).is_some(),
+                        "shared_reload_status is a machine's, asked by its host"
+                    );
+                    Ok(crate::shared_reload::notes_after(
+                        params["after"].as_u64().unwrap_or(0),
+                    ))
+                }
                 // A machine about to start: the proxy reads its targets now,
                 // not at its next pass, so the socket and gitconfig are there.
                 "claude_proxy_sync" => {
@@ -801,6 +834,9 @@ fn serve(
     let mut hub = hub.lock().unwrap();
     if proxy_reported && crate::claude_proxy::forget() {
         hub.publish(&Event::ClaudeLogin);
+    }
+    if shares_reported && crate::shared_tools::forget() {
+        hub.publish(&Event::People);
     }
     if tailnet_reported && crate::tailnet::forget() {
         hub.publish(&Event::Tailnet);

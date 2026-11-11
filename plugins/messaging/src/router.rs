@@ -56,6 +56,8 @@ mod chats;
 pub(crate) mod commands;
 #[path = "delivery_diagnostics.rs"]
 mod delivery_diagnostics;
+#[path = "notes.rs"]
+mod notes;
 #[path = "receipts.rs"]
 mod receipts;
 use delivery_diagnostics::{Event as DeliveryEvent, emit as delivery_event};
@@ -1443,6 +1445,7 @@ pub(crate) struct Router {
     /// When each uncertain fence or notice intent was first seen.
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
+    notes: notes::Notes,
     receipts: receipts::Receipts,
     /// Chats other people share with this one, and shares that ended.
     shared: shared::Shared,
@@ -1566,6 +1569,7 @@ impl Router {
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
             alerts: alerts::Alerts::default(),
+            notes: notes::Notes::default(),
             receipts: receipts::Receipts::default(),
             shared: shared::Shared::new(),
             shown: None,
@@ -3488,6 +3492,7 @@ impl Router {
         self.transport.new_tick();
         self.apply_events();
         self.deliver_alerts();
+        self.deliver_notes();
         self.deliver_receipts();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         self.expire_fences()?;

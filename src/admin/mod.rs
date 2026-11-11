@@ -41,6 +41,9 @@ const METHODS: &[&str] = &[
     "instance_pair",
     "instance_update",
     "instance_share",
+    "share_items",
+    "instance_share_item",
+    "instance_reload",
     "instance_remove_plan",
     "instance_remove",
     "instance_rename",
@@ -173,6 +176,54 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             require_admin(name)?;
             instance_share(args)
         }
+        // The admin's skills and MCP servers, one by one: names and states.
+        "share_items" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            Ok(crate::shared_tools::listing())
+        }
+        "instance_share_item" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            let result = crate::shared_tools::share_call(args)?;
+            publish(Event::ClaudeProxyTargets);
+            publish(Event::People);
+            if args["reload"].as_bool() == Some(true) {
+                let person = args["name"].as_str().unwrap_or_default();
+                // Everyone's: each person is asked; one unreachable does not stop the rest.
+                let people: Vec<String> = if args["everyone"].as_bool() == Some(true) {
+                    crate::instances::list_rows()?
+                        .iter()
+                        .filter_map(|row| row["name"].as_str().map(str::to_owned))
+                        .collect()
+                } else {
+                    vec![person.to_owned()]
+                };
+                let reloads: Vec<Value> = people
+                    .iter()
+                    .map(|person| {
+                        reload(person).unwrap_or_else(
+                            |error| json!({"name": person, "error": format!("{error:#}")}),
+                        )
+                    })
+                    .collect();
+                let mut result = result;
+                result["reloads"] = json!(reloads);
+                return Ok(Some(result));
+            }
+            Ok(result)
+        }
+        "instance_reload" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            let person = text(args, "name")?;
+            ensure!(
+                person == crate::shared_tools::MACHINES || crate::instances::valid_name(person),
+                "name is a person or {}",
+                crate::shared_tools::MACHINES
+            );
+            reload(person)
+        }
         "instance_remove_plan" => {
             require_owner(control, name)?;
             require_admin(name)?;
@@ -274,6 +325,43 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     result.map(Some)
 }
 
+/// Asks a person's Muxscope (or each of the admin's machines) to reload the
+/// Claude sessions that predate what is shared with them now. Each reloads
+/// once idle; nothing working, asking, or awaiting approval is interrupted.
+fn reload(person: &str) -> Result<Value> {
+    // The plugin delivers at its next pass; the reload must find it there.
+    std::thread::sleep(Duration::from_millis(1500));
+    if person == crate::shared_tools::MACHINES {
+        let links = crate::machines::link::links().context("No machines")?;
+        let mut sessions = Vec::new();
+        for link in links.all() {
+            let name = link.machine.name.clone();
+            match link.call(
+                "shared_reload",
+                json!({"force": true}),
+                Duration::from_secs(20),
+            ) {
+                Ok(mut said) => {
+                    crate::machines::route::wrap(&name, &mut said);
+                    sessions.extend(said["sessions"].as_array().cloned().unwrap_or_default());
+                }
+                Err(error) => eprintln!("Reloading {name}'s sessions: {error:#}"),
+            }
+        }
+        return Ok(json!({"name": person, "sessions": sessions}));
+    }
+    let peers = crate::peers::peers().context("peer_unreachable: people are unavailable")?;
+    let link = linked(&peers, person)?;
+    let from = peers.directory().me.display_name.clone();
+    let said = link.call(
+        &peers,
+        "reload_sessions",
+        json!({"from": from}),
+        Duration::from_secs(30),
+    )?;
+    Ok(json!({"name": person, "sessions": said["sessions"]}))
+}
+
 fn instances() -> Result<Value> {
     let peers = crate::peers::peers();
     let mut rows = crate::instances::list_rows()?;
@@ -299,6 +387,10 @@ fn instances() -> Result<Value> {
         map.insert("endpoint_up".into(), json!(map["endpoint"] == "up"));
         map.insert("link".into(), json!(state));
         map.insert("projects".into(), projects);
+        // The admin's skills and MCP servers, each picked for them or not.
+        if let Some(providers) = map.get_mut("providers").and_then(Value::as_array_mut) {
+            providers.push(crate::shared_tools::provider(&name));
+        }
         // Their own providers, as their worker last said: status only.
         if let Some(link) = &link
             && let Some(providers) = map.get_mut("providers").and_then(Value::as_array_mut)
@@ -306,7 +398,11 @@ fn instances() -> Result<Value> {
             providers.extend(link.snapshot().providers);
         }
     }
-    Ok(json!({ "instances": rows }))
+    // The admin's own container projects, picked like a person.
+    Ok(json!({
+        "instances": rows,
+        "machines_shared": crate::shared_tools::provider(crate::shared_tools::MACHINES),
+    }))
 }
 
 fn instance_add(args: &Value) -> Result<Value> {
