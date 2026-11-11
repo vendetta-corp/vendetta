@@ -53,6 +53,7 @@ final class MockProviders: @unchecked Sendable {
             Self.provider(
                 "tide", "Tide", symbol: "server", description: nil,
                 status: "dormant", detail: "Waiting for its plugin to start", actions: [], offers: []),
+            MockSharedItems.shared.mine,
         ]
         if ProcessInfo.processInfo.environment["MUX_PROVIDERS"] == "connecting" {
             startCode("lantern")
@@ -249,5 +250,158 @@ final class MockProviders: @unchecked Sendable {
             list.append(.object(provider("quill", "Quill", symbol: "key", description: nil, status: "error", detail: "Token expired", actions: [], offers: [])))
         }
         return .array(list)
+    }
+}
+
+/// The mock's picker of the admin's made-up tools, as People's `instances`
+/// carries it for each person and for the admin's container projects
+/// (`machines_shared`), and as a person's Connections shows what they have.
+/// Rows cover every case: off, on, for everyone (locked on), theirs winning,
+/// picked then unavailable, unavailable, an unknown status and action, rows
+/// with no subtitle and a subtitle this app does not know, and one malformed.
+final class MockSharedItems: @unchecked Sendable {
+    nonisolated(unsafe) static let shared = MockSharedItems()
+    static let provider = "workbench"
+    static let machines = "_machines"
+
+    struct Refusal: Error {
+        var message: String
+    }
+
+    struct Item {
+        var id: String
+        var title: String
+        var subtitle: String?
+        var description: String
+        /// Why it cannot be shared; nil when it can.
+        var unavailable: String?
+        /// A status this app does not know, with its detail.
+        var unknown: (status: String, detail: String)?
+    }
+
+    static let catalog: [Item] = [
+        Item(id: "mcp:weather-desk", title: "weather-desk", subtitle: "MCP server", description: ""),
+        Item(id: "mcp:ledger", title: "ledger", subtitle: "MCP server", description: ""),
+        Item(id: "mcp:shelf-scanner", title: "shelf-scanner", subtitle: "MCP server", description: ""),
+        Item(id: "mcp:old-bridge", title: "old-bridge", subtitle: "MCP server", description: "", unavailable: "Its command is missing on this computer"),
+        Item(id: "skill:meal-planner", title: "meal-planner", subtitle: "Skill", description: "Plans a week of meals from what is in the fridge"),
+        Item(id: "skill:receipt-reader", title: "receipt-reader", subtitle: "Skill", description: "Reads receipts into a spending sheet"),
+        Item(id: "skill:garden-calendar", title: "garden-calendar", subtitle: "Skill", description: "When to sow, prune, and water what"),
+        Item(id: "skill:trip-packer", title: "trip-packer", subtitle: "Skill", description: "Packing lists by destination and season"),
+        Item(id: "skill:tax-notes", title: "tax-notes", subtitle: "Skill", description: "", unavailable: "Holds a private key file, so it is not shared"),
+        Item(id: "skill:bedtime-stories", title: "bedtime-stories", subtitle: "Skill", description: "Short stories with the kids' names in them"),
+        Item(id: "pack:onboarding", title: "onboarding", subtitle: "Prompt pack", description: "Starter prompts for a new project"),
+        Item(id: "misc:sundial", title: "sundial", subtitle: nil, description: "", unknown: ("warming", "Warming up: ready in a minute")),
+    ]
+
+    /// Who has what picked: a person's name or `_machines`.
+    var picked: [String: Set<String>] = [
+        "ana": ["mcp:ledger", "skill:meal-planner", "skill:tax-notes", "skill:receipt-reader"],
+        "boris": ["skill:trip-packer"],
+        machines: ["mcp:weather-desk"],
+    ]
+    var everyone: Set<String> = ["skill:garden-calendar"]
+    /// Their own of the same name, which wins.
+    let theirs: [String: Set<String>] = ["ana": ["skill:receipt-reader"]]
+    /// Running conversations that predate what is shared, by person.
+    var stale: [String: Int] = ["ana": 2]
+
+    func provider(_ person: String) -> JSON {
+        let own = picked[person] ?? []
+        var rows: [JSON] = []
+        var on = 0
+        for item in Self.catalog {
+            let forEveryone = person != Self.machines && everyone.contains(item.id)
+            let isPicked = own.contains(item.id) || forEveryone
+            let status: String
+            let detail: String
+            if let unknown = item.unknown {
+                status = unknown.status
+                detail = unknown.detail
+            } else if let why = item.unavailable {
+                status = "unavailable"
+                detail = why
+            } else if isPicked && theirs[person]?.contains(item.id) == true {
+                status = "own"
+                detail = "They have their own of this name, which wins"
+            } else {
+                status = isPicked ? "shared" : "off"
+                detail = item.description.isEmpty ? "Runs as you: they can use it as you can" : item.description
+            }
+            if status == "shared" { on += 1 }
+            var actions: [JSON] = []
+            if item.unknown != nil {
+                actions = ["teleport"]
+            } else if item.unavailable == nil || own.contains(item.id) {
+                if forEveryone {
+                    actions = ["unshare_all"]
+                } else {
+                    actions = [own.contains(item.id) ? "unshare" : "share"]
+                    if person != Self.machines && item.unavailable == nil { actions.append("share_all") }
+                }
+            }
+            var row: [String: JSON] = [
+                "id": .string(item.id), "title": .string(item.title), "status": .string(status), "detail": .string(detail),
+                "everyone": .bool(forEveryone), "actions": .array(actions),
+            ]
+            if let subtitle = item.subtitle { row["subtitle"] = .string(subtitle) }
+            rows.append(.object(row))
+        }
+        // A row a newer worker sends that this app cannot read: left out.
+        rows.append(["id": "broken:row", "subtitle": "Skill"])
+        let stale = stale[person] ?? 0
+        var detail = on == 0 ? "Nothing shared. Pick each one to share it" : "\(on) shared"
+        if stale > 0 { detail += " · \(stale) running conversation\(stale == 1 ? "" : "s") get new tools after a reload" }
+        return [
+            "id": .string(Self.provider), "name": "Workbench", "description": "Yours, one by one: nothing is shared until you pick it",
+            "icon": ["symbol": "box"], "origin": "admin",
+            "state": ["status": .string(on > 0 ? "shared" : "off"), "detail": .string(detail)],
+            "actions": stale > 0 ? ["reload"] : [], "offers": [], "items": .array(rows),
+        ]
+    }
+
+    /// `share` with an item: for a person, `_machines`, or everyone; at once.
+    func share(_ args: JSON) -> Result<JSON, Refusal> {
+        guard let item = args["item"].string, Self.catalog.contains(where: { $0.id == item }) else {
+            return .failure(Refusal(message: "No such skill or server."))
+        }
+        let on = args["on"].bool ?? true
+        if args["everyone"].bool == true {
+            if on { everyone.insert(item) } else { everyone.remove(item) }
+        } else {
+            guard let name = args["name"].string else { return .failure(Refusal(message: "Whose?")) }
+            if on { picked[name, default: []].insert(item) } else { picked[name, default: []].remove(item) }
+            if on && item.hasPrefix("mcp:") && args["reload"].bool != true { stale[name, default: 0] = max(1, stale[name] ?? 0) }
+        }
+        var value: [String: JSON] = ["item": .string(item), "on": .bool(on)]
+        if args["reload"].bool == true, let name = args["name"].string {
+            value["reloads"] = [reload(name)]
+        }
+        return .success(.object(value))
+    }
+
+    /// `reload`: their sessions that predate what is shared, each once idle.
+    func reload(_ name: String) -> JSON {
+        let count = max(stale[name] ?? 0, 1)
+        stale[name] = 0
+        var sessions: [JSON] = [["key": "s-1", "state": "reloaded"]]
+        for at in 1..<max(count, 2) { sessions.append(["key": .string("s-\(at + 1)"), "state": "pending"]) }
+        return ["name": .string(name), "sessions": .array(sessions)]
+    }
+
+    /// A person's Connections: what the admin shares with them, without actions.
+    var mine: [String: JSON] {
+        guard case .object(var fields) = provider("ana") else { return [:] }
+        fields["name"] = "Shared by Georgi"
+        fields["actions"] = []
+        fields["state"] = ["status": "shared", "detail": "1 running conversation gets new tools once it restarts"]
+        fields["items"] = .array((fields["items"]?.array ?? []).compactMap { row -> JSON? in
+            guard case .object(var row) = row, row["status"]?.string == "shared" || row["status"]?.string == "own" else { return nil }
+            row["actions"] = []
+            row.removeValue(forKey: "everyone")
+            if row["status"]?.string == "own" { row["detail"] = "Yours of this name wins" }
+            return .object(row)
+        })
+        return fields
     }
 }

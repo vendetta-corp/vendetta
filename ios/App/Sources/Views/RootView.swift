@@ -118,6 +118,7 @@ struct RouteDestination: View {
         case .sharing: SharesView()
         case .claudeLogin: ClaudeLoginView().modifier(AdvancedNote())
         case .connections: ConnectionsView()
+        case .providerItems(let provider, let owner): ProviderEntriesScreen(provider: provider, owner: owner)
         case .overview: CanvasScreen().modifier(AdvancedNote())
         }
     }

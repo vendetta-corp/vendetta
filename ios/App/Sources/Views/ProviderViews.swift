@@ -41,11 +41,17 @@ struct ConnectionsView: View {
                 }
                 if !own.isEmpty {
                     if !given.isEmpty { SectionLabel(title: "Yours").quietSettingsRow(separator: false) }
-                    ForEach(own, id: \.id) { ConnectionRow(provider: $0).quietSettingsRow() }
+                    ForEach(own, id: \.id) { provider in
+                        ConnectionRow(provider: provider).quietSettingsRow(separator: provider.items == nil)
+                        if provider.items != nil { ProviderEntriesLink(provider: provider, owner: "").quietSettingsRow() }
+                    }
                 }
                 if !given.isEmpty {
                     SectionLabel(title: "From the admin").quietSettingsRow(separator: false)
-                    ForEach(given, id: \.id) { ConnectionRow(provider: $0).quietSettingsRow() }
+                    ForEach(given, id: \.id) { provider in
+                        ConnectionRow(provider: provider).quietSettingsRow(separator: provider.items == nil)
+                        if provider.items != nil { ProviderEntriesLink(provider: provider, owner: "").quietSettingsRow() }
+                    }
                     note("The admin gives these; they turn them on or off for you.")
                 }
             } else if let error = model.providersError {
@@ -440,5 +446,365 @@ struct ProviderStatusLine: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("person-provider-\(person.name)-\(provider.id)")
+    }
+}
+
+// MARK: Rows beneath a provider
+
+/// A provider with rows, as one row that opens them: its icon, name, status
+/// line, and how many rows of each kind. `owner` is a person, `_machines`,
+/// or "" for this person's own (read-only).
+struct ProviderEntriesLink: View {
+    var provider: WireProvider
+    var owner: String
+
+    var body: some View {
+        NavigationLink(value: Route.providerItems(provider: provider.id, owner: owner)) {
+            HStack(alignment: .top, spacing: 10) {
+                ConnectionIcon(icon: provider.icon, size: 28)
+                VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                    Text(provider.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                    Text(provider.statusLine)
+                        .font(Quiet.Fonts.meta)
+                        .foregroundStyle(Quiet.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    let counts = ProviderEntryGroup.groups(provider.rows)
+                    if !counts.isEmpty {
+                        Text(counts.map { "\($0.title ?? "Other") \($0.rows.count)" }.joined(separator: " · "))
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(Quiet.faint)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .accessibilityIdentifier("provider-items-\(owner.isEmpty ? "mine" : owner)-\(provider.id)")
+    }
+}
+
+/// "Reload Ana's sessions?", or the admin's container projects'.
+func reloadTitle(owner: String, whom: String) -> String {
+    owner == WireInstance.machines ? "Reload sessions in your container projects?" : "Reload \(whom)'s sessions?"
+}
+
+/// "Reload their sessions": shown while the provider offers `reload`; asks first.
+struct ProviderReloadButton: View {
+    @Environment(AppModel.self) private var model
+    var owner: String
+    /// "Ana", or "your container projects".
+    var whom: String
+    @State private var asking = false
+
+    var body: some View {
+        let busy = model.reloading.contains(owner)
+        Button {
+            asking = true
+        } label: {
+            HStack(spacing: 8) {
+                Label(ProviderAction.reload.title, systemImage: "arrow.clockwise")
+                if busy { ProgressView().controlSize(.mini) }
+            }
+        }
+        .disabled(busy)
+        .accessibilityIdentifier("provider-reload-\(owner)")
+        .confirmationDialog(reloadTitle(owner: owner, whom: whom), isPresented: $asking, titleVisibility: .visible) {
+            Button("Reload Now") { Task { await model.reloadSessions(owner) } }
+            Button("Later", role: .cancel) {}
+        } message: {
+            Text("Their running conversations get new tools after a reload. Each reloads once it is idle; none is interrupted.")
+        }
+    }
+}
+
+/// A provider's rows, grouped by subtitle, with a search box once there are
+/// more than 8. For a person or the admin's container projects each row has
+/// its switch and, where offered, "Share with everyone"; on this person's
+/// own Connections they are read-only.
+struct ProviderEntriesScreen: View {
+    @Environment(AppModel.self) private var model
+    var provider: String
+    var owner: String
+    @State private var query = ""
+    /// Turning on a row that reaches running conversations only after a reload: Now or Later.
+    @State private var askReload: ProviderEntryShare?
+    @State private var askEveryone: EveryoneChange?
+
+    struct EveryoneChange: Identifiable {
+        var row: WireProviderEntry
+        var on: Bool
+        var id: String { row.id }
+    }
+
+    private var editable: Bool { !owner.isEmpty }
+    private var machines: Bool { owner == WireInstance.machines }
+
+    private var found: WireProvider? {
+        if owner.isEmpty { return model.providers?[provider] }
+        if machines { return model.machinesShared?.id == provider ? model.machinesShared : nil }
+        return model.instances?.first { $0.name == owner }?.providers.first { $0.id == provider }
+    }
+
+    /// Whom it is for, in words.
+    private var whom: String {
+        if machines { return "your container projects" }
+        return model.instances?.first { $0.name == owner }?.display_name ?? owner
+    }
+
+    var body: some View {
+        withDialogs(
+            List {
+                if let found {
+                    header(found)
+                    entries(found)
+                } else {
+                    placeholder
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Quiet.paper)
+            .scrollDismissesKeyboard(.immediately)
+            .navigationTitle(found?.name ?? "Shared")
+            .navigationBarTitleDisplayMode(.inline)
+            .refreshable { await refresh() }
+            .task { await refresh() }
+            .accessibilityIdentifier("provider-entries-view")
+        )
+    }
+
+    @ViewBuilder
+    private func entries(_ found: WireProvider) -> some View {
+        let rows = found.rows
+        if rows.count > ProviderEntryGroup.searchAbove { searchField }
+        let groups = ProviderEntryGroup.groups(rows, query: query)
+        if rows.isEmpty {
+            note("Nothing here yet.")
+        } else if groups.isEmpty {
+            note("Nothing matches “\(query)”.")
+        }
+        ForEach(groups) { group in
+            if let title = group.title ?? (groups.count > 1 ? "Other" : nil) {
+                SectionLabel(title: title).quietSettingsRow(separator: false)
+            }
+            ForEach(group.rows, id: \.id) { row in
+                ProviderEntryRow(
+                    row: row, provider: found.id, owner: owner, editable: editable,
+                    turn: { on in turn(row, on: on) },
+                    everyone: { on in askEveryone = EveryoneChange(row: row, on: on) }
+                )
+                .quietSettingsRow()
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Quiet.muted)
+            TextField("Search", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("provider-entries-search")
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Quiet.faint) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius).fill(Quiet.paper2))
+        .padding(.top, 12)
+        .quietSettingsRow(separator: false)
+    }
+
+    @ViewBuilder
+    private var placeholder: some View {
+        let error = owner.isEmpty ? model.providersError : model.instancesError
+        let read = owner.isEmpty ? model.providers != nil : model.instances != nil
+        if let error {
+            Label(error, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(Quiet.alarm)
+                .padding(.vertical, 12)
+                .quietSettingsRow(separator: false)
+        } else if read {
+            note("This is no longer here.")
+        } else {
+            HStack {
+                ProgressView()
+                Text("Loading…").foregroundStyle(Quiet.muted)
+            }
+            .padding(.vertical, 12)
+            .quietSettingsRow(separator: false)
+        }
+    }
+
+    /// Turning on an item that needs a reload asks Now or Later; everyone's switch asks first.
+    private func withDialogs(_ content: some View) -> some View {
+        let reloadMessage = machines
+            ? "Running conversations in your container projects get it after a reload. Reload them now?"
+            : "Their running conversations get it after a reload. Reload them now?"
+        let everyoneTitle = askEveryone.map { $0.on ? "Share \($0.row.title) with everyone?" : "Stop sharing \($0.row.title) with everyone?" } ?? ""
+        return content
+            .confirmationDialog(
+                reloadTitle(owner: owner, whom: whom), isPresented: Binding(get: { askReload != nil }, set: { if !$0 { askReload = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let share = askReload {
+                    Button("Now") { send(share, reload: true) }
+                    Button("Later") { send(share, reload: false) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(reloadMessage)
+            }
+            .confirmationDialog(
+                everyoneTitle, isPresented: Binding(get: { askEveryone != nil }, set: { if !$0 { askEveryone = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let change = askEveryone {
+                    Button(change.on ? "Share with Everyone" : "Stop Sharing with Everyone", role: change.on ? nil : .destructive) {
+                        shareWithEveryone(change)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(askEveryone?.on == false
+                    ? "Each person keeps it only where you turned it on for them."
+                    : "Everyone has it, now and people you add later, until you stop it here.")
+            }
+    }
+
+    private func shareWithEveryone(_ change: EveryoneChange) {
+        let share = ProviderEntryShare(instance: nil, provider: provider, item: change.row.id, on: change.on)
+        Task { await model.shareItem(share, title: change.row.title) }
+    }
+
+    @ViewBuilder
+    private func header(_ found: WireProvider) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if editable {
+                Text(machines ? "For your container projects" : "For \(whom)")
+                    .font(Quiet.Fonts.section)
+                    .foregroundStyle(Quiet.ink)
+            }
+            if let description = found.description, !description.isEmpty {
+                Text(description).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(found.statusLine)
+                .font(Quiet.Fonts.rowSecondary)
+                .foregroundStyle(Quiet.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("provider-entries-status")
+            if editable && found.reloads {
+                ProviderReloadButton(owner: owner, whom: whom)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+            }
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .quietSettingsRow(separator: false)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(Quiet.Fonts.meta)
+            .foregroundStyle(Quiet.muted)
+            .padding(.vertical, 12)
+            .quietSettingsRow(separator: false)
+    }
+
+    private func refresh() async {
+        if owner.isEmpty { await model.refreshProviders() } else { await model.refreshInstances() }
+    }
+
+    /// The row's switch: an item that reaches running conversations only after a reload asks first.
+    private func turn(_ row: WireProviderEntry, on: Bool) {
+        let share = ProviderEntryShare(instance: owner, provider: provider, item: row.id, on: on)
+        if on && row.asksReload {
+            askReload = share
+        } else {
+            Task { await model.shareItem(share, title: row.title) }
+        }
+    }
+
+    private func send(_ share: ProviderEntryShare, reload: Bool) {
+        var share = share
+        share.reload = reload
+        let title = found?.rows.first { $0.id == share.item }?.title ?? share.item
+        Task { await model.shareItem(share, title: title) }
+    }
+}
+
+/// One row: its title and status, its detail beneath, and for the admin its
+/// switch (locked on while everyone has it) and "Share with everyone".
+struct ProviderEntryRow: View {
+    @Environment(AppModel.self) private var model
+    var row: WireProviderEntry
+    var provider: String
+    var owner: String
+    var editable: Bool
+    var turn: (Bool) -> Void
+    var everyone: (Bool) -> Void
+
+    var body: some View {
+        let shown = model.itemSwitches.shown(row, instance: owner, provider: provider)
+        let all = model.itemSwitches.shownEveryone(row, provider: provider)
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.title)
+                        .font(Quiet.Fonts.rowTitle)
+                        .foregroundStyle(row.state == .unavailable ? Quiet.muted : Quiet.ink)
+                        .lineLimit(1)
+                    if let label = row.statusLabel {
+                        Text(label)
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(statusColor)
+                            .accessibilityIdentifier("provider-entry-\(row.id)-status")
+                    }
+                    if shown.busy || all.busy { ProgressView().controlSize(.mini) }
+                }
+                if let detail = row.detailLine {
+                    Text(detail)
+                        .font(Quiet.Fonts.meta)
+                        .foregroundStyle(Quiet.muted)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if editable, row.everyoneOn != nil {
+                    Button {
+                        everyone(!all.on)
+                    } label: {
+                        Label(all.on ? "Shared with everyone" : "Share with everyone", systemImage: all.on ? "checkmark.circle.fill" : "circle")
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(all.on ? Quiet.ink2 : Quiet.muted)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(all.busy)
+                    .padding(.top, 2)
+                    .accessibilityIdentifier("provider-entry-\(row.id)-everyone")
+                }
+            }
+            Spacer(minLength: 8)
+            if editable, row.switchOn != nil {
+                Toggle(row.title, isOn: Binding(get: { shown.on }, set: { turn($0) }))
+                    .labelsHidden()
+                    .disabled(row.locked || shown.busy || all.busy)
+                    .accessibilityIdentifier("provider-entry-\(row.id)")
+            }
+        }
+        .padding(.vertical, 10)
+    }
+
+    private var statusColor: Color {
+        switch row.state {
+        case .shared, .connected: Quiet.live
+        case .own: Quiet.ask
+        case .error: Quiet.alarm
+        default: Quiet.faint
+        }
     }
 }

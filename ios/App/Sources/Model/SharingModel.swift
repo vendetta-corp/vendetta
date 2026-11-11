@@ -116,6 +116,7 @@ extension AppModel {
         switch await sharing(.instances) {
         case .done(let value):
             instances = WireInstance.list(value)
+            machinesShared = WireInstance.machinesShared(value)
             instancesError = nil
             providerSwitches.reread(jobs: jobs)
         case .refused(let message, _), .uncertain(let message):
