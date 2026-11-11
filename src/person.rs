@@ -205,8 +205,17 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
     let entry = registry
         .get(name)
         .with_context(|| format!("{name} is not a person Muxscope added"))?;
+    // While they are removed, their machines are, but their workers never start.
+    let starts = matches!(
+        command
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice(),
+        ["notify", "run", ..] | ["schedule", "run", ..]
+    );
     ensure!(
-        entry.state != crate::instances::registry::State::Removing,
+        !starts || entry.state != crate::instances::registry::State::Removing,
         "{name} is being removed"
     );
     let root = root(&admin_state, name);
