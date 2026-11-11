@@ -92,6 +92,7 @@
           "master": false,
           "muted": false,
           "read": "0",
+          "reload_pending": false,
           "state": "running",
           "title": "Fix it"
         }
