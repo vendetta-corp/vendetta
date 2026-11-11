@@ -3,8 +3,9 @@
 
 An owned worker supervises the real `muxscope-tailscale` with the stand-in
 `tailscale` and `curl` (tests/stand_in_instances.py), whose `approved` file
-says which service names answer, and `muxscope instance` makes an instance on
-the stand-ins' fake root. Checked: the admin's port entry taken over and every
+says which service names answer, and `muxscope instance` adds a person, a
+worker under the test's own account that the stand-in `systemctl` runs.
+Nothing runs sudo. Checked: the admin's port entry taken over and every
 other entry left alone; an instance served by port and by name through the
 plugin, never by `muxscope` itself; a name waiting for approval, with the
 one-time step, while the port address stays in use; the switch once it
@@ -96,8 +97,7 @@ def scenario(fixture, control, admin_port):
     fixture.commands()
     fixture.run('add', 'ana', '--port', str(port))
     logged = fixture.commands()
-    check(not [c for c in logged if c.startswith('sudo tailscale')],
-          f'muxscope ran tailscale itself: {logged}')
+    check(not [c for c in logged if 'sudo' in c], f'sudo ran: {logged}')
     check(f'tailscale serve --bg --https={port} http://127.0.0.1:{port}' in logged, logged)
     check(any(c.startswith('tailscale serve --service=svc:muxscope-ana --https=443') for c in logged),
           logged)
@@ -105,7 +105,7 @@ def scenario(fixture, control, admin_port):
     port_url = f'wss://arch.test.ts.net:{port}/v1'
     name_url = 'wss://muxscope-ana.test.ts.net/v1'
     check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
-    config = fixture.root / 'home/ana/.config/muxscope/config.toml'
+    config = fixture.root_of('ana') / 'config/muxscope/config.toml'
     check(f'public_url = "{port_url}"' in config.read_text(), config.read_text())
     row = wait('ana waiting', lambda: (r := fixture.listed()['ana'])['address'] and
                r['address']['state'] == 'waiting' and r)
@@ -182,7 +182,7 @@ def scenario(fixture, control, admin_port):
     fixture.commands()
     fixture.run('remove', 'ana', '--confirm', 'ana')
     logged = fixture.commands()
-    check(not [c for c in logged if c.startswith('sudo tailscale')], logged)
+    check(not [c for c in logged if 'sudo' in c], f'sudo ran: {logged}')
     now = serve()
     check('svc:muxscope-ana' not in now.get('Services', {}), now)
     check(f'arch.test.ts.net:{port}' not in now['Web'], now)
@@ -225,7 +225,8 @@ def main():
                 '[plugins.tailscale]\n'
                 f'command = ["{plugin}"]\n'
                 f'tailscale = ["{base}/bin/tailscale"]\n'
-                f'curl = "{base}/bin/curl"\n')
+                f'curl = "{base}/bin/curl"\n\n'
+                '[people]\nmaster = false\n')
             (runtime / 'run').mkdir(mode=0o700)
             fixture.env['XDG_RUNTIME_DIR'] = str(runtime / 'run')
             fixture.env['XDG_CONFIG_HOME'] = str(base / 'xdg-config')

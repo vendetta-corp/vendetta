@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The chooser with what another person shares, on an owned worker and tmux only.
 
-Two fixture people on this computer, through the core's test seam
-(`MUXSCOPE_PEER_TEST`): ana, an owned worker on an owned tmux server whose
-chooser runs in an owned client, and georgi, the admin, a scripted sharer that
-answers ana's link on its abstract socket as a sharer's worker does, listing one
-project machine's agent and an ended conversation shared with ana. (tests/sharing.py
-checks real sharers with a real machine; this one checks what the chooser makes of
-what ana's worker lists.)
+The admin (the test's login name), an owned worker on an owned tmux server whose
+chooser runs in an owned client, and georgi, a person added by the real
+`muxscope instance add` (tests/people.py) whose worker is then stopped and
+replaced by a scripted sharer: it serves the socket georgi's worker serves the
+admin on (`links/georgi/ADMIN.sock`) as a sharer's worker does, listing one
+project machine's agent and an ended conversation shared with the admin.
+(tests/sharing.py checks real sharers with a real machine; this one checks what
+the chooser makes of what the admin's worker lists.)
 
 Checks: the received project's own row with the sharer; the agent's mark and
 preview header; its screen through the link; refusals of what the sharer keeps,
@@ -38,6 +39,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from people import ADMIN, People, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,14 +60,15 @@ def key(kind, *values):
 
 
 class Sharer:
-    """georgi's worker as ana's link sees it: the abstract socket, its hello,
-    and the listener's methods, with a project share to ana. Records every
-    call that would change something; answers from `self.state`."""
+    """georgi's worker as the admin's link sees it: the socket it serves the
+    admin on, its hello, and the listener's methods, with a project share to
+    the admin. Records every call that would change something; answers from
+    `self.state`."""
 
     MACHINE = 'groceries'
 
-    def __init__(self, socket_name):
-        self.socket_name = socket_name
+    def __init__(self, path):
+        self.path = path
         self.lock = threading.Lock()
         self.calls = []
         self.machine_state = 'running'
@@ -109,7 +112,10 @@ class Sharer:
             if method == 'subscribe':
                 return {}
             if method == 'peer_hello':
-                return {'name': 'georgi', 'display_name': 'Georgi', 'admin': True, 'version': 'test'}
+                return {'name': 'georgi', 'display_name': 'Georgi', 'admin': False, 'version': 'test'}
+            if method == 'directory':
+                # The admin tells a person who everyone is.
+                return {}
             if method == 'list_agents':
                 return {'agents': [self.agent()]}
             if method == 'list_history':
@@ -165,7 +171,8 @@ class Sharer:
 
     def start(self):
         self.listener = sockets.socket(sockets.AF_UNIX)
-        self.listener.bind('\0' + self.socket_name)
+        self.path.unlink(missing_ok=True)
+        self.listener.bind(str(self.path))
         self.listener.listen(16)
         listener = self.listener
 
@@ -181,12 +188,13 @@ class Sharer:
 
     def stop(self):
         """georgi's Muxscope goes away: no socket, every link ended. A
-        listener closed while `accept` waits stays bound; shut down, it ends."""
+        listener closed while `accept` waits stays open; shut down, it ends."""
         try:
             self.listener.shutdown(sockets.SHUT_RDWR)
         except OSError:
             pass
         self.listener.close()
+        self.path.unlink(missing_ok=True)
         for connection in self.connections:
             try:
                 connection.shutdown(sockets.SHUT_RDWR)
@@ -207,19 +215,13 @@ def main():
     options = parser.parse_args()
     binary = options.binary.resolve()
     assert binary.is_file(), f'Build the release binaries first: {binary}'
-    pid = os.getpid()
     scratch = Path(tempfile.mkdtemp(prefix='muxscope-tui-sharing-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
-    runtime_dir = Path(tempfile.mkdtemp(prefix='mxs-'))
-    sockets_of = {person: f'muxscope-test-peer-{pid}-{person}' for person in ('georgi', 'ana')}
-    seam = {'me': 'ana', 'people': [
-        {'name': 'georgi', 'display_name': 'Georgi', 'admin': True, 'socket': sockets_of['georgi']},
-        {'name': 'ana', 'display_name': 'Ana', 'admin': False, 'socket': sockets_of['ana']},
-    ]}
+    runtime_dir = short_runtime('mxs-')
     env = dict(os.environ, TERM='xterm-256color')
     for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG', 'NO_COLOR'):
         env.pop(variable, None)
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_RUNTIME_DIR=str(runtime_dir), MUXSCOPE_PEER_TEST=json.dumps(seam))
+               XDG_RUNTIME_DIR=str(runtime_dir))
     (scratch / 'state/muxscope').mkdir(parents=True, mode=0o700)
     (scratch / 'state').chmod(0o700)
     tmux_socket = runtime_dir / 'tmux.sock'
@@ -227,7 +229,8 @@ def main():
     config.write_text(owned_worker.tmux_table(tmux_socket))
     chooser_config = scratch / 'chooser.toml'
     chooser_config.write_text('view = "all"\nicons = "text"\nrefresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
-    sharer = Sharer(sockets_of['georgi'])
+    people = People(scratch, binary, env, config)
+    sharer = Sharer(people.links() / 'georgi' / f'{ADMIN}.sock')
     client = None
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 160, 0, 0))
@@ -265,7 +268,6 @@ def main():
 
     def open_chooser(focus=None):
         command = ['env', f'XDG_STATE_HOME={env["XDG_STATE_HOME"]}', f'XDG_RUNTIME_DIR={runtime_dir}',
-                   f'MUXSCOPE_PEER_TEST={env["MUXSCOPE_PEER_TEST"]}',
                    str(binary), '--socket', str(tmux_socket), '--client', client_name,
                    '--config', str(chooser_config)]
         if focus:
@@ -312,6 +314,12 @@ def main():
         return 'groceries ⇄ Georgi' in line
 
     try:
+        # georgi, a person on this computer; their worker stops, and the
+        # scripted sharer answers the admin on the socket it served.
+        people.add('georgi', 'Georgi')
+        subprocess.run([str(people.base / 'bin/systemctl'), '--user', 'disable', '--now',
+                        'muxscope-person-schedule@georgi.service', 'muxscope-person-notify@georgi.service'],
+                       env=people.env, check=True, timeout=120)
         sharer.start()
         tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'home', '-n', 'home', '-x', '160', '-y', '45',
              'sleep 3600')
@@ -328,7 +336,7 @@ def main():
         with owned_worker.worker(binary, tmux_socket, config, env, scratch / 'worker.log'):
             control = owned_worker.Control(env)
             wait(lambda: any(a.get('shared') for a in control.call('list_agents')['agents']),
-                 'ana\'s worker to list the shared agent', timeout=60)
+                 'the admin\'s worker to list the shared agent', timeout=60)
 
             open_chooser()
             tree = shown(lambda s: project_row(s) and 'Shopping list' in s and s,
@@ -425,6 +433,7 @@ def main():
             sharer.stop()
         except OSError:
             pass
+        people.stop()
         subprocess.run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, capture_output=True)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
