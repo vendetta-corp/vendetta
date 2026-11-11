@@ -13,8 +13,9 @@ given; an edited skill reaches her idle session through a plain plugin reload,
 the same process; once a server is shared, the admin's reload has her idle
 session load it in place (same process, same conversation, never a resent
 prompt) and her chat a one-line note, while a session mid-turn reads
-`reload_pending` and reloads only once its turn ends; and georgi's session is
-never reloaded.
+`reload_pending` and reloads only once its turn ends; a session of hers with no
+Mod is told once, in its chat, to restart for the new tools, and never again;
+and georgi's session is never reloaded.
 
 Usage: tests/claude_shared.py
 """
@@ -154,6 +155,13 @@ def main():
                          'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}})
         projects.setdefault('projects', {})[str(scratch)] = {'hasTrustDialogAccepted': True}
         (config_dir / '.claude.json').write_text(json.dumps(projects))
+        if person == 'ana':
+            # The same Claude without the Mod: nothing can reload it in place.
+            plain = home / 'claude-plain'
+            plain.mkdir()
+            shutil.copy(config_dir / 'settings.json', plain / 'settings.json')
+            (plain / '.claude.json').write_text(json.dumps(projects))
+            ana_plain = plain
     configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + f'''
 [plugins.claude-proxy]
 credentials = "{scratch / 'no-credentials.json'}"
@@ -185,8 +193,8 @@ claude_json = "{claude_json}"
         georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:notes', 'on': True})
         wait(lambda: (ana_plugin / 'skills/notes/SKILL.md').exists(), 'ana never got notes')
 
-        def start(person, name):
-            tmux_of(person, 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(scratch), 'claude')
+        def start(person, name, command='claude'):
+            tmux_of(person, 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(scratch), command)
             screen = lambda: tmux_of(person, 'capture-pane', '-p', '-t', name)
             wait(lambda: '❯' in screen(), lambda: f'{name} did not start:\n{screen()}', timeout=60)
             return screen
@@ -238,6 +246,11 @@ claude_json = "{claude_json}"
                    'ana\'s second session is not listed', timeout=60)
         pid_two = two['pid']
         wait(lambda: ready(ana, pid_two), 'ana\'s second session never took input', timeout=60)
+        # A third, with no Mod.
+        start('ana', 'three', f'env CLAUDE_CONFIG_DIR={ana_plain} claude')
+        three = wait(lambda: next((a for a in agents(ana) if a['pid'] not in (pid_one, pid_two)), None),
+                     'ana\'s session with no Mod is not listed', timeout=60)
+        pid_three = three['pid']
         georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': True})
         wait(lambda: (ana_plugin / '.mcp.json').exists() and 'stand' in (ana_plugin / '.mcp.json').read_text(),
              'the server never reached ana\'s plugin')
@@ -250,7 +263,11 @@ claude_json = "{claude_json}"
         notes_before = len(ana.call('agent_notes')['notes'])
         reloaded = georgi.call('instance_reload', {'name': 'ana'}, timeout=90)
         states = sorted(s['state'] for s in reloaded['sessions'])
-        assert states == ['pending', 'reloading'], reloaded
+        assert states == ['pending', 'reloading', 'restart'], reloaded
+        restart = 'Restart this conversation to use the new tools from Georgi'
+        three_key = next(a for a in agents(ana) if a['pid'] == pid_three)['conversation_key']
+        told = [n for n in ana.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
+        assert [n['conversation_key'] for n in told] == [three_key], told
         wait(lambda: any(n['text'] == 'Reloaded to pick up new tools from Georgi'
                          for n in ana.call('agent_notes')['notes'][notes_before:]),
              'ana\'s idle session never reloaded', timeout=60)
@@ -269,9 +286,18 @@ claude_json = "{claude_json}"
         wait(lambda: len([n for n in ana.call('agent_notes')['notes'][notes_before:]
                           if n['text'].startswith('Reloaded')]) == 2,
              'the held session never reloaded once its turn ended', timeout=90)
-        assert all(a['pid'] in (pid_one, pid_two) for a in agents(ana)), 'a session was replaced'
+        assert all(a['pid'] in (pid_one, pid_two, pid_three) for a in agents(ana)), 'a session was replaced'
         assert not any(a['reload_pending'] for a in agents(ana)), agents(ana)
         print('PASS a session mid-turn waits, then reloads once idle, never interrupted')
+
+        # Asked again: the Mod-less session is not told twice, the reloaded never.
+        again = georgi.call('instance_reload', {'name': 'ana'}, timeout=90)
+        assert [s['state'] for s in again['sessions']] == ['restart'], again
+        time.sleep(6)
+        told = [n for n in ana.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
+        assert [n['conversation_key'] for n in told] == [three_key], told
+        print('PASS a session with no Mod is told once to restart for the new tools, never again, '
+              'and a reloaded one never')
 
         assert own_helper() == own_before, 'georgi\'s session was reloaded'
         print('PASS a session of someone the share is not for is never reloaded')

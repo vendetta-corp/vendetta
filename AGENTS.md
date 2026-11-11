@@ -550,7 +550,9 @@ messaging is explicitly configured.
   admin's reload request: `/reload-plugins --force` in that person's sessions that predate
   it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
   registering again, then one note in its chat; never sent again on its own, and never
-  another person's session.
+  another person's session. A session it cannot reach (no Mod connection, refused, or never
+  confirmed) is told once in its chat to restart for the new tools, never again, and never
+  one that reloaded.
 - A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
   what the admin shares: each person connects their own account, its credential stays in their
   user (0600, in memory, never logged), and never reaches their worker's other callers, the link,
@@ -676,7 +678,8 @@ stand-in stdio and HTTP MCP servers: nothing shared until picked, the bridge run
 the admin with nothing of theirs on the person's side, the admin's changes with no restart, own
 names winning, everyone's picks, and unsharing; and `python3 tests/claude_shared.py`, which has
 real Claude in the person's environment on a synthetic model take a shared skill, reload for an
-edit and for a new server in place, a busy session only once idle, and leave another's alone.
+edit and for a new server in place, a busy session only once idle, a session with no Mod told
+once to restart, and leave another's alone.
 `tests/machines.py` checks a machine gets what is picked for it and keeps its own across recreate.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
