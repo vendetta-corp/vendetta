@@ -226,7 +226,7 @@ final class ProvidersTests: XCTestCase {
         WireInstance.list([
             "instances": [
                 [
-                    "name": "ana", "display_name": "Ana", "uid": 1001, "port": 8744, "web_url": "https://desk:8744",
+                    "name": "ana", "display_name": "Ana", "port": 8744, "web_url": "https://desk:8744",
                     "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                     "projects": [], "providers": .array(providers),
                 ]
@@ -262,8 +262,8 @@ final class ProvidersTests: XCTestCase {
 
     func shareJob(_ id: String, _ state: WireJobState) -> WireJob {
         WireJob(
-            id: id, kind: .instanceUpdate, instance: nil, target: "ana", step: state == .running ? "copy" : "installed",
-            steps: ["copy", "setup", "restart", "installed"], state: state, error: nil, started_ms: 1, ended_ms: nil, pairing: nil)
+            id: id, kind: .instanceUpdate, instance: nil, target: "ana", step: state == .running ? "folder" : "machines",
+            steps: ["units", "folder", "restart", "machines"], state: state, error: nil, started_ms: 1, ended_ms: nil, pairing: nil)
     }
 
     /// The switch shows what was asked while the request is out and its job
@@ -298,9 +298,9 @@ final class ProvidersTests: XCTestCase {
         let off = ProviderShare(instance: "ana", provider: "kettle", name: "Kettle", on: false)
         var switches = ProviderSwitches()
         switches.asked(off)
-        switches.refused(off, "Run `muxscope instance update` in a terminal once: sudo asks for a password.")
+        switches.refused(off, "Only the admin can do that.")
         XCTAssertEqual(switches.shown(kettle, instance: "ana", jobs: Jobs()), .init(on: true, busy: false))
-        XCTAssertEqual(switches.refusals["ana"], "Run `muxscope instance update` in a terminal once: sudo asks for a password.")
+        XCTAssertEqual(switches.refusals["ana"], "Only the admin can do that.")
         switches.asked(off)
         XCTAssertNil(switches.refusals["ana"])
     }

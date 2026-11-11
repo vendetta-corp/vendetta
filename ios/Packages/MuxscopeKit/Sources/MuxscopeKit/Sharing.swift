@@ -39,7 +39,7 @@ extension WireSharedFrom {
     public var stateNote: String? {
         switch state {
         case .linked: nil
-        case .unreachable, .squatted: "\(by)'s Muxscope is not reachable"
+        case .unreachable: "\(by)'s Muxscope is not reachable"
         }
     }
     public var accessibilityLabel: String {
@@ -109,10 +109,11 @@ extension WireJob {
 
     /// A step's name in words, as its job means it: `image` is "Build the
     /// image", `restart` "Start it after a reboot" in a new project and
-    /// "Restart their worker" in an update. The worker's step names are in
-    /// src/admin and src/machines/container.rs.
+    /// "Restart their Muxscope" in an update. The worker's step names are in
+    /// src/instances and src/machines/container.rs.
     public static func stepTitle(_ step: String, kind: WireJobKind? = nil) -> String {
         let removing = kind == .instanceRemove || kind == .projectRemove
+        let person = kind == .instanceAdd || kind == .instanceUpdate || kind == .instanceRemove
         switch step {
         // A container project made or recreated.
         case "config": return "Write the configuration"
@@ -121,26 +122,18 @@ extension WireJob {
         case "claude": return "Connect Claude"
         case "create": return "Create the machine"
         case "recreate": return "Recreate the machine"
-        case "restart": return kind == .instanceUpdate ? "Restart their worker" : "Start it after a reboot"
-        case "ready": return "Ready"
+        case "restart": return person ? "Restart their Muxscope" : "Start it after a reboot"
+        case "ready": return kind == .instanceAdd ? "Mark them ready" : "Ready"
         // A person added, updated, or removed.
         case "record": return "Record them"
         case "removing": return "Mark them as leaving"
-        case "user": return removing ? "Remove the user" : "Create the user"
-        case "groups": return "Add them to groups"
-        case "home": return removing ? "Delete their home" : "Prepare their home"
-        case "subids": return removing ? "Take back container IDs" : "Give them container IDs"
-        case "linger": return removing ? "Stop keeping them running" : "Keep them running"
-        case "copy": return "Copy Muxscope"
-        case "setup": return "Set up Muxscope"
-        case "worker": return "Start their worker"
-        case "serve": return removing ? "Stop serving the web client" : "Serve the web client"
-        case "installed": return "Installed"
-        case "machines": return "Update their machines"
-        case "processes": return "End their processes"
-        case "mounts": return "Unmount their folders"
-        case "files": return "Remove their files"
-        case "claude_socket": return removing ? "Remove their Claude socket" : "Connect them to Claude"
+        case "units": return "Set up the services that run their Muxscope"
+        case "folder": return removing ? "Remove or keep their folder" : "Write their folder and settings"
+        case "worker": return removing ? "Stop their Muxscope" : "Start their Muxscope"
+        case "serve": return removing ? "Take back their address" : "Give them their address"
+        case "master": return "Make their Master"
+        case "machines": return removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image"
+        case "targets": return "Remove their Claude and git access"
         // A container project removed.
         case "shares": return "End the shares"
         case "container": return "Remove the container"
@@ -212,10 +205,10 @@ public struct People: Equatable, Sendable {
     }
 
     public var me: WirePerson? { all.first(where: \.me) }
-    /// Everyone a share can name: not this person, nor a name another user squats.
-    public var others: [WirePerson] { all.filter { !$0.me && $0.state != .squatted } }
+    /// Everyone a share can name: not this person.
+    public var others: [WirePerson] { all.filter { !$0.me } }
 
-    /// A person's display name by their Linux name, else the name itself.
+    /// A person's display name by their name on this computer, else the name itself.
     public func displayName(_ name: String?) -> String? {
         guard let name else { return nil }
         return all.first { $0.name == name }?.display_name ?? name
@@ -227,7 +220,6 @@ extension WirePeerState {
         switch self {
         case .linked: "Linked"
         case .unreachable: "Not reachable"
-        case .squatted: "Another user holds its socket"
         }
     }
 }
@@ -291,18 +283,18 @@ public func displayNameProblem(_ name: String) -> String? {
     return nil
 }
 
-/// An instance's Linux name, as `muxscope instance add` takes it: lowercase
+/// A person's name on this computer, as `muxscope instance add` takes it: lowercase
 /// letters, digits, `-` and `_`, starting with a letter, at most 32. Nil when fine.
 public func instanceNameProblem(_ name: String) -> String? {
     if name.isEmpty { return "Give a name." }
     if name.count > 32 { return "At most 32 characters." }
     guard let first = name.unicodeScalars.first, ("a"..."z").contains(first) else { return "Start with a lowercase letter." }
     let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-_")
-    if !name.unicodeScalars.allSatisfy(allowed.contains) { return "Lowercase letters, digits, - and _ only." }
+    if !name.unicodeScalars.allSatisfy(allowed.contains) { return "Lowercase letters, digits, dashes, and underscores." }
     return nil
 }
 
-/// Whether a name typed for a new person is someone's already: a Linux name
+/// Whether a name typed for a new person is someone's already: a name
 /// or a display name of a person or an instance, ignoring case.
 public func personNameTaken(_ typed: String, people: [WirePerson], instances: [WireInstance]) -> Bool {
     let name = typed.trimmingCharacters(in: .whitespaces)

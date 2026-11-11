@@ -124,7 +124,7 @@ struct PeopleView: View {
             Section {
                 EmptyView()
             } footer: {
-                Text("A paired admin device can add and remove people, which runs sudo on this computer. Revoke a lost one at once with muxscope-messaging app revoke.")
+                Text("A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once with muxscope-messaging app revoke.")
             }
         }
         .navigationTitle("People")
@@ -230,7 +230,7 @@ struct PeopleView: View {
 /// the actions as a menu.
 struct PersonRow: View {
     var person: WireInstance
-    /// Simple mode: their name and whether their Muxscope is up, without the Linux name or version.
+    /// Simple mode: their name and whether their Muxscope is up, without the name on this computer or the version.
     var simple = false
 
     var body: some View {
@@ -278,7 +278,7 @@ struct PersonRow: View {
     }
 }
 
-/// Adds a person: their Linux name and display name, then each step's
+/// Adds a person: their name on this computer and display name, then each step's
 /// progress, then the pairing code to hand over.
 struct AddPersonSheet: View {
     @Environment(AppModel.self) private var model
@@ -306,12 +306,12 @@ struct AddPersonSheet: View {
                     Section {
                         TextField("Display name", text: $displayName)
                             .accessibilityIdentifier("person-display-name")
-                        TextField("Linux name", text: $name)
+                        TextField("Name", text: $name)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .font(.body.monospaced())
                             .accessibilityIdentifier("person-name")
                     } footer: {
-                        Text(problem ?? "They get their own Linux user with Muxscope, its web client, and pairing for their phone. Nothing of yours is theirs to see unless you share it.")
+                        Text(problem ?? "Name: lowercase letters, digits, dashes, and underscores.\n\nEach person gets their own Muxscope on this computer, with their own chats. Their agents run only in their container projects. Nothing of yours is theirs to see unless you share it.")
                             .foregroundStyle(problem == nil ? Color.secondary : Color.red)
                     }
                 }
@@ -330,7 +330,7 @@ struct AddPersonSheet: View {
             }
             .task { if model.people == nil { await model.refreshPeople() } }
             .onChange(of: displayName) { old, new in
-                // The Linux name follows the display name until it is typed.
+                // The name follows the display name until it is typed.
                 if name == Self.suggest(old) { name = Self.suggest(new) }
             }
         }
