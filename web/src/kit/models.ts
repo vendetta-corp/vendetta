@@ -292,7 +292,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     createdMs: topic.created_ms,
     muted: topic.muted === true,
     kept: topic.kept === true,
-    reloadPending: topic.reload_pending === true,
+    reloadPending: topic.reload_pending,
     ...(topic.state === "exited" && !topic.kept && typeof topic.deletes_ms === "number" ? { deletesMs: topic.deletes_ms } : {}),
     ...(machine ? { machine } : {}),
     ...(declared ? { declared } : {}),

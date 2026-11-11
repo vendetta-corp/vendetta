@@ -3,12 +3,11 @@ import * as chat from "./chatState";
 import { fromWireTopic } from "./models";
 import type * as Wire from "./wire";
 
-const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "coach", state: "running", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
+const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "coach", state: "running", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
 
 describe("a session waiting to reload for new tools", () => {
-  it("is carried from the wire, and false when the server leaves it out", () => {
+  it("is carried from the wire, where it is always present", () => {
     expect(fromWireTopic(topic({ reload_pending: true })).reloadPending).toBe(true);
-    expect(fromWireTopic(topic({ reload_pending: false })).reloadPending).toBe(false);
     expect(fromWireTopic(topic()).reloadPending).toBe(false);
   });
 
