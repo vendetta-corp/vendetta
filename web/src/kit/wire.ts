@@ -464,7 +464,7 @@ export interface Shares {
 
 /** A person on this computer: an instance, or the admin. */
 export interface Person {
-	/** Their Linux user's name; what shares name. */
+	/** Their name on this computer; what shares name. */
 	name: string;
 	display_name: string;
 	admin: boolean;
@@ -646,15 +646,14 @@ export interface Provider {
 	items?: ProviderEntry[];
 }
 
-/** One person's instance, as the admin's People screen lists it. */
+/** One person, as the admin's People screen lists it. */
 export interface Instance {
 	name: string;
 	display_name: string;
-	uid?: number;
 	port: number;
 	/** Their web client's address. */
 	web_url: string;
-	/** `ready`, or `incomplete: STEP`, or `user missing`. */
+	/** `ready`, `incomplete: STEP`, or `removing: STEP`. */
 	state: string;
 	worker_running: boolean;
 	endpoint_up: boolean;
@@ -1356,5 +1355,5 @@ export interface Screen {
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "machine_busy" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "sudo_password" | "admin_only";
+export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "machine_busy" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "admin_only";
 

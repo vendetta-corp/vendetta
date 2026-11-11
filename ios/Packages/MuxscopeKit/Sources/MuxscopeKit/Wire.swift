@@ -774,7 +774,7 @@ public struct WireShares: Codable, Equatable, Sendable {
 
 /// A person on this computer: an instance, or the admin.
 public struct WirePerson: Codable, Equatable, Sendable {
-	/// Their Linux user's name; what shares name.
+	/// Their name on this computer; what shares name.
 	public let name: String
 	public let display_name: String
 	public let admin: Bool
@@ -1031,15 +1031,14 @@ public struct WireProvider: Codable, Equatable, Sendable {
 	}
 }
 
-/// One person's instance, as the admin's People screen lists it.
+/// One person, as the admin's People screen lists it.
 public struct WireInstance: Codable, Equatable, Sendable {
 	public let name: String
 	public let display_name: String
-	public let uid: UInt32?
 	public let port: UInt16
 	/// Their web client's address.
 	public let web_url: String
-	/// `ready`, or `incomplete: STEP`, or `user missing`.
+	/// `ready`, `incomplete: STEP`, or `removing: STEP`.
 	public let state: String
 	public let worker_running: Bool
 	public let endpoint_up: Bool
@@ -1055,10 +1054,9 @@ public struct WireInstance: Codable, Equatable, Sendable {
 	/// worker last said (`origin: "own"`, no actions).
 	public let providers: [WireProvider]
 
-	public init(name: String, display_name: String, uid: UInt32?, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?, providers: [WireProvider]) {
+	public init(name: String, display_name: String, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?, providers: [WireProvider]) {
 		self.name = name
 		self.display_name = display_name
-		self.uid = uid
 		self.port = port
 		self.web_url = web_url
 		self.state = state
@@ -2188,8 +2186,6 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case notContainer = "not_container"
 	/// The folder is not a git repository; `make_git` makes it one.
 	case notGit = "not_git"
-	/// The admin's `sudo` asks for a password.
-	case sudoPassword = "sudo_password"
 	/// Only the admin's devices manage instances.
 	case adminOnly = "admin_only"
 }
