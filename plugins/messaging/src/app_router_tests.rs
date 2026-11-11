@@ -1375,6 +1375,42 @@ fn app_alerts(hub: &crate::app::Hub) -> Vec<Value> {
 }
 
 #[test]
+fn notes_written_after_start_reach_their_chat_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let note = |id: u64, conversation: &str, text: &str| {
+        json!({"id": id, "conversation_key": conversation, "text": text})
+    };
+    // Written before the router started: never replayed.
+    harness.lock().notes = vec![note(1, "conversation-a", "Old note")];
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let said = |hub: &crate::app::Hub| -> Vec<String> {
+        app_messages(hub)
+            .iter()
+            .filter_map(|message| message["text"].as_str().map(str::to_owned))
+            .filter(|text| text.contains("note") || text.contains("Reloaded"))
+            .collect()
+    };
+    assert!(said(&hub).is_empty(), "{:?}", said(&hub));
+    harness.lock().notes = vec![
+        note(1, "conversation-a", "Old note"),
+        note(2, "conversation-a", "Reloaded to pick up new tools from Georgi"),
+        note(3, "conversation-gone", "A note for no chat"),
+    ];
+    inbox.push(muxscope_protocol::Event::Notes);
+    router.tick().unwrap();
+    assert_eq!(said(&hub), ["Reloaded to pick up new tools from Georgi"]);
+    // Each goes once.
+    inbox.push(muxscope_protocol::Event::Notes);
+    router.tick().unwrap();
+    inbox.push(muxscope_protocol::Event::Resync);
+    router.tick().unwrap();
+    assert_eq!(said(&hub).len(), 1);
+}
+
+#[test]
 fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
