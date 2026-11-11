@@ -18,7 +18,7 @@ use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -53,7 +53,8 @@ pub(crate) struct Settings {
     /// Each instance's name is this and theirs (`svc:muxscope-ana`); empty
     /// serves instances by port only.
     pub(crate) prefix: String,
-    /// What runs `tailscale` with the right to change what it serves.
+    /// What runs `tailscale`: the admin is its operator
+    /// (`sudo tailscale set --operator=$USER`, once), so no sudo.
     pub(crate) tailscale: Vec<String>,
     /// What checks a name answers: `curl`.
     pub(crate) curl: String,
@@ -66,7 +67,7 @@ impl Default for Settings {
             _command: None,
             admin: "muxscope".into(),
             prefix: "muxscope-".into(),
-            tailscale: vec!["sudo".into(), "-n".into(), "tailscale".into()],
+            tailscale: vec!["tailscale".into()],
             curl: "curl".into(),
         }
     }
@@ -76,6 +77,8 @@ impl Default for Settings {
 #[serde(default)]
 struct Config {
     plugins: Plugins,
+    /// A person's worker: the admin's plugin serves them.
+    person: Option<toml::Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -93,10 +96,6 @@ fn main() {
     }
 }
 
-fn instance_stamp(home: &Path) -> bool {
-    home.join(".local/share/muxscope/instance.json").exists()
-}
-
 fn run() -> Result<()> {
     let cli = Cli::parse();
     muxscope_protocol::exit_on_panic();
@@ -107,13 +106,12 @@ fn run() -> Result<()> {
         !settings.tailscale.is_empty(),
         "[plugins.tailscale] tailscale needs a program"
     );
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let client = Client::from_env("tailscale")?;
     let heartbeat = Heartbeat::new("Tailscale", Duration::from_secs(120));
-    if instance_stamp(&home) {
-        // The admin's plugin serves every instance.
+    if config.person.is_some() {
+        // The admin's plugin serves every person.
         client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("muxscope-tailscale: the admin's plugin serves instances; idle");
+        eprintln!("muxscope-tailscale: the admin's plugin serves people; idle");
         while !terminating() && !client.closed() {
             heartbeat.beat();
             thread::sleep(Duration::from_secs(1));

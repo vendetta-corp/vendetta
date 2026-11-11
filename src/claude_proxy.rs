@@ -1,6 +1,6 @@
-//! The worker's half of the Claude proxy: which targets it serves (each
-//! machine, each instance's host Claude, and each instance's machines once
-//! the instance link reports them), and the status the plugin reports, read
+//! The worker's half of the Claude proxy: which targets it serves (each of
+//! the admin's machines, and each person's machines once their link reports
+//! them or asks), and the status the plugin reports, read
 //! by the apps and `muxscope claude-proxy status`. Never a token: the plugin
 //! alone reads the admin's login.
 
@@ -15,15 +15,10 @@ use std::{
 
 /// The plugin's name in `[plugins.*]`.
 pub const PLUGIN: &str = "claude-proxy";
-/// Where an instance's sockets live: made by `instance add` as root.
-pub const INSTANCES_ROOT: &str = "/var/lib/muxscope-claude";
 /// Where a machine sees its target's folder.
 pub const MOUNT: &str = "/run/muxscope-claude";
 /// The `muxscope` a machine's processes run, which runs the MCP bridge there.
 pub const MACHINE_BRIDGE: &str = "/usr/local/bin/muxscope";
-/// Under the peer test seam only: where instances' folders stand in for
-/// [`INSTANCES_ROOT`], which tests never touch.
-pub const ROOT_TEST_ENV: &str = "MUXSCOPE_CLAUDE_ROOT_TEST";
 pub const SOCKET: &str = "claude.sock";
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
@@ -67,16 +62,6 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The four variables a target's Claude runs with, its socket at `socket`.
-pub fn environment(socket: &Path) -> [(&'static str, String); 4] {
-    [
-        ("ANTHROPIC_UNIX_SOCKET", socket.display().to_string()),
-        ("ANTHROPIC_BASE_URL", "http://localhost".into()),
-        ("CLAUDE_CODE_OAUTH_TOKEN", PLACEHOLDER.into()),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
-    ]
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Target {
     pub id: String,
@@ -86,7 +71,6 @@ pub struct Target {
     pub dir: PathBuf,
     /// `dir` as the target's processes see it: [`MOUNT`] in a machine.
     pub inside: PathBuf,
-    pub uid: u32,
     /// Whether it gets the admin's Claude login, git login, or both.
     pub claude: bool,
     pub git: bool,
@@ -96,27 +80,14 @@ pub struct Target {
     pub bridge: Option<PathBuf>,
 }
 
-/// An instance the proxy serves: its name, uid, which logins it takes, and
-/// what is shared with it.
+/// A person the proxy serves: their name, which logins they take, and what
+/// is shared with them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Served {
     pub name: String,
-    pub uid: u32,
     pub claude: bool,
     pub git: bool,
     pub shared: crate::shared_tools::Set,
-    /// Their `muxscope`: `~/.local/bin/muxscope` in their home.
-    pub bridge: Option<PathBuf>,
-}
-
-/// Where instances' folders are: [`INSTANCES_ROOT`], or the test seam's.
-pub fn instances_root() -> PathBuf {
-    if std::env::var_os(crate::peers::identity::TEST_ENV).is_some()
-        && let Some(root) = std::env::var_os(ROOT_TEST_ENV)
-    {
-        return PathBuf::from(root);
-    }
-    PathBuf::from(INSTANCES_ROOT)
 }
 
 /// An admin machine's target folder: `<state>/machines/NAME/claude`.
@@ -124,46 +95,32 @@ pub fn machine_dir(machine_directory: &Path) -> PathBuf {
     machine_directory.join("claude")
 }
 
-pub fn instance_host_dir(instance: &str) -> PathBuf {
-    instances_root().join(instance).join("host")
-}
-
-pub fn instance_machine_dir(instance: &str, machine: &str) -> PathBuf {
-    instances_root()
-        .join(instance)
-        .join("machines")
-        .join(machine)
+/// A person's machine's target folder, in the admin's state directory.
+pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
+    crate::person::machine_target(
+        &crate::person::root(&muxscope_protocol::state_directory(), person),
+        machine,
+    )
 }
 
 /// A machine's target folder on this side: the admin's under its machine
-/// folder; an instance's under its `/var/lib` folder, when that exists (an
-/// instance with its own Claude account has none).
+/// folder; a person's in their folder, when they take the admin's Claude or
+/// git login (one with both their own has none).
 pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    if !is_instance(&home) {
+    let Some(person) = crate::person::current() else {
         return Some(machine_dir(machine_directory));
-    }
-    let user = user_name()?;
-    instances_root()
-        .join(&user)
-        .is_dir()
-        .then(|| instance_machine_dir(&user, machine))
+    };
+    let modes = crate::instances::setup::shared(&muxscope_protocol::state_directory())?;
+    use crate::instances::registry::Mode;
+    (modes.claude == Mode::Proxy || modes.git == Mode::Proxy)
+        .then(|| person.machine_target(machine))
 }
 
-/// This user's login name, which is an instance's name.
-fn user_name() -> Option<String> {
-    // SAFETY: getpwuid returns a pointer into static storage or null; the
-    // name is copied before any other passwd call.
-    unsafe {
-        let entry = libc::getpwuid(libc::getuid());
-        if entry.is_null() || (*entry).pw_name.is_null() {
-            return None;
-        }
-        std::ffi::CStr::from_ptr((*entry).pw_name)
-            .to_str()
-            .ok()
-            .map(str::to_owned)
-    }
+/// Whether a person's machines run their own Claude login.
+pub fn own_claude() -> bool {
+    crate::person::current().is_some()
+        && crate::instances::setup::shared(&muxscope_protocol::state_directory())
+            .is_none_or(|modes| modes.claude == crate::instances::registry::Mode::Own)
 }
 
 /// Before a machine runs or starts: its target folder exists (Docker would
@@ -192,111 +149,91 @@ pub fn prepare_machine(dir: &Path, admin: bool, wait: std::time::Duration) -> Re
     }
 }
 
-/// Each instance's machines, as its link last reported them, with the
-/// instance's uid. Set by the instance link; empty until it exists.
-type Reported = BTreeMap<String, (u32, Vec<String>)>;
+/// Each person's machines, as their link last reported them.
+type Reported = BTreeMap<String, Vec<String>>;
 
-/// Each instance's machines: those its link last listed, and those it asked
-/// for (`claude_target`) before its container exists, with its uid.
+/// Each person's machines: those their link last listed, and those they
+/// asked for (`claude_target`) before the container exists.
 #[derive(Default)]
-struct InstanceMachines {
-    listed: BTreeMap<String, (u32, Vec<String>)>,
-    requested: BTreeMap<String, (u32, Vec<String>)>,
+struct PersonMachines {
+    listed: Reported,
+    requested: Reported,
 }
 
-/// An instance has at most this many machine targets, listed and requested
+/// A person has at most this many machine targets, listed and requested
 /// together.
-const MAX_INSTANCE_MACHINES: usize = 16;
+const MAX_PERSON_MACHINES: usize = 16;
 
-fn instance_machines() -> &'static Mutex<InstanceMachines> {
-    static MACHINES: OnceLock<Mutex<InstanceMachines>> = OnceLock::new();
+fn person_machines() -> &'static Mutex<PersonMachines> {
+    static MACHINES: OnceLock<Mutex<PersonMachines>> = OnceLock::new();
     MACHINES.get_or_init(Mutex::default)
 }
 
-fn merged(known: &InstanceMachines) -> Reported {
+fn merged(known: &PersonMachines) -> Reported {
     let mut merged = known.listed.clone();
-    for (instance, (uid, machines)) in &known.requested {
-        let entry = merged.entry(instance.clone()).or_insert((*uid, Vec::new()));
-        if entry.0 == *uid {
-            entry.1.extend(machines.iter().cloned());
-            entry.1.sort();
-            entry.1.dedup();
-        }
+    for (person, machines) in &known.requested {
+        let entry = merged.entry(person.clone()).or_default();
+        entry.extend(machines.iter().cloned());
+        entry.sort();
+        entry.dedup();
     }
     merged
 }
 
-/// The admin's link's listing of one instance's machines. A requested
+/// The admin's link's listing of one person's machines. A requested
 /// machine that is listed is no longer only requested. Returns whether the
 /// targets changed, so the caller publishes `claude_proxy_targets`.
-pub fn set_instance_machines(instance: &str, uid: u32, mut machines: Vec<String>) -> bool {
+pub fn set_instance_machines(person: &str, mut machines: Vec<String>) -> bool {
     machines.retain(|machine| muxscope_protocol::valid_machine_name(machine));
     machines.sort();
     machines.dedup();
-    machines.truncate(MAX_INSTANCE_MACHINES);
-    let mut known = instance_machines().lock().unwrap();
+    machines.truncate(MAX_PERSON_MACHINES);
+    let mut known = person_machines().lock().unwrap();
     let before = merged(&known);
-    if let Some((_, requested)) = known.requested.get_mut(instance) {
+    if let Some(requested) = known.requested.get_mut(person) {
         requested.retain(|machine| !machines.contains(machine));
     }
-    known.listed.insert(instance.to_owned(), (uid, machines));
+    known.listed.insert(person.to_owned(), machines);
     merged(&known) != before
 }
 
-/// An instance asks for its machine's target before the container exists
-/// (the peer method `claude_target`). Returns the target's folder, and
-/// whether the targets changed.
-pub fn request_instance_machine(
-    instance: &str,
-    uid: u32,
-    machine: &str,
-) -> Result<(PathBuf, bool)> {
+/// A person asks for their machine's target before the container exists
+/// (the peer method `claude_target`, on their own socket). Returns the
+/// target's folder, and whether the targets changed.
+pub fn request_instance_machine(person: &str, machine: &str) -> Result<(PathBuf, bool)> {
     anyhow::ensure!(
         muxscope_protocol::valid_machine_name(machine),
         "claude_target: {machine:?} is not a machine name"
     );
-    let mut known = instance_machines().lock().unwrap();
+    let mut known = person_machines().lock().unwrap();
     let before = merged(&known);
-    let entry = known
-        .requested
-        .entry(instance.to_owned())
-        .or_insert((uid, Vec::new()));
-    if entry.0 != uid {
-        *entry = (uid, Vec::new());
-    }
-    let total = before
-        .get(instance)
-        .filter(|(known_uid, _)| *known_uid == uid)
-        .map_or(0, |(_, machines)| machines.len());
+    let total = before.get(person).map_or(0, Vec::len);
     let already = before
-        .get(instance)
-        .is_some_and(|(_, machines)| machines.iter().any(|name| name == machine));
+        .get(person)
+        .is_some_and(|machines| machines.iter().any(|name| name == machine));
     if !already {
         anyhow::ensure!(
-            total < MAX_INSTANCE_MACHINES,
-            "claude_target: an instance has at most {MAX_INSTANCE_MACHINES} machines"
+            total < MAX_PERSON_MACHINES,
+            "claude_target: a person has at most {MAX_PERSON_MACHINES} machines"
         );
-        entry.1.push(machine.to_owned());
+        known
+            .requested
+            .entry(person.to_owned())
+            .or_default()
+            .push(machine.to_owned());
     }
     let changed = merged(&known) != before;
-    Ok((instance_machine_dir(instance, machine), changed))
+    Ok((person_machine_dir(person, machine), changed))
 }
 
-/// Whether this user's Muxscope is an instance, which uses the admin's
-/// proxy and serves none.
-pub fn is_instance(home: &Path) -> bool {
-    home.join(crate::instances::setup::STAMP).exists()
-}
-
-/// Every target, from the machines, the instance registry, and the
-/// instances' reported machines. An instance with its own Claude account
-/// (`claude = "own"`) and git (`git = "own"`) has none.
+/// Every target, from the machines, the registry's people, and their
+/// reported machines. A person with their own Claude and git and nothing
+/// shared has none.
 pub fn targets(
     machines: &[(String, PathBuf)],
     machines_shared: &crate::shared_tools::Set,
-    instances: &[Served],
+    people: &[Served],
     reported: &Reported,
-    my_uid: u32,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
     for (name, directory) in machines {
@@ -307,46 +244,22 @@ pub fn targets(
             machine: Some(name.clone()),
             dir: machine_dir(directory),
             inside: MOUNT.into(),
-            uid: my_uid,
             claude: true,
             git: true,
             shared: machines_shared.clone(),
             bridge: Some(MACHINE_BRIDGE.into()),
         });
     }
-    for served in instances {
-        let (instance, uid) = (&served.name, &served.uid);
-        targets.push(Target {
-            id: format!("instance:{instance}"),
-            kind: "instance",
-            instance: Some(instance.clone()),
-            machine: None,
-            dir: instance_host_dir(instance),
-            inside: instance_host_dir(instance),
-            uid: *uid,
-            claude: served.claude,
-            git: served.git,
-            shared: served.shared.clone(),
-            bridge: served.bridge.clone(),
-        });
-        // Its machines, as its link reported them, only under the uid this
-        // registry has for it. The listener's directory check already refuses
-        // a link from a uid nobody registered; the proxy does not rely on it.
-        let Some((reported_uid, machines)) = reported.get(instance) else {
-            continue;
-        };
-        if reported_uid != uid {
-            continue;
-        }
-        for machine in machines {
+    for served in people {
+        let person = &served.name;
+        for machine in reported.get(person).into_iter().flatten() {
             targets.push(Target {
-                id: format!("instance:{instance}/machine:{machine}"),
+                id: format!("instance:{person}/machine:{machine}"),
                 kind: "machine",
-                instance: Some(instance.clone()),
+                instance: Some(person.clone()),
                 machine: Some(machine.clone()),
-                dir: instance_machine_dir(instance, machine),
+                dir: person_machine_dir(person, machine),
                 inside: MOUNT.into(),
-                uid: *uid,
                 claude: served.claude,
                 git: served.git,
                 shared: served.shared.clone(),
@@ -357,10 +270,9 @@ pub fn targets(
     targets
 }
 
-/// The worker's current targets: none on an instance.
+/// The worker's current targets: none on a person's.
 pub fn current_targets() -> Result<Vec<Target>> {
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    if is_instance(&home) {
+    if crate::person::is_person() {
         return Ok(Vec::new());
     }
     let state = muxscope_protocol::state_directory();
@@ -377,76 +289,27 @@ pub fn current_targets() -> Result<Vec<Target>> {
                 .map(|machine| (name.clone(), machine.directory))
         })
         .collect::<Vec<_>>();
-    let instances = served_instances(&state)?;
-    // SAFETY: getuid has no failure mode.
-    let my_uid = unsafe { libc::getuid() };
-    let reported = merged(&instance_machines().lock().unwrap());
+    let people = served_people(&state)?;
+    let reported = merged(&person_machines().lock().unwrap());
     let machines_shared = crate::shared_tools::picked_for(crate::shared_tools::MACHINES);
-    Ok(targets(
-        &machines,
-        &machines_shared,
-        &instances,
-        &reported,
-        my_uid,
-    ))
+    Ok(targets(&machines, &machines_shared, &people, &reported))
 }
 
-/// The instances the proxy serves: this registry's ready ones that use the
-/// admin's Claude or git login, by name and uid. Under the core's test seam,
-/// where every worker runs as one user and no registry is made, the seam's
-/// directory stands in for the registry: its people besides the admin, at
-/// their uid, with both logins.
-fn served_instances(state: &Path) -> Result<Vec<Served>> {
-    if std::env::var_os(crate::peers::identity::TEST_ENV).is_some() {
-        let directory = crate::peers::identity::directory(state, None)?;
-        return Ok(directory
-            .people
-            .into_iter()
-            .filter(|person| !person.admin)
-            .map(|person| Served {
-                shared: crate::shared_tools::picked_for(&person.name),
-                // Every worker of the seam runs this install.
-                bridge: std::env::current_exe().ok(),
-                name: person.name,
-                uid: person.uid,
-                claude: true,
-                git: true,
-            })
-            .collect());
-    }
+/// The people the proxy serves: this registry's ready ones that use the
+/// admin's Claude or git login, or have something shared.
+fn served_people(state: &Path) -> Result<Vec<Served>> {
     Ok(crate::instances::registry::Store::peek(state)?
         .instances
         .into_iter()
         .filter(|instance| instance.state == crate::instances::registry::State::Ready)
-        .filter_map(|instance| {
-            Some(Served {
-                uid: instance.uid?,
-                claude: instance.claude == crate::instances::registry::Claude::Proxy,
-                git: instance.git == crate::instances::registry::Git::Proxy,
-                shared: crate::shared_tools::picked_for(&instance.name),
-                bridge: home_of(&instance.name).map(|home| home.join(".local/bin/muxscope")),
-                name: instance.name,
-            })
+        .map(|instance| Served {
+            claude: instance.claude == crate::instances::registry::Claude::Proxy,
+            git: instance.git == crate::instances::registry::Git::Proxy,
+            shared: crate::shared_tools::picked_for(&instance.name),
+            name: instance.name,
         })
         .filter(|served| served.claude || served.git || !served.shared.is_empty())
         .collect())
-}
-
-/// A user's home, from the password database.
-fn home_of(name: &str) -> Option<PathBuf> {
-    let name = std::ffi::CString::new(name).ok()?;
-    // SAFETY: getpwnam returns a pointer into static storage or null; the
-    // home is copied before any other passwd call.
-    unsafe {
-        let entry = libc::getpwnam(name.as_ptr());
-        if entry.is_null() || (*entry).pw_dir.is_null() {
-            return None;
-        }
-        std::ffi::CStr::from_ptr((*entry).pw_dir)
-            .to_str()
-            .ok()
-            .map(PathBuf::from)
-    }
 }
 
 pub fn targets_value() -> Result<Value> {
@@ -632,104 +495,78 @@ mod tests {
     use super::*;
 
     #[test]
-    fn targets_cover_machines_instances_and_their_reported_machines() {
+    fn targets_cover_machines_and_peoples_reported_machines() {
         let machines = vec![(
             "groceries".to_owned(),
             PathBuf::from("/s/machines/groceries"),
         )];
-        let served = |name: &str, uid, claude, git| Served {
+        let served = |name: &str, claude, git| Served {
             name: name.into(),
-            uid,
             claude,
             git,
             shared: Default::default(),
-            bridge: None,
         };
-        let instances = vec![
-            served("ana", 1001, true, true),
-            served("eve", 1002, false, true),
-        ];
+        let people = vec![served("ana", true, true), served("eve", false, true)];
         let mut reported = BTreeMap::new();
-        reported.insert("ana".to_owned(), (1001, vec!["shop".to_owned()]));
-        // A report naming another uid is not this instance's.
-        reported.insert("eve".to_owned(), (1999, vec!["x".to_owned()]));
-        // Not in this registry (unregistered, or with its own account): none.
-        reported.insert("bo".to_owned(), (1003, vec!["lab".to_owned()]));
-        let targets = targets(&machines, &Default::default(), &instances, &reported, 1000);
+        reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
+        reported.insert("eve".to_owned(), vec!["x".to_owned()]);
+        // Not in this registry (unregistered, or with their own logins): none.
+        reported.insert("bo".to_owned(), vec!["lab".to_owned()]);
+        let targets = targets(&machines, &Default::default(), &people, &reported);
         let ids: Vec<_> = targets
             .iter()
             .map(|t| {
                 (
                     t.id.as_str(),
-                    t.dir.display().to_string(),
                     t.inside.display().to_string(),
-                    t.uid,
                     (t.claude, t.git),
                 )
             })
             .collect();
-        type Row<'a> = (&'a str, String, String, u32, (bool, bool));
-        let expected: Vec<Row> = vec![
-            (
-                "machine:groceries",
-                "/s/machines/groceries/claude".into(),
-                MOUNT.into(),
-                1000,
-                (true, true),
-            ),
-            (
-                "instance:ana",
-                "/var/lib/muxscope-claude/ana/host".into(),
-                "/var/lib/muxscope-claude/ana/host".into(),
-                1001,
-                (true, true),
-            ),
-            (
-                "instance:ana/machine:shop",
-                "/var/lib/muxscope-claude/ana/machines/shop".into(),
-                MOUNT.into(),
-                1001,
-                (true, true),
-            ),
-            (
-                "instance:eve",
-                "/var/lib/muxscope-claude/eve/host".into(),
-                "/var/lib/muxscope-claude/eve/host".into(),
-                1002,
-                (false, true),
-            ),
-        ];
-        assert_eq!(ids, expected);
+        assert_eq!(
+            ids,
+            vec![
+                ("machine:groceries", MOUNT.into(), (true, true)),
+                ("instance:ana/machine:shop", MOUNT.into(), (true, true)),
+                ("instance:eve/machine:x", MOUNT.into(), (false, true)),
+            ]
+        );
+        assert_eq!(targets[0].dir, Path::new("/s/machines/groceries/claude"));
+        assert!(
+            targets[1]
+                .dir
+                .ends_with("muxscope/people/ana/targets/machines/shop"),
+            "{}",
+            targets[1].dir.display()
+        );
     }
 
     #[test]
-    fn instance_machine_reports_say_when_they_change() {
+    fn person_machine_reports_say_when_they_change() {
         assert!(set_instance_machines(
             "test-ana",
-            5,
             vec!["b".into(), "a".into()]
         ));
         assert!(!set_instance_machines(
             "test-ana",
-            5,
             vec!["a".into(), "b".into()]
         ));
-        assert!(set_instance_machines("test-ana", 5, vec!["a".into()]));
+        assert!(set_instance_machines("test-ana", vec!["a".into()]));
     }
 
     #[test]
-    fn an_instance_gets_a_bounded_number_of_machines() {
+    fn a_person_gets_a_bounded_number_of_machines() {
         let listed: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
-        set_instance_machines("test-many", 7, listed);
+        set_instance_machines("test-many", listed);
         for i in 0..6 {
-            request_instance_machine("test-many", 7, &format!("r{i}")).unwrap();
+            request_instance_machine("test-many", &format!("r{i}")).unwrap();
         }
         // Listed and requested count together.
-        let refused = request_instance_machine("test-many", 7, "r6").unwrap_err();
+        let refused = request_instance_machine("test-many", "r6").unwrap_err();
         assert!(refused.to_string().contains("at most 16"), "{refused}");
-        // One it already has is no new machine.
-        assert!(request_instance_machine("test-many", 7, "l3").is_ok());
-        assert!(request_instance_machine("test-many", 7, "r2").is_ok());
+        // One they already have is no new machine.
+        assert!(request_instance_machine("test-many", "l3").is_ok());
+        assert!(request_instance_machine("test-many", "r2").is_ok());
     }
 
     #[test]
@@ -771,21 +608,5 @@ mod tests {
             "{text}"
         );
         assert!(describe(&json!({"plugin": "unavailable"}), now).contains("not running"));
-    }
-
-    #[test]
-    fn the_environment_is_claudes_socket_mode() {
-        let env = environment(Path::new("/run/muxscope-claude/claude.sock"));
-        assert_eq!(
-            env[0],
-            (
-                "ANTHROPIC_UNIX_SOCKET",
-                "/run/muxscope-claude/claude.sock".into()
-            )
-        );
-        assert_eq!(
-            env[2],
-            ("CLAUDE_CODE_OAUTH_TOKEN", "ssh-placeholder".into())
-        );
     }
 }

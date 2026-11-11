@@ -418,7 +418,7 @@ export interface Group {
 }
 
 /** Whether another person's worker answers. */
-export type PeerState = "linked" | "unreachable" | "squatted";
+export type PeerState = "linked" | "unreachable";
 
 /** A project another person shares with this one, in full. */
 export interface SharedFrom {

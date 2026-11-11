@@ -700,7 +700,16 @@ fn agent_entry(
     entry["sessions"] = json!([]);
     entry["project"] = json!(name);
     entry["machine"] = machine;
+    master_title(&name, &mut entry);
     Some(entry)
+}
+
+/// A person's Master is the agent in their Master's container project.
+fn master_title(machine: &str, entry: &mut Value) {
+    if crate::person::is_person() && crate::master_start::project_name().as_deref() == Some(machine)
+    {
+        entry["title"] = json!(crate::mcp_control::MASTER);
+    }
 }
 
 fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
@@ -831,6 +840,7 @@ fn history_entry(
     entry["tmux_session"] = json!("");
     entry["project"] = json!(name);
     entry["machine"] = machine;
+    master_title(&name, &mut entry);
     Some(entry)
 }
 

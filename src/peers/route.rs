@@ -462,9 +462,6 @@ pub(crate) fn shared_entries(control: &mut Control, history: bool) -> Vec<Value>
     let mut added = Vec::new();
     for link in peers.links.all() {
         let state = link.state();
-        if state == State::Squatted {
-            continue;
-        }
         let person = link.name();
         let snapshot = link.snapshot();
         let entries = if history {

@@ -1,7 +1,7 @@
 //! The container runtime's CLI, Docker or Podman, through the subset both
 //! share. Every difference between them is in this file.
 
-use super::{ATTACH_ENV, HOME, LABEL_INSTANCE, LABEL_MACHINE, Machine, TMUX_NAME};
+use super::{ATTACH_ENV, HOME, LABEL_INSTANCE, LABEL_MACHINE, LABEL_PERSON, Machine, TMUX_NAME};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
@@ -144,6 +144,17 @@ impl Runtime {
         command.args(arguments);
         if let Some(directory) = self.session_runtime() {
             command.env("XDG_RUNTIME_DIR", directory);
+        }
+        // A person's worker runs with their own XDG_CONFIG_HOME; Podman is the
+        // admin's, with the admin's configuration and storage.
+        if crate::person::is_person()
+            && let Some(admin) = std::env::var_os(crate::person::ADMIN_CONFIG_HOME)
+        {
+            if admin.is_empty() {
+                command.env_remove("XDG_CONFIG_HOME");
+            } else {
+                command.env("XDG_CONFIG_HOME", admin);
+            }
         }
         command
     }
@@ -351,14 +362,18 @@ impl Runtime {
             ),
         ]);
         // Claude's own traffic goes through the admin's proxy on this socket;
-        // without one, Claude runs as the image would without the proxy.
-        match &machine.claude_dir {
-            Some(dir) => arguments.push(format!(
+        // without one, or for a person with their own login (the folder then
+        // carries only git's), Claude runs as the image would without the proxy.
+        if let Some(dir) = &machine.claude_dir {
+            arguments.push(format!(
                 "--volume={}:{}:ro",
                 dir.display(),
                 crate::claude_proxy::MOUNT
-            )),
-            None => {
+            ));
+        }
+        match &machine.claude_dir {
+            Some(_) if !machine.own_claude => {}
+            _ => {
                 arguments.extend(
                     [
                         "ANTHROPIC_UNIX_SOCKET",
@@ -369,6 +384,15 @@ impl Runtime {
                 );
                 arguments.push("--env=MUXSCOPE_CLAUDE_PROXY=own".into());
             }
+        }
+        if let Some(cpus) = machine.cpus {
+            arguments.push(format!("--cpus={cpus}"));
+        }
+        if let Some(pids) = machine.pids {
+            arguments.push(format!("--pids-limit={pids}"));
+        }
+        if let Some(person) = crate::person::current() {
+            arguments.push(format!("--label={LABEL_PERSON}={}", person.name));
         }
         if self.kind == Kind::Podman {
             // The owner is uid 1000 inside, so the clone's files stay theirs.

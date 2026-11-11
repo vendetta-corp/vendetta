@@ -485,6 +485,10 @@ pub fn write_includes(folder: &Path, providers: &[String], inside: &Path) -> Res
 /// This user's git includes the providers' root gitconfig, once, while any
 /// provider serves a git host; git skips an include whose file is missing.
 pub fn include_in_git(state: &Path) -> Result<()> {
+    // A person has no git on the host: the global config is the admin's.
+    if crate::person::is_person() {
+        return Ok(());
+    }
     let include = state.join("providers").join(GITCONFIG);
     let include = include.to_str().context("The state folder is not UTF-8")?;
     let listed = std::process::Command::new("git")
@@ -616,12 +620,18 @@ fn worker_providers() -> Vec<Value> {
 }
 
 /// The hosts the admin's git proxy serves this person, from the gitconfig it
-/// keeps in their folder.
+/// keeps in their machines' folders.
 fn git_proxy_hosts(_state: &Path) -> Vec<String> {
-    let name = crate::peers::identity::own_name();
-    let path = crate::claude_proxy::instance_host_dir(&name).join(GITCONFIG);
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
+    let Some(person) = crate::person::current() else {
+        return Vec::new();
+    };
+    let machines = person.root.join("targets/machines");
+    let text = std::fs::read_dir(machines)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .find_map(|entry| std::fs::read_to_string(entry.path().join(GITCONFIG)).ok());
+    text.unwrap_or_default()
         .lines()
         .filter_map(|line| line.trim().strip_prefix("insteadOf = https://"))
         .filter_map(|rest| rest.strip_suffix('/'))

@@ -120,7 +120,7 @@ struct TmuxSession {
 const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The Master's name wherever Muxscope shows it, whatever its conversation's.
-const MASTER: &str = "Master";
+pub(crate) const MASTER: &str = "Master";
 
 /// A history entry's process (boot, provider, pid, start) and conversation.
 type ArchiveKey = ((String, String, u32, String), String);
@@ -4640,6 +4640,7 @@ impl Control {
             }
             "create_agent" => {
                 let mut args: Create = serde_json::from_value(arguments)?;
+                crate::person::refuse_host("an agent")?;
                 crate::machines::refuse_clone(&args.cwd)?;
                 let provider = args.provider.take().unwrap_or_else(|| {
                     args.session_profile.as_ref().map_or_else(

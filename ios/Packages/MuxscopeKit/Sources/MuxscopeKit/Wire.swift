@@ -697,8 +697,6 @@ public enum WirePeerState: String, Codable, Equatable, Sendable {
 	case linked
 	/// What it shows is the last it reported, and it takes no input.
 	case unreachable
-	/// Another user holds its socket name: nothing goes there.
-	case squatted
 }
 
 /// A project another person shares with this one, in full.

@@ -24,7 +24,7 @@ use std::{
 /// Each Claude session holds one connection per server for its lifetime.
 const LIMITS: Limits = Limits {
     per_target: 16,
-    per_uid: 64,
+    per_person: 64,
     in_all: 256,
 };
 /// How often the admin's skills and servers are read again: unchanged
@@ -86,11 +86,10 @@ pub struct Sharing {
     reported: String,
     slots: Arc<Slots>,
     cwd: PathBuf,
-    my_uid: u32,
 }
 
 impl Sharing {
-    pub fn new(settings: &Settings, home: &Path, state: &Path, my_uid: u32) -> Self {
+    pub fn new(settings: &Settings, home: &Path, state: &Path) -> Self {
         Self {
             paths: settings.paths(home),
             reader: Reader::default(),
@@ -99,7 +98,6 @@ impl Sharing {
             reported: String::new(),
             slots: Slots::new(LIMITS),
             cwd: state.join("claude-proxy/mcp"),
-            my_uid,
         }
     }
 
@@ -138,12 +136,10 @@ impl Sharing {
         let (skill_digest, server_digest) = deliver::digests(&skills, &servers);
         let names: Vec<String> = servers.iter().map(|server| server.name.clone()).collect();
         let key = (names, skill_digest, server_digest);
-        let own = spot.uid == self.my_uid;
         if served.delivered.as_ref() != Some(&key) || served.error.is_some() {
             let place = deliver::Place {
                 dir: &spot.dir,
                 inside: &spot.inside,
-                own,
                 bridge: bridge_path,
             };
             match deliver::sync(&place, &skills, &servers) {
@@ -212,14 +208,7 @@ impl Sharing {
                 crate::listen::quiet_error(&format!("{id} {server_name}"), &error);
             }
         });
-        listen(
-            spot,
-            &deliver::socket(name),
-            &self.slots,
-            self.my_uid,
-            None,
-            handler,
-        )
+        listen(spot, &deliver::socket(name), &self.slots, None, handler)
     }
 
     /// The target is gone or its plugin ends: its bridges stop.

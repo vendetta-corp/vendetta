@@ -1,7 +1,7 @@
 //! The admin's Claude login for every machine and instance, without a copy:
 //! one Unix socket per target, which the worker names. Claude on the other
-//! end sends no credential (its native socket mode); the socket and the
-//! peer's uid name the target. Requests on the allow list get the admin's
+//! end sends no credential (its native socket mode); the socket, mounted
+//! into that target alone, names it. Requests on the allow list get the admin's
 //! current OAuth token and go to the API, streamed back. Only the admin's own
 //! Claude refreshes the login (`claude auth status`), never this plugin.
 //! With `[plugins.claude-proxy.git]`, each target also gets `git.sock`, the
@@ -34,12 +34,12 @@ use std::{
 
 const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
-    per_uid: 96,
+    per_person: 96,
     in_all: 256,
 };
 const GIT_LIMITS: Limits = Limits {
     per_target: 8,
-    per_uid: 24,
+    per_person: 24,
     in_all: 64,
 };
 const SOCKET: &str = "claude.sock";
@@ -88,6 +88,8 @@ struct Settings {
 #[serde(default)]
 struct Config {
     plugins: Plugins,
+    /// A person's worker: they use the admin's proxy and serve none.
+    person: Option<toml::Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -116,7 +118,6 @@ struct Target {
     dir: PathBuf,
     /// `dir` as the target's own processes see it: the mount in a machine.
     inside: PathBuf,
-    uid: u32,
     /// Whether it gets the Claude login, the git login, or both.
     claude: bool,
     git: bool,
@@ -146,7 +147,9 @@ impl Target {
             id: self.id.clone(),
             dir: self.dir.clone(),
             inside: self.inside.clone(),
-            uid: self.uid,
+            // SAFETY: getuid has no failure mode.
+            uid: unsafe { libc::getuid() },
+            owner: self.instance.clone().unwrap_or_default(),
         }
     }
 }
@@ -191,7 +194,6 @@ struct Shared {
     slots: Arc<Slots>,
     git_hosts: Arc<Vec<git::Host>>,
     git_slots: Arc<Slots>,
-    my_uid: u32,
 }
 
 fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
@@ -233,12 +235,11 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
             &target.spot(),
             git::SOCKET,
             &shared.git_slots,
-            shared.my_uid,
             None,
             handler,
         )
         .and_then(|listener| {
-            write_gitconfig(&target.spot(), &names, target.uid == shared.my_uid)?;
+            write_gitconfig(&target.spot(), &names)?;
             Ok(listener)
         });
         match served {
@@ -270,14 +271,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
             }
         });
         let busy = r#"{"type":"error","error":{"type":"overloaded_error","message":"Muxscope's Claude proxy has too many connections"}}"#;
-        match listen(
-            &target.spot(),
-            SOCKET,
-            &shared.slots,
-            shared.my_uid,
-            Some(busy),
-            handler,
-        ) {
+        match listen(&target.spot(), SOCKET, &shared.slots, Some(busy), handler) {
             Ok(listener) => live.claude = Some(listener),
             Err(error) => errors.push(format!("{error:#}")),
         }
@@ -380,12 +374,6 @@ fn write_last_used(targets: &BTreeMap<String, Live>) -> Result<()> {
     Ok(())
 }
 
-/// A worker with an instance stamp belongs to an instance, which uses the
-/// admin's proxy.
-fn instance_stamp(home: &Path) -> bool {
-    home.join(".local/share/muxscope/instance.json").exists()
-}
-
 fn main() {
     if let Err(error) = run() {
         eprintln!("muxscope-claude-proxy: {error:#}");
@@ -398,13 +386,14 @@ fn run() -> Result<()> {
     muxscope_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
+    let person = config.person.is_some();
     let settings = config.plugins.proxy;
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let client = Client::from_env("claude-proxy")?;
     let heartbeat = Heartbeat::new("Claude proxy", Duration::from_secs(120));
-    if instance_stamp(&home) {
+    if person {
         client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("muxscope-claude-proxy: instances use the admin's proxy; idle");
+        eprintln!("muxscope-claude-proxy: people use the admin's proxy; idle");
         while !terminating() && !client.closed() {
             heartbeat.beat();
             thread::sleep(Duration::from_secs(1));
@@ -434,21 +423,17 @@ fn run() -> Result<()> {
     let login = Arc::new(token::Login::new(credentials, claude, Some(&home)));
     let git_hosts = Arc::new(git::hosts(settings.git)?);
     let git_on = !git_hosts.is_empty();
-    // SAFETY: getuid has no failure mode.
-    let my_uid = unsafe { libc::getuid() };
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
         slots: Slots::new(CLAUDE_LIMITS),
         git_hosts,
         git_slots: Slots::new(GIT_LIMITS),
-        my_uid,
     });
     let mut sharing = Sharing::new(
         &settings.share,
         &home,
         &muxscope_protocol::state_directory(),
-        my_uid,
     );
     client.subscribe(&[Topic::ClaudeProxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
@@ -568,72 +553,27 @@ mod tests {
     use std::{os::unix::net::UnixStream, sync::atomic::AtomicUsize};
 
     #[test]
-    fn an_instance_target_keeps_its_folder_group_and_is_never_chmodded() {
-        use std::os::unix::fs::MetadataExt;
-        let directory = tempfile::tempdir().unwrap();
-        let instance = directory.path().join("ana");
-        std::fs::create_dir(&instance).unwrap();
-        std::fs::set_permissions(&instance, std::fs::Permissions::from_mode(0o2750)).unwrap();
-        let group = std::fs::metadata(&instance).unwrap().gid();
-        let me = unsafe { libc::geteuid() };
-        let target = |dir: PathBuf| Target {
-            id: "instance:ana/machine:shop".into(),
-            kind: "machine".into(),
-            instance: Some("ana".into()),
-            machine: Some("shop".into()),
-            inside: dir.clone(),
-            dir,
-            uid: me + 1,
-            claude: true,
-            git: true,
-            shared: Picked::default(),
-            bridge: None,
-        };
-        let shop = instance.join("machines/shop");
-        drop(bind(&target(shop.clone()).spot(), me, SOCKET).unwrap());
-        for folder in [instance.join("machines"), shop.clone()] {
-            let meta = std::fs::metadata(&folder).unwrap();
-            assert_eq!(meta.gid(), group);
-            assert_eq!(
-                meta.mode() & 0o2050,
-                0o2050,
-                "{} lost setgid",
-                folder.display()
-            );
-        }
-        let socket = std::fs::metadata(shop.join(SOCKET)).unwrap();
-        assert_eq!((socket.gid(), socket.mode() & 0o777), (group, 0o660));
-        // A folder that lost its setgid bit is refused, not served.
-        let broken = instance.join("host");
-        std::fs::create_dir(&broken).unwrap();
-        std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o750)).unwrap();
-        let error = bind(&target(broken).spot(), me, SOCKET)
-            .expect_err("a folder without setgid was served");
-        assert!(error.to_string().contains("must be setgid"), "{error:#}");
-    }
-
-    #[test]
-    fn no_uid_takes_every_connection() {
+    fn no_person_takes_every_connection() {
         let slots = Slots::new(CLAUDE_LIMITS);
         let targets: Vec<Arc<AtomicUsize>> = (0..8).map(|_| Arc::default()).collect();
-        // One uid fills a target, then its other targets up to its own limit.
+        // One person fills a target, then their other targets up to their own limit.
         let mut held = Vec::new();
         for target in &targets {
-            while let Some(slot) = slots.take(target, 2001) {
+            while let Some(slot) = slots.take(target, "ana") {
                 held.push(slot);
             }
         }
         assert_eq!(
             held.len(),
-            CLAUDE_LIMITS.per_uid,
-            "one uid took more than its share"
+            CLAUDE_LIMITS.per_person,
+            "one person took more than their share"
         );
         assert_eq!(targets[0].load(Ordering::Acquire), CLAUDE_LIMITS.per_target);
-        // Another uid, such as the admin's machines, still gets in.
+        // Someone else, such as the admin's machines, still gets in.
         let admin = Arc::default();
-        let other = slots.take(&admin, 1000).expect("the admin was shut out");
+        let other = slots.take(&admin, "").expect("the admin was shut out");
         drop(held.pop());
-        let again = slots.take(&targets[7], 2001);
+        let again = slots.take(&targets[7], "ana");
         assert!(again.is_some(), "a freed slot was not given back");
         drop(other);
         drop(held);
@@ -653,8 +593,6 @@ mod tests {
     #[test]
     fn bind_makes_private_folders_and_replaces_a_stale_socket() {
         let directory = tempfile::tempdir().unwrap();
-        // SAFETY: getuid has no failure mode.
-        let me = unsafe { libc::getuid() };
         let target = Target {
             id: "machine:m".into(),
             kind: "machine".into(),
@@ -662,39 +600,33 @@ mod tests {
             machine: Some("m".into()),
             dir: directory.path().join("machines/m/claude"),
             inside: "/run/muxscope-claude".into(),
-            uid: me,
             claude: true,
             git: true,
             shared: Picked::default(),
             bridge: None,
         };
-        let first = bind(&target.spot(), me, SOCKET).unwrap();
+        let first = bind(&target.spot(), SOCKET).unwrap();
         drop(first);
-        let _second = bind(&target.spot(), me, SOCKET).unwrap();
+        let _second = bind(&target.spot(), SOCKET).unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode(&target.dir), 0o700);
         assert_eq!(mode(&target.dir.join(SOCKET)), 0o600);
         std::fs::remove_file(target.dir.join(SOCKET)).unwrap();
         std::fs::write(target.dir.join(SOCKET), "not a socket").unwrap();
         assert!(
-            bind(&target.spot(), me, SOCKET).is_err(),
+            bind(&target.spot(), SOCKET).is_err(),
             "a file that is not a socket stays"
         );
-        let other = Target {
-            uid: me + 1,
-            dir: directory.path().join("instance/host"),
+        // A person's target is as private as the admin's own.
+        let theirs = Target {
+            instance: Some("ana".into()),
+            dir: directory.path().join("people/ana/targets/machines/shop"),
             ..target
         };
-        // `instance add` makes the instance's folder setgid in its group.
-        std::fs::create_dir(directory.path().join("instance")).unwrap();
-        std::fs::set_permissions(
-            directory.path().join("instance"),
-            std::fs::Permissions::from_mode(0o2750),
-        )
-        .unwrap();
-        let _listener = bind(&other.spot(), me, SOCKET).unwrap();
-        assert_eq!(mode(&other.dir), 0o2750);
-        assert_eq!(mode(&other.dir.join(SOCKET)), 0o660);
+        let _listener = bind(&theirs.spot(), SOCKET).unwrap();
+        assert_eq!(mode(&theirs.dir), 0o700);
+        assert_eq!(mode(&theirs.dir.join(SOCKET)), 0o600);
+        assert_eq!(theirs.spot().owner, "ana");
     }
 
     fn shared(git: &str) -> Arc<Shared> {
@@ -709,16 +641,12 @@ mod tests {
             slots: Slots::new(CLAUDE_LIMITS),
             git_hosts: Arc::new(git::hosts(settings).unwrap()),
             git_slots: Slots::new(GIT_LIMITS),
-            // SAFETY: getuid has no failure mode.
-            my_uid: unsafe { libc::getuid() },
         })
     }
 
     #[test]
     fn a_target_gets_the_sockets_and_gitconfig_of_its_logins_only() {
         let directory = tempfile::tempdir().unwrap();
-        // SAFETY: getuid has no failure mode.
-        let me = unsafe { libc::getuid() };
         let target = Target {
             id: "machine:m".into(),
             kind: "machine".into(),
@@ -726,7 +654,6 @@ mod tests {
             machine: Some("m".into()),
             dir: directory.path().join("m"),
             inside: "/run/muxscope-claude".into(),
-            uid: me,
             claude: true,
             git: true,
             shared: Picked::default(),
@@ -764,7 +691,7 @@ mod tests {
         assert!(target.dir.join(SOCKET).exists());
         assert!(!target.dir.join(git::SOCKET).exists() && !target.dir.join(git::CONFIG).exists());
         stop(live, true);
-        // Git only, as for an instance with its own Claude account.
+        // Git only, as for a person with their own Claude account.
         let git_only = Target {
             claude: false,
             ..target.clone()

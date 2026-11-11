@@ -199,8 +199,17 @@ impl Machines {
         Machine::new(&self.settings, name, &self.state)
     }
 
+    /// What `image build` made last: a person's machines run the admin's.
     fn built_path(&self) -> PathBuf {
-        self.state.join("machines/image.json")
+        match crate::person::current() {
+            Some(person) => person
+                .root
+                .parent()
+                .and_then(Path::parent)
+                .unwrap_or(&self.state)
+                .join("machines/image.json"),
+            None => self.state.join("machines/image.json"),
+        }
     }
 
     pub fn built(&self) -> Result<Option<Built>> {
@@ -544,7 +553,8 @@ fn refresh(context: &Machines) -> Result<()> {
         println!("No machines");
         return Ok(());
     }
-    if !image_current(context)? {
+    // A person's machines move onto the admin's image; only the admin builds.
+    if !crate::person::is_person() && !image_current(context)? {
         let pinned = context
             .built()?
             .and_then(|built| pinned_claude(&built.tag).map(str::to_owned));
@@ -599,6 +609,11 @@ fn build_context(directory: &Path) -> Result<String> {
 }
 
 pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
+    if crate::person::is_person() {
+        bail!(
+            "image_unavailable: the admin builds the machine image people's machines run              (muxscope machine image build, or muxscope instance update)"
+        );
+    }
     let directory = context
         .state
         .join(format!("machines/.build-{}", std::process::id()));
@@ -883,8 +898,7 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
     };
     // Its parent, the machine's own folder, is private before anything is made in it.
     private_directory(&machine.directory)?;
-    let admin = std::env::var_os("HOME")
-        .is_none_or(|home| !crate::claude_proxy::is_instance(std::path::Path::new(&home)));
+    let admin = !crate::person::is_person();
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
     if admin {
         // Best effort: without a worker, the proxy finds the target itself.
@@ -894,14 +908,28 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
         });
     }
     if !admin && !dir.is_dir() {
-        // The admin's proxy makes an instance's machine folders: ask it, through
-        // this instance's worker and its link to the admin.
-        let asked = muxscope_protocol::socket_path().and_then(|socket| {
-            muxscope_protocol::Client::connect(&socket, "machines")?.call(
-                "claude_target",
-                serde_json::json!({ "machine": machine.name }),
-            )
-        });
+        // The admin's proxy makes a person's machine folders: ask it, through
+        // their worker and its link to the admin.
+        // Their link to the admin may still be coming up, as right after
+        // they were added: asked again for a while.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let asked = loop {
+            let asked = muxscope_protocol::socket_path().and_then(|socket| {
+                muxscope_protocol::Client::connect(&socket, "machines")?.call(
+                    "claude_target",
+                    serde_json::json!({ "machine": machine.name }),
+                )
+            });
+            match asked {
+                Err(error)
+                    if format!("{error:#}").contains("peer_unreachable")
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                asked => break asked,
+            }
+        };
         if let Err(error) = asked {
             anyhow::bail!(
                 "claude_unavailable: the admin's Claude proxy cannot serve {}: {error:#}",

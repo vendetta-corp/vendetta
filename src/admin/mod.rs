@@ -14,22 +14,12 @@ use muxscope_protocol::Event;
 use serde_json::{Value, json};
 use std::{ffi::OsString, time::Duration};
 
-const ADD_STEPS: [&str; 12] = [
-    "record", "user", "groups", "home", "subids", "linger", "copy", "setup", "share", "worker",
-    "serve", "ready",
+const ADD_STEPS: [&str; 7] = [
+    "record", "units", "folder", "worker", "serve", "ready", "master",
 ];
-const UPDATE_STEPS: [&str; 5] = ["copy", "setup", "share", "restart", "installed"];
-const INSTANCE_REMOVE_STEPS: [&str; 10] = [
-    "removing",
-    "serve",
-    "linger",
-    "processes",
-    "mounts",
-    "files",
-    "subids",
-    "user",
-    "home",
-    "forget",
+const UPDATE_STEPS: [&str; 4] = ["units", "folder", "restart", "machines"];
+const INSTANCE_REMOVE_STEPS: [&str; 7] = [
+    "removing", "serve", "machines", "worker", "targets", "folder", "forget",
 ];
 const QUICK: Duration = Duration::from_secs(120);
 const SLOW: Duration = Duration::from_secs(2 * 60 * 60);
@@ -74,7 +64,7 @@ fn publish(event: Event) {
     }
 }
 
-/// Whether this worker's person is the admin: no instance stamp.
+/// Whether this worker's person is the admin: no `[person]`.
 pub fn is_admin() -> bool {
     match crate::peers::peers() {
         Some(peers) => peers.directory().me.admin,
@@ -95,15 +85,7 @@ fn require_owner(control: &mut Control, name: &str) -> Result<()> {
 fn require_admin(name: &str) -> Result<()> {
     ensure!(
         is_admin(),
-        "admin_only: {name} is the admin's, who added the instances"
-    );
-    Ok(())
-}
-
-fn require_sudo() -> Result<()> {
-    ensure!(
-        crate::instances::sudo_without_password()?,
-        "sudo_password: sudo asks for a password here. Run `muxscope instance add NAME` in a terminal once"
+        "admin_only: {name} is the admin's, who added the people"
     );
     Ok(())
 }
@@ -227,7 +209,6 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "instance_remove_plan" => {
             require_owner(control, name)?;
             require_admin(name)?;
-            require_sudo()?;
             let name = instance_name(args)?;
             let plan = jobs::run_now(
                 &jobs::muxscope(&["instance", "remove", name, "--plan"]),
@@ -375,9 +356,6 @@ fn instances() -> Result<Value> {
                     Err(_) => ("unreachable", json!([])),
                 }
             }
-            (_, Some(link)) if link.state() == crate::peers::link::State::Squatted => {
-                ("squatted", json!([]))
-            }
             _ => ("unreachable", json!([])),
         };
         let map = row.as_object_mut().context("A registry row")?;
@@ -417,8 +395,7 @@ fn instance_add(args: &Value) -> Result<Value> {
     let ready = crate::instances::list_rows()?
         .iter()
         .any(|row| row["name"] == name.as_str() && row["state"] == "ready");
-    ensure!(!ready, "exists: {name} is already an instance");
-    require_sudo()?;
+    ensure!(!ready, "exists: {name} is already a person here");
     let port = match args.get("port").filter(|value| !value.is_null()) {
         Some(port) => Some(
             port.as_u64()
@@ -464,7 +441,6 @@ fn instance_update(args: &Value) -> Result<Value> {
         Some(_) => Some(instance_name(args)?.to_owned()),
         None => None,
     };
-    require_sudo()?;
     let mut argv = vec!["instance", "update"];
     if let Some(name) = &name {
         argv.extend(["--", name.as_str()]);
@@ -494,8 +470,7 @@ fn instance_share(args: &Value) -> Result<Value> {
     let known = crate::instances::list_rows()?
         .iter()
         .any(|row| row["name"] == name.as_str());
-    ensure!(known, "{name} is not an instance Muxscope added");
-    require_sudo()?;
+    ensure!(known, "{name} is not a person Muxscope added");
     let mode = if on { "proxy" } else { "own" };
     let argv = [
         "instance",
@@ -517,7 +492,6 @@ fn instance_remove(args: &Value) -> Result<Value> {
     let plan = text(args, "plan")?;
     let (name, _) = plan.split_once(':').context("Not a removal plan")?;
     ensure!(crate::instances::valid_name(name), "Not a removal plan");
-    require_sudo()?;
     let argv = jobs::muxscope(&[
         "instance",
         "remove",

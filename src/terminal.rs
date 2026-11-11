@@ -63,6 +63,7 @@ pub(crate) fn launch(
     choice: &crate::harnesses::Choice,
     extra: &[&str],
 ) -> Result<Option<String>> {
+    crate::person::refuse_host("a launch")?;
     crate::machines::refuse_clone(cwd)?;
     let terminal = &settings().terminal;
     ensure!(

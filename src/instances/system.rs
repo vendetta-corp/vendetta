@@ -1,164 +1,132 @@
-//! The machine an instance lives on: what can be observed without changing it,
-//! and the one runner every command goes through.
+//! The machine people live on: what can be observed without changing it,
+//! and the one runner every command goes through. Nothing here needs root:
+//! a person's workers are the admin's own user units, and what Tailscale
+//! serves changes as its operator.
 //!
-//! Tests replace both: `MUXSCOPE_INSTANCE_ROOT` roots every system path read
-//! here under an owned directory, and `MUXSCOPE_INSTANCE_BIN` names a directory
-//! whose `sudo` and `tailscale` stand in for the real ones.
+//! Tests replace `systemctl` and `tailscale` with stand-ins in the directory
+//! `MUXSCOPE_INSTANCE_BIN` names.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The instance's workers: the scheduler, and the notify worker that runs
-/// its plugins, the app endpoint's messaging among them.
-pub(crate) const SERVICES: &[&str] = &["muxscope-schedule.service", "muxscope-notify.service"];
+/// A person's two workers, as instances of the admin's template units.
+pub(crate) const UNITS: &[&str] = &["muxscope-person-schedule@", "muxscope-person-notify@"];
+
+/// The units of `name`'s workers.
+pub(crate) fn units(name: &str) -> Vec<String> {
+    UNITS
+        .iter()
+        .map(|unit| format!("{unit}{name}.service"))
+        .collect()
+}
 
 pub(crate) struct System {
-    root: PathBuf,
     bin: Option<PathBuf>,
-    /// The owner's `~/.local`, where their installed artifacts are.
-    pub(crate) source: PathBuf,
 }
 
 impl System {
     pub(crate) fn from_environment() -> Result<System> {
-        let root = std::env::var_os("MUXSCOPE_INSTANCE_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/"));
         let bin = std::env::var_os("MUXSCOPE_INSTANCE_BIN").map(PathBuf::from);
-        let source = match std::env::var_os("MUXSCOPE_INSTANCE_SOURCE") {
-            Some(path) => PathBuf::from(path),
-            None => {
-                PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".local")
-            }
-        };
         ensure!(
-            root.is_absolute() && source.is_absolute(),
-            "Instance paths must be absolute"
+            bin.as_ref().is_none_or(|bin| bin.is_absolute()),
+            "MUXSCOPE_INSTANCE_BIN must be absolute"
         );
-        Ok(System { root, bin, source })
-    }
-
-    /// A system path as this process reads it.
-    pub(crate) fn path(&self, logical: &str) -> PathBuf {
-        self.root.join(logical.trim_start_matches('/'))
+        Ok(System { bin })
     }
 
     fn program(&self, name: &str) -> PathBuf {
         match &self.bin {
-            Some(bin) => bin.join(name),
-            None => PathBuf::from(name),
+            Some(bin) if bin.join(name).exists() => bin.join(name),
+            _ => PathBuf::from(name),
+        }
+    }
+
+    fn command(&self, program: Program) -> Command {
+        match program {
+            Program::Systemctl => {
+                let mut command = Command::new(self.program("systemctl"));
+                command.arg("--user");
+                command
+            }
+            Program::Tailscale => Command::new(self.program("tailscale")),
+            Program::Muxscope => {
+                Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("muxscope")))
+            }
+            Program::Podman(ref path) => Command::new(path),
         }
     }
 
     pub(crate) fn run(&self, command: &Cmd) -> Result<()> {
         println!("$ {command}");
         match command {
-            Cmd::Sudo { args, tolerate } => {
-                // As another user, the admin's folder is no place to start: it may not
-                // be theirs to read, and a step like a podman build needs one it can.
-                let status = Command::new(self.program("sudo"))
+            Cmd::Run {
+                program,
+                args,
+                tolerate,
+            } => {
+                let status = self
+                    .command(program.clone())
                     .args(args)
-                    .current_dir("/")
-                    .status()?;
-                ensure!(status.success() || *tolerate, "sudo exited with {status}");
-            }
-            Cmd::Tailscale(args) => {
-                let status = Command::new(self.program("sudo"))
-                    .arg("tailscale")
-                    .args(args)
-                    .status()?;
-                ensure!(status.success(), "tailscale exited with {status}");
-            }
-            Cmd::Pipe { tar, sudo } => {
-                let mut source = Command::new("tar")
-                    .args(tar)
-                    .stdout(Stdio::piped())
-                    .spawn()?;
-                let stdout = source.stdout.take().context("tar has no stdout")?;
-                let sink = Command::new(self.program("sudo"))
-                    .args(sudo)
-                    .current_dir("/")
-                    .stdin(stdout)
-                    .status();
-                let made = source.wait()?;
-                let sink = sink?;
-                ensure!(made.success(), "tar -c exited with {made}");
-                ensure!(sink.success(), "tar -x exited with {sink}");
+                    .stdin(Stdio::null())
+                    .status()
+                    .with_context(|| format!("Run {}", program.name()))?;
+                ensure!(
+                    status.success() || *tolerate,
+                    "{} exited with {status}",
+                    program.name()
+                );
             }
             Cmd::Wait(wait) => self.wait(wait)?,
+            Cmd::Note(_) => {}
         }
         Ok(())
     }
 
-    /// A privileged read: its output, never printed as a step.
-    pub(crate) fn sudo_read(&self, args: &[String]) -> Result<Option<String>> {
-        let output = Command::new(self.program("sudo"))
-            .args(args)
-            .current_dir("/")
-            .stderr(Stdio::null())
-            .output()?;
-        Ok(output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
-    }
-
-    /// Whether sudo runs without a password: what the worker, which has no
-    /// terminal to ask on, needs.
-    pub(crate) fn sudo_without_password(&self) -> Result<bool> {
-        Ok(Command::new(self.program("sudo"))
-            .args(["-n", "true"])
+    /// Whether every one of `units` is active.
+    pub(crate) fn active(&self, units: &[String]) -> bool {
+        self.command(Program::Systemctl)
+            .arg("is-active")
+            .args(units)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()?
-            .success())
+            .status()
+            .is_ok_and(|status| status.success())
     }
 
-    /// Ask for the sudo password once, up front, unless sudo needs none:
-    /// `sudo -v` asks even then where some sudoers entries need one.
-    pub(crate) fn validate_sudo(&self) -> Result<()> {
-        let quiet = Command::new(self.program("sudo"))
-            .args(["-n", "true"])
+    /// Whether `unit` is enabled.
+    pub(crate) fn enabled(&self, unit: &str) -> bool {
+        self.command(Program::Systemctl)
+            .args(["is-enabled", unit])
             .stdin(Stdio::null())
+            .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()?;
-        if quiet.success() {
-            return Ok(());
-        }
-        let status = Command::new(self.program("sudo")).arg("-v").status()?;
-        ensure!(status.success(), "sudo is needed to manage instances");
-        Ok(())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// Whether the admin's user manager outlives their logins.
+    pub(crate) fn lingering(&self) -> bool {
+        let user = crate::peers::identity::own_name();
+        PathBuf::from("/var/lib/systemd/linger")
+            .join(&user)
+            .exists()
+            || self.bin.is_some()
     }
 
     fn wait(&self, wait: &Wait) -> Result<()> {
-        let (limit, ready): (u64, Box<dyn Fn() -> bool>) = match wait {
-            Wait::Bus { uid } => {
-                let uid = uid.context("The user's uid is not known yet")?;
-                (15, Box::new(move || self.bus(uid).unwrap_or(false)))
-            }
+        match wait {
             Wait::Endpoint(port) => {
                 let port = *port;
-                (30, Box::new(move || endpoint_up(port)))
-            }
-            Wait::Exit { uid } => {
-                let uid = *uid;
-                let ok = || self.processes(uid, None).is_empty();
-                if poll(15, ok) {
-                    return Ok(());
-                }
-                self.run(&Cmd::sudo(["pkill", "-KILL", "-U", &uid.to_string()]).tolerant())?;
-                ensure!(poll(5, ok), "Processes of uid {uid} are still running");
-                return Ok(());
+                ensure!(poll(30, || endpoint_up(port)), "Gave up after 30 s: {wait}");
             }
             Wait::Tailnet { id, served } => {
                 let client = muxscope_protocol::Client::connect(
@@ -187,196 +155,21 @@ impl System {
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
-        };
-        ensure!(poll(limit, ready), "Gave up after {limit} s: {wait}");
+        }
         Ok(())
-    }
-
-    pub(crate) fn passwd(&self) -> Result<Vec<Passwd>> {
-        Ok(read_lines(&self.path("/etc/passwd"))?
-            .iter()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.split(':').collect();
-                (fields.len() >= 7).then(|| Passwd {
-                    name: fields[0].into(),
-                    uid: fields[2].parse().unwrap_or(u32::MAX),
-                    gid: fields[3].parse().unwrap_or(u32::MAX),
-                    home: fields[5].into(),
-                })
-            })
-            .collect())
-    }
-
-    pub(crate) fn groups(&self) -> Result<Vec<Group>> {
-        Ok(read_lines(&self.path("/etc/group"))?
-            .iter()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.split(':').collect();
-                (fields.len() >= 4).then(|| Group {
-                    name: fields[0].into(),
-                    gid: fields[2].parse().unwrap_or(u32::MAX),
-                    members: fields[3]
-                        .split(',')
-                        .filter(|member| !member.is_empty())
-                        .map(str::to_owned)
-                        .collect(),
-                })
-            })
-            .collect())
-    }
-
-    pub(crate) fn subids(&self, file: &str) -> Result<Vec<Range>> {
-        Ok(read_lines(&self.path(file))?
-            .iter()
-            .filter_map(|line| {
-                let mut fields = line.split(':');
-                Some(Range {
-                    owner: fields.next()?.into(),
-                    start: fields.next()?.parse().ok()?,
-                    count: fields.next()?.parse().ok()?,
-                })
-            })
-            .collect())
-    }
-
-    pub(crate) fn linger(&self, name: &str) -> bool {
-        self.path(&format!("/var/lib/systemd/linger/{name}"))
-            .exists()
-    }
-
-    /// Whether the user's manager has its bus. `/run/user/UID` is the
-    /// user's alone (0700), so only a privileged read can tell.
-    pub(crate) fn bus(&self, uid: u32) -> Result<bool> {
-        Ok(self
-            .sudo_read(&["test".into(), "-S".into(), format!("/run/user/{uid}/bus")])?
-            .is_some())
-    }
-
-    /// The owner and mode of a path, without following a link.
-    pub(crate) fn stat(&self, logical: &str) -> Option<(u32, u32)> {
-        let meta = fs::symlink_metadata(self.path(logical)).ok()?;
-        Some((self.file_uid(meta.uid()), meta.mode() & 0o7777))
-    }
-
-    /// A file's owner. Under a test root the stand-in cannot chown, so the
-    /// test user's files read as the uid its last `useradd` recorded.
-    fn file_uid(&self, uid: u32) -> u32 {
-        if self.root == Path::new("/") || uid != muxscope_protocol::process::uid() {
-            return uid;
-        }
-        fs::read_to_string(self.path("/.stand-in-file-owner"))
-            .ok()
-            .and_then(|text| text.trim().parse().ok())
-            .unwrap_or(uid)
-    }
-
-    /// What no step may act on: root, the owner, system users.
-    pub(crate) fn safety(&self) -> Result<Safety> {
-        let owner_uid = muxscope_protocol::process::uid();
-        let owner_name = self
-            .passwd()?
-            .into_iter()
-            .find(|user| user.uid == owner_uid)
-            .map(|user| user.name)
-            .or_else(|| std::env::var("USER").ok().filter(|name| !name.is_empty()));
-        let uid_min = read_lines(&self.path("/etc/login.defs"))?
-            .iter()
-            .find_map(|line| {
-                let mut words = line.split_whitespace();
-                (words.next() == Some("UID_MIN")).then(|| words.next()?.parse().ok())?
-            })
-            .unwrap_or(1000);
-        Ok(Safety {
-            owner_uid,
-            owner_name,
-            uid_min,
-        })
-    }
-
-    pub(crate) fn exists(&self, logical: &str) -> bool {
-        fs::symlink_metadata(self.path(logical)).is_ok()
-    }
-
-    /// Processes whose real uid is `uid`; with `argv`, only those whose
-    /// command line ends with it.
-    pub(crate) fn processes(&self, uid: u32, argv: Option<&[&str]>) -> Vec<u32> {
-        let Ok(entries) = fs::read_dir(self.path("/proc")) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
-            .filter(|pid| {
-                let status = fs::read_to_string(self.path(&format!("/proc/{pid}/status")))
-                    .unwrap_or_default();
-                let real = status
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Uid:"))
-                    .and_then(|ids| ids.split_whitespace().next()?.parse::<u32>().ok());
-                if real != Some(uid) {
-                    return false;
-                }
-                let Some(argv) = argv else { return true };
-                let cmdline =
-                    fs::read(self.path(&format!("/proc/{pid}/cmdline"))).unwrap_or_default();
-                let words: Vec<&[u8]> = cmdline
-                    .split(|byte| *byte == 0)
-                    .filter(|word| !word.is_empty())
-                    .collect();
-                words.len() >= argv.len()
-                    && words[words.len() - argv.len()..]
-                        .iter()
-                        .zip(argv)
-                        .all(|(word, want)| *word == want.as_bytes())
-            })
-            .collect()
-    }
-
-    /// Mount points at or under `logical`.
-    pub(crate) fn mounts_under(&self, logical: &str) -> Vec<String> {
-        let info = fs::read_to_string(self.path("/proc/self/mountinfo")).unwrap_or_default();
-        info.lines()
-            .filter_map(|line| line.split(' ').nth(4))
-            .filter(|point| *point == logical || point.starts_with(&format!("{logical}/")))
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// Top-level entries of `/tmp` and `/var/tmp` owned by `uid`.
-    pub(crate) fn temporary_files(&self, uid: u32) -> Vec<String> {
-        let mut found = Vec::new();
-        for directory in ["/tmp", "/var/tmp"] {
-            let Ok(entries) = fs::read_dir(self.path(directory)) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                if entry
-                    .metadata()
-                    .is_ok_and(|meta| self.file_uid(meta.uid()) == uid)
-                {
-                    found.push(format!(
-                        "{directory}/{}",
-                        entry.file_name().to_string_lossy()
-                    ));
-                }
-            }
-        }
-        found.sort();
-        found
     }
 
     pub(crate) fn listening_ports(&self) -> HashSet<u16> {
         let mut ports = HashSet::new();
         for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
-            ports.extend(listening(
-                &fs::read_to_string(self.path(file)).unwrap_or_default(),
-            ));
+            ports.extend(listening(&fs::read_to_string(file).unwrap_or_default()));
         }
         ports
     }
 
     pub(crate) fn serve_status(&self) -> Result<Serve> {
-        let output = Command::new(self.program("tailscale"))
+        let output = self
+            .command(Program::Tailscale)
             .args(["serve", "status", "--json"])
             .stderr(Stdio::null())
             .output()
@@ -399,14 +192,6 @@ fn poll(seconds: u64, ready: impl Fn() -> bool) -> bool {
             return false;
         }
         std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-fn read_lines(path: &Path) -> Result<Vec<String>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
     }
 }
 
@@ -439,79 +224,6 @@ pub(crate) fn endpoint_up(port: u16) -> bool {
     }
     let mut start = [0; 5];
     stream.read_exact(&mut start).is_ok() && &start == b"HTTP/"
-}
-
-/// The users and uids no instance step may name.
-#[derive(Debug, Clone)]
-pub(crate) struct Safety {
-    pub(crate) owner_uid: u32,
-    pub(crate) owner_name: Option<String>,
-    /// `UID_MIN` from login.defs: below it are system users.
-    pub(crate) uid_min: u32,
-}
-
-impl Safety {
-    pub(crate) fn check_name(&self, name: &str) -> Result<(), String> {
-        if self.owner_name.as_deref() == Some(name) {
-            return Err(format!(
-                "{name} is you; an instance is another person's user"
-            ));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_uid(&self, uid: u32) -> Result<(), String> {
-        if uid == 0 {
-            return Err("uid 0 is root; refusing".into());
-        }
-        if uid == self.owner_uid {
-            return Err(format!("uid {uid} is yours; refusing"));
-        }
-        if uid < self.uid_min {
-            return Err(format!(
-                "uid {uid} is a system user's (below UID_MIN {}); refusing",
-                self.uid_min
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Passwd {
-    pub(crate) name: String,
-    pub(crate) uid: u32,
-    pub(crate) gid: u32,
-    pub(crate) home: String,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Group {
-    pub(crate) name: String,
-    pub(crate) gid: u32,
-    pub(crate) members: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Range {
-    pub(crate) owner: String,
-    pub(crate) start: u64,
-    pub(crate) count: u64,
-}
-
-impl Range {
-    pub(crate) fn end(&self) -> u64 {
-        self.start + self.count
-    }
-
-    pub(crate) fn overlaps(&self, other: &Range) -> bool {
-        self.start < other.end() && other.start < self.end()
-    }
-
-    /// As `usermod --add-subuids` writes it: first-last.
-    pub(crate) fn span(&self) -> String {
-        format!("{}-{}", self.start, self.end() - 1)
-    }
 }
 
 /// What `tailscale serve` publishes.
@@ -550,28 +262,82 @@ impl Serve {
     }
 }
 
+/// What a step runs.
+#[derive(Debug, Clone)]
+pub(crate) enum Program {
+    /// `systemctl --user`: the admin's own user manager.
+    Systemctl,
+    /// `tailscale`, as its operator.
+    Tailscale,
+    /// This `muxscope`.
+    Muxscope,
+    /// The admin's Podman.
+    Podman(PathBuf),
+}
+
+impl Program {
+    fn name(&self) -> &'static str {
+        match self {
+            Program::Systemctl => "systemctl",
+            Program::Tailscale => "tailscale",
+            Program::Muxscope => "muxscope",
+            Program::Podman(_) => "podman",
+        }
+    }
+}
+
 /// One step's command, shown exactly as it runs.
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
-    Sudo {
+    Run {
+        program: Program,
         args: Vec<String>,
         tolerate: bool,
     },
-    /// `sudo tailscale …`: changing what tailscale serves needs root unless
-    /// the owner is its operator, which Muxscope never sets.
-    Tailscale(Vec<String>),
-    /// The owner's `tar -c` into a `sudo … tar -x`.
-    Pipe {
-        tar: Vec<String>,
-        sudo: Vec<String>,
-    },
     Wait(Wait),
+    /// Done by this process itself; shown as written.
+    Note(String),
+}
+
+fn strings<I: IntoIterator<Item = S>, S: Into<String>>(args: I) -> Vec<String> {
+    args.into_iter().map(Into::into).collect()
 }
 
 impl Cmd {
-    pub(crate) fn sudo<I: IntoIterator<Item = S>, S: Into<String>>(args: I) -> Cmd {
-        Cmd::Sudo {
-            args: args.into_iter().map(Into::into).collect(),
+    pub(crate) fn systemctl<I: IntoIterator<Item = S>, S: Into<String>>(args: I) -> Cmd {
+        Cmd::Run {
+            program: Program::Systemctl,
+            args: strings(args),
+            tolerate: false,
+        }
+    }
+
+    pub(crate) fn tailscale<I: IntoIterator<Item = S>, S: Into<String>>(args: I) -> Cmd {
+        Cmd::Run {
+            program: Program::Tailscale,
+            args: strings(args),
+            tolerate: false,
+        }
+    }
+
+    /// `muxscope person NAME …`: a command as the person's Muxscope.
+    pub(crate) fn person<I: IntoIterator<Item = S>, S: Into<String>>(name: &str, args: I) -> Cmd {
+        let mut all = vec!["person".to_owned(), name.to_owned()];
+        all.extend(strings(args));
+        Cmd::Run {
+            program: Program::Muxscope,
+            args: all,
+            tolerate: false,
+        }
+    }
+
+    pub(crate) fn podman<I: IntoIterator<Item = S>, S: Into<String>>(
+        path: &std::path::Path,
+        args: I,
+    ) -> Cmd {
+        Cmd::Run {
+            program: Program::Podman(path.to_path_buf()),
+            args: strings(args),
             tolerate: false,
         }
     }
@@ -579,7 +345,8 @@ impl Cmd {
     /// A best-effort command: its failure is shown, and the step's check decides.
     pub(crate) fn tolerant(self) -> Cmd {
         match self {
-            Cmd::Sudo { args, .. } => Cmd::Sudo {
+            Cmd::Run { program, args, .. } => Cmd::Run {
+                program,
                 args,
                 tolerate: true,
             },
@@ -598,10 +365,14 @@ impl fmt::Display for Cmd {
                 .join(" ")
         };
         match self {
-            Cmd::Sudo { args, .. } => write!(f, "sudo {}", join(args)),
-            Cmd::Tailscale(args) => write!(f, "sudo tailscale {}", join(args)),
-            Cmd::Pipe { tar, sudo } => write!(f, "tar {} | sudo {}", join(tar), join(sudo)),
+            Cmd::Run {
+                program: Program::Systemctl,
+                args,
+                ..
+            } => write!(f, "systemctl --user {}", join(args)),
+            Cmd::Run { program, args, .. } => write!(f, "{} {}", program.name(), join(args)),
             Cmd::Wait(wait) => write!(f, "{wait}"),
+            Cmd::Note(note) => write!(f, "({note})"),
         }
     }
 }
@@ -620,14 +391,7 @@ fn shown(word: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Wait {
-    Bus {
-        uid: Option<u32>,
-    },
     Endpoint(u16),
-    /// No process of the uid, killing what is left after 15 s.
-    Exit {
-        uid: u32,
-    },
     /// The Tailscale plugin serving target `id`'s port, or no longer
     /// serving it, after the worker tells it the targets changed.
     Tailnet {
@@ -639,15 +403,7 @@ pub(crate) enum Wait {
 impl fmt::Display for Wait {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Wait::Bus { uid } => match uid {
-                Some(uid) => write!(f, "(wait ≤15 s for /run/user/{uid}/bus)"),
-                None => write!(f, "(wait ≤15 s for /run/user/UID/bus)"),
-            },
             Wait::Endpoint(port) => write!(f, "(wait ≤30 s for http://127.0.0.1:{port}/)"),
-            Wait::Exit { uid } => write!(
-                f,
-                "(wait ≤15 s for uid {uid}'s processes to end, then sudo pkill -KILL -U {uid})"
-            ),
             Wait::Tailnet { id, served: true } => {
                 write!(f, "(wait ≤60 s for the Tailscale plugin to serve {id})")
             }
@@ -659,155 +415,6 @@ impl fmt::Display for Wait {
             }
         }
     }
-}
-
-/// `sudo` arguments that run `argv` as `name`, in a fixed environment.
-pub(crate) fn as_user(name: &str, uid: Option<u32>, argv: &[String]) -> Vec<String> {
-    let home = format!("/home/{name}");
-    let uid = uid.map_or("UID".to_owned(), |uid| uid.to_string());
-    let lang = std::env::var("LANG")
-        .ok()
-        .filter(|lang| !lang.is_empty() && shown(lang) == *lang)
-        .unwrap_or_else(|| "C.UTF-8".into());
-    let mut args: Vec<String> = vec![
-        "-u".into(),
-        name.into(),
-        "--".into(),
-        "env".into(),
-        "-i".into(),
-        format!("HOME={home}"),
-        format!("USER={name}"),
-        format!("LOGNAME={name}"),
-        format!("PATH={home}/.local/bin:/usr/local/bin:/usr/bin:/bin"),
-        format!("LANG={lang}"),
-        format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
-        format!("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"),
-    ];
-    args.extend(argv.iter().cloned());
-    args
-}
-
-/// `sudo` arguments for the person's user manager.
-pub(crate) fn user_systemctl(name: &str, verb: &[&str]) -> Vec<String> {
-    let mut args = vec![
-        "systemctl".to_owned(),
-        "--user".into(),
-        "-M".into(),
-        format!("{name}@"),
-    ];
-    args.extend(verb.iter().map(|word| (*word).to_owned()));
-    args
-}
-
-/// The owner's installed artifacts an instance gets, and their hashes.
-#[derive(Debug, Clone)]
-pub(crate) struct Artifacts {
-    /// `muxscope`, `muxscope-messaging`, `muxscope-host-tmux`, `web`.
-    pub(crate) hashes: BTreeMap<String, String>,
-    /// The Claude Code version `~/.local/bin/claude` points at.
-    pub(crate) claude: String,
-    /// `muxscope --version` of the owner's binary.
-    pub(crate) version: String,
-}
-
-pub(crate) const BINARIES: &[&str] = &[
-    "muxscope",
-    "muxscope-messaging",
-    "muxscope-host-tmux",
-    "muxscope-github",
-];
-
-impl Artifacts {
-    pub(crate) fn find(source: &Path) -> Result<Artifacts> {
-        let mut hashes = BTreeMap::new();
-        for binary in BINARIES {
-            let path = source.join("bin").join(binary);
-            let bytes = fs::read(&path).with_context(|| {
-                format!("{} is not installed; run install.sh first", path.display())
-            })?;
-            hashes.insert((*binary).to_owned(), digest(&bytes));
-        }
-        let web = source.join("share/muxscope/web");
-        ensure!(
-            web.join("index.html").is_file(),
-            "The web client is not installed in {}",
-            web.display()
-        );
-        hashes.insert("web".into(), tree_digest(&web)?);
-        let link = source.join("bin/claude");
-        let target = fs::read_link(&link)
-            .with_context(|| format!("{} is not Claude Code's link", link.display()))?;
-        let versions = source.join("share/claude/versions");
-        let claude = target
-            .strip_prefix(&versions)
-            .ok()
-            .and_then(|version| version.to_str())
-            .filter(|version| !version.is_empty() && !version.contains('/'))
-            .with_context(|| {
-                format!(
-                    "{} does not point into {}",
-                    link.display(),
-                    versions.display()
-                )
-            })?
-            .to_owned();
-        ensure!(
-            versions.join(&claude).is_file(),
-            "Claude Code {claude} is missing"
-        );
-        let output = Command::new(source.join("bin/muxscope"))
-            .arg("--version")
-            .output()?;
-        let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        Ok(Artifacts {
-            hashes,
-            claude,
-            version,
-        })
-    }
-
-    /// The muxscope binary's short hash, which tells builds of one version apart.
-    pub(crate) fn build(&self) -> String {
-        short(&self.hashes["muxscope"])
-    }
-}
-
-pub(crate) fn short(hash: &str) -> String {
-    hash.trim_start_matches("sha256:")
-        .chars()
-        .take(12)
-        .collect()
-}
-
-fn digest(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    format!("sha256:{:x}", Sha256::digest(bytes))
-}
-
-/// A digest over a folder's relative paths and file contents, in order.
-fn tree_digest(root: &Path) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    fn walk(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-        for entry in fs::read_dir(directory)? {
-            let path = entry?.path();
-            if fs::symlink_metadata(&path)?.is_dir() {
-                walk(root, &path, files)?;
-            } else {
-                files.push(path.strip_prefix(root)?.to_owned());
-            }
-        }
-        Ok(())
-    }
-    let mut files = Vec::new();
-    walk(root, root, &mut files)?;
-    files.sort();
-    let mut hasher = Sha256::new();
-    for file in files {
-        hasher.update(file.as_os_str().as_encoded_bytes());
-        hasher.update([0]);
-        hasher.update(Sha256::digest(fs::read(root.join(&file))?));
-    }
-    Ok(format!("sha256:{:x}", hasher.finalize()))
 }
 
 /// The tailnet address an instance on `port` gets, from the owner's own
@@ -886,30 +493,9 @@ mod tests {
 
     #[test]
     fn commands_show_quoted_words() {
-        let command = Cmd::sudo(["useradd", "--shell", "/bin/bash", "a b"]);
-        assert_eq!(command.to_string(), "sudo useradd --shell /bin/bash 'a b'");
-        let args = as_user("ana", Some(1001), &["true".into()]);
-        assert!(args.contains(&"XDG_RUNTIME_DIR=/run/user/1001".to_owned()));
-        assert_eq!(&args[..5], ["-u", "ana", "--", "env", "-i"]);
-    }
-
-    #[test]
-    fn ranges_overlap_and_span() {
-        let a = Range {
-            owner: "a".into(),
-            start: 100000,
-            count: 65536,
-        };
-        let b = Range {
-            owner: "b".into(),
-            start: 165536,
-            count: 65536,
-        };
-        assert!(!a.overlaps(&b));
-        assert!(a.overlaps(&Range {
-            start: 165535,
-            ..b.clone()
-        }));
-        assert_eq!(b.span(), "165536-231071");
+        let command = Cmd::systemctl(["start", "a b"]);
+        assert_eq!(command.to_string(), "systemctl --user start 'a b'");
+        let command = Cmd::person("ana", ["pair"]);
+        assert_eq!(command.to_string(), "muxscope person ana pair");
     }
 }

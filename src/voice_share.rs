@@ -154,20 +154,15 @@ fn offered() -> Value {
 }
 
 /// Whether the admin serves `person` voice: someone in its registry who takes
-/// it, under the uid the link came from. Under the test seam, the seam's
-/// directory stands in for the registry.
+/// it, as the socket their link came on names them.
 fn serves(person: &crate::peers::identity::Person) -> Result<()> {
     ensure!(
         !person.admin,
         "voice_unavailable: the admin uses their own voice services"
     );
-    if std::env::var_os(crate::peers::identity::TEST_ENV).is_some() {
-        return Ok(());
-    }
     let registry = crate::instances::registry::Store::peek(&muxscope_protocol::state_directory())?;
     let taken = registry.instances.iter().any(|instance| {
         instance.name == person.name
-            && instance.uid == Some(person.uid)
             && instance.state == crate::instances::registry::State::Ready
             && instance.voice == crate::instances::registry::Mode::Proxy
     });
