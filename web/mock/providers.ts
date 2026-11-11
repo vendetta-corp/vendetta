@@ -78,7 +78,7 @@ function initial(): J[] {
       actions: [],
       offers: [],
       items: [
-        { id: "mcp:almanac", title: "almanac", subtitle: "MCP server", status: "shared", detail: "Runs as Georgi", actions: [] },
+        { id: "mcp:almanac", title: "almanac", subtitle: "MCP server", status: "shared", detail: "Runs as Georgi", reload: true, actions: [] },
         { id: "skill:brewing", title: "brewing", subtitle: "Skill", status: "shared", detail: "Steeps, ferments, and bottles", actions: [] },
         { id: "skill:knots", title: "knots", subtitle: "Skill", status: "shared", detail: "Ties and unties them", actions: ["share", "levitate"] },
         { id: "skill:telescopes", title: "telescopes", subtitle: "Skill", status: "polishing", detail: "Being copied again", actions: [] },

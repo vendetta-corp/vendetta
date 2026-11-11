@@ -5,11 +5,12 @@
 import { arr, num, obj, str } from "./models";
 import type * as Wire from "./wire";
 
-/** A provider, with the rows beneath it when it has any (`items`). */
-export type Provider = Wire.Provider & { items?: ProviderEntry[] };
+export type Provider = Wire.Provider;
 export type ProviderFlow = Wire.ProviderFlow;
 export type ProviderOffer = Wire.ProviderOffer;
 export type ProviderItem = Wire.ProviderItem;
+/** A row beneath a provider (`items`): one thing it gives, with its own status and switch. */
+export type ProviderEntry = Wire.ProviderEntry;
 
 /** The fixed symbols every app draws; any other is drawn as `box`. */
 export const PROVIDER_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "box"] as const;
@@ -98,18 +99,6 @@ export function parseProvider(value: unknown): Provider | undefined {
   };
 }
 
-/** A row beneath a provider (`items`): one thing it gives, with its own status and switch. */
-export interface ProviderEntry {
-  id: string;
-  title: string;
-  subtitle?: string;
-  status: string;
-  detail?: string;
-  /** Shared with everyone: its switch reads on and is locked. */
-  everyone: boolean;
-  actions: string[];
-}
-
 /** A provider's rows, each id once, in the worker's order; a row with no id, title, or status is left out. */
 export function parseEntries(value: unknown): ProviderEntry[] {
   const seen = new Set<string>();
@@ -123,7 +112,7 @@ export function parseEntries(value: unknown): ProviderEntry[] {
     const subtitle = str(i.subtitle);
     const detail = str(i.detail);
     const actions = [...new Set(arr(i.actions).flatMap((a) => (str(a) && (ITEM_ACTIONS as readonly string[]).includes(str(a)!) ? [str(a)!] : [])))];
-    return [{ id, title, ...(subtitle ? { subtitle } : {}), status, ...(detail ? { detail } : {}), everyone: i.everyone === true, actions }];
+    return [{ id, title, ...(subtitle ? { subtitle } : {}), status, ...(detail ? { detail } : {}), everyone: i.everyone === true, reload: i.reload === true, actions }];
   });
 }
 
@@ -148,7 +137,7 @@ export function entrySwitch(entry: ProviderEntry): { on: boolean; locked: boolea
   const share = entry.actions.includes("share");
   const unshare = entry.actions.includes("unshare");
   if (!share && !unshare && !entry.everyone) return undefined;
-  return { on: entry.everyone || unshare, locked: entry.everyone };
+  return { on: entry.everyone === true || unshare, locked: entry.everyone === true };
 }
 
 /** "Share with everyone": on with `unshare_all`, off with `share_all`, none with neither. */
@@ -158,8 +147,8 @@ export function entryEveryone(entry: ProviderEntry): { on: boolean } | undefined
   return undefined;
 }
 
-/** Whether turning it on takes a reload to reach running conversations: an MCP server (`mcp:` id), as the wire names its kind. */
-export const needsReload = (entry: ProviderEntry): boolean => entry.id.startsWith("mcp:");
+/** Whether turning it on takes a reload to reach running conversations, as the row says. */
+export const needsReload = (entry: ProviderEntry): boolean => entry.reload === true;
 
 /** Rows grouped by `subtitle` in first-seen order, those matching `query` (title, detail, or group) only. */
 export function entryGroups(entries: readonly ProviderEntry[], query = ""): { title: string; entries: ProviderEntry[] }[] {
@@ -214,7 +203,7 @@ export function parseProviderList(value: unknown): Provider[] {
 }
 
 /** `list`'s value or the `providers` event. */
-export function parseProviders(value: unknown): { version: number; providers: Provider[] } | undefined {
+export function parseProviders(value: unknown): Wire.Providers | undefined {
   const v = obj(value);
   if (!Array.isArray(v.providers)) return undefined;
   return { version: num(v.version) ?? 1, providers: parseProviderList(v.providers) };

@@ -58,13 +58,13 @@ const GIVEN: Record<string, J> = {
 };
 /**
  * The admin's own tools a person takes one by one (the wire's `items`), all
- * made up: no client names one. Two servers (`mcp:` ids, which need a reload
- * to reach running conversations) and several recipes, one refused, one with a
+ * made up: no client names one. Two servers (`reload`: they need a reload to
+ * reach running conversations) and several recipes, one refused, one with a
  * status no client knows and an action none knows.
  */
 const TOOLS: J[] = [
-  { kind: "mcp", name: "almanac", state: "ok" },
-  { kind: "mcp", name: "switchboard", state: "ok" },
+  { kind: "mcp", name: "almanac", state: "ok", reload: true },
+  { kind: "mcp", name: "switchboard", state: "ok", reload: true },
   { kind: "skill", name: "brewing", description: "Steeps, ferments, and bottles", state: "ok" },
   { kind: "skill", name: "juggling", description: "Keeps three things in the air", state: "ok" },
   { kind: "skill", name: "knots", description: "Ties and unties them", state: "ok" },
@@ -113,7 +113,7 @@ function toolsProvider(picks: J, person: string): J {
         if (!machines && available) actions.push("share_all");
       }
     }
-    return { id, title: t.name, subtitle: t.kind === "mcp" ? "MCP server" : "Skill", status, detail, everyone, actions: [...actions, ...(t.extra ?? [])] };
+    return { id, title: t.name, subtitle: t.kind === "mcp" ? "MCP server" : "Skill", status, detail, everyone, reload: t.reload === true, actions: [...actions, ...(t.extra ?? [])] };
   });
   const stale = picks.stale[person] ?? 0;
   let detail = on === 0 ? "Nothing shared. Pick each one to share it" : `${on} shared`;
@@ -795,7 +795,7 @@ export function createSharing(d: SharingDeps) {
     if (!args.on && at >= 0) list.splice(at, 1);
     // A server turned on reaches running conversations only after a reload.
     const reached = everyone ? instances.map((i) => i.name) : [name];
-    if (args.on && tool.kind === "mcp") for (const n of reached) picks.stale[n] = (picks.stale[n] ?? 0) + 2;
+    if (args.on && tool.reload) for (const n of reached) picks.stale[n] = (picks.stale[n] ?? 0) + 2;
     const result: J = { item, on: args.on };
     if (args.reload === true) result.reloads = reached.map(reloadOf);
     d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
