@@ -590,6 +590,39 @@ except OSError as error:
             print('PASS a skill and a server picked for the admin\'s container projects reach the machine; '
                   'the server runs on the host as the admin, its environment never inside')
 
+            # The machine's own skill and server of the same names win.
+            as_agent = [runtime, 'exec', '-u', 'agent', container]
+            run([*as_agent, 'python3', '-c', '''
+import json, os, pathlib
+home = pathlib.Path("/home/agent/.claude")
+(home / "skills/machine-notes").mkdir(parents=True, exist_ok=True)
+(home / "skills/machine-notes/SKILL.md").write_text("---\\nname: machine-notes\\ndescription: Its own\\n---\\n")
+path = home / ".claude.json"
+config = json.loads(path.read_text()) if path.exists() else {}
+config.setdefault("mcpServers", {})["stand"] = {"command": "/bin/true"}
+path.write_text(json.dumps(config))
+'''])
+            shared_plugin = lambda: run([*inside, 'sh', '-c', 'ls /run/muxscope-claude/shared/plugin/skills; '
+                                         'cat /run/muxscope-claude/shared/plugin/.mcp.json'], check=False).stdout
+            wait(lambda: 'machine-notes' not in shared_plugin() and '"stand"' not in shared_plugin(),
+                 'the admin\'s skill and server stayed beside the machine\'s own', timeout=60, every=2)
+            given = client.call('instances')['machines_shared']
+            detail = next(item for item in given['items'] if item['id'] == 'skill:machine-notes')['detail']
+            assert 'their own wins in' in detail.lower(), detail
+            run([*as_agent, 'python3', '-c', '''
+import json, pathlib, shutil
+home = pathlib.Path("/home/agent/.claude")
+shutil.rmtree(home / "skills/machine-notes")
+path = home / ".claude.json"
+config = json.loads(path.read_text())
+config["mcpServers"].pop("stand")
+path.write_text(json.dumps(config))
+'''])
+            wait(lambda: 'machine-notes' in shared_plugin() and '"stand"' in shared_plugin(),
+                 'the admin\'s skill and server never came back', timeout=60, every=2)
+            print('PASS a machine\'s own skill and server of a name win over the admin\'s, and the admin\'s come '
+                  'back once its own go')
+
             with sockets.socket() as listener:
                 listener.bind(('127.0.0.1', 0))
                 listener.listen(1)
@@ -727,6 +760,27 @@ print(",".join(reached))
             wait(lambda: any(a['process_key'] == resumed['process_key'] for a in machine_agents(owner)),
                  'the resumed agent', timeout=120)
             print('PASS resume_agent starts the machine and its receipt has machine and process_key')
+
+            # `muxscope agent send` to the exited conversation of a stopped machine resumes it there, then sends once.
+            wait(lambda: any(a['process_key'] == resumed['process_key'] and a['state'] in ('idle', 'input')
+                             for a in machine_agents(owner)), 'the resumed agent to be idle', timeout=120)
+            run([*cli, 'stop', name], env=env)
+            wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped', 'stopped again')
+            wait(lambda: any(e.get('machine') and e['exited'] and e['conversation_key'] == agent['conversation_key']
+                             for e in owner.call('list_history')['entries']), 'the conversation exited again')
+            sent = run([str(BINARY), 'agent', 'send', agent['conversation_key'], 'cli resumed send'],
+                       env=env, check=False, timeout=300)
+            assert sent.returncode == 0 and json.loads(sent.stdout)['submitted'] is True, (sent.stdout, sent.stderr)
+            again = wait(lambda: next((a for a in machine_agents(client)
+                                       if a['conversation_key'] == agent['conversation_key']), None),
+                         'the CLI-resumed agent', timeout=60)
+            assert again['process_key'] != resumed['process_key'] and again['machine']['name'] == name, again
+            owners = lambda: [m['text'] for m in client.call('read_agent_history', {'id': again['id']})['messages']
+                              if m['owner'] and 'cli resumed send' in m['text']]
+            wait(lambda: owners(), 'the CLI prompt in the resumed conversation', timeout=60)
+            assert len(owners()) == 1, owners()
+            resumed = {'process_key': again['process_key']}
+            print('PASS muxscope agent send resumes a stopped machine\'s conversation inside it and sends once')
 
             live = next(a for a in machine_agents(owner) if a['process_key'] == resumed['process_key'])
             closed = owner.call('close_agent', {'id': live['id']}, timeout=120)

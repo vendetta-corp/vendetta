@@ -1249,13 +1249,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
             "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
-            "muted": .bool(muted.contains(id)), "kept": false,
+            "muted": .bool(muted.contains(id)), "kept": false, "reload_pending": false,
         ]
         if let manager = teams.first(where: { $0.value.contains(id) })?.key { topic["managed_by"] = .string(manager) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
         topic["avatar"] = pictures[id]
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
+        // Cart totals and Deploy reload for the admin's new tools once idle.
+        if ["t-thinking", "t-approval"].contains(id), ["running", "question", "approval"].contains(topic["state"]?.string ?? "") {
+            topic["reload_pending"] = true
+        }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
         topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false] }

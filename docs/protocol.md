@@ -747,7 +747,7 @@ instance's host Claude, an instance's machine) on a Unix socket of its own, and 
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. Each target: `{id, kind, instance, machine, state, last_used_ms,
-requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms}`, `state` one of `waiting`, `ready`,
+requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms, mcp_in_use}`, `mcp_in_use` `{NAME: count}` the Claude sessions connected to each shared server now, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another account in
 the last hour), or `error`. Connections are limited per target and per person. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and
@@ -769,13 +769,16 @@ server's command, arguments, environment, URL, and headers never leave the plugi
 | `share_items_report {skills, mcp}` | the supervised `claude-proxy` plugin | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state, reason}]`, nothing else. Kept until the next report or its connection ends. Publishes `people` and `claude_proxy`. |
 | `share_items {}` | the admin's owner callers | `{plugin: "running"\|"unavailable", skills, mcp, everyone: {skills, mcp}, machines: {skills, mcp}}`. |
 | `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
-| `instance_reload {name}` | the admin's owner callers | Asks that person's worker over the link (`reload_sessions`), or each of the admin's machines (`shared_reload`), to reload the Claude sessions that predate the servers shared now: `{name, sessions: [{conversation_key, state: "reloading"\|"pending"}]}`. |
-| `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME". |
-| `shared_reload {force, from?}`, `shared_reload_status {after}` | inside a machine, its host | The machine's half of a reload; the status carries `stale`, `pending`, and notes after `after`. |
+| `instance_reload {name}` | the admin's owner callers | Asks that person's worker over the link (`reload_sessions`), or each of the admin's machines (`shared_reload`), to reload the Claude sessions that predate the servers shared now: `{name, sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`; `restart`, a session with no Mod connection, is told in its chat to restart (once). |
+| `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |
+| `shared_reload {force, from?}`, `shared_reload_status {after, names?}` | inside a machine, its host | The machine's half of a reload; the status carries `stale`, `pending`, and notes after `after`, and with `names` `{skills, mcp}` its `clashes`: which of them the machine has its own of. |
 
 Over a link the admin asks a person `shared_status {names}`: `{stale, pending, clashes:
-{skills, mcp}}`, how many of their sessions predate the shared servers or wait to reload,
-and which of the asked names they have their own of (theirs win: left out for them).
+{skills, mcp}, machines: {NAME: {skills, mcp}}}`, how many of their sessions predate the shared
+servers or wait to reload, and which of the asked names they have their own of in each machine
+that answered within three seconds (`clashes` is empty for a person: the host's Claude is the
+admin's) (theirs win: left out for them there).
+The admin asks its own machines the same with `shared_reload_status {names}`.
 `reload_sessions {}` starts their reload.
 
 Each target's `shared/state.json` is `{skills, mcp}` digests. A worker whose Claude loads

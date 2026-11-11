@@ -4,7 +4,7 @@ import { type Message, fromWire, simpleMachine, simpleState, simpleWorking } fro
 import type { Topic } from "./models";
 
 const topic = (id: string, state: Topic["state"], createdMs: number, extra: Partial<Topic> = {}): Topic => ({
-  id, title: id, state, group: "g1", master: false, manager: false, read: 0, createdMs, muted: false, kept: false, ...extra,
+  id, title: id, state, group: "g1", master: false, manager: false, read: 0, createdMs, muted: false, kept: false, reloadPending: false, ...extra,
 });
 
 describe("Simple mode's home", () => {

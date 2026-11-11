@@ -1307,8 +1307,10 @@ input[type="range"] {
 }
 /* A muted agent: a bell struck through, in the quiet ink, beside its name wherever it shows. */
 /* A kept conversation: a bookmark, in the same quiet ink, which auto-delete never removes. */
+/* A chat whose session reloads for new tools once idle: a quiet glyph, never a state; in words in Simple's row. */
 .muted-mark,
-.kept-mark {
+.kept-mark,
+.reload-mark {
   display: inline-flex;
   flex: none;
   color: var(--color-muted);
@@ -1349,6 +1351,13 @@ input[type="range"] {
 }
 .overview__text .machine-mark {
   vertical-align: -1px;
+}
+.reload-mark--words {
+  align-items: center;
+  gap: 4px;
+  font: 400 var(--text-2xs) / 1 var(--font-body);
+  white-space: nowrap;
+  vertical-align: 0;
 }
 /* When auto-delete removes a stopped conversation: data, in the quiet ink. */
 .deletes-in {

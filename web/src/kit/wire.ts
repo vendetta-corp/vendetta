@@ -930,6 +930,11 @@ export interface Topic {
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;
 	/**
+	 * Its session reloads for new tools the admin shared once it is idle;
+	 * live state, never history.
+	 */
+	reload_pending: boolean;
+	/**
 	 * When auto-delete will remove this stopped conversation; absent while
 	 * it is live, kept, otherwise exempt, or auto-delete is off.
 	 */

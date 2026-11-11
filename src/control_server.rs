@@ -708,10 +708,16 @@ fn serve(
                 }
                 "claude_proxy_report" => {
                     proxy_plugin(supervision.plugin(peer_pid), "claude_proxy_report")?;
+                    let in_use = crate::claude_proxy::mcp_in_use_all();
                     let changed = crate::claude_proxy::report(params)?;
                     proxy_reported = true;
                     if changed {
-                        hub.lock().unwrap().publish(&Event::ClaudeLogin);
+                        let mut hub = hub.lock().unwrap();
+                        hub.publish(&Event::ClaudeLogin);
+                        // People show how many sessions use each shared server.
+                        if crate::claude_proxy::mcp_in_use_all() != in_use {
+                            hub.publish(&Event::People);
+                        }
                     }
                     Ok(json!({}))
                 }
@@ -745,9 +751,13 @@ fn serve(
                         std::env::var_os(crate::machines::INSIDE_ENV).is_some(),
                         "shared_reload_status is a machine's, asked by its host"
                     );
-                    Ok(crate::shared_reload::notes_after(
-                        params["after"].as_u64().unwrap_or(0),
-                    ))
+                    let mut status =
+                        crate::shared_reload::notes_after(params["after"].as_u64().unwrap_or(0));
+                    // The machine's own skills and servers win over the admin's.
+                    if !params["names"].is_null() {
+                        status["clashes"] = crate::shared_reload::clashes(&params["names"]);
+                    }
+                    Ok(status)
                 }
                 // A machine about to start: the proxy reads its targets now,
                 // not at its next pass, so the socket and gitconfig are there.

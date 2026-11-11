@@ -128,6 +128,8 @@ export interface Topic {
   muted: boolean;
   /** The owner keeps the conversation: auto-delete never removes it. */
   kept: boolean;
+  /** Its session reloads for new tools the admin shared once it is idle: live state, never a state of its own. */
+  reloadPending: boolean;
   /** When auto-delete will remove this stopped conversation; only while it would. */
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */
@@ -289,6 +291,7 @@ export function fromWireTopic(topic: Wire.Topic): Topic {
     createdMs: topic.created_ms,
     muted: topic.muted === true,
     kept: topic.kept === true,
+    reloadPending: topic.reload_pending,
     ...(topic.state === "exited" && !topic.kept && typeof topic.deletes_ms === "number" ? { deletesMs: topic.deletes_ms } : {}),
     ...(machine ? { machine } : {}),
     ...(declared ? { declared } : {}),

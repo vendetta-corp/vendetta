@@ -105,7 +105,8 @@ muxscope instance reload ana
 
 A shared MCP server runs on your side, as you: they can use it as you can. Their machines'
 Claude loads what you pick from a plugin your proxy keeps in each machine's folder. Their
-own skills and servers stay theirs, and one of the same name wins over yours. See
+own skills and servers, in each of their machines, stay theirs, and one of the same name wins
+over yours there. See
 [plugins](plugins.md#skills-and-mcp-servers-you-share).
 
 ## Their own accounts

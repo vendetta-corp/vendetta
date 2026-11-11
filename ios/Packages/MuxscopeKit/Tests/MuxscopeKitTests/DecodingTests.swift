@@ -118,7 +118,7 @@ final class DecodingTests: XCTestCase {
     /// The auto-delete fields on chats, history entries, overview agents, and
     /// board windows, and a message's origin, read as JSONDecoder reads them.
     func testKeptDeletesAndOriginDecode() throws {
-        let topic = #"{"id":"t1","title":"A","state":"exited","group":"g","master":false,"manager":false,"read":"0","created_ms":5,"muted":false"#
+        let topic = #"{"id":"t1","title":"A","state":"exited","group":"g","master":false,"manager":false,"read":"0","created_ms":5,"muted":false,"reload_pending":false"#
         let kept = decoded(WireTopic.self, topic + #","kept":true}"#)
         XCTAssertEqual(kept?.kept, true)
         XCTAssertNil(kept?.deletes_ms)
