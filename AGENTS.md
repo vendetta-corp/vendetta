@@ -546,7 +546,8 @@ messaging is explicitly configured.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
   own skill or server of the same name wins. The admin's changes reach people with no
   restart: skills by an idle session's plain plugin reload, a changed server by the bridge's
-  reconnect and `list_changed`. A newly shared server reaches a running session only by the
+  reconnect and `list_changed`. An item the admin deleted is unpicked everywhere once gone a
+  minute; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the
   admin's reload request: `/reload-plugins --force` in that person's sessions that predate
   it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
   registering again, then one note in its chat; never sent again on its own, and never
@@ -676,7 +677,7 @@ Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, wh
 workers for an admin and a person on the peer seam, the real plugin reading fixture skills and
 stand-in stdio and HTTP MCP servers: nothing shared until picked, the bridge running servers as
 the admin with nothing of theirs on the person's side, the admin's changes with no restart, own
-names winning, everyone's picks, and unsharing; and `python3 tests/claude_shared.py`, which has
+names winning, everyone's picks, a deleted item unpicked, and unsharing; and `python3 tests/claude_shared.py`, which has
 real Claude in the person's environment on a synthetic model take a shared skill, reload for an
 edit and for a new server in place, a busy session only once idle, a session with no Mod told
 once to restart, and leave another's alone.
