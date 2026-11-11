@@ -75,6 +75,7 @@ connections always scan afresh.
 | `claude_login` | The Claude proxy reported; reread `claude_login`. |
 | `tailscale` | The [Tailscale](#tailscale) plugin's targets changed; it rereads `tailscale_targets`. |
 | `tailnet` | The Tailscale plugin reported; reread `tailnet`. |
+| `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -754,6 +755,41 @@ requests, input_tokens, output_tokens, error, git_requests, git_refused, git_las
 last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and
 every 10 seconds.
+
+## Shared skills and MCP servers
+
+The admin shares their own Claude Code skills and MCP servers one by one: nothing is
+shared until the admin picks it for a person, for everyone (current and future people),
+or for the admin's own container projects (`_machines`). The `claude-proxy` plugin
+reads them as the admin and keeps, in each [target](#claude-proxy)'s folder, a Claude
+plugin the target's Claude loads (`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the
+picked skills copied and one `muxscope mcp-bridge SOCKET` entry per picked server, whose
+socket (`shared/mcp/*.sock`, the target's uid only) runs the server as the admin. A
+server's command, arguments, environment, URL, and headers never leave the plugin.
+
+| Method | Callers | Result |
+|---|---|---|
+| `share_items_report {skills, mcp}` | the supervised `claude-proxy` plugin | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state, reason}]`, nothing else. Kept until the next report or its connection ends. Publishes `people` and `claude_proxy`. |
+| `share_items {}` | the admin's owner callers | `{plugin: "running"\|"unavailable", skills, mcp, everyone: {skills, mcp}, machines: {skills, mcp}}`. |
+| `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
+| `instance_reload {name}` | the admin's owner callers | Asks that person's worker over the link (`reload_sessions`), or each of the admin's machines (`shared_reload`), to reload the Claude sessions that predate the servers shared now: `{name, sessions: [{conversation_key, state: "reloading"\|"pending"}]}`. |
+| `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME". |
+| `shared_reload {force, from?}`, `shared_reload_status {after}` | inside a machine, its host | The machine's half of a reload; the status carries `stale`, `pending`, and notes after `after`. |
+
+Over a link the admin asks a person `shared_status {names}`: `{stale, pending, clashes:
+{skills, mcp}}`, how many of their sessions predate the shared servers or wait to reload,
+and which of the asked names they have their own of (theirs win: left out for them).
+`reload_sessions {}` starts their reload.
+
+Each target's `shared/state.json` is `{skills, mcp}` digests. A worker whose Claude loads
+the plugin (a person's, a machine's) watches it: when the skills change, each idle
+Claude session runs `/reload-plugins` (its conversation and cache stay); when the servers
+change, sessions that started before are stale until the admin's reload runs
+`/reload-plugins --force` in each, once idle (`reload_pending` on `list_agents` until
+then), never in a session working, asking, or awaiting approval, and never again on its
+own. Done is the Mod registering again; then `agent_notes` gets the chat's note. A
+changed server definition needs no reload: the bridge connects again and tells Claude
+`notifications/tools/list_changed`.
 
 ## Tailscale
 

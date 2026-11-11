@@ -627,7 +627,16 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
 - `update {name?}` → `{job}`.
 - `share {name, provider, on}` → `{job}`: turns a provider the admin gives on or off for
   them, as `muxscope instance update NAME --claude-login|--git|--voice proxy|own` does;
-  follow its job, then `instances` again. A refusal (`unknown_capability`, `sudo_password`)
+  follow its job, then `instances` again.
+- Skills and MCP servers (provider `shared-tools`, with `items`): nothing is shared until
+  picked. `share {name, provider: "shared-tools", item, on, reload?}` turns one item on or
+  off for that person at once (no job); `share {provider: "shared-tools", item, everyone:
+  true, on}` for everyone. The provider's `reload` action is `reload {name}`: their Claude
+  sessions that predate the servers shared now reload, each once idle (`{name, sessions}`).
+  Turning an MCP server on, or `reload` on the provider, asks first: "Their running
+  conversations get it after a reload. Reload them now?" (Now sends `reload: true`).
+  `instances` also carries `machines_shared`, the same provider for your own container
+  projects: show it as "Your container projects" above the people, with `name: "_machines"`. A refusal (`unknown_capability`, `sudo_password`)
   is shown as its message; the switch stays as `instances` says.
 - `remove_plan {name}` → `{plan, lines}`; show the lines (their home goes: their
   conversations, chats, paired devices, and container projects), have the name typed,
@@ -718,7 +727,7 @@ A `providers {version, providers}` event follows each change, such as a code to 
 connection made, or what the admin gives changing: never poll.
 
 `Provider`: `{id, name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
-state: {status, account?, detail?, flow?}, actions, offers}`.
+state: {status, account?, detail?, flow?}, actions, offers, items?}`.
 
 - `icon.symbol` is one of `code`, `git`, `cloud`, `key`, `mic`, `sparkles`, `server`,
   `person`, `box` (draw any other as `box`); `icon.image` a PNG or SVG data URL.
@@ -735,8 +744,15 @@ state: {status, account?, detail?, flow?}, actions, offers}`.
   the picked item's `clone_url` (`projects create {from: {clone}}`), in Simple and Advanced.
   `git_host {hosts}` needs nothing from clients. Skip unknown kinds.
 
+- `items`, when present: rows beneath the provider, each `{id, title, subtitle?, status,
+  detail?, everyone?, actions}`. Group them by `subtitle`, with a search box once there are
+  more than 8. Show `status` as for a provider (`own` reads "Theirs wins") and `detail`
+  under the title. A row with `share`/`unshare` has a switch; `share_all`/`unshare_all`
+  is "Share with everyone" (shown on, and the row's switch locked on, while `everyone`).
+  Skip unknown actions.
+
 Settings → **Connections** (Simple and Advanced) lists every provider: icon, name, status
-line, its actions, or its flow.
+line, its actions, or its flow, and its items (read-only on a person's devices).
 
 ### Claude login
 
