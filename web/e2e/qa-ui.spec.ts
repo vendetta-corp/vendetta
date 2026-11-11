@@ -177,11 +177,24 @@ test.describe("a short phone screen", () => {
     await page.getByRole("button", { name: "New agent" }).first().tap();
     const option = sheet(page).getByRole("option", { name: /groceries/ });
     await option.scrollIntoViewIfNeeded();
-    const row = (await option.boundingBox())!;
-    const picker = (await sheet(page).locator(".project-picker").boundingBox())!;
+    // The sheet slides in: measured once it stands still.
+    const measure = async () => ({
+      row: (await option.boundingBox())!,
+      picker: (await sheet(page).locator(".project-picker").boundingBox())!,
+      start: (await option.getByText("Start").boundingBox())!,
+    });
+    let boxes = await measure();
+    await expect
+      .poll(async () => {
+        const now = await measure();
+        const still = JSON.stringify(now) === JSON.stringify(boxes);
+        boxes = now;
+        return still;
+      })
+      .toBe(true);
+    const { row, picker, start } = boxes;
     expect(row.height).toBeGreaterThanOrEqual(40);
     expect(picker.height).toBeGreaterThanOrEqual(row.height);
-    const start = (await option.getByText("Start").boundingBox())!;
     expect(start.y).toBeGreaterThanOrEqual(picker.y - 0.5);
     expect(start.y + start.height).toBeLessThanOrEqual(picker.y + picker.height + 0.5);
   });
