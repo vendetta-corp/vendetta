@@ -12,7 +12,7 @@ use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, remove_stale
 use anyhow::Result;
 use inventory::{Inventory, Paths, Reader, State};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -116,6 +116,9 @@ impl Drop for Open {
 }
 
 pub struct Sharing {
+    /// Servers that would not start, each with the definition's hash then: a
+    /// changed definition, or a start, clears it.
+    failed: Arc<std::sync::Mutex<BTreeMap<String, String>>>,
     paths: Paths,
     reader: Reader,
     inventory: Arc<RwLock<Inventory>>,
@@ -129,6 +132,7 @@ pub struct Sharing {
 impl Sharing {
     pub fn new(settings: &Settings, home: &Path, state: &Path, my_uid: u32) -> Self {
         Self {
+            failed: Arc::default(),
             paths: settings.paths(home),
             reader: Reader::default(),
             inventory: Arc::default(),
@@ -148,7 +152,27 @@ impl Sharing {
         }
         self.read_at = Some(Instant::now());
         let inventory = self.reader.read(&self.paths);
-        let report = inventory.report();
+        let mut report = inventory.report();
+        {
+            let mut failed = self.failed.lock().unwrap();
+            failed.retain(|name, hash| {
+                inventory
+                    .servers
+                    .get(name)
+                    .is_some_and(|server| &server.hash == hash)
+            });
+            for item in report["mcp"].as_array_mut().into_iter().flatten() {
+                if item["state"] == "ok"
+                    && item["name"]
+                        .as_str()
+                        .is_some_and(|name| failed.contains_key(name))
+                {
+                    item["state"] = json!("failed");
+                    item["reason"] =
+                        json!("Couldn't start on your side; the Claude proxy's log says why");
+                }
+            }
+        }
         *self.inventory.write().unwrap() = inventory;
         let text = report.to_string();
         (text != self.reported).then(|| {
@@ -246,6 +270,7 @@ impl Sharing {
             .create(&cwd)?;
         std::fs::set_permissions(&cwd, std::fs::Permissions::from_mode(0o700))?;
         let inventory = self.inventory.clone();
+        let failed = self.failed.clone();
         let (server_name, id) = (name.to_owned(), spot.id.clone());
         let open = open.clone();
         let handler: Handler = Arc::new(move |stream| {
@@ -255,7 +280,15 @@ impl Sharing {
             let Some(server) = server.filter(|server| server.state == State::Ok) else {
                 return;
             };
-            if let Err(error) = bridge::serve(stream, &server, &cwd) {
+            let started = |ok: bool| {
+                let mut failed = failed.lock().unwrap();
+                if ok {
+                    failed.remove(&server.name);
+                } else {
+                    failed.insert(server.name.clone(), server.hash.clone());
+                }
+            };
+            if let Err(error) = bridge::serve(stream, &server, &cwd, &started) {
                 crate::listen::quiet_error(&format!("{id} {server_name}"), &error);
             }
         });
