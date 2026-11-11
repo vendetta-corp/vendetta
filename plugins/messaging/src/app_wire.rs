@@ -816,6 +816,17 @@ pub enum JobState {
     Failed,
 }
 
+/// The People `instances` answer: each person's instance, and the picker of
+/// what the admin shares with their own container projects (`name: "_machines"`).
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstancesResult {
+    pub instances: Vec<Instance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machines_shared: Option<Provider>,
+}
+
 /// One person's instance, as the admin's People screen lists it.
 #[typeshare]
 // Built by the sharing surfaces (CONTRACT-sharing.md).
@@ -866,6 +877,33 @@ pub struct Provider {
     /// `share`, `unshare`, or ones a newer client knows.
     pub actions: Vec<String>,
     pub offers: Vec<ProviderOffer>,
+    /// Rows beneath it, such as each skill and MCP server the admin may share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<ProviderEntry>>,
+}
+
+/// One row beneath a provider: grouped by `subtitle`, with a switch from
+/// `share`/`unshare` and "Share with everyone" from `share_all`/`unshare_all`
+/// (locked on while `everyone`). Clients skip actions they do not know and
+/// show an unknown `status` as its `detail`. With `reload`, turning it on asks
+/// whether to reload the person's running conversations now.
+#[typeshare]
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderEntry {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// `shared`, `off`, `unavailable`, `own` (theirs wins), or one a newer client knows.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub everyone: bool,
+    #[serde(default)]
+    pub reload: bool,
+    pub actions: Vec<String>,
 }
 
 /// A symbol from the fixed set (`code`, `git`, `cloud`, `key`, `mic`,

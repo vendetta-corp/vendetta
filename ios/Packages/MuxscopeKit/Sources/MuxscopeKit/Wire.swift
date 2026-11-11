@@ -969,6 +969,34 @@ public struct WireProviderOffer: Codable, Equatable, Sendable {
 	}
 }
 
+/// One row beneath a provider: grouped by `subtitle`, with a switch from
+/// `share`/`unshare` and "Share with everyone" from `share_all`/`unshare_all`
+/// (locked on while `everyone`). Clients skip actions they do not know and
+/// show an unknown `status` as its `detail`. With `reload`, turning it on asks
+/// whether to reload the person's running conversations now.
+public struct WireProviderEntry: Codable, Equatable, Sendable {
+	public let id: String
+	public let title: String
+	public let subtitle: String?
+	/// `shared`, `off`, `unavailable`, `own` (theirs wins), or one a newer client knows.
+	public let status: String
+	public let detail: String?
+	public let everyone: Bool?
+	public let reload: Bool?
+	public let actions: [String]
+
+	public init(id: String, title: String, subtitle: String?, status: String, detail: String?, everyone: Bool?, reload: Bool?, actions: [String]) {
+		self.id = id
+		self.title = title
+		self.subtitle = subtitle
+		self.status = status
+		self.detail = detail
+		self.everyone = everyone
+		self.reload = reload
+		self.actions = actions
+	}
+}
+
 /// Something a person can connect or is given (docs/app-protocol.md,
 /// "Providers"), rendered from this data alone. Clients skip offer kinds,
 /// actions, and flow kinds they do not know, and show an unknown status as
@@ -985,8 +1013,10 @@ public struct WireProvider: Codable, Equatable, Sendable {
 	/// `share`, `unshare`, or ones a newer client knows.
 	public let actions: [String]
 	public let offers: [WireProviderOffer]
+	/// Rows beneath it, such as each skill and MCP server the admin may share.
+	public let items: [WireProviderEntry]?
 
-	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], offers: [WireProviderOffer]) {
+	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], offers: [WireProviderOffer], items: [WireProviderEntry]?) {
 		self.id = id
 		self.name = name
 		self.description = description
@@ -995,6 +1025,7 @@ public struct WireProvider: Codable, Equatable, Sendable {
 		self.state = state
 		self.actions = actions
 		self.offers = offers
+		self.items = items
 	}
 }
 
@@ -1036,6 +1067,18 @@ public struct WireInstance: Codable, Equatable, Sendable {
 		self.projects = projects
 		self.address = address
 		self.providers = providers
+	}
+}
+
+/// The People `instances` answer: each person's instance, and the picker of
+/// what the admin shares with their own container projects (`name: "_machines"`).
+public struct WireInstancesResult: Codable, Equatable, Sendable {
+	public let instances: [WireInstance]
+	public let machines_shared: WireProvider?
+
+	public init(instances: [WireInstance], machines_shared: WireProvider?) {
+		self.instances = instances
+		self.machines_shared = machines_shared
 	}
 }
 
