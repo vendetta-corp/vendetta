@@ -497,10 +497,9 @@ extension WireProviderEntry {
         return detail
     }
 
-    /// Turning it on asks whether to reload the person's sessions now: an MCP
-    /// server reaches running conversations only after a reload. Rows say what
-    /// they are only by their ID's kind (`mcp:NAME`, as the worker makes them).
-    public var asksReload: Bool { id.hasPrefix("mcp:") }
+    /// Turning it on asks whether to reload the person's sessions now: the row
+    /// says (`reload`) it reaches running conversations only after a reload.
+    public var asksReload: Bool { reload == true }
 
     public func matches(_ query: String) -> Bool {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)

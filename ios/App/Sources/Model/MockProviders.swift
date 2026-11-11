@@ -344,6 +344,8 @@ final class MockSharedItems: @unchecked Sendable {
                 "id": .string(item.id), "title": .string(item.title), "status": .string(status), "detail": .string(detail),
                 "everyone": .bool(forEveryone), "actions": .array(actions),
             ]
+            // As the worker: servers reach running conversations only after a reload.
+            if item.subtitle == "MCP server" { row["reload"] = true }
             if let subtitle = item.subtitle { row["subtitle"] = .string(subtitle) }
             rows.append(.object(row))
         }
@@ -371,7 +373,7 @@ final class MockSharedItems: @unchecked Sendable {
         } else {
             guard let name = args["name"].string else { return .failure(Refusal(message: "Whose?")) }
             if on { picked[name, default: []].insert(item) } else { picked[name, default: []].remove(item) }
-            if on && item.hasPrefix("mcp:") && args["reload"].bool != true { stale[name, default: 0] = max(1, stale[name] ?? 0) }
+            if on && Self.catalog.first(where: { $0.id == item })?.subtitle == "MCP server" && args["reload"].bool != true { stale[name, default: 0] = max(1, stale[name] ?? 0) }
         }
         var value: [String: JSON] = ["item": .string(item), "on": .bool(on)]
         if args["reload"].bool == true, let name = args["name"].string {

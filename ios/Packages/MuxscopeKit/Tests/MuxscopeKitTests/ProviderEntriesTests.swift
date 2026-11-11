@@ -8,7 +8,7 @@ import XCTest
 final class ProviderEntriesTests: XCTestCase {
     func row(
         _ id: String, _ title: String, subtitle: String? = "Kind A", status: String = "off", detail: String? = nil,
-        everyone: Bool? = nil, actions: [JSON] = ["share", "share_all"]
+        everyone: Bool? = nil, reload: Bool? = nil, actions: [JSON] = ["share", "share_all"]
     ) -> JSON {
         var fields: [String: JSON] = [
             "id": .string(id), "title": .string(title), "status": .string(status), "actions": .array(actions),
@@ -16,6 +16,7 @@ final class ProviderEntriesTests: XCTestCase {
         if let subtitle { fields["subtitle"] = .string(subtitle) }
         if let detail { fields["detail"] = .string(detail) }
         if let everyone { fields["everyone"] = .bool(everyone) }
+        if let reload { fields["reload"] = .bool(reload) }
         return .object(fields)
     }
 
@@ -94,9 +95,9 @@ final class ProviderEntriesTests: XCTestCase {
 
     func testGroupsFollowSubtitlesInOrderAndSearchFilters() throws {
         let rows = try [
-            row("mcp:a", "alpha", subtitle: "Second kind", detail: "Runs things"),
+            row("x:a", "alpha", subtitle: "Second kind", detail: "Runs things", reload: true),
             row("s:b", "bravo", subtitle: "First kind", detail: "Writes notes"),
-            row("mcp:c", "charlie", subtitle: "Second kind"),
+            row("mcp:c", "charlie", subtitle: "Second kind", reload: false),
             row("x:d", "delta", subtitle: nil),
         ].map { try $0.decode(WireProviderEntry.self) }
         let groups = ProviderEntryGroup.groups(rows)
@@ -106,8 +107,10 @@ final class ProviderEntriesTests: XCTestCase {
         XCTAssertEqual(ProviderEntryGroup.groups(rows, query: "second").flatMap(\.rows).map(\.title), ["alpha", "charlie"])
         XCTAssertTrue(ProviderEntryGroup.groups(rows, query: "zulu").isEmpty)
         XCTAssertEqual(ProviderEntryGroup.searchAbove, 8)
+        // Only the row's own flag asks, never its ID.
         XCTAssertTrue(rows[0].asksReload)
         XCTAssertFalse(rows[1].asksReload)
+        XCTAssertFalse(rows[2].asksReload)
     }
 
     func testInstancesCarryMachinesSharedAndRowProvidersApart() {
@@ -123,7 +126,8 @@ final class ProviderEntriesTests: XCTestCase {
             ],
             "machines_shared": provider(items: [row("a:1", "one", actions: ["share"])]),
         ]
-        let list = WireInstance.list(value)
+        let result = WireInstancesResult.read(value)
+        let list = result.instances
         XCTAssertEqual(list.count, 1)
         XCTAssertEqual(list[0].givenProviders.map(\.id), ["given"])
         XCTAssertEqual(list[0].otherProviders.map(\.id), ["theirs"])
@@ -131,9 +135,9 @@ final class ProviderEntriesTests: XCTestCase {
         XCTAssertEqual(list[0].itemProviders[0].rows.map(\.id), ["a:1"])
         XCTAssertTrue(list[0].itemProviders[0].reloads)
         XCTAssertEqual(ProviderAction.reload.title, "Reload their sessions")
-        let machines = WireInstance.machinesShared(value)
-        XCTAssertEqual(machines?.rows.first?.everyoneOn, nil)
-        XCTAssertNil(WireInstance.machinesShared(["instances": []]))
+        XCTAssertEqual(result.machines_shared?.rows.first?.everyoneOn, nil)
+        XCTAssertNil(WireInstancesResult.read(["instances": []]).machines_shared)
+        XCTAssertNil(WireInstancesResult.read(["instances": [], "machines_shared": ["id": "broken"]]).machines_shared)
     }
 
     // MARK: Requests

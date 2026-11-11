@@ -254,17 +254,20 @@ extension WireInstance {
         return ChatState.each(.array(readable), WireInstance.self)
     }
 
-    /// `machines_shared`: what is shared with the admin's own container
-    /// projects, the same provider a person has; nil without it.
-    public static func machinesShared(_ value: JSON) -> WireProvider? {
-        WireProvider.read(value["machines_shared"])
-    }
-
     /// The name `machines_shared`'s requests take in place of a person's.
     public static let machines = "_machines"
 
     /// The providers with rows: drawn as a section of their own, not a switch or a line.
     public var itemProviders: [WireProvider] { providers.filter { $0.items != nil } }
+}
+
+extension WireInstancesResult {
+    /// The `instances` answer, read row by row: a person or provider (or a
+    /// provider's item) this app cannot read is left out, never the rest;
+    /// `machines_shared` is nil without it or when it cannot be read.
+    public static func read(_ value: JSON) -> WireInstancesResult {
+        WireInstancesResult(instances: WireInstance.list(value), machines_shared: WireProvider.read(value["machines_shared"]))
+    }
 }
 
 extension WireInstanceAddress {
