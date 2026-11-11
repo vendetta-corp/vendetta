@@ -161,8 +161,11 @@ def main():
             assert first['tmux'].split(',')[0] == socket
             assert str(first['pid']) in tmux('list-panes', '-a', '-F', '#{pane_pid}').splitlines()
             assert native(first, 'display-message', '-p', '-t', first['pane'], '#{session_name}:#{window_index}') == 'alpha:0'
-            original_size = native(first, 'display-message', '-p', '-t', first['pane'], '#{pane_width}x#{pane_height}')
             wait(lambda: 'MANAGED UI FIXTURE READY' in screen(), 'new exact target was not selected for preview')
+            # The preview fits the agent's pane in its unseen Agents window;
+            # typing into it changes nothing more.
+            time.sleep(1)
+            original_size = native(first, 'display-message', '-p', '-t', first['pane'], '#{pane_width}x#{pane_height}')
             key('F8')
             text('preview-only-input')
             wait(lambda: received.exists() and b'preview-only-input' in received.read_bytes(), 'preview input missed exact agent')
