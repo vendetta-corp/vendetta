@@ -51,9 +51,9 @@ import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { type Shares, type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
+import { type Shares, type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, REFUSAL_TEXT, parseClaudeLogin, parseContainerProjects, parseInstances, parseMachinesShared, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
-import { parseProviders } from "../kit/providers";
+import { type Provider, parseProviders } from "../kit/providers";
 
 const FETCH_PREFIX = "fetch:";
 /** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
@@ -374,6 +374,8 @@ export class AppStore {
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
   /** Every person's instance, as the admin's People screen last read them. */
   instances?: Instance[];
+  /** What the admin picks for their own container projects, with `instances`. */
+  machinesShared?: Provider;
   instancesError?: string;
   /** Container projects by person (`""` for this one's own), as last listed. */
   containers: Readonly<Record<string, ContainerProject[]>> = {};
@@ -1973,6 +1975,7 @@ export class AppStore {
     const outcome = await this.call("people", "instances", undefined, 30);
     if (outcome.kind === "done") {
       this.instances = parseInstances(outcome.value);
+      this.machinesShared = parseMachinesShared(outcome.value);
       this.instancesError = undefined;
     } else {
       this.instancesError = outcome.message;

@@ -5,7 +5,8 @@
 import { arr, num, obj, str } from "./models";
 import type * as Wire from "./wire";
 
-export type Provider = Wire.Provider;
+/** A provider, with the rows beneath it when it has any (`items`). */
+export type Provider = Wire.Provider & { items?: ProviderEntry[] };
 export type ProviderFlow = Wire.ProviderFlow;
 export type ProviderOffer = Wire.ProviderOffer;
 export type ProviderItem = Wire.ProviderItem;
@@ -15,7 +16,9 @@ export const PROVIDER_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles
 export type ProviderSymbol = (typeof PROVIDER_SYMBOLS)[number];
 
 /** Actions this client knows; others are skipped. */
-export const PROVIDER_ACTIONS = ["connect", "disconnect", "cancel", "submit", "share", "unshare"] as const;
+export const PROVIDER_ACTIONS = ["connect", "disconnect", "cancel", "submit", "share", "unshare", "reload"] as const;
+/** An item row's actions this client knows; others are skipped. */
+export const ITEM_ACTIONS = ["share", "unshare", "share_all", "unshare_all"] as const;
 /** The buttons a provider's row may show, in this order. */
 export const BUTTON_ACTIONS = ["connect", "disconnect", "cancel"] as const;
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number];
@@ -80,6 +83,7 @@ export function parseProvider(value: unknown): Provider | undefined {
     const offer = parseOffer(o);
     return offer ? [offer] : [];
   });
+  const items = Array.isArray(p.items) ? parseEntries(p.items) : undefined;
   return {
     id,
     name,
@@ -90,7 +94,112 @@ export function parseProvider(value: unknown): Provider | undefined {
     state: { status: str(s.status) ?? "", ...(account ? { account } : {}), ...(detail ? { detail } : {}), ...(flow ? { flow } : {}) },
     actions,
     offers,
+    ...(items ? { items } : {}),
   };
+}
+
+/** A row beneath a provider (`items`): one thing it gives, with its own status and switch. */
+export interface ProviderEntry {
+  id: string;
+  title: string;
+  subtitle?: string;
+  status: string;
+  detail?: string;
+  /** Shared with everyone: its switch reads on and is locked. */
+  everyone: boolean;
+  actions: string[];
+}
+
+/** A provider's rows, each id once, in the worker's order; a row with no id, title, or status is left out. */
+export function parseEntries(value: unknown): ProviderEntry[] {
+  const seen = new Set<string>();
+  return arr(value).flatMap((item): ProviderEntry[] => {
+    const i = obj(item);
+    const id = str(i.id);
+    const title = str(i.title);
+    const status = str(i.status);
+    if (!id || !title || !status || seen.has(id)) return [];
+    seen.add(id);
+    const subtitle = str(i.subtitle);
+    const detail = str(i.detail);
+    const actions = [...new Set(arr(i.actions).flatMap((a) => (str(a) && (ITEM_ACTIONS as readonly string[]).includes(str(a)!) ? [str(a)!] : [])))];
+    return [{ id, title, ...(subtitle ? { subtitle } : {}), status, ...(detail ? { detail } : {}), everyone: i.everyone === true, actions }];
+  });
+}
+
+/** What a row's status reads; one this client does not know reads as its detail. */
+const ENTRY_STATUS: Record<string, string> = {
+  shared: "Shared",
+  off: "Off",
+  unavailable: "Unavailable",
+  own: "Theirs wins",
+};
+
+/** A row's status line and tone: a known status's words, or an unknown one's own detail (none without one). */
+export function entryStatus(entry: ProviderEntry): { text?: string; tone: StatusTone; known: boolean } {
+  const known = ENTRY_STATUS[entry.status];
+  const tone: StatusTone = entry.status === "shared" ? "live" : "muted";
+  if (known) return { text: entry.everyone && entry.status === "shared" ? "Shared with everyone" : known, tone, known: true };
+  return { text: entry.detail, tone, known: false };
+}
+
+/** A row's switch: shown with `share`/`unshare` (or while shared with everyone), on when picked, locked while everyone has it. */
+export function entrySwitch(entry: ProviderEntry): { on: boolean; locked: boolean } | undefined {
+  const share = entry.actions.includes("share");
+  const unshare = entry.actions.includes("unshare");
+  if (!share && !unshare && !entry.everyone) return undefined;
+  return { on: entry.everyone || unshare, locked: entry.everyone };
+}
+
+/** "Share with everyone": on with `unshare_all`, off with `share_all`, none with neither. */
+export function entryEveryone(entry: ProviderEntry): { on: boolean } | undefined {
+  if (entry.actions.includes("unshare_all")) return { on: true };
+  if (entry.actions.includes("share_all")) return { on: false };
+  return undefined;
+}
+
+/** Whether turning it on takes a reload to reach running conversations: an MCP server (`mcp:` id), as the wire names its kind. */
+export const needsReload = (entry: ProviderEntry): boolean => entry.id.startsWith("mcp:");
+
+/** Rows grouped by `subtitle` in first-seen order, those matching `query` (title, detail, or group) only. */
+export function entryGroups(entries: readonly ProviderEntry[], query = ""): { title: string; entries: ProviderEntry[] }[] {
+  const q = query.trim().toLowerCase();
+  const groups = new Map<string, ProviderEntry[]>();
+  for (const e of entries) {
+    const title = e.subtitle ?? "";
+    if (q && ![e.title, e.detail ?? "", title].some((t) => t.toLowerCase().includes(q))) continue;
+    groups.set(title, [...(groups.get(title) ?? []), e]);
+  }
+  return [...groups].map(([title, entries]) => ({ title, entries }));
+}
+
+/** Rows past this many get a search box. */
+export const SEARCH_AFTER = 8;
+
+/** What a reload's answer says, in one line: "2 reloaded · 1 reloads when idle". */
+export function reloadSummary(value: unknown): string {
+  const v = obj(value);
+  // A share with `reload` answers per person (`reloads`); `reload` answers one.
+  const answers = Array.isArray(v.reloads) ? arr(v.reloads).map(obj) : [v];
+  const counts = new Map<string, number>();
+  let failed = 0;
+  for (const a of answers) {
+    if (str(a.error)) failed += 1;
+    for (const s of arr(a.sessions)) {
+      const state = str(obj(s).state) ?? "unknown";
+      counts.set(state, (counts.get(state) ?? 0) + 1);
+    }
+  }
+  const words: Record<string, (n: number) => string> = {
+    reloaded: (n) => `${n} reloaded`,
+    pending: (n) => `${n} ${n === 1 ? "reloads" : "reload"} when idle`,
+    by_hand: (n) => `${n} started by hand, told to restart`,
+    uncertain: (n) => `${n} uncertain`,
+    failed: (n) => `${n} failed`,
+  };
+  const parts = [...counts].map(([state, n]) => (words[state] ?? ((m: number) => `${m} ${state.replace(/_/g, " ")}`))(n));
+  if (failed) parts.push(failed === 1 ? "1 person not reached" : `${failed} people not reached`);
+  return parts.length ? parts.join(" · ") : "No running conversation needed a reload";
 }
 
 /** A list of providers, each id once, in the worker's order. */
@@ -105,7 +214,7 @@ export function parseProviderList(value: unknown): Provider[] {
 }
 
 /** `list`'s value or the `providers` event. */
-export function parseProviders(value: unknown): Wire.Providers | undefined {
+export function parseProviders(value: unknown): { version: number; providers: Provider[] } | undefined {
   const v = obj(value);
   if (!Array.isArray(v.providers)) return undefined;
   return { version: num(v.version) ?? 1, providers: parseProviderList(v.providers) };
