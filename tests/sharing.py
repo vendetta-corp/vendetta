@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """People and shares between instances, on owned workers and one owned machine.
 
-Three owned workers stand for three people on this computer: georgi (the admin),
-ana, and carol, each with its own state, runtime folder, and tmux server. They
-run as the same user, so `MUXSCOPE_PEER_TEST` stands in for distinct uids: each
-worker's own name, socket name, and the others'. georgi's worker links an owned
-machine (`muxscope-test-*` container, volumes, and image) whose Claude talks to a
-synthetic loopback model through georgi's Claude proxy; ana's machine asks that proxy
-for its socket (`claude_target`).
+Three people on this computer: the admin (the test's login name, shown as
+Georgi), and ana and carol, added by the real `muxscope instance add` under the
+same account with only `systemctl` and `tailscale` stood in (tests/people.py).
+The admin's worker links an owned machine (`muxscope-test-*` container, volumes,
+and image) whose Claude talks to a synthetic loopback model through the admin's
+Claude proxy; ana's machine asks that proxy for its socket (`claude_target`).
 
 Checks: the directory and links; a project share, in full; what stays with the
 sharer refused before sending and by the sharer; the sender line first and
@@ -16,7 +15,7 @@ revocation; leaving; a person who sees nothing; what a link's raw caller may and
 may not do; the sharer's worker going away and coming back; a shared agent's
 finished turn and question alerting the person, who answers it, and their mute
 silencing only their alerts; and that nothing
-inside the machine reaches the abstract sockets. Everything it creates is
+inside the machine reaches the link sockets. Everything it creates is
 removed by exact name; nothing is pruned.
 
 Usage: tests/sharing.py [--runtime docker|podman] [--keep]
@@ -36,34 +35,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from machines import RELAY, Owner, git_fixture, proxy_fixture, run, wait  # noqa: E402
+from people import ADMIN, People, raw, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
-PEOPLE = ('georgi', 'ana', 'carol')
-
-
-def raw(socket_name, claim):
-    """A link's caller, as another worker is: the abstract socket, a hello
-    claiming a person (the test seam), and plain frames."""
-    connection = sockets.socket(sockets.AF_UNIX)
-    connection.settimeout(30)
-    connection.connect('\0' + socket_name)
-    stream = connection.makefile()
-    counter = [0]
-
-    def call(method, params=None):
-        counter[0] += 1
-        connection.sendall((json.dumps({'type': 'request', 'id': counter[0], 'method': method,
-                                        'params': params or {}}) + '\n').encode())
-        while True:
-            line = stream.readline()
-            assert line, f'the link ended during {method}'
-            frame = json.loads(line)
-            if frame.get('id') == counter[0]:
-                return frame
-    hello = call('hello', {'plugin': f'peer:{claim}', 'protocol': 1})
-    assert 'result' in hello, hello
-    return call, connection
 
 
 # A provider plugin of ana's own: connected, as the admin may see it.
@@ -98,26 +73,18 @@ def main():
     name = 'groceries'
     container = prefix + name
     scratch = Path(tempfile.mkdtemp(prefix='muxscope-sharing-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
-    sockets_of = {person: f'muxscope-test-peer-{pid}-{person}' for person in PEOPLE}
-    seam_people = [{'name': person, 'display_name': person.capitalize(), 'admin': person == 'georgi',
-                    'socket': sockets_of[person]} for person in PEOPLE]
-    envs, configs, tmux = {}, {}, {}
-    runtime_dirs = []
-    for person in PEOPLE:
-        env = dict(os.environ)
-        for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
-            env.pop(variable, None)
-        runtime_dir = Path(tempfile.mkdtemp(prefix=f'mxs-{person[0]}-'))
-        runtime_dirs.append(runtime_dir)
-        home = scratch / person
-        env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
-                   XDG_RUNTIME_DIR=str(runtime_dir),
-                   MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': seam_people}))
-        # A worker's own state folder is private, as its worker makes it.
-        (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
-        (home / 'state').chmod(0o700)
-        envs[person] = env
-        tmux[person] = runtime_dir / 'tmux.sock'
+    env = dict(os.environ)
+    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+        env.pop(variable, None)
+    runtime_dir = short_runtime('mxs-')
+    runtime_dirs = [runtime_dir]
+    home = scratch / 'georgi'
+    env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir))
+    (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (home / 'state').chmod(0o700)
+    envs, configs = {'georgi': env}, {}
+    tmux = {'georgi': runtime_dir / 'tmux.sock'}
     repo = scratch / name
     relay_socket = runtime_dirs[0] / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
@@ -134,25 +101,24 @@ memory = "1g"
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
+
+[instances]
+display_name = "Georgi"
 ''')
     owned_worker.container_projects(envs['georgi'], {name: repo})
-    for person in ('ana', 'carol'):
-        configs[person] = scratch / f'{person}.toml'
-        configs[person].write_text(owned_worker.tmux_table(tmux[person]))
+    people = People(scratch, BINARY, envs['georgi'], configs['georgi'])
     (scratch / 'acme.py').write_text(ACME)
-    with configs['ana'].open('a') as config:
-        config.write(f'''
+    # The board is the chooser's and the apps': ana reaches it as a plugin.
+    ana_relay = runtime_dir / 'ana-relay.sock'
+    ana_extra = f'''
 [plugins.acme]
 command = ["{sys.executable}", "{scratch / 'acme.py'}"]
-''')
-    # The board is the chooser's and the apps': ana reaches it as a plugin.
-    ana_relay = runtime_dirs[1] / 'relay.sock'
-    with configs['ana'].open('a') as config:
-        config.write(f'''
+
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{ana_relay}"
-''')
+'''
+    links = runtime_dir / 'muxscope/links'
     cli = [str(BINARY), '--config', str(configs['georgi']), 'machine']
     share_cli = [str(BINARY), '--config', str(configs['georgi']), 'share']
     tag = None
@@ -177,15 +143,13 @@ listen = "{ana_relay}"
                          check=False).returncode == 0, 'the machine\'s tmux session')
         print('PASS image build and machine create')
 
-        for person in PEOPLE:
-            run(['tmux', '-S', str(tmux[person]), '-f', '/dev/null', 'new-session', '-d', '-s',
-                 name if person == 'georgi' else person, '-x', '160', '-y', '45', '-c', str(scratch)],
-                env=envs[person])
+        run(['tmux', '-S', str(tmux['georgi']), '-f', '/dev/null', 'new-session', '-d', '-s',
+             name, '-x', '160', '-y', '45', '-c', str(scratch)], env=envs['georgi'])
         georgi_worker.enter_context(owned_worker.worker(
             BINARY, tmux['georgi'], configs['georgi'], envs['georgi'], scratch / 'georgi.log'))
-        for person in ('ana', 'carol'):
-            workers.enter_context(owned_worker.worker(
-                BINARY, tmux[person], configs[person], envs[person], scratch / f'{person}.log'))
+        workers.callback(people.stop)
+        envs['ana'] = people.add('ana', 'Ana', extra=ana_extra)
+        envs['carol'] = people.add('carol', 'Carol')
         owner = Owner(relay_socket)
         ana = owned_worker.Control(envs['ana'])
         carol = owned_worker.Control(envs['carol'])
@@ -193,25 +157,30 @@ listen = "{ana_relay}"
         def linked(control, who):
             people = control.call('people')
             return any(p['name'] == who and p['state'] == 'linked' for p in people['people']) and people
-        people = wait(lambda: linked(ana, 'georgi'), 'ana linked to georgi', timeout=60)
-        assert people['me'] == {'name': 'ana', 'display_name': 'Ana', 'admin': False}, people
-        assert {p['name'] for p in people['people']} == {'georgi', 'carol'}, people
-        assert next(p for p in people['people'] if p['name'] == 'georgi')['admin'], people
+        listed = wait(lambda: linked(ana, ADMIN), 'ana linked to the admin', timeout=60)
+        assert listed['me'] == {'name': 'ana', 'display_name': 'Ana', 'admin': False}, listed
+        listed = wait(lambda: linked(ana, 'carol'), 'ana linked to carol', timeout=60)
+        assert {p['name'] for p in listed['people']} == {ADMIN, 'carol'}, listed
+        assert next(p for p in listed['people'] if p['name'] == ADMIN)['admin'], listed
         wait(lambda: linked(owner, 'ana'), 'georgi linked to ana')
         print('PASS people: each worker knows the others and links them')
 
-        # Nothing inside the machine reaches a worker's abstract socket.
+        # Nothing inside the machine reaches a worker's link or control socket.
+        paths = [str(path) for path in links.glob('*/*.sock')]
+        paths += [str(owned_worker.control_socket(envs[person])) for person in ('georgi', 'ana')]
+        assert len(paths) >= 6, paths
         probe = run([*inside, 'python3', '-c', f'''
 import socket, sys
-s = socket.socket(socket.AF_UNIX)
-try:
-    s.connect("\\0{sockets_of['georgi']}")
-except OSError:
-    sys.exit(0)
-sys.exit(1)
+for path in {paths!r}:
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(path)
+    except OSError:
+        continue
+    sys.exit(1)
 '''], check=False)
-        assert probe.returncode == 0, 'a process inside the machine reached the abstract link socket'
-        print('PASS the machine cannot reach the workers\' abstract sockets')
+        assert probe.returncode == 0, 'a process inside the machine reached a link or control socket'
+        print('PASS the machine cannot reach the workers\' link or control sockets')
 
         receipt = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)},
                              timeout=240)
@@ -235,9 +204,9 @@ sys.exit(1)
         assert shared['share']['name'] == 'Ana' and set(shared['share']) == {
             'id', 'project', 'person', 'name', 'created_ms'}, shared
         seen = wait(lambda: shared_agents(ana), 'the shared agent at ana', timeout=30)[0]
-        assert seen['shared'] == {'by': 'Georgi', 'person': 'georgi', 'key': mine['conversation_key'],
+        assert seen['shared'] == {'by': 'Georgi', 'person': ADMIN, 'key': mine['conversation_key'],
                                   'state': 'linked'}, seen['shared']
-        assert seen['process_key'].startswith('muxscope:peer:v1/6:georgi/'), seen
+        assert seen['process_key'].startswith(f'muxscope:peer:v1/{len(ADMIN)}:{ADMIN}/'), seen
         assert seen['pid'] == 0 and seen['machine']['host_pane'] is None, seen
         given = next(a for a in owner.call('list_agents')['agents']
                      if a['process_key'] == mine['process_key'])
@@ -279,7 +248,7 @@ sys.exit(1)
         assert prompt.startswith('Muxscope: from "Georgi".\n'), prompt
         print('PASS ana prompts; every prompt starts with the worker\'s line; lookalikes are quoted')
 
-        created = ana.call('create_agent', {'person': 'georgi', 'project': name, 'provider': 'claude'},
+        created = ana.call('create_agent', {'person': ADMIN, 'project': name, 'provider': 'claude'},
                            timeout=240)
         assert created['machine']['name'] == name, created
         wait(lambda: len(shared_agents(ana)) == 2, 'ana\'s new agent, shared by the project share',
@@ -287,7 +256,7 @@ sys.exit(1)
         print('PASS ana starts an agent in the shared project')
 
         # A link's caller gets only what a share offers.
-        call, connection = raw(sockets_of['georgi'], 'ana')
+        call, connection = raw(links / ADMIN / 'ana.sock', 'ana')
         listed = call('list_agents')['result']['agents']
         assert len(listed) == 2 and all(a['share']['id'] == share_id for a in listed), listed
         for method in ('close_agent', 'delete_history', 'answer_agent_approval', 'keep_agents',
@@ -297,9 +266,9 @@ sys.exit(1)
         error = call('read_agent_messages', {'id': 'not-a-handle'})['error']
         assert error.startswith('share_none'), error
         connection.close()
-        call, connection = raw(sockets_of['ana'], 'georgi')
+        call, connection = raw(links / 'ana' / f'{ADMIN}.sock', ADMIN)
         projects = call('projects')['result']['projects']
-        assert any(p['name'] == 'ana' for p in projects), projects
+        assert isinstance(projects, list), projects
         assert all(set(p) <= {'name', 'machine'} for p in projects), projects
         assert call('list_agents')['result']['agents'] == [], 'ana shares nothing with georgi'
         connection.close()
@@ -314,7 +283,7 @@ sys.exit(1)
         again = json.loads(share(['project', name, '--with', 'ana'], env=envs['georgi']).stdout)['share']
         wait(lambda: shared_agents(ana), 'shared again at ana', timeout=30)
         history = [e for e in ana.call('list_history')['entries'] if e.get('shared')]
-        assert all(e['shared']['person'] == 'georgi' for e in history), history
+        assert all(e['shared']['person'] == ADMIN for e in history), history
         ana.call('leave_share', {'id': again['id']})
         wait(lambda: not shared_agents(ana), 'the left share gone', timeout=30)
         assert not owner.call('shares')['given'], 'leaving did not end the share at georgi'
@@ -422,44 +391,47 @@ sys.exit(1)
         board = ana_owner.call('canvas', {})
         windows = [w for w in board['windows'] if w.get('shared')]
         assert {w['shared']['key'] for w in windows} == {first, second}, board['windows']
-        assert all(w['project'] == name and w['shared']['person'] == 'georgi' for w in windows), windows
-        frame = next(f for f in board['frames'] if f.get('person') == 'georgi')
+        assert all(w['project'] == name and w['shared']['person'] == ADMIN for w in windows), windows
+        frame = next(f for f in board['frames'] if f.get('person') == ADMIN)
         assert (frame['project'], frame['shared_by']) == (name, 'Georgi'), frame
         assert not any(f['project'] == name and not f.get('person') for f in board['frames']), board['frames']
-        ana_owner.call('canvas_color', {'project': name, 'person': 'georgi', 'color': 7})
-        frame = next(f for f in ana_owner.call('canvas', {})['frames'] if f.get('person') == 'georgi')
+        ana_owner.call('canvas_color', {'project': name, 'person': ADMIN, 'color': 7})
+        frame = next(f for f in ana_owner.call('canvas', {})['frames'] if f.get('person') == ADMIN)
         assert frame['color'] == 7, frame
         assert all(w.get('shared') is None for w in owner.call('canvas', {})['windows']), 'georgi\'s own board'
         print('PASS ana\'s board lays out the shared agents in a frame of georgi\'s project')
 
 
-        # An instance's machine asks the admin's Claude proxy for its socket.
+        # A person's machine asks the admin's Claude proxy for its socket.
         target = ana.call('claude_target', {'machine': 'shop'})
-        assert target == {'dir': '/var/lib/muxscope-claude/ana/machines/shop'}, target
+        shop_dir = people.root('ana') / 'targets/machines/shop'
+        assert target == {'dir': str(shop_dir)}, target
         assert ana.call('claude_target', {'machine': '../x'}, error=True).startswith('claude_target'), 'bad name'
         targets = wait(lambda: {t['id']: t for t in owner.call('claude_login')['targets']}
                        .get('instance:ana/machine:shop') and owner.call('claude_login')['targets'],
                        'the instance machine as a target', timeout=60)
         assert any(t['id'] == f'machine:{name}' for t in targets), targets
         assert owner.call('claude_target', {'machine': 'shop'}, error=True).startswith('claude_unavailable')
-        # It takes the admin's git login too: the proxy tried its git socket
-        # (/var/lib does not exist here), and georgi's own machine has one.
-        shop = next(t for t in targets if t['id'] == 'instance:ana/machine:shop')
-        assert 'git: ' in (shop['error'] or ''), shop
+        # It takes the admin's Claude and git logins, on sockets of its own, private.
+        wait(lambda: (shop_dir / 'claude.sock').exists() and (shop_dir / 'git.sock').exists(),
+             'her machine\'s sockets', timeout=30)
+        for path in (shop_dir, shop_dir / 'claude.sock', shop_dir / 'git.sock'):
+            mode = path.stat().st_mode & 0o777
+            assert mode in (0o700, 0o600), (path, oct(mode))
         own_target = scratch / 'georgi/state/muxscope/machines' / name / 'claude'
         assert (own_target / 'git.sock').exists() and (own_target / 'gitconfig').exists(), \
             list(own_target.iterdir())
-        print('PASS an instance\'s machine becomes a Claude and git proxy target at the admin through claude_target')
+        print('PASS a person\'s machine becomes a Claude and git proxy target at the admin through claude_target')
 
         # The admin sees ana's own providers' state over the link, and nobody else does.
-        as_admin, admin_link = raw(sockets_of['ana'], 'georgi')
+        as_admin, admin_link = raw(links / 'ana' / f'{ADMIN}.sock', ADMIN)
         summary = wait(lambda: (lambda frame: frame['result']['providers'] or None)(
             as_admin('provider_summaries')), 'ana\'s provider summaries', timeout=30)
         assert summary == [{'id': 'acme', 'name': 'Acme Code', 'icon': {'symbol': 'code'}, 'origin': 'own',
                             'state': {'status': 'connected', 'account': 'ana-acme'},
                             'actions': [], 'offers': []}], summary
         admin_link.close()
-        as_carol, carol_link = raw(sockets_of['ana'], 'carol')
+        as_carol, carol_link = raw(links / 'ana' / 'carol.sock', 'carol')
         refused = as_carol('provider_summaries')
         assert 'admin_only' in (refused.get('error') or ''), refused
         carol_link.close()
@@ -477,8 +449,7 @@ sys.exit(1)
             run([runtime, 'image', 'rm', tag], check=False)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
-        for person in PEOPLE:
-            run(['tmux', '-S', str(tmux[person]), 'kill-server'], check=False)
+        run(['tmux', '-S', str(tmux['georgi']), 'kill-server'], check=False)
         for runtime_dir in runtime_dirs:
             shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
