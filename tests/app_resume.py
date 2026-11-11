@@ -8,7 +8,9 @@ owned tmux server, where real OMP runs with an isolated configuration and an
 owned loopback model. The test pairs with the plugin's app endpoint, stops the
 agent with the app's `stop`, and sends a message to its chat as Simple mode
 does: the exact conversation resumes in a new process, in the same chat, the
-model gets the message once, and the reply arrives there.
+model gets the message once, and the reply arrives there. Then it stops it
+again and `muxscope agent send` to its conversation key resumes it the same
+way: one new process, the prompt once, the same chat.
 """
 import argparse
 import http.server
@@ -26,6 +28,7 @@ from app_transport import Client as BaseClient, free_port, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = 'OWNED_RESUMED_PROMPT'
+CLI_MARK = 'OWNED_CLI_SENT_PROMPT'
 
 
 class Client(BaseClient):
@@ -230,6 +233,39 @@ def main():
             refused = [f for f in seen if f['type'] == 'outcome' and f.get('outcome') == 'rejected']
             assert not refused, refused
             print('PASS a message to the exited chat resumes its exact conversation in the same chat, once, and is answered')
+
+            # `muxscope agent send` to the exited conversation resumes it as the app's send does.
+            wait_for(lambda: next((a for a in cli('list')['agents'] if a['conversation_key'] == conversation
+                                   and a['state'] in ('idle', 'input')), None),
+                     'the resumed agent did not finish its turn', timeout=60)
+            second_pid = resumed['pid']
+            reply = agents('stop', {'topic': chat})
+            assert reply['ok'], reply
+            wait_for(lambda: not any(a['conversation_key'] == conversation for a in cli('list')['agents']),
+                     'the agent did not exit again', timeout=60)
+            unknown = subprocess.run([str(binary), 'agent', 'send', 'muxscope:conversation:v1/omp:none', 'x'],
+                                     env=env, capture_output=True, text=True, timeout=60)
+            assert unknown.returncode == 1 and 'No live agent or exited conversation' in unknown.stderr, unknown
+            before = len(asked)
+            sent = subprocess.run([str(binary), 'agent', 'send', conversation, CLI_MARK], env=env,
+                                  capture_output=True, text=True, timeout=180)
+            assert sent.returncode == 0, (sent.stdout, sent.stderr)
+            assert json.loads(sent.stdout)['submitted'] is True, sent.stdout
+            again = wait_for(lambda: next((a for a in cli('list')['agents']
+                                           if a['conversation_key'] == conversation), None),
+                             'no live agent holds the conversation after the CLI send', timeout=30)
+            assert again['session_id'] == session and again['pid'] not in (first_pid, second_pid), again
+            wait_for(lambda: any(CLI_MARK in prompt for prompt in asked[before:]),
+                     'the CLI prompt did not reach the model', timeout=60)
+            # A live agent now: a second send prompts it, never resumes it again.
+            assert cli('send', conversation, 'Owned follow-up.')['submitted'] is True
+            wait_for(lambda: any('Owned follow-up.' in prompt for prompt in asked[before:]),
+                     'the follow-up did not reach the model', timeout=60)
+            assert sum(CLI_MARK in prompt for prompt in asked[before:]) == 1, asked[before:]
+            live = [a for a in cli('list')['agents'] if a['conversation_key'] == conversation]
+            assert len(live) == 1 and live[0]['pid'] == again['pid'], live
+            assert chat_of() == chat
+            print('PASS muxscope agent send to the exited conversation resumes it, once, and sends once')
             client.close()
             print('app resume smoke passed')
         except BaseException:

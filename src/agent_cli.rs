@@ -8,6 +8,7 @@ use muxscope_protocol::{Client, reference};
 use serde_json::{Map, Value, json};
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 pub(crate) const ABOUT: &str = "Control other agents through the Muxscope worker";
 
@@ -119,7 +120,8 @@ pub(crate) enum Command {
         cancel: bool,
     },
     /// Submit a prompt (up to 64 KiB) to an idle, waiting, or running agent.
-    /// Without TEXT, or with "-", reads it from stdin.
+    /// Without TEXT, or with "-", reads it from stdin. An exited conversation
+    /// is resumed first, once, and gets it once it takes input.
     Send {
         agent: String,
         text: Option<String>,
@@ -491,10 +493,13 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 None | Some("-") => stdin()?,
                 Some(text) => text.to_owned(),
             };
+            let id = match live_or_exited(client, &agent)? {
+                Target::Live(id) => id,
+                Target::Exited(entry) => resume_for_input(client, &entry, RESUME_READY)?,
+            };
             (
                 "send_message",
-                json!({"id": resolve(client, &agent, Scope::Live)?, "text": text,
-                    "require_idle": require_idle}),
+                json!({"id": id, "text": text, "require_idle": require_idle}),
             )
         }
         Command::Image { agent, files, text } => {
@@ -845,6 +850,114 @@ fn resolve_entry(client: &Client, reference: &str, scope: Scope) -> Result<(Valu
             Scope::Exited => "No exited conversation has that key; see `muxscope agent history`",
         }),
         count => bail!("{count} agents have that key; name one by its process_key"),
+    }
+}
+
+/// What `send` names: a live agent's handle, else its exited conversation's
+/// history entry, which it resumes first as the app's send does.
+enum Target {
+    Live(Value),
+    Exited(Value),
+}
+
+fn live_or_exited(client: &Client, reference: &str) -> Result<Target> {
+    match resolve(client, reference, Scope::Live) {
+        Ok(id) => return Ok(Target::Live(id)),
+        Err(error) if muxscope_protocol::uncertain(&error) => return Err(error),
+        Err(_) => {}
+    }
+    ensure!(
+        !reference.trim().is_empty(),
+        "Name an agent by its process_key or conversation_key"
+    );
+    let history = client.call("list_history", json!({"limit": 2000}))?;
+    let mut found: Vec<Value> = history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["exited"] == true)
+        .filter(|entry| entry["process_key"] == reference || entry["conversation_key"] == reference)
+        .cloned()
+        .collect();
+    match found.len() {
+        0 => bail!(
+            "No live agent or exited conversation has that key; see `muxscope agent list` and `muxscope agent history`"
+        ),
+        1 => Ok(Target::Exited(found.remove(0))),
+        count => bail!("{count} conversations have that key; name one by its process_key"),
+    }
+}
+
+/// How long a resumed conversation has to take input.
+const RESUME_READY: Duration = Duration::from_secs(120);
+
+/// Resumes an exited conversation, once, and returns the new process's handle
+/// once it takes input. Every refusal and failure sends nothing; a resume
+/// that may have started is never asked again, and the prompt is never sent
+/// to anything but the new process of exactly this conversation.
+fn resume_for_input(client: &Client, entry: &Value, deadline: Duration) -> Result<Value> {
+    let id = entry["id"].clone();
+    let key = entry["conversation_key"]
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .context("The exited conversation has no conversation_key; resume it locally")?
+        .to_owned();
+    let previous = entry["process_key"].clone();
+    let provider = entry["provider"].clone();
+    ensure!(
+        entry["resumed"] != true,
+        "That conversation was already resumed; send to its new process (`muxscope agent list`)"
+    );
+    let receipt = client.call("resume_agent", json!({ "id": id })).context(
+        "Resuming the exited conversation failed; the message was not sent. \
+         Check `muxscope agent list` before trying again",
+    )?;
+    let started = Instant::now();
+    loop {
+        let agents = client.call("list_agents", json!({}))?;
+        let matching: Vec<&Value> = agents["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| agent["conversation_key"] == key.as_str())
+            .collect();
+        if let [agent] = matching.as_slice()
+            && agent["process_key"] != previous
+        {
+            ensure!(
+                agent["provider"] == provider
+                    && receipt["server_key"]
+                        .as_str()
+                        .is_none_or(|server| agent["server_key"] == server),
+                "The resumed process differs from its launch; the message was not sent"
+            );
+            ensure!(
+                agent["question_pending"] != true && agent["state"] != "approval",
+                "The resumed conversation asks a question or waits for approval; the message was not sent"
+            );
+            let checked = client.call(
+                "read_agent",
+                json!({"id": agent["id"], "lines": 1, "check_input": true}),
+            )?;
+            if checked["input_ready"] == true && checked["input_blocked_reason"].is_null() {
+                return Ok(agent["id"].clone());
+            }
+            if let Some(reason @ ("approval" | "question_pending")) =
+                checked["input_blocked_reason"].as_str()
+            {
+                bail!("The resumed conversation is blocked ({reason}); the message was not sent");
+            }
+        }
+        ensure!(
+            matching.len() <= 1,
+            "The resumed conversation is ambiguous; the message was not sent"
+        );
+        ensure!(
+            started.elapsed() < deadline,
+            "The conversation resumed but did not take input in time; the message was not sent. \
+             Send it again once `muxscope agent list` shows it ready"
+        );
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
