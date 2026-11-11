@@ -30,7 +30,10 @@ Every step checks before it acts, so rerunning a command that failed finishes it
   and a subuid/subgid range for rootless Podman.
 - Your installed `muxscope`, `muxscope-messaging`, `muxscope-host-tmux`, web client, and
   Claude Code version, copied into their home. Claude runs it as its native install
-  and updates itself there.
+  and updates itself there. Its first run asks nothing: onboarding is marked done, and
+  where their profile uses `--dangerously-skip-permissions` its warning is accepted
+  (`skipDangerousModePermissionPrompt`), each only when unset; `update` sets them for
+  existing people.
 - A config with the next free app port from 8744 and a `public_url` on your tailnet host
   (from your own `[plugins.messaging.app] public_url`, or `--tailnet-host`), the Master
   (with `--dangerously-skip-permissions`, as yours), `[machines] runtime = "podman"`, the Claude

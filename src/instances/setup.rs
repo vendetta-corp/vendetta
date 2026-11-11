@@ -285,6 +285,7 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str, admin: &Admin) -> 
         write_replacing(&home.join(".config/systemd/user").join(name), &text, 0o644)?;
     }
     native_install(&home.join(".claude.json"))?;
+    bypass_warning(home, profile_skips_permissions(&text))?;
     // The Mod first: it makes ~/.claude/skills, where the other skills link.
     crate::claude_install::install_into(
         &home.join(".local/bin/claude"),
@@ -458,15 +459,89 @@ pub(crate) fn git_login(home: &Path, git: super::registry::Git) -> Result<()> {
 }
 
 /// Tell Claude its copied binary is its native install, as its installer
-/// would, only when `installMethod` is missing. The key is inserted as text,
-/// so the rest of the file stays byte for byte; a file that is not a JSON
-/// object is left alone.
+/// would, and that its first run's onboarding (the theme picker) is done, as
+/// a machine's is: each key only when missing.
 fn native_install(path: &Path) -> Result<()> {
-    const ENTRY: &str = "\"installMethod\": \"native\"";
+    with_claude_lock(path, || {
+        json_defaults(
+            path,
+            &[
+                ("installMethod", "\"native\""),
+                ("hasCompletedOnboarding", "true"),
+                ("theme", "\"dark\""),
+            ],
+        )
+    })
+}
+
+/// Their Claude's `settings.json`: where their profile launches Claude with
+/// `--dangerously-skip-permissions`, the warning that flag shows first (its
+/// default answer exits) is accepted, as on a machine; only when missing.
+fn bypass_warning(home: &Path, profile_skips: bool) -> Result<()> {
+    if !profile_skips {
+        return Ok(());
+    }
+    json_defaults(
+        &home.join(".claude/settings.json"),
+        &[("skipDangerousModePermissionPrompt", "true")],
+    )
+}
+
+/// Whether their config launches Claude with `--dangerously-skip-permissions`:
+/// its harness's arguments (the default's included) or the Master's command.
+fn profile_skips_permissions(config: &str) -> bool {
+    const FLAG: &str = "--dangerously-skip-permissions";
+    let Ok(config) = toml::from_str::<crate::config::Config>(config) else {
+        return false;
+    };
+    let harness = config
+        .harnesses
+        .policy(muxscope_protocol::Provider::Claude)
+        .is_ok_and(|policy| policy.arguments.iter().any(|arg| arg == FLAG));
+    let master = config
+        .master
+        .start
+        .is_some_and(|start| start.command.iter().any(|arg| arg == FLAG));
+    harness || master
+}
+
+/// Under Claude's own `<file>.lock` folder, as Claude writes `.claude.json`.
+fn with_claude_lock(path: &Path, write: impl FnOnce() -> Result<()>) -> Result<()> {
+    let lock = path.with_extension("json.lock");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    while let Err(error) = fs::create_dir(&lock) {
+        ensure!(
+            error.kind() == std::io::ErrorKind::AlreadyExists
+                && std::time::Instant::now() < deadline,
+            "{} is locked",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let result = write();
+    let _ = fs::remove_dir(&lock);
+    result
+}
+
+/// Each `(key, JSON value)` missing from the file's object, inserted as text
+/// so the rest of the file stays byte for byte; a key already set, to
+/// anything, stays, and a file that is not a JSON object is left alone.
+fn json_defaults(path: &Path, entries: &[(&str, &str)]) -> Result<()> {
     let current = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return write_replacing(path, &format!("{{\n  {ENTRY}\n}}\n"), 0o600);
+            let entries: Vec<_> = entries
+                .iter()
+                .map(|(key, value)| format!("\"{key}\": {value}"))
+                .collect();
+            return write_replacing(
+                path,
+                &format!("{{\n  {}\n}}\n", entries.join(",\n  ")),
+                0o600,
+            );
         }
         Err(error) => return Err(error.into()),
     };
@@ -474,14 +549,20 @@ fn native_install(path: &Path) -> Result<()> {
         eprintln!("Note: {} is not a JSON object; left as is.", path.display());
         return Ok(());
     };
-    if object.contains_key("installMethod") {
+    let missing: Vec<_> = entries
+        .iter()
+        .filter(|(key, _)| !object.contains_key(*key))
+        .map(|(key, value)| format!("\"{key}\": {value}"))
+        .collect();
+    if missing.is_empty() {
         return Ok(());
     }
     let brace = current.find('{').context("No object")?;
     let separator = if object.is_empty() { "" } else { "," };
     let text = format!(
-        "{}{{\n  {ENTRY}{separator}{}",
+        "{}{{\n  {}{separator}{}",
         &current[..brace],
+        missing.join(",\n  "),
         &current[brace + 1..]
     );
     let mode = fs::metadata(path)?.permissions().mode() & 0o777;
@@ -829,31 +910,45 @@ mod tests {
     }
 
     #[test]
-    fn native_install_is_set_only_when_missing_and_nothing_else_changes() {
+    fn native_install_and_onboarding_are_set_only_when_missing_and_nothing_else_changes() {
         let directory = crate::test_support::tempdir().unwrap();
         let path = directory.path().join(".claude.json");
         native_install(&path).unwrap();
         let fresh: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(fresh, serde_json::json!({"installMethod": "native"}));
+        assert_eq!(
+            fresh,
+            serde_json::json!({
+                "installMethod": "native",
+                "hasCompletedOnboarding": true,
+                "theme": "dark",
+            })
+        );
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        // Theirs: keys, order, and spacing stay; the key goes first.
-        let theirs = "{\"zeta\": 1,\n  \"theme\": \"dark\", \"projects\": {\"/a\": {}}}\n";
+        assert!(!path.with_extension("json.lock").exists());
+        // Theirs: keys, order, and spacing stay; missing keys go first.
+        let theirs = "{\"zeta\": 1,\n  \"theme\": \"light\", \"projects\": {\"/a\": {}}}\n";
         fs::write(&path, theirs).unwrap();
         native_install(&path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(
             text,
-            format!("{{\n  \"installMethod\": \"native\",{}", &theirs[1..])
+            format!(
+                "{{\n  \"installMethod\": \"native\",\n  \"hasCompletedOnboarding\": true,{}",
+                &theirs[1..]
+            )
         );
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["zeta"], 1);
-        assert_eq!(parsed["theme"], "dark");
+        assert_eq!(parsed["theme"], "light");
         // Already set, to anything: untouched.
-        for kept in ["{\"installMethod\": \"global\"}", "not json"] {
+        for kept in [
+            "{\"installMethod\": \"global\", \"hasCompletedOnboarding\": false, \"theme\": \"x\"}",
+            "not json",
+        ] {
             fs::write(&path, kept).unwrap();
             native_install(&path).unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), kept);
@@ -862,8 +957,37 @@ mod tests {
         native_install(&path).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            " {\n  \"installMethod\": \"native\"}\n"
+            " {\n  \"installMethod\": \"native\",\n  \"hasCompletedOnboarding\": true,\n  \"theme\": \"dark\"}\n"
         );
+    }
+
+    #[test]
+    fn the_bypass_warning_is_accepted_only_where_the_profile_skips_permissions() {
+        assert!(profile_skips_permissions(""));
+        assert!(!profile_skips_permissions(
+            "[harnesses.claude]\nargs = []\n"
+        ));
+        assert!(profile_skips_permissions(
+            "[harnesses.claude]\nargs = []\n\n[master]\nproject = \"m\"\n\n[master.start]\n\
+             cwd = \"/\"\ncommand = [\"claude\", \"--dangerously-skip-permissions\"]\n"
+        ));
+        assert!(!profile_skips_permissions("not toml ["));
+        let directory = crate::test_support::tempdir().unwrap();
+        let home = directory.path();
+        let settings = home.join(".claude/settings.json");
+        bypass_warning(home, false).unwrap();
+        assert!(!settings.exists());
+        bypass_warning(home, true).unwrap();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!({"skipDangerousModePermissionPrompt": true})
+        );
+        let theirs = "{\"skipDangerousModePermissionPrompt\": false, \"env\": {}}";
+        fs::write(&settings, theirs).unwrap();
+        bypass_warning(home, true).unwrap();
+        assert_eq!(fs::read_to_string(&settings).unwrap(), theirs);
     }
 
     #[test]
