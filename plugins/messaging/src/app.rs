@@ -253,6 +253,8 @@ pub(crate) struct State {
     /// The chats whose conversation is kept from auto-delete, as the router
     /// last reported them.
     kept: HashSet<String>,
+    /// The chats whose session reloads for the admin's new tools once idle.
+    reloading: HashSet<String>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -285,6 +287,7 @@ pub(crate) struct BoundChat {
     /// The sharer's own conversation key: their reference links name it.
     pub shared_key: Option<String>,
     pub shares: Vec<wire::ShareTo>,
+    pub reload_pending: bool,
 }
 
 /// A chat's place in a team.
@@ -365,6 +368,7 @@ impl Hub {
                 chats: HashMap::new(),
                 muted: HashSet::new(),
                 kept: HashSet::new(),
+                reloading: HashSet::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
                 shared: HashMap::new(),
@@ -804,6 +808,7 @@ impl State {
             pins: self.pins(topic),
             muted: self.muted.contains(&topic.id),
             kept: self.kept.contains(&topic.id),
+            reload_pending: self.reloading.contains(&topic.id),
             deletes_ms: self.deletes.get(&topic.id).copied(),
             machine: self.machines.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
@@ -861,6 +866,7 @@ impl State {
         self.chats.clear();
         let mut muted = HashSet::new();
         let mut kept = HashSet::new();
+        let mut reloading = HashSet::new();
         let mut deletes = HashMap::new();
         let mut machines = HashMap::new();
         let mut declared = HashMap::new();
@@ -884,6 +890,9 @@ impl State {
             if chat.kept {
                 kept.insert(chat.topic.clone());
             }
+            if chat.reload_pending {
+                reloading.insert(chat.topic.clone());
+            }
             if let Some(machine) = chat.machine {
                 machines.insert(chat.topic.clone(), machine);
             }
@@ -904,6 +913,7 @@ impl State {
             .muted
             .symmetric_difference(&muted)
             .chain(self.kept.symmetric_difference(&kept))
+            .chain(self.reloading.symmetric_difference(&reloading))
             .cloned()
             .collect();
         changed.extend(
@@ -929,6 +939,7 @@ impl State {
         );
         self.muted = muted;
         self.kept = kept;
+        self.reloading = reloading;
         self.deletes = deletes;
         changed.extend(
             self.shared
@@ -2902,6 +2913,11 @@ impl Transport for App {
 
     fn create_group(&mut self, project: &str) -> Result<String> {
         let mut state = self.hub.lock();
+        // A project has one group: the app may have made it already, as for a
+        // project shared with this person before any of its agents ran.
+        if let Some(id) = state.group_of(project) {
+            return Ok(id);
+        }
         let id = format!("g{}", state.next_id());
         state.persisted.groups.insert(id.clone(), project.into());
         state.save()?;
@@ -3077,6 +3093,7 @@ impl Transport for App {
                     shared: chat.shared.clone(),
                     shared_key: chat.shared_key.clone(),
                     shares: chat.shares.clone(),
+                    reload_pending: chat.reload_pending,
                 })
             })
             .collect();

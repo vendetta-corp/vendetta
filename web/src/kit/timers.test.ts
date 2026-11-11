@@ -5,7 +5,7 @@ import { fromWire } from "./models";
 import { countdown, elapsed, isQuiet, parseTimer, secondsLeft } from "./timers";
 import type * as Wire from "./wire";
 
-const topic: Wire.Topic = { id: "t1", title: "coach", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false };
+const topic: Wire.Topic = { id: "t1", title: "coach", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false };
 const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
 const timer = (state: Wire.TimerState, endsMs: number, fields: Partial<Wire.Message> = {}): Wire.Message => ({
   id: "50",

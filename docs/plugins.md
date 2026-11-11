@@ -102,14 +102,22 @@ until you pick it.
   with Claude's own sign-in (`oauth`) or the old SSE transport can't be shared. **A shared
   server acts as you**: whoever you share it with can do with it what you can.
 - Your changes reach everyone at once, with no restart: a new skill or server shows in the
-  picker; an edited skill is copied again and each idle session reloads its plugins; a
+  picker; an edited skill is copied again and each idle session reloads its plugins, and the
+  model of a running session is told of skills that came or went before its next prompt; a
   changed server is restarted and the bridge tells Claude to list its tools again; a
-  removed one goes. A running conversation gets a newly shared server only once reloaded:
+  removed one goes, and once it has been gone a minute it is unpicked everywhere, so adding
+  it back shares it with no one until you pick it again. A running conversation gets a newly shared server only once reloaded:
   People's "Reload their sessions" (or `muxscope instance reload NAME`) runs
   `/reload-plugins --force` in each of their sessions that predate it, once idle, never one
   working, asking, or awaiting approval, and their chat says "Reloaded to pick up new tools
-  from YOU". Their next message in it is not cached.
-- A person's own skill or server of the same name wins: yours is left out for them.
+  from YOU". Their next message in it is not cached. A session it cannot reach (no Mod
+  connection, or the reload is refused or never confirmed) gets "Restart this conversation
+  to use the new tools from YOU" in its chat instead, once.
+- People's picker says how many of their sessions (host and machines) use each shared
+  server now.
+- A person's own skill or server of the same name wins: yours is left out for them. The same
+  holds in each machine, theirs and your container projects': one with its own of a name
+  keeps it, and the picker says where.
 
 ### Tailscale
 

@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -7,7 +7,7 @@ import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, reloadWords, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -509,6 +509,11 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             {info?.kept && (
               <span className="chat__chip" role="img" aria-label="Kept" title="Kept: never deleted automatically">
                 <Chip active icon={<Bookmark size={12} aria-hidden />}>Kept</Chip>
+              </span>
+            )}
+            {info?.reloadPending && (
+              <span className="chat__chip" role="img" aria-label={reloadWords(simple).label} title={reloadWords(simple).title}>
+                <Chip icon={<RefreshCw size={12} aria-hidden />}>Updating tools</Chip>
               </span>
             )}
             {busy && <Spinner size={13} label={busy} className="chat__busy" />}

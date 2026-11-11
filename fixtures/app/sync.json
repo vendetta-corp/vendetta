@@ -142,6 +142,7 @@
           "master": true,
           "muted": false,
           "read": "0",
+          "reload_pending": false,
           "state": "idle",
           "title": "Master"
         },
@@ -154,6 +155,7 @@
           "master": false,
           "muted": false,
           "read": "0",
+          "reload_pending": false,
           "state": "running",
           "title": "Fix it"
         },
@@ -166,6 +168,7 @@
           "master": false,
           "muted": false,
           "read": "0",
+          "reload_pending": false,
           "state": "idle",
           "title": "Review"
         },
@@ -178,6 +181,7 @@
           "master": false,
           "muted": false,
           "read": "0",
+          "reload_pending": false,
           "state": "starting",
           "title": "Resumed"
         }
@@ -195,6 +199,7 @@
         "master": false,
         "muted": false,
         "read": "0",
+        "reload_pending": false,
         "state": "idle",
         "title": "Fix it"
       },

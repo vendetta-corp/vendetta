@@ -3607,6 +3607,7 @@ mod tests {
             shared: None,
             shared_key: None,
             shares: Vec::new(),
+            reload_pending: false,
         }]);
         client.send(&destination(), &text).unwrap();
         let image = Image::from_bytes(png()).unwrap();

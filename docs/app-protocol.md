@@ -68,7 +68,7 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,deletes_ms?,machine?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managed_by?,read,created_ms,avatar?,tools?,pins?,muted,kept,reload_pending,deletes_ms?,machine?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -102,6 +102,10 @@ Events (`type`):
   auto-delete never removes it. `deletes_ms`, on a stopped conversation only
   while auto-delete is on and would remove it, is when it will; clients show
   "Deletes in …" from it, and a bookmark glyph on kept chats' rows and header.
+  `reload_pending`, always present, is live state: the session reloads for new tools
+  the admin shared once it is idle (it is working, asking, or waiting on approval
+  now). Clients show a small quiet marker on the chat's row and header ("Updating
+  tools" where words are shown), never as a state of its own.
   `declared` `{folder,id,paused,failed?}`, only for an agent a project's
   [`muxscope.toml`](project-file.md) declares: it always runs, a stop pauses it,
   and `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a

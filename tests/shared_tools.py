@@ -15,7 +15,9 @@ picked; a picked skill is copied into ana's plugin and a picked server bridged,
 run as the admin with the admin's environment and headers, which never reach
 her side; a skill holding a secret is never shared; the admin's changes reach
 her without restarts (a new skill listed, an edited one copied again, a changed
-server listed again through `list_changed`, a removed one empty and refused);
+server listed again through `list_changed`, a removed one empty and refused,
+and unpicked once gone past the grace, so adding it back shares nothing, while
+a config caught half-written unpicks nothing);
 her own skill of a name wins over the admin's; everyone's picks reach her and
 bo but ana's alone never reach bo; her Connections list what she is given; a
 reload asked for her answers; unsharing takes it away; and no mark or token
@@ -163,7 +165,8 @@ def main():
         env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                    XDG_RUNTIME_DIR=str(runtime_dir), CLAUDE_CONFIG_DIR=str(home / 'claude'),
                    MUXSCOPE_CLAUDE_ROOT_TEST=str(targets_root),
-                   MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': seam}))
+                   MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': seam}),
+                   MUXSCOPE_SHARE_GRACE_TEST='5')
         (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
         (home / 'state').chmod(0o700)
         (home / 'claude/skills').mkdir(parents=True)
@@ -242,6 +245,18 @@ claude_json = "{claude_json}"
         print('PASS a picked skill is copied for ana and picked servers run as the admin, with the admin\'s '
               'environment and headers, which never reach her side')
 
+        in_use = lambda: next((t.get('mcp_in_use') for t in georgi.call('claude_login')['targets']
+                               if t['id'] == 'instance:ana'), None)
+        wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
+        second = Bridge(sockets['stand'], envs['ana'])
+        bridges.append(second)
+        second.start()
+        wait(lambda: in_use() == {'stand': 2, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
+        second.close()
+        bridges.remove(second)
+        wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
+        print('PASS the proxy counts each shared server\'s sessions on ana\'s side, counts only')
+
         given = next(p for p in ana.call('providers')['providers'] if p['id'] == 'shared-tools')
         assert given['origin'] == 'admin' and given['name'] == 'Shared by Georgi', given
         assert sorted(item['id'] for item in given['items']) == ['mcp:stand', 'mcp:web', 'skill:notes'], given
@@ -272,6 +287,23 @@ claude_json = "{claude_json}"
         assert 'not shared' in refused['error']['message'], refused
         assert not any(s['name'] == 'web' for s in georgi.call('share_items')['mcp'])
         print('PASS a server the admin removes leaves ana: empty, refused, and gone from her plugin')
+
+        picks_file = scratch / 'georgi/state/muxscope/shared-items.json'
+        picked = lambda: json.loads(picks_file.read_text())['people'].get('ana', {}).get('mcp', [])
+        wait(lambda: 'web' not in picked(), 'a deleted server stayed picked', timeout=45)
+        assert 'stand' in picked(), picked()
+        servers(mark='SECOND-MARK')
+        wait(lambda: any(s['name'] == 'web' for s in georgi.call('share_items')['mcp']),
+             'the server added back never reached the picker', timeout=15)
+        time.sleep(5)
+        assert set(mcp_of(ana_plugin)) == {'stand'}, 'a deleted server added back was shared again unasked'
+        claude_json.write_text('{"mcpServers": {"sta')
+        time.sleep(25)
+        assert picked() == ['stand'] and set(mcp_of(ana_plugin)) == {'stand'}, \
+            'a config caught half-written unpicked or unshared a server'
+        servers(mark='SECOND-MARK')
+        print('PASS a deleted server is unpicked after the grace, so adding it back shares nothing; '
+              'a config caught half-written unpicks nothing')
 
         skill(scratch / 'ana/claude/skills', 'notes', 'Her own notes')
         wait(lambda: skills_of(ana_plugin) == [], 'the admin\'s notes stayed beside ana\'s own', timeout=40)
