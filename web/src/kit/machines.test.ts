@@ -6,7 +6,7 @@ import { parseOverview } from "./overview";
 import { parseHistory, shownEntry } from "./support";
 import type * as Wire from "./wire";
 
-const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "fixer", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
+const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "fixer", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
 const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "fixer", provider: "claude", project: "groceries", state: "idle", updated_ms: 0, conversation_key: "k1", kept: false, ...fields });
 
 describe("project machines", () => {
