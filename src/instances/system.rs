@@ -124,6 +124,12 @@ impl System {
 
     fn wait(&self, wait: &Wait) -> Result<()> {
         match wait {
+            Wait::Master(name) => {
+                ensure!(
+                    poll(60, || super::master_listed(name)),
+                    "Gave up after 60 s: {wait}"
+                );
+            }
             Wait::Endpoint(port) => {
                 let port = *port;
                 ensure!(poll(30, || endpoint_up(port)), "Gave up after 30 s: {wait}");
@@ -398,12 +404,17 @@ pub(crate) enum Wait {
         id: String,
         served: bool,
     },
+    /// Their worker listing their Master.
+    Master(String),
 }
 
 impl fmt::Display for Wait {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Wait::Endpoint(port) => write!(f, "(wait ≤30 s for http://127.0.0.1:{port}/)"),
+            Wait::Master(name) => {
+                write!(f, "(wait ≤60 s for {name}'s worker to list their Master)")
+            }
             Wait::Tailnet { id, served: true } => {
                 write!(f, "(wait ≤60 s for the Tailscale plugin to serve {id})")
             }
