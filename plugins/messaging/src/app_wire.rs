@@ -1032,6 +1032,10 @@ pub struct InstanceProject {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<AgentMachine>,
+    /// Its machine runs on an image an earlier install built: true until it
+    /// is recreated, which an update does only for a stopped one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_image: Option<bool>,
 }
 
 /// A new instance's pairing code, to hand over.

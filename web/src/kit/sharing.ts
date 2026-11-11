@@ -172,6 +172,7 @@ export const STEP_LABEL: Record<string, string> = {
   serve: "Serve their apps",
   // Updating a person.
   installed: "Check what is installed",
+  machines: "Update their machines",
   // Removing a person.
   removing: "Mark them as leaving",
   processes: "Stop their processes",

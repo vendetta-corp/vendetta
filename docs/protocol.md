@@ -399,7 +399,7 @@ absent for the host's own:
 
 | Method | Notes |
 |---|---|
-| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `muxscope machine image build` made last; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
+| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `muxscope machine image build` made last and that image is what this install builds; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
 
 ### Methods
 
@@ -659,7 +659,7 @@ otherwise, changing nothing). A paired app device of the admin can therefore cau
 
 | Method | Notes |
 |---|---|
-| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?, providers}]}`: the registry, with each person's project names and machine states over the link; never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
+| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?, providers}]}`: the registry, with each person's project names and machine states over the link (`old_image` when a machine runs on an image an earlier install built); never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
 | `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |

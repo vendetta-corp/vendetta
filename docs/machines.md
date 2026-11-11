@@ -82,11 +82,12 @@ project already has it, which the refusal names.
 | Command | Does |
 |---|---|
 | `muxscope machine image build [--claude VERSION]` | Builds the image with this install's Muxscope. |
+| `muxscope machine image refresh` | Builds it again when this install's differs from the last built (keeping a pinned Claude), and recreates stopped machines onto it; running ones are named, never stopped. |
 | `muxscope machine create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container. |
 | `muxscope machine start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
 | `muxscope machine recreate NAME [--stop]` | Moves a stopped machine onto the current image, keeping its login, history, and clone. |
 | `muxscope machine remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
-| `muxscope machine status [NAME] [--json]` | State, image, memory, link, agents, and unfetched branches. |
+| `muxscope machine status [NAME] [--json]` | State, image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
 | `muxscope machine login NAME` | Runs `claude` inside, for `/login`: only for an instance with its own Claude account. |
 | `muxscope machine fetch NAME` | Brings the machine's branches into your repo as `refs/remotes/machine/*`. |
 | `muxscope machine update NAME [REF]` | Sends your `REF` (default: your current branch) into the machine. |

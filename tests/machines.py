@@ -775,6 +775,35 @@ print(",".join(reached))
         built.write_text(real)
         print('PASS recreate checks the image before it removes anything')
 
+        # An image an earlier install built reads stale, and refresh builds this install's.
+        image_id = json.loads(real)['id']
+        built.write_text(json.dumps({'tag': 'muxscope-test-machine:0.0.0-000000', 'id': image_id}))
+        assert 'image stale' in run([*cli, 'status', name], env=env).stdout
+        run([*cli, 'image', 'refresh'], env=env, timeout=900)
+        assert json.loads(built.read_text())['tag'] == tag, built.read_text()
+        assert 'image current' in run([*cli, 'status', name], env=env).stdout
+        # A running machine on another image is named, never stopped; a stopped one is recreated.
+        real = built.read_text()
+        built.write_text(json.dumps({'tag': tag, 'id': 'sha256:' + '0' * 64}))
+        refreshed = run([*cli, 'image', 'refresh'], env=env, timeout=300)
+        assert f'{name} runs on an old image' in refreshed.stdout, refreshed.stdout
+        state = run([runtime, 'container', 'inspect', '--format', '{{.State.Running}}', container]).stdout
+        assert state.strip() == 'true', state
+        run([*cli, 'stop', name], env=env, timeout=300)
+        built.write_text(real)
+        before = run([runtime, 'container', 'inspect', '--format', '{{.Id}}', container]).stdout.strip()
+        built.write_text(json.dumps({'tag': tag, 'id': 'sha256:' + '0' * 64}))
+        refreshed = run([*cli, 'image', 'refresh'], env=env, timeout=300)
+        assert f'Recreated {name}' in refreshed.stdout, refreshed.stdout
+        after = run([runtime, 'container', 'inspect', '--format', '{{.Id}}', container]).stdout.strip()
+        assert after != before, 'the stopped machine was not recreated'
+        built.write_text(real)
+        refreshed = run([*cli, 'image', 'refresh'], env=env, timeout=300)
+        assert 'Recreated' not in refreshed.stdout and 'old image' not in refreshed.stdout, refreshed.stdout
+        run([*cli, 'start', name], env=env, timeout=300)
+        wait(lambda: run([*inside, 'true'], check=False).returncode == 0, 'the refreshed machine')
+        print('PASS refresh builds this install\'s image, recreates a stopped machine, names a running one')
+
         run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
              'commit', '-q', '--allow-empty', '-m', 'unfetched'], check=False)
         refused = run([*cli, 'remove', name, '--purge'], env=env, check=False)

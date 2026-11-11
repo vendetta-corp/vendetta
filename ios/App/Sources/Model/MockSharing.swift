@@ -23,7 +23,7 @@ final class MockSharing: @unchecked Sendable {
 
     // The worker's own steps (src/admin, src/machines/container.rs).
     static let instanceSteps = ["record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve", "ready"]
-    static let updateSteps = ["copy", "setup", "restart", "installed"]
+    static let updateSteps = ["copy", "setup", "restart", "machines", "installed"]
     static let removeSteps = ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]
     static let projectSteps = ["config", "image", "clone", "claude", "create", "restart", "ready"]
     static let projectRemoveSteps = ["shares", "container", "forget"]

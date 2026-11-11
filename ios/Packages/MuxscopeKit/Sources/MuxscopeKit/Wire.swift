@@ -865,10 +865,14 @@ public struct WireJob: Codable, Equatable, Sendable {
 public struct WireInstanceProject: Codable, Equatable, Sendable {
 	public let name: String
 	public let machine: WireAgentMachine?
+	/// Its machine runs on an image an earlier install built: true until it
+	/// is recreated, which an update does only for a stopped one.
+	public let old_image: Bool?
 
-	public init(name: String, machine: WireAgentMachine?) {
+	public init(name: String, machine: WireAgentMachine?, old_image: Bool?) {
 		self.name = name
 		self.machine = machine
+		self.old_image = old_image
 	}
 }
 

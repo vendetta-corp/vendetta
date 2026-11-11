@@ -521,6 +521,11 @@ export interface Job {
 export interface InstanceProject {
 	name: string;
 	machine?: AgentMachine;
+	/**
+	 * Its machine runs on an image an earlier install built: true until it
+	 * is recreated, which an update does only for a stopped one.
+	 */
+	old_image?: boolean;
 }
 
 /**
