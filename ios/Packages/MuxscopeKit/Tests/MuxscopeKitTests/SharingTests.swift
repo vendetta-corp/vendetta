@@ -245,8 +245,8 @@ final class SharingTests: XCTestCase {
             (.projectCreate, ["config", "image", "clone", "claude", "create", "restart", "ready"]),
             (.projectRemove, ["shares", "container", "forget"]),
             (.machineRecreate, ["recreate"]),
-            (.instanceAdd, ["record", "units", "folder", "worker", "serve", "ready", "master"]),
-            (.instanceUpdate, ["units", "folder", "restart", "machines"]),
+            (.instanceAdd, ["record", "units", "folder", "worker", "serve", "ready", "image", "master"]),
+            (.instanceUpdate, ["image", "units", "folder", "restart", "machines"]),
             (.instanceRemove, ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]),
         ]
         for (kind, steps) in jobs {
