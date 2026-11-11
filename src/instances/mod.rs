@@ -2032,9 +2032,19 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(status, Status::Todo);
-        assert!(!shown.iter().any(|line| line.contains("project add")), "{shown:?}");
-        assert!(shown.iter().any(|line| line.contains("agent create --project master")));
-        assert!(shown.last().unwrap().contains("to list their Master"), "{shown:?}");
+        assert!(
+            !shown.iter().any(|line| line.contains("project add")),
+            "{shown:?}"
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|line| line.contains("agent create --project master"))
+        );
+        assert!(
+            shown.last().unwrap().contains("to list their Master"),
+            "{shown:?}"
+        );
         let (status, _) = master(&Seen {
             master: true,
             master_agent: true,
