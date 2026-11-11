@@ -779,9 +779,14 @@ print(",".join(reached))
         image_id = json.loads(real)['id']
         built.write_text(json.dumps({'tag': 'muxscope-test-machine:0.0.0-000000', 'id': image_id}))
         assert 'image stale' in run([*cli, 'status', name], env=env).stdout
-        run([*cli, 'image', 'refresh'], env=env, timeout=900)
+        refreshed = run([*cli, 'image', 'refresh'], env=env, timeout=900)
         assert json.loads(built.read_text())['tag'] == tag, built.read_text()
-        assert 'image current' in run([*cli, 'status', name], env=env).stdout
+        # The running machine stays on what it runs: current only if the build made the same image.
+        running_image = run([runtime, 'container', 'inspect', '--format', '{{.Image}}', container]).stdout.strip()
+        same = json.loads(built.read_text())['id'] == running_image
+        status = json.loads(run([*cli, 'status', name, '--json'], env=env).stdout)['machines'][0]
+        assert status['image_current'] is same and status['state'] == 'running', (status, same)
+        assert same or f'{name} runs on an old image' in refreshed.stdout, refreshed.stdout
         # A running machine on another image is named, never stopped; a stopped one is recreated.
         real = built.read_text()
         built.write_text(json.dumps({'tag': tag, 'id': 'sha256:' + '0' * 64}))
