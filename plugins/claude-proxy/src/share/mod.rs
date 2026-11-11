@@ -1,0 +1,236 @@
+//! The admin's skills and MCP servers, shared with the targets the admin
+//! picked them for: read and watched here as the admin (`inventory`), never a
+//! skill holding secrets (`scan`), copied into each target's plugin folder
+//! (`deliver`), and each picked server bridged on the target's own socket,
+//! run as the admin (`bridge`).
+pub mod bridge;
+pub mod deliver;
+pub mod inventory;
+pub mod scan;
+
+use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, remove_stale, stop_listener};
+use anyhow::Result;
+use inventory::{Inventory, Paths, Reader, State};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{Arc, RwLock},
+    time::{Duration, Instant},
+};
+
+/// Each Claude session holds one connection per server for its lifetime.
+const LIMITS: Limits = Limits {
+    per_target: 16,
+    per_uid: 64,
+    in_all: 256,
+};
+/// How often the admin's skills and servers are read again: unchanged
+/// skills cost a look at their folders only.
+pub const REREAD: Duration = Duration::from_secs(3);
+
+/// `[plugins.claude-proxy.share]`: where the admin's skills and servers are
+/// read, and files the admin cleared after the scan flagged them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub claude_dir: Option<PathBuf>,
+    pub agents_dir: Option<PathBuf>,
+    pub claude_json: Option<PathBuf>,
+    pub reviewed: Vec<String>,
+}
+
+fn expand(path: Option<&Path>, default: &str, home: &Path) -> PathBuf {
+    let path = path.unwrap_or(Path::new(default));
+    match path.strip_prefix("~") {
+        Ok(rest) => home.join(rest),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+impl Settings {
+    pub fn paths(&self, home: &Path) -> Paths {
+        Paths {
+            claude_dir: expand(self.claude_dir.as_deref(), "~/.claude", home),
+            agents_dir: expand(self.agents_dir.as_deref(), "~/.agents", home),
+            claude_json: expand(self.claude_json.as_deref(), "~/.claude.json", home),
+            reviewed: self.reviewed.clone(),
+        }
+    }
+}
+
+/// What the worker picked for one target, by name.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Picked {
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub mcp: Vec<String>,
+}
+
+/// One target's share as served now.
+#[derive(Default)]
+pub struct Served {
+    delivered: Option<(Vec<String>, String, String)>,
+    servers: BTreeMap<String, (String, Listener)>,
+    pub error: Option<String>,
+}
+
+pub struct Sharing {
+    paths: Paths,
+    reader: Reader,
+    inventory: Arc<RwLock<Inventory>>,
+    read_at: Option<Instant>,
+    reported: String,
+    slots: Arc<Slots>,
+    cwd: PathBuf,
+    my_uid: u32,
+}
+
+impl Sharing {
+    pub fn new(settings: &Settings, home: &Path, state: &Path, my_uid: u32) -> Self {
+        Self {
+            paths: settings.paths(home),
+            reader: Reader::default(),
+            inventory: Arc::default(),
+            read_at: None,
+            reported: String::new(),
+            slots: Slots::new(LIMITS),
+            cwd: state.join("claude-proxy/mcp"),
+            my_uid,
+        }
+    }
+
+    /// Reads the admin's skills and servers again when due; returns the
+    /// report for the worker when what it shows changed.
+    pub fn refresh(&mut self) -> Option<Value> {
+        if self.read_at.is_some_and(|at| at.elapsed() < REREAD) {
+            return None;
+        }
+        self.read_at = Some(Instant::now());
+        let inventory = self.reader.read(&self.paths);
+        let report = inventory.report();
+        *self.inventory.write().unwrap() = inventory;
+        let text = report.to_string();
+        (text != self.reported).then(|| {
+            self.reported = text;
+            report
+        })
+    }
+
+    /// Brings one target's folder and bridges to what is picked for it.
+    pub fn sync(&self, served: &mut Served, spot: &Spot, picked: &Picked, bridge_path: &Path) {
+        let inventory = self.inventory.read().unwrap();
+        let skills: Vec<&inventory::Skill> = picked
+            .skills
+            .iter()
+            .filter_map(|name| inventory.skills.get(name))
+            .filter(|skill| skill.state == State::Ok)
+            .collect();
+        let servers: Vec<&inventory::Server> = picked
+            .mcp
+            .iter()
+            .filter_map(|name| inventory.servers.get(name))
+            .filter(|server| server.state == State::Ok)
+            .collect();
+        let (skill_digest, server_digest) = deliver::digests(&skills, &servers);
+        let names: Vec<String> = servers.iter().map(|server| server.name.clone()).collect();
+        let key = (names, skill_digest, server_digest);
+        let own = spot.uid == self.my_uid;
+        if served.delivered.as_ref() != Some(&key) || served.error.is_some() {
+            let place = deliver::Place {
+                dir: &spot.dir,
+                inside: &spot.inside,
+                own,
+                bridge: bridge_path,
+            };
+            match deliver::sync(&place, &skills, &servers) {
+                Ok(_) => {
+                    served.delivered = Some(key);
+                    served.error = None;
+                }
+                Err(error) => {
+                    eprintln!("muxscope-claude-proxy: {}: shared: {error:#}", spot.id);
+                    served.error = Some(format!("shared: {error:#}"));
+                    return;
+                }
+            }
+        }
+        // Bridges: a changed definition restarts its socket, which ends its
+        // connections; each target's bridge connects again to the new one.
+        let wanted: BTreeMap<String, String> = servers
+            .iter()
+            .map(|server| (server.name.clone(), server.hash.clone()))
+            .collect();
+        let stale: Vec<String> = served
+            .servers
+            .iter()
+            .filter(|(name, (hash, _))| wanted.get(name.as_str()) != Some(hash))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in stale {
+            if let Some((_, listener)) = served.servers.remove(&name) {
+                stop_listener(listener);
+            }
+            remove_stale(&spot.dir, &deliver::socket(&name));
+        }
+        drop(inventory);
+        for (name, hash) in wanted {
+            if served.servers.contains_key(&name) {
+                continue;
+            }
+            match self.bridge(spot, &name) {
+                Ok(listener) => {
+                    served.servers.insert(name, (hash, listener));
+                }
+                Err(error) => {
+                    eprintln!("muxscope-claude-proxy: {}: {name}: {error:#}", spot.id);
+                    served.error = Some(format!("{name}: {error:#}"));
+                }
+            }
+        }
+    }
+
+    fn bridge(&self, spot: &Spot, name: &str) -> Result<Listener> {
+        let cwd = self.cwd.join(name);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&cwd)?;
+        std::fs::set_permissions(&cwd, std::fs::Permissions::from_mode(0o700))?;
+        let inventory = self.inventory.clone();
+        let (server_name, id) = (name.to_owned(), spot.id.clone());
+        let handler: Handler = Arc::new(move |stream| {
+            // The definition as it is now, read at each connection.
+            let server = inventory.read().unwrap().servers.get(&server_name).cloned();
+            let Some(server) = server.filter(|server| server.state == State::Ok) else {
+                return;
+            };
+            if let Err(error) = bridge::serve(stream, &server, &cwd) {
+                crate::listen::quiet_error(&format!("{id} {server_name}"), &error);
+            }
+        });
+        listen(
+            spot,
+            &deliver::socket(name),
+            &self.slots,
+            self.my_uid,
+            None,
+            handler,
+        )
+    }
+
+    /// The target is gone or its plugin ends: its bridges stop.
+    pub fn stop(served: Served) {
+        for (_, (_, listener)) in served.servers {
+            stop_listener(listener);
+        }
+    }
+
+    /// How many bridges a target serves now.
+    pub fn bridges(served: &Served) -> usize {
+        served.servers.len()
+    }
+}

@@ -1,0 +1,511 @@
+//! The admin's skills and MCP servers, shared one by one: nothing is shared
+//! until the admin picks it for a person, for everyone, or for the admin's own
+//! container projects. The exception to people having the admin's
+//! capabilities by default.
+//!
+//! The `claude-proxy` plugin reads the admin's skills and servers and reports
+//! their names, descriptions, and states (`share_items_report`); the picks
+//! live in `shared-items.json`; each Claude proxy target carries what is
+//! picked for it (`claude_proxy_targets`), which the plugin delivers and
+//! bridges. A definition (command, env, URL, headers) never reaches here.
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
+
+pub const PROVIDER: &str = "shared-tools";
+/// The admin's own container projects, picked like a person.
+pub const MACHINES: &str = "_machines";
+const FILE: &str = "shared-items.json";
+/// Report bounds: the admin may have many skills.
+const MAX_ITEMS: usize = 2000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Skill,
+    Mcp,
+}
+
+impl Kind {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "skill" | "skills" => Some(Self::Skill),
+            "mcp" | "server" => Some(Self::Mcp),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Skill => "skill",
+            Self::Mcp => "mcp",
+        }
+    }
+
+    fn shown(self) -> &'static str {
+        match self {
+            Self::Skill => "Skill",
+            Self::Mcp => "MCP server",
+        }
+    }
+}
+
+/// Names picked, by kind.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Set {
+    #[serde(default)]
+    pub skills: BTreeSet<String>,
+    #[serde(default)]
+    pub mcp: BTreeSet<String>,
+}
+
+impl Set {
+    fn of(&mut self, kind: Kind) -> &mut BTreeSet<String> {
+        match kind {
+            Kind::Skill => &mut self.skills,
+            Kind::Mcp => &mut self.mcp,
+        }
+    }
+
+    fn has(&self, kind: Kind, name: &str) -> bool {
+        match kind {
+            Kind::Skill => self.skills.contains(name),
+            Kind::Mcp => self.mcp.contains(name),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.skills.is_empty() && self.mcp.is_empty()
+    }
+}
+
+/// What the admin picked: for everyone, for each person, and for the
+/// admin's own container projects.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Picks {
+    #[serde(default)]
+    pub everyone: Set,
+    #[serde(default)]
+    pub people: BTreeMap<String, Set>,
+    #[serde(default)]
+    pub machines: Set,
+}
+
+fn path(state: &Path) -> PathBuf {
+    state.join(FILE)
+}
+
+pub fn load(state: &Path) -> Result<Picks> {
+    match std::fs::read(path(state)) {
+        Ok(raw) => serde_json::from_slice(&raw).context("Read shared-items.json"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Picks::default()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn change(state: &Path, edit: impl FnOnce(&mut Picks)) -> Result<Picks> {
+    muxscope_protocol::private_state_directory(state)?;
+    let _lock = muxscope_protocol::lock_state_file(state, "shared-items.lock")?
+        .context("Another change to the shared items is being saved; try again")?;
+    let mut picks = load(state)?;
+    edit(&mut picks);
+    crate::instances::setup::write_replacing(
+        &path(state),
+        &format!("{}\n", serde_json::to_string_pretty(&picks)?),
+        0o600,
+    )?;
+    Ok(picks)
+}
+
+/// The plugin's latest report: `{skills, mcp}`, each item `{id, name,
+/// description?, transport?, source, state, reason?}`.
+fn reports() -> &'static Mutex<Option<Value>> {
+    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    REPORT.get_or_init(Mutex::default)
+}
+
+fn valid_item(item: &Value, kind: Kind) -> bool {
+    let Some(fields) = item.as_object() else {
+        return false;
+    };
+    let text = |key: &str, max: usize| item[key].as_str().is_some_and(|text| text.len() <= max);
+    let known = fields.keys().all(|key| {
+        matches!(
+            (kind, key.as_str()),
+            (_, "id" | "name" | "source" | "state" | "reason")
+                | (Kind::Skill, "description")
+                | (Kind::Mcp, "transport")
+        )
+    });
+    known
+        && text("id", 64)
+        && item["id"] == item["name"]
+        && text("source", 128)
+        && matches!(item["state"].as_str(), Some("ok" | "refused"))
+        && (item["reason"].is_null() || text("reason", 400))
+        && match kind {
+            Kind::Skill => item["description"].is_null() || text("description", 1200),
+            Kind::Mcp => matches!(item["transport"].as_str(), Some("stdio" | "http" | "sse")),
+        }
+}
+
+/// The plugin's report, kept until the next. Returns whether it changed.
+pub fn report(value: Value) -> Result<bool> {
+    let valid = value.as_object().is_some_and(|map| map.len() == 2)
+        && [(Kind::Skill, "skills"), (Kind::Mcp, "mcp")]
+            .into_iter()
+            .all(|(kind, key)| {
+                value[key].as_array().is_some_and(|items| {
+                    items.len() <= MAX_ITEMS && items.iter().all(|item| valid_item(item, kind))
+                })
+            });
+    ensure!(
+        valid,
+        "share_items_report takes {{skills, mcp}} of names and states"
+    );
+    let mut kept = reports().lock().unwrap();
+    let changed = kept.as_ref() != Some(&value);
+    *kept = Some(value);
+    Ok(changed)
+}
+
+/// The plugin ended: its report goes with it.
+pub fn forget() -> bool {
+    reports().lock().unwrap().take().is_some()
+}
+
+fn items(kind: Kind) -> Vec<Value> {
+    let key = match kind {
+        Kind::Skill => "skills",
+        Kind::Mcp => "mcp",
+    };
+    reports()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|report| report[key].as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn shareable(kind: Kind) -> BTreeSet<String> {
+    items(kind)
+        .into_iter()
+        .filter(|item| item["state"] == "ok")
+        .filter_map(|item| item["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Names a person's own skills or servers already use, as their worker
+/// last said: theirs win, so these are left out for them.
+fn clashes() -> &'static Mutex<BTreeMap<String, Set>> {
+    static CLASHES: OnceLock<Mutex<BTreeMap<String, Set>>> = OnceLock::new();
+    CLASHES.get_or_init(Mutex::default)
+}
+
+/// Returns whether it changed.
+pub fn set_clashes(person: &str, set: Set) -> bool {
+    let mut known = clashes().lock().unwrap();
+    known.insert(person.to_owned(), set.clone()) != Some(set)
+}
+
+/// The names picked for `person` (or [`MACHINES`]) that the plugin can
+/// share now, without those clashing with their own.
+pub fn picked_for(person: &str) -> Set {
+    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    picked_from(&picks, person)
+}
+
+fn picked_from(picks: &Picks, person: &str) -> Set {
+    let mut set = if person == MACHINES {
+        picks.machines.clone()
+    } else {
+        let mut set = picks.people.get(person).cloned().unwrap_or_default();
+        set.skills.extend(picks.everyone.skills.iter().cloned());
+        set.mcp.extend(picks.everyone.mcp.iter().cloned());
+        set
+    };
+    let (skills, servers) = (shareable(Kind::Skill), shareable(Kind::Mcp));
+    set.skills.retain(|name| skills.contains(name));
+    set.mcp.retain(|name| servers.contains(name));
+    if let Some(theirs) = clashes().lock().unwrap().get(person) {
+        set.skills.retain(|name| !theirs.skills.contains(name));
+        set.mcp.retain(|name| !theirs.mcp.contains(name));
+    }
+    set
+}
+
+/// What is picked for `person` before their own clashes are left out: the
+/// names their worker is asked whether they have their own of.
+pub fn requested_for(person: &str) -> Set {
+    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    let mut set = picks.people.get(person).cloned().unwrap_or_default();
+    set.skills.extend(picks.everyone.skills.iter().cloned());
+    set.mcp.extend(picks.everyone.mcp.iter().cloned());
+    set
+}
+
+fn item_id(id: &str) -> Result<(Kind, &str)> {
+    let (kind, name) = id
+        .split_once(':')
+        .with_context(|| format!("unknown_item: {id} is not a shared item"))?;
+    let kind = Kind::parse(kind).with_context(|| format!("unknown_item: {id}"))?;
+    Ok((kind, name))
+}
+
+fn known(kind: Kind, name: &str) -> Result<()> {
+    ensure!(
+        items(kind).iter().any(|item| item["name"] == name),
+        "unknown_item: {name} is not one of your {}s",
+        kind.shown().to_lowercase()
+    );
+    Ok(())
+}
+
+/// Turns one item on or off for a person or [`MACHINES`]. An item no longer
+/// shown can still be turned off.
+pub fn set(person: &str, id: &str, on: bool) -> Result<()> {
+    let (kind, name) = item_id(id)?;
+    if on {
+        known(kind, name)?;
+    }
+    let person = person.to_owned();
+    change(&muxscope_protocol::state_directory(), |picks| {
+        let set = if person == MACHINES {
+            &mut picks.machines
+        } else {
+            picks.people.entry(person).or_default()
+        };
+        if on {
+            set.of(kind).insert(name.to_owned());
+        } else {
+            set.of(kind).remove(name);
+        }
+    })?;
+    Ok(())
+}
+
+/// Turns one item on or off for everyone: current and future people.
+pub fn set_everyone(id: &str, on: bool) -> Result<()> {
+    let (kind, name) = item_id(id)?;
+    if on {
+        known(kind, name)?;
+    }
+    change(&muxscope_protocol::state_directory(), |picks| {
+        if on {
+            picks.everyone.of(kind).insert(name.to_owned());
+        } else {
+            picks.everyone.of(kind).remove(name);
+        }
+    })?;
+    Ok(())
+}
+
+/// `share_items`: what the admin has, with what is picked for everyone.
+pub fn listing() -> Value {
+    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    let running = reports().lock().unwrap().is_some();
+    json!({
+        "plugin": if running { "running" } else { "unavailable" },
+        "skills": items(Kind::Skill),
+        "mcp": items(Kind::Mcp),
+        "everyone": picks.everyone,
+        "machines": picks.machines,
+    })
+}
+
+/// What a person's worker last said about their sessions: how many predate
+/// the latest MCP change shared with them, and how many reload when idle.
+fn statuses() -> &'static Mutex<BTreeMap<String, Value>> {
+    static STATUS: OnceLock<Mutex<BTreeMap<String, Value>>> = OnceLock::new();
+    STATUS.get_or_init(Mutex::default)
+}
+
+pub fn set_status(person: &str, status: Value) -> bool {
+    statuses()
+        .lock()
+        .unwrap()
+        .insert(person.to_owned(), status.clone())
+        != Some(status)
+}
+
+/// The picker for a person (or [`MACHINES`]) as a provider the apps render
+/// from data alone: one item per skill and server, each with its switch.
+pub fn provider(person: &str) -> Value {
+    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    let running = reports().lock().unwrap().is_some();
+    let own = if person == MACHINES {
+        picks.machines.clone()
+    } else {
+        picks.people.get(person).cloned().unwrap_or_default()
+    };
+    let theirs = clashes()
+        .lock()
+        .unwrap()
+        .get(person)
+        .cloned()
+        .unwrap_or_default();
+    let mut list = Vec::new();
+    let mut on = 0;
+    for kind in [Kind::Mcp, Kind::Skill] {
+        for item in items(kind) {
+            let Some(name) = item["name"].as_str() else {
+                continue;
+            };
+            let everyone = person != MACHINES && picks.everyone.has(kind, name);
+            let picked = own.has(kind, name) || everyone;
+            let available = item["state"] == "ok";
+            let status = if !available {
+                "unavailable"
+            } else if picked && theirs.has(kind, name) {
+                "own"
+            } else if picked {
+                "shared"
+            } else {
+                "off"
+            };
+            if status == "shared" {
+                on += 1;
+            }
+            let detail = if !available {
+                item["reason"].clone()
+            } else if status == "own" {
+                json!("They have their own of this name, which wins")
+            } else if kind == Kind::Mcp {
+                json!("Runs as you: they can use it as you can")
+            } else {
+                item["description"].clone()
+            };
+            let mut actions = Vec::new();
+            if available || own.has(kind, name) {
+                if everyone {
+                    actions.push("unshare_all");
+                } else {
+                    actions.push(if own.has(kind, name) {
+                        "unshare"
+                    } else {
+                        "share"
+                    });
+                    if person != MACHINES && available {
+                        actions.push("share_all");
+                    }
+                }
+            }
+            list.push(json!({
+                "id": format!("{}:{name}", kind.name()),
+                "title": name,
+                "subtitle": kind.shown(),
+                "status": status,
+                "detail": detail,
+                "everyone": everyone,
+                "actions": actions,
+            }));
+        }
+    }
+    let status = statuses()
+        .lock()
+        .unwrap()
+        .get(person)
+        .cloned()
+        .unwrap_or_default();
+    let stale = status["stale"].as_u64().unwrap_or(0);
+    let pending = status["pending"].as_u64().unwrap_or(0);
+    let mut detail = if !running {
+        "The Claude proxy plugin is not running".to_owned()
+    } else if on == 0 {
+        "Nothing shared. Pick each one to share it".to_owned()
+    } else {
+        format!("{on} shared")
+    };
+    if pending > 0 {
+        detail.push_str(&format!(" · {pending} reload when idle"));
+    } else if stale > 0 {
+        detail.push_str(&format!(
+            " · {stale} running conversation{} get new tools after a reload",
+            if stale == 1 { "" } else { "s" }
+        ));
+    }
+    json!({
+        "id": PROVIDER,
+        "name": "Skills and MCP servers",
+        "description": "Yours, one by one: nothing is shared until you pick it",
+        "icon": {"symbol": "box"},
+        "origin": "admin",
+        "state": {
+            "status": if !running { "unavailable" } else if on > 0 { "shared" } else { "off" },
+            "detail": detail,
+        },
+        "actions": if stale > 0 { json!(["reload"]) } else { json!([]) },
+        "offers": [],
+        "items": list,
+    })
+}
+
+/// A share call from the apps or the CLI: `{name, item, on}` or
+/// `{name, item, everyone, on}`.
+pub fn share_call(args: &Value) -> Result<Value> {
+    let item = args["item"].as_str().context("item is required")?;
+    let on = args["on"].as_bool().context("on is true or false")?;
+    if args["everyone"].as_bool() == Some(true) {
+        set_everyone(item, on)?;
+    } else {
+        let name = args["name"].as_str().context("name is required")?;
+        ensure!(
+            name == MACHINES || crate::instances::valid_name(name),
+            "name is a person or {MACHINES}"
+        );
+        set(name, item, on)?;
+    }
+    Ok(json!({"item": item, "on": on}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_report() {
+        report(json!({
+            "skills": [
+                {"id": "a", "name": "a", "description": "A", "source": "skills", "state": "ok", "reason": null},
+                {"id": "leaky", "name": "leaky", "description": "", "source": "skills", "state": "refused", "reason": "leaky/x looks like it holds a secret"},
+            ],
+            "mcp": [{"id": "gate", "name": "gate", "transport": "stdio", "source": "user", "state": "ok", "reason": null}],
+        }))
+        .unwrap();
+    }
+
+    #[test]
+    fn a_report_with_anything_beside_names_and_states_is_refused() {
+        for bad in [
+            json!({"skills": [], "mcp": [{"id": "g", "name": "g", "transport": "stdio", "source": "user", "state": "ok", "command": "/bin/x"}]}),
+            json!({"skills": [{"id": "a", "name": "a", "source": "s", "state": "ok", "env": {}}], "mcp": []}),
+            json!({"skills": [], "mcp": [], "extra": 1}),
+        ] {
+            assert!(report(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn picks_combine_everyone_and_the_person_minus_what_cannot_be_shared_or_clashes() {
+        with_report();
+        let mut picks = Picks::default();
+        picks.everyone.mcp.insert("gate".into());
+        let ana = picks.people.entry("ana".into()).or_default();
+        ana.skills.insert("a".into());
+        ana.skills.insert("leaky".into());
+        ana.skills.insert("gone".into());
+        let set = picked_from(&picks, "ana");
+        assert_eq!(set.skills.iter().collect::<Vec<_>>(), ["a"]);
+        assert_eq!(set.mcp.iter().collect::<Vec<_>>(), ["gate"]);
+        // Everyone is for people, never the admin's own machines.
+        assert!(picked_from(&picks, MACHINES).is_empty());
+        let mut theirs = Set::default();
+        theirs.mcp.insert("gate".into());
+        set_clashes("ana", theirs);
+        assert!(picked_from(&picks, "ana").mcp.is_empty());
+        set_clashes("ana", Set::default());
+    }
+}

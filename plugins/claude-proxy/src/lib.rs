@@ -4,4 +4,5 @@
 pub mod forward;
 pub mod git;
 pub mod listen;
+pub mod share;
 pub mod token;

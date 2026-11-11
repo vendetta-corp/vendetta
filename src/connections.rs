@@ -272,6 +272,10 @@ pub fn forget(connection: u64) -> bool {
 /// Every provider: the worker's own first, then the plugins', by id.
 pub fn list() -> Value {
     let mut providers = worker_providers();
+    // What the admin picked for this person: each shared skill and server.
+    if let Some(shared) = crate::shared_reload::provider(&admin_name()) {
+        providers.push(shared);
+    }
     let mut theirs: Vec<Value> = registry()
         .lock()
         .unwrap()
@@ -534,10 +538,29 @@ pub fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
 
 /// The ids of the worker's own providers, which no plugin may take.
 fn worker_ids() -> Vec<String> {
-    ["claude-login", "git-proxy", "voice"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    [
+        "claude-login",
+        "git-proxy",
+        "voice",
+        crate::shared_tools::PROVIDER,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+/// The admin's name as this person sees it.
+fn admin_name() -> String {
+    crate::peers::peers()
+        .and_then(|peers| {
+            peers
+                .directory()
+                .people
+                .into_iter()
+                .find(|person| person.admin)
+                .map(|person| person.display_name)
+        })
+        .unwrap_or_else(|| "the admin".into())
 }
 
 /// What the admin gives this person, as providers they see and cannot change:

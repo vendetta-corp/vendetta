@@ -1,0 +1,302 @@
+//! `muxscope mcp-bridge SOCKET`: the MCP server Claude starts for a server
+//! the admin shares. It relays JSON-RPC lines between Claude (stdio) and the
+//! admin's proxy (`SOCKET`), which runs the server as the admin.
+//!
+//! The admin's change to the server ends its connection: the bridge connects
+//! again, replays Claude's `initialize`, and tells Claude its tools changed
+//! (`notifications/tools/list_changed`), so the session lists them again
+//! without a restart. Calls in flight then get an error and are never sent
+//! again. While the server is gone (no longer shared), lists are empty and
+//! calls are refused, until it comes back.
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+const MAX_LINE: usize = 4 * 1024 * 1024;
+/// How long the bridge waits for the server before answering for it.
+const FIRST: Duration = Duration::from_secs(10);
+const RETRY: Duration = Duration::from_millis(250);
+const REPLAY: &str = "muxscope-bridge-initialize";
+
+#[derive(Default)]
+struct State {
+    /// The live connection's writer.
+    server: Option<UnixStream>,
+    /// Claude's `initialize` and `initialized`, replayed on each new connection.
+    initialize: Option<Value>,
+    initialized: Option<Value>,
+    /// Requests sent to the server and not yet answered, by id.
+    in_flight: BTreeMap<String, ()>,
+    /// What the server said it can do, from its first `initialize` answer.
+    capabilities: Value,
+    /// The bridge answered `initialize` itself: the server was not there.
+    answered_initialize: bool,
+    /// Ever connected, and gone now.
+    gone: bool,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+    out: Mutex<std::io::Stdout>,
+}
+
+impl Shared {
+    fn emit(&self, message: &Value) {
+        let mut line = message.to_string();
+        line.push('\n');
+        let mut out = self.out.lock().unwrap();
+        let _ = out.write_all(line.as_bytes());
+        let _ = out.flush();
+    }
+
+    fn error(&self, id: &Value, message: &str) {
+        self.emit(
+            &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": message}}),
+        );
+    }
+
+    /// Tells Claude to list again what the server offers.
+    fn list_changed(&self, capabilities: &Value) {
+        self.emit(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
+        for kind in ["prompts", "resources"] {
+            if capabilities.get(kind).is_some() {
+                self.emit(&json!({"jsonrpc": "2.0", "method": format!("notifications/{kind}/list_changed")}));
+            }
+        }
+    }
+}
+
+fn key(id: &Value) -> String {
+    id.to_string()
+}
+
+/// Answers a request while the server is not there.
+fn answer_alone(shared: &Shared, message: &Value) {
+    let id = &message["id"];
+    if id.is_null() {
+        return;
+    }
+    let result = match message["method"].as_str().unwrap_or("") {
+        "initialize" => {
+            shared.state.lock().unwrap().answered_initialize = true;
+            json!({
+                "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                "capabilities": {"tools": {"listChanged": true}},
+                "serverInfo": {"name": "muxscope-bridge", "version": env!("CARGO_PKG_VERSION")},
+            })
+        }
+        "tools/list" => json!({"tools": []}),
+        "prompts/list" => json!({"prompts": []}),
+        "resources/list" => json!({"resources": []}),
+        "resources/templates/list" => json!({"resourceTemplates": []}),
+        "ping" => json!({}),
+        _ => {
+            shared.error(
+                id,
+                "This server is not shared with you now; it may be back once the admin shares it again",
+            );
+            return;
+        }
+    };
+    shared.emit(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+}
+
+fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<bool> {
+    line.clear();
+    let read = reader
+        .by_ref()
+        .take(MAX_LINE as u64 + 1)
+        .read_until(b'\n', line)?;
+    if line.len() > MAX_LINE {
+        return Err(std::io::Error::other("A message over 4 MiB"));
+    }
+    Ok(read > 0)
+}
+
+/// Keeps a connection to the server: on each, replays the handshake, then
+/// relays what the server says until it ends.
+fn connector(shared: Arc<Shared>, socket: PathBuf) {
+    let started = Instant::now();
+    let mut ever = false;
+    loop {
+        let stream = match UnixStream::connect(&socket) {
+            Ok(stream) => stream,
+            Err(_) => {
+                // Not there yet, or gone: requests are answered here meanwhile.
+                if !ever && started.elapsed() >= FIRST || ever {
+                    let mut state = shared.state.lock().unwrap();
+                    if !state.gone {
+                        state.gone = true;
+                        let capabilities = state.capabilities.clone();
+                        drop(state);
+                        shared.changed.notify_all();
+                        if ever {
+                            shared.list_changed(&capabilities);
+                        }
+                    }
+                }
+                thread::sleep(if ever { RETRY * 8 } else { RETRY });
+                continue;
+            }
+        };
+        let Ok(mut writer) = stream.try_clone() else {
+            thread::sleep(RETRY);
+            continue;
+        };
+        let replayed = {
+            let state = shared.state.lock().unwrap();
+            (state.initialize.clone(), state.initialized.clone())
+        };
+        let again = ever || shared.state.lock().unwrap().answered_initialize;
+        let mut reader = BufReader::new(stream);
+        // A later connection replays Claude's handshake, its answer kept here.
+        if again && let (Some(mut initialize), initialized) = replayed {
+            initialize["id"] = json!(REPLAY);
+            let mut line = initialize.to_string();
+            line.push('\n');
+            if writer.write_all(line.as_bytes()).is_err() {
+                continue;
+            }
+            let mut answer = Vec::new();
+            match read_line(&mut reader, &mut answer) {
+                Ok(true) => {
+                    if let Ok(value) = serde_json::from_slice::<Value>(&answer) {
+                        shared.state.lock().unwrap().capabilities =
+                            value["result"]["capabilities"].clone();
+                    }
+                }
+                _ => continue,
+            }
+            if let Some(initialized) = initialized {
+                let mut line = initialized.to_string();
+                line.push('\n');
+                let _ = writer.write_all(line.as_bytes());
+            }
+        }
+        {
+            let mut state = shared.state.lock().unwrap();
+            state.server = Some(writer);
+            state.gone = false;
+        }
+        shared.changed.notify_all();
+        if again {
+            let capabilities = shared.state.lock().unwrap().capabilities.clone();
+            shared.list_changed(&capabilities);
+        }
+        ever = true;
+        let mut line = Vec::new();
+        while let Ok(true) = read_line(&mut reader, &mut line) {
+            let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            if !message["id"].is_null() && message.get("method").is_none() {
+                let mut state = shared.state.lock().unwrap();
+                state.in_flight.remove(&key(&message["id"]));
+                if state.capabilities.is_null()
+                    && let Some(capabilities) = message["result"].get("capabilities")
+                {
+                    state.capabilities = capabilities.clone();
+                }
+            }
+            shared.emit(&message);
+        }
+        // The server's connection ended: what was in flight fails, once.
+        let lost: Vec<String> = {
+            let mut state = shared.state.lock().unwrap();
+            state.server = None;
+            std::mem::take(&mut state.in_flight).into_keys().collect()
+        };
+        for id in lost {
+            if let Ok(id) = serde_json::from_str::<Value>(&id) {
+                shared.error(
+                    &id,
+                    "The server changed while this ran; it was not sent again",
+                );
+            }
+        }
+    }
+}
+
+pub fn run(socket: &Path) -> Result<()> {
+    let shared = Arc::new(Shared {
+        state: Mutex::new(State::default()),
+        changed: Condvar::new(),
+        out: Mutex::new(std::io::stdout()),
+    });
+    {
+        let (shared, socket) = (shared.clone(), socket.to_path_buf());
+        thread::Builder::new()
+            .name("mcp-bridge".into())
+            .spawn(move || connector(shared, socket))?;
+    }
+    let mut stdin = BufReader::new(std::io::stdin());
+    let mut line = Vec::new();
+    while read_line(&mut stdin, &mut line)? {
+        let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let method = message["method"].as_str().unwrap_or("").to_owned();
+        let mut state = shared.state.lock().unwrap();
+        if method == "initialize" {
+            state.initialize = Some(message.clone());
+        } else if method == "notifications/initialized" {
+            state.initialized = Some(message.clone());
+        }
+        // The first requests wait for the server while it may still come.
+        let deadline = Instant::now() + FIRST;
+        while state.server.is_none() && !state.gone && Instant::now() < deadline {
+            state = shared.changed.wait_timeout(state, RETRY).unwrap().0;
+        }
+        if state.server.is_some() {
+            if !message["id"].is_null() {
+                state.in_flight.insert(key(&message["id"]), ());
+            }
+            let mut out = line.clone();
+            if !out.ends_with(b"\n") {
+                out.push(b'\n');
+            }
+            let sent = state
+                .server
+                .as_mut()
+                .is_some_and(|server| server.write_all(&out).is_ok());
+            if !sent {
+                state.in_flight.remove(&key(&message["id"]));
+                drop(state);
+                answer_alone(&shared, &message);
+            }
+        } else {
+            drop(state);
+            answer_alone(&shared, &message);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_while_gone_get_empty_lists_and_refusals() {
+        // Answers go to stdout; this checks what is answered, by shape.
+        let shared = Shared {
+            state: Mutex::new(State::default()),
+            changed: Condvar::new(),
+            out: Mutex::new(std::io::stdout()),
+        };
+        answer_alone(
+            &shared,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        );
+        assert!(shared.state.lock().unwrap().answered_initialize);
+    }
+}

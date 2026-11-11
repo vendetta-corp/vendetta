@@ -94,6 +94,9 @@ pub enum Event {
     /// A call waits for the plugin that owns `provider`, which reads it with
     /// `provider_take` and answers with `provider_reply`.
     ProviderCall { call: u64, provider: String },
+    /// A one-line note for an agent's chat, such as a reload to pick up new
+    /// tools; read them through `agent_notes`.
+    Notes,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -124,6 +127,7 @@ impl Event {
             Self::Tailnet => Topic::Tailnet,
             Self::Providers => Topic::Providers,
             Self::ProviderCall { .. } => Topic::ProviderCalls,
+            Self::Notes => Topic::Notes,
             Self::Resync => Topic::Resync,
         }
     }
@@ -155,6 +159,7 @@ pub enum Topic {
     Tailnet,
     Providers,
     ProviderCalls,
+    Notes,
     Resync,
 }
 

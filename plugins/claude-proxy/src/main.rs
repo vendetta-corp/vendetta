@@ -13,6 +13,7 @@ use muxscope_claude_proxy::{
         Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, remove_stale,
         stop_listener, write_gitconfig,
     },
+    share::{self, Picked, Sharing},
     token,
 };
 
@@ -79,6 +80,8 @@ struct Settings {
     upstream: Option<String>,
     /// The admin's git login: `[plugins.claude-proxy.git.hosts."HOST"]`.
     git: git::Settings,
+    /// Where the admin's skills and MCP servers are read: `[plugins.claude-proxy.share]`.
+    share: share::Settings,
 }
 
 #[derive(Default, Deserialize)]
@@ -117,9 +120,27 @@ struct Target {
     /// Whether it gets the Claude login, the git login, or both.
     claude: bool,
     git: bool,
+    /// The admin's skills and MCP servers picked for it.
+    #[serde(default)]
+    shared: Picked,
+    /// The `muxscope` executable as its processes see it, which runs the
+    /// MCP bridge there; none means nothing is shared with it.
+    #[serde(default)]
+    bridge: Option<PathBuf>,
 }
 
 impl Target {
+    /// The same sockets: picks change without restarting them.
+    fn same_sockets(&self, other: &Target) -> bool {
+        Target {
+            shared: Picked::default(),
+            ..self.clone()
+        } == Target {
+            shared: Picked::default(),
+            ..other.clone()
+        }
+    }
+
     fn spot(&self) -> Spot {
         Spot {
             id: self.id.clone(),
@@ -137,6 +158,7 @@ struct Live {
     stats: Arc<forward::Stats>,
     git_stats: Arc<git::Stats>,
     error: Option<String>,
+    share: share::Served,
 }
 
 impl Live {
@@ -182,6 +204,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
         stats,
         git_stats: Arc::default(),
         error: None,
+        share: share::Served::default(),
     };
     let mut errors = Vec::new();
     // Git first: once a machine sees claude.sock, its gitconfig is there too.
@@ -272,6 +295,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
 /// Stops a target's sockets; `forget_git` also removes its `gitconfig`, when
 /// the target no longer gets the git login (a plugin restart keeps it).
 fn stop(live: Live, forget_git: bool) {
+    Sharing::stop(live.share);
     for listener in [live.claude, live.git].into_iter().flatten() {
         stop_listener(listener);
     }
@@ -282,7 +306,7 @@ fn stop(live: Live, forget_git: bool) {
 
 fn state_of(live: &Live, now: u64) -> &'static str {
     let refused = live.refused_ms();
-    if live.error.is_some() {
+    if live.error.is_some() || live.share.error.is_some() {
         "error"
     } else if live.claude.is_none() && live.git.is_none() {
         "waiting"
@@ -317,7 +341,7 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
                 "requests": live.stats.requests.load(Ordering::Relaxed),
                 "input_tokens": live.stats.input_tokens.load(Ordering::Relaxed),
                 "output_tokens": live.stats.output_tokens.load(Ordering::Relaxed),
-                "error": live.error,
+                "error": live.error.clone().or_else(|| live.share.error.clone()),
                 "git_requests": live.git_stats.requests.load(Ordering::Relaxed),
                 "git_refused": live.git_stats.refused.load(Ordering::Relaxed),
                 "git_last_used_ms": Some(live.git_stats.last_used_ms.load(Ordering::Relaxed))
@@ -420,6 +444,12 @@ fn run() -> Result<()> {
         git_slots: Slots::new(GIT_LIMITS),
         my_uid,
     });
+    let mut sharing = Sharing::new(
+        &settings.share,
+        &home,
+        &muxscope_protocol::state_directory(),
+        my_uid,
+    );
     client.subscribe(&[Topic::ClaudeProxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
@@ -446,7 +476,10 @@ fn run() -> Result<()> {
             let gone: Vec<String> = targets
                 .iter()
                 .filter(|(id, live)| {
-                    wanted.get(*id) != Some(&live.target) || !live.complete(git_on)
+                    wanted
+                        .get(*id)
+                        .is_none_or(|target| !target.same_sockets(&live.target))
+                        || !live.complete(git_on)
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -461,10 +494,34 @@ fn run() -> Result<()> {
                 report_at = Instant::now() - Duration::from_secs(2);
             }
             for (id, target) in wanted {
-                if let std::collections::btree_map::Entry::Vacant(entry) = targets.entry(id) {
-                    let used = last_used.get(entry.key()).copied().unwrap_or(0);
-                    entry.insert(start(target, &shared, used));
+                match targets.entry(id) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let used = last_used.get(entry.key()).copied().unwrap_or(0);
+                        entry.insert(start(target, &shared, used));
+                    }
+                    // New picks, same sockets.
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        entry.get_mut().target = target;
+                    }
                 }
+            }
+        }
+        if let Some(items) = sharing.refresh() {
+            client.call("share_items_report", items)?;
+        }
+        for live in targets.values_mut() {
+            let Some(bridge) = live.target.bridge.clone() else {
+                continue;
+            };
+            let before = live.share.error.clone();
+            sharing.sync(
+                &mut live.share,
+                &live.target.spot(),
+                &live.target.shared,
+                &bridge,
+            );
+            if live.share.error != before {
+                report_at = Instant::now() - Duration::from_secs(2);
             }
         }
         if checked.elapsed() >= CHECK {
@@ -529,6 +586,8 @@ mod tests {
             uid: me + 1,
             claude: true,
             git: true,
+            shared: Picked::default(),
+            bridge: None,
         };
         let shop = instance.join("machines/shop");
         drop(bind(&target(shop.clone()).spot(), me, SOCKET).unwrap());
@@ -606,6 +665,8 @@ mod tests {
             uid: me,
             claude: true,
             git: true,
+            shared: Picked::default(),
+            bridge: None,
         };
         let first = bind(&target.spot(), me, SOCKET).unwrap();
         drop(first);
@@ -668,6 +729,8 @@ mod tests {
             uid: me,
             claude: true,
             git: true,
+            shared: Picked::default(),
+            bridge: None,
         };
         let with_git =
             shared("[hosts.\"git.example.dev\"]\nusername = \"o\"\ntoken = { env = \"T\" }\n");

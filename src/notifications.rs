@@ -600,7 +600,13 @@ fn run(
                 crate::peers::start(server.peer_context(config.tmux_socket()));
                 // Jobs the apps start: instances and container projects.
                 crate::admin::start(server.publisher());
+                // What the admin shares: each person's counts and own names.
+                if crate::admin::is_admin() {
+                    crate::shared_reload::start_admin(server.publisher());
+                }
             }
+            // This user's sessions kept in step with what the admin shares.
+            crate::shared_reload::start(server.publisher());
             if let Some(transcription) = &config.transcription {
                 server.serve_transcription(
                     muxscope_transcription::create(transcription)?,

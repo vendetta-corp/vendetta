@@ -1,0 +1,780 @@
+//! A person's side of what the admin shares (and a machine's): the shared
+//! plugin folder the admin's proxy keeps, which this user's Claude loads
+//! (`CLAUDE_CODE_PLUGIN_DIRS`), and its live sessions kept in step with it.
+//!
+//! Claude reads a plugin's skills and MCP servers when a session starts or
+//! its plugins reload. A change to the shared skills reloads each idle
+//! session's plugins (`/reload-plugins`, no cost: the conversation and its
+//! cache stay). New or removed MCP servers change the session's tools, which
+//! Claude reloads only when asked to (`--force`, the next message is not
+//! cached): only at the admin's request, for this person's sessions that
+//! predate the change, each once idle, never one working, asking, or awaiting
+//! approval, and never again on its own. A reload is confirmed by the Mod
+//! registering again, as a plugin reload restarts it; then its chat gets a
+//! one-line note.
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+const TICK: Duration = Duration::from_secs(2);
+/// How long a dispatched reload has to show the Mod registering again.
+const CONFIRM: Duration = Duration::from_secs(30);
+/// An idle session is reloaded once it has stayed idle this long.
+const SETTLED: Duration = Duration::from_secs(3);
+/// The digest of nothing shared.
+const EMPTY: &str = "e3b0c44298fc1c14";
+const NOTES: usize = 64;
+/// How long after a request the host follows its machines' reloads.
+const FOLLOW: Duration = Duration::from_secs(24 * 3600);
+
+/// This worker's shared folder, if its Claude loads one: a machine's mount,
+/// an instance's host folder, or the test seam's stand-in for it.
+pub fn local_dir() -> Option<PathBuf> {
+    if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
+        return Some(Path::new(crate::claude_proxy::MOUNT).join("shared"));
+    }
+    if std::env::var_os(crate::peers::identity::TEST_ENV).is_some() {
+        let directory =
+            crate::peers::identity::directory(&muxscope_protocol::state_directory(), None).ok()?;
+        return (!directory.me.admin)
+            .then(|| crate::claude_proxy::instance_host_dir(&directory.me.name).join("shared"));
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    crate::claude_proxy::is_instance(&home)
+        .then(|| crate::claude_proxy::instance_host_dir(&crate::peers::identity::own_name()))
+        .map(|dir| dir.join("shared"))
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Digests {
+    skills: String,
+    mcp: String,
+}
+
+fn digests(dir: &Path) -> Option<(Digests, i64)> {
+    let path = dir.join("state.json");
+    let state: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    let modified = std::fs::metadata(&path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as i64;
+    Some((
+        Digests {
+            skills: state["skills"].as_str()?.to_owned(),
+            mcp: state["mcp"].as_str()?.to_owned(),
+        },
+        modified,
+    ))
+}
+
+#[derive(Clone, Debug)]
+struct Pending {
+    force: bool,
+    from: Option<String>,
+    id: String,
+    conversation_key: String,
+    pid: u32,
+    start: String,
+    /// When it went out, and the Mod's helper then.
+    dispatched: Option<(Instant, Option<String>)>,
+    idle_since: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Reloader {
+    seen: Option<Digests>,
+    /// Sessions that started before this (ms) predate the shared servers.
+    mcp_since_ms: i64,
+    /// Sessions whose plugins reloaded since the current servers.
+    loaded: BTreeMap<String, String>,
+    pending: BTreeMap<String, Pending>,
+    /// Stale sessions and pending reloads, as the last pass counted them.
+    stale: usize,
+    notes: VecDeque<(u64, String, String)>,
+    next_note: u64,
+    /// Machines' reloads this host follows, and the last note of each it took.
+    machines: BTreeMap<String, u64>,
+    machine_counts: BTreeMap<String, (u64, u64)>,
+    follow_until: Option<Instant>,
+}
+
+fn reloader() -> &'static Mutex<Reloader> {
+    static RELOADER: OnceLock<Mutex<Reloader>> = OnceLock::new();
+    RELOADER.get_or_init(Mutex::default)
+}
+
+/// One live Claude session of this user, outside machines and shares.
+#[derive(Clone, Debug)]
+struct Session {
+    id: String,
+    process_key: String,
+    conversation_key: String,
+    pid: u32,
+    start: String,
+    started_ms: i64,
+    idle: bool,
+}
+
+fn sessions(client: &muxscope_protocol::Client) -> Result<Vec<Session>> {
+    let listed = client.call_timeout("list_agents", json!({}), Duration::from_secs(20))?;
+    Ok(listed["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["provider"] == "claude" && agent.get("shared").is_none())
+        .filter_map(|agent| {
+            let process_key = agent["process_key"].as_str()?.to_owned();
+            if muxscope_protocol::machine_identity(&process_key).is_some() {
+                return None;
+            }
+            let pid = u32::try_from(agent["pid"].as_u64()?).ok()?;
+            let start = muxscope_protocol::process::process_start(pid);
+            let started_ms = muxscope_protocol::process::started_ms(&start)?;
+            Some(Session {
+                id: agent["id"].as_str()?.to_owned(),
+                conversation_key: agent["conversation_key"]
+                    .as_str()
+                    .unwrap_or(&process_key)
+                    .to_owned(),
+                process_key,
+                pid,
+                start,
+                started_ms,
+                idle: matches!(agent["state"].as_str(), Some("idle" | "input"))
+                    && agent["question_pending"] != true,
+            })
+        })
+        .collect())
+}
+
+/// The Mod's helper for a Claude process: a plugin reload starts a new one.
+fn helper(pid: u32, start: &str) -> Option<String> {
+    let prefix = format!("claude-native-{pid}-{start}-");
+    std::fs::read_dir(muxscope_protocol::state_directory())
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_owned();
+            let rest = name
+                .strip_prefix(&prefix)?
+                .strip_suffix(".json")?
+                .to_owned();
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, rest))
+        })
+        .max()
+        .map(|(_, rest)| rest)
+}
+
+/// Starts the pass that keeps this user's sessions in step with the shared
+/// folder, and, on a person's host, follows its machines' reloads.
+pub fn start(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
+    let _ = std::thread::Builder::new()
+        .name("shared-reload".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(TICK);
+                match pass() {
+                    Ok(true) => {
+                        publish(&muxscope_protocol::Event::Agents);
+                        publish(&muxscope_protocol::Event::Notes);
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        let text = format!("{error:#}");
+                        if !text.contains("Connection refused") {
+                            eprintln!("Shared tools: {text}");
+                        }
+                    }
+                }
+            }
+        });
+}
+
+fn client() -> Result<muxscope_protocol::Client> {
+    muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "shared-reload")
+}
+
+/// One pass. Returns whether a reload finished, so listings and chats hear.
+fn pass() -> Result<bool> {
+    let mut changed = follow_machines();
+    let Some(dir) = local_dir() else {
+        return Ok(changed);
+    };
+    let Some((current, modified)) = digests(&dir) else {
+        return Ok(changed);
+    };
+    let client = client()?;
+    let live = sessions(&client)?;
+    let mut work = Vec::new();
+    {
+        let mut state = reloader().lock().unwrap();
+        match state.seen.clone() {
+            None => state.mcp_since_ms = modified,
+            Some(seen) => {
+                if seen.mcp != current.mcp {
+                    state.mcp_since_ms = modified;
+                    state.loaded.clear();
+                }
+                // Skills changed: every idle session reloads, at no cost.
+                if seen.skills != current.skills {
+                    for session in &live {
+                        state
+                            .pending
+                            .entry(session.process_key.clone())
+                            .or_insert(Pending {
+                                force: false,
+                                from: None,
+                                id: session.id.clone(),
+                                conversation_key: session.conversation_key.clone(),
+                                pid: session.pid,
+                                start: session.start.clone(),
+                                dispatched: None,
+                                idle_since: None,
+                            });
+                    }
+                }
+            }
+        }
+        state.seen = Some(current.clone());
+        let alive: BTreeSet<&str> = live.iter().map(|s| s.process_key.as_str()).collect();
+        state.pending.retain(|key, _| alive.contains(key.as_str()));
+        state.loaded.retain(|key, _| alive.contains(key.as_str()));
+        let since = state.mcp_since_ms;
+        state.stale = live
+            .iter()
+            .filter(|session| stale(&state, session, &current, since))
+            .count();
+        for session in &live {
+            let Some(pending) = state.pending.get_mut(&session.process_key) else {
+                continue;
+            };
+            pending.id = session.id.clone();
+            if !session.idle {
+                pending.idle_since = None;
+                continue;
+            }
+            let since = *pending.idle_since.get_or_insert_with(Instant::now);
+            if pending.dispatched.is_none() && since.elapsed() >= SETTLED {
+                work.push((session.process_key.clone(), pending.clone()));
+            }
+        }
+    }
+    for (key, pending) in work {
+        let before = helper(pending.pid, &pending.start);
+        let text = if pending.force {
+            "/reload-plugins --force"
+        } else {
+            "/reload-plugins"
+        };
+        let sent = client.call_timeout(
+            "send_message",
+            json!({"id": pending.id, "text": text, "require_idle": true}),
+            Duration::from_secs(20),
+        );
+        let mut state = reloader().lock().unwrap();
+        let Some(entry) = state.pending.get_mut(&key) else {
+            continue;
+        };
+        match sent {
+            // Refused before it went out (no longer idle): waits for idle again.
+            Ok(receipt) if receipt["submitted"] != true => {
+                entry.idle_since = None;
+            }
+            // Out, or uncertain: the plugin reload restarts the Mod, whose
+            // reply is lost with it. Never sent again; the Mod confirms it.
+            _ => entry.dispatched = Some((Instant::now(), before)),
+        }
+    }
+    // Confirmations: the Mod registered again after the command.
+    let mut state = reloader().lock().unwrap();
+    let mut done = Vec::new();
+    for (key, pending) in &state.pending {
+        let Some((at, before)) = &pending.dispatched else {
+            continue;
+        };
+        let now = helper(pending.pid, &pending.start);
+        if now.is_some() && now != *before {
+            done.push((key.clone(), true));
+        } else if at.elapsed() >= CONFIRM {
+            done.push((key.clone(), false));
+        }
+    }
+    for (key, confirmed) in done {
+        let Some(pending) = state.pending.remove(&key) else {
+            continue;
+        };
+        if pending.force {
+            if confirmed {
+                state.loaded.insert(key.clone(), current.mcp.clone());
+                let from = pending.from.unwrap_or_else(|| "the admin".into());
+                note(
+                    &mut state,
+                    &pending.conversation_key,
+                    &format!("Reloaded to pick up new tools from {from}"),
+                );
+                changed = true;
+            } else {
+                eprintln!(
+                    "Shared tools: the reload of {key} was not confirmed; it is not sent again"
+                );
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn stale(state: &Reloader, session: &Session, current: &Digests, since: i64) -> bool {
+    current.mcp != EMPTY
+        && session.started_ms < since
+        && state.loaded.get(&session.process_key) != Some(&current.mcp)
+}
+
+fn note(state: &mut Reloader, conversation_key: &str, text: &str) {
+    state.next_note += 1;
+    let id = state.next_note;
+    state
+        .notes
+        .push_back((id, conversation_key.to_owned(), text.to_owned()));
+    while state.notes.len() > NOTES {
+        state.notes.pop_front();
+    }
+}
+
+/// `reload_sessions` (the admin's link) or `shared_reload` (the host, in a
+/// machine): each session that predates the shared servers reloads once
+/// idle. A person's host asks its machines too.
+pub fn request(from: Option<&str>) -> Result<Value> {
+    let mut sessions = Vec::new();
+    if let Some(dir) = local_dir()
+        && let Some((current, _)) = digests(&dir)
+    {
+        let live = sessions_now()?;
+        let mut state = reloader().lock().unwrap();
+        let since = state.mcp_since_ms;
+        for session in live {
+            if !stale(&state, &session, &current, since) {
+                continue;
+            }
+            let entry = state
+                .pending
+                .entry(session.process_key.clone())
+                .or_insert(Pending {
+                    force: true,
+                    from: None,
+                    id: session.id.clone(),
+                    conversation_key: session.conversation_key.clone(),
+                    pid: session.pid,
+                    start: session.start.clone(),
+                    dispatched: None,
+                    idle_since: None,
+                });
+            // A plain reload not yet out becomes the admin's.
+            if entry.dispatched.is_none() {
+                entry.force = true;
+                entry.from = from.map(str::to_owned);
+            }
+            sessions.push(json!({"conversation_key": session.conversation_key,
+                "state": if session.idle { "reloading" } else { "pending" }}));
+        }
+    }
+    if std::env::var_os(crate::machines::INSIDE_ENV).is_none()
+        && let Some(links) = crate::machines::link::links()
+    {
+        reloader().lock().unwrap().follow_until = Some(Instant::now() + FOLLOW);
+        for link in links.all() {
+            let name = link.machine.name.clone();
+            match link.call(
+                "shared_reload",
+                json!({"force": true, "from": from}),
+                Duration::from_secs(20),
+            ) {
+                Ok(mut said) => {
+                    crate::machines::route::wrap(&name, &mut said);
+                    sessions.extend(said["sessions"].as_array().cloned().unwrap_or_default());
+                }
+                Err(error) => eprintln!("Reloading {name}'s sessions: {error:#}"),
+            }
+        }
+    }
+    Ok(json!({"sessions": sessions}))
+}
+
+fn sessions_now() -> Result<Vec<Session>> {
+    sessions(&client()?)
+}
+
+/// Counts for the admin's People row: sessions that predate the shared
+/// servers, and reloads waiting for idle, machines included.
+pub fn status() -> Value {
+    let state = reloader().lock().unwrap();
+    let pending = state.pending.values().filter(|p| p.force).count() as u64;
+    let (mut stale, mut waiting) = (state.stale as u64, pending);
+    for (machine_stale, machine_pending) in state.machine_counts.values() {
+        stale += machine_stale;
+        waiting += machine_pending;
+    }
+    json!({"stale": stale, "pending": waiting})
+}
+
+/// A machine's notes after `after`, for its host to hand on.
+pub fn notes_after(after: u64) -> Value {
+    let state = reloader().lock().unwrap();
+    let notes: Vec<Value> = state
+        .notes
+        .iter()
+        .filter(|(id, _, _)| *id > after)
+        .map(|(id, key, text)| json!({"id": id, "conversation_key": key, "text": text}))
+        .collect();
+    drop(state);
+    let mut value = status();
+    value["notes"] = json!(notes);
+    value
+}
+
+/// `agent_notes`: one-line notes for agents' chats, newest last.
+pub fn notes() -> Value {
+    let state = reloader().lock().unwrap();
+    json!({"notes": state.notes.iter().map(|(id, key, text)| json!({
+        "id": id, "conversation_key": key, "text": text,
+    })).collect::<Vec<_>>()})
+}
+
+/// Whether a session waits to reload once idle.
+pub fn pending(process_key: &str) -> bool {
+    reloader()
+        .lock()
+        .unwrap()
+        .pending
+        .get(process_key)
+        .is_some_and(|pending| pending.force)
+}
+
+/// On a person's host: each machine's notes, wrapped as the host names its
+/// agents, while a request is recent.
+fn follow_machines() -> bool {
+    if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
+        return false;
+    }
+    let follow = reloader()
+        .lock()
+        .unwrap()
+        .follow_until
+        .is_some_and(|until| Instant::now() < until);
+    let Some(links) = crate::machines::link::links().filter(|_| follow) else {
+        return false;
+    };
+    let mut changed = false;
+    for link in links.all() {
+        let name = link.machine.name.clone();
+        let after = reloader()
+            .lock()
+            .unwrap()
+            .machines
+            .get(&name)
+            .copied()
+            .unwrap_or(0);
+        let Ok(mut said) = link.call(
+            "shared_reload_status",
+            json!({"after": after}),
+            Duration::from_secs(5),
+        ) else {
+            continue;
+        };
+        crate::machines::route::wrap(&name, &mut said);
+        let mut state = reloader().lock().unwrap();
+        state.machine_counts.insert(
+            name.clone(),
+            (
+                said["stale"].as_u64().unwrap_or(0),
+                said["pending"].as_u64().unwrap_or(0),
+            ),
+        );
+        for item in said["notes"].as_array().into_iter().flatten() {
+            let (Some(id), Some(key), Some(text)) = (
+                item["id"].as_u64(),
+                item["conversation_key"].as_str(),
+                item["text"].as_str(),
+            ) else {
+                continue;
+            };
+            if id > after {
+                state.machines.insert(name.clone(), id);
+                note(&mut state, key, text);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// What this person has of their own among `names`: theirs win over the
+/// admin's of the same name. Read from their Claude's skills folders and its
+/// user-scope servers; only the names asked about are said.
+pub fn clashes(names: &Value) -> Value {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|home| home.join(".claude")));
+    let mut skills = BTreeSet::new();
+    for folder in [
+        config.as_ref().map(|config| config.join("skills")),
+        home.as_ref().map(|home| home.join(".agents/skills")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Ok(entries) = std::fs::read_dir(folder) {
+            skills.extend(entries.flatten().filter_map(|entry| {
+                entry
+                    .path()
+                    .join("SKILL.md")
+                    .is_file()
+                    .then(|| entry.file_name().to_string_lossy().into_owned())
+            }));
+        }
+    }
+    let json_path = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir).join(".claude.json"),
+        None => home
+            .as_ref()
+            .map(|home| home.join(".claude.json"))
+            .unwrap_or_default(),
+    };
+    let servers: BTreeSet<String> = std::fs::read(json_path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|config| config["mcpServers"].as_object().cloned())
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default();
+    let asked = |key: &str, have: &BTreeSet<String>| -> Vec<String> {
+        names[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|name| have.contains(*name))
+            .map(str::to_owned)
+            .collect()
+    };
+    json!({"skills": asked("skills", &skills), "mcp": asked("mcp", &servers)})
+}
+
+/// What this person is given, for their Connections: each shared skill and
+/// server by name, read from their shared folder.
+pub fn provider(admin: &str) -> Option<Value> {
+    let dir = local_dir()?;
+    let plugin = dir.join("plugin");
+    if !plugin.is_dir() {
+        return None;
+    }
+    let mut items = Vec::new();
+    let mcp: Value = std::fs::read(plugin.join(".mcp.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default();
+    for name in mcp["mcpServers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name)
+    {
+        items.push(
+            json!({"id": format!("mcp:{name}"), "title": name, "subtitle": "MCP server",
+            "status": "shared", "detail": format!("Runs as {admin}"), "actions": []}),
+        );
+    }
+    let mut skills: Vec<_> = std::fs::read_dir(plugin.join("skills"))
+        .map(|entries| entries.flatten().collect())
+        .unwrap_or_default();
+    skills.sort_by_key(|entry| entry.file_name());
+    for entry in skills {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let description = std::fs::read_to_string(entry.path().join("SKILL.md"))
+            .map(|text| skill_description(&text))
+            .unwrap_or_default();
+        items.push(
+            json!({"id": format!("skill:{name}"), "title": name, "subtitle": "Skill",
+            "status": "shared", "detail": description, "actions": []}),
+        );
+    }
+    let stale = reloader().lock().unwrap().stale;
+    let mut detail = if items.is_empty() {
+        format!("Nothing from {admin} yet")
+    } else {
+        format!("{} from {admin}", items.len())
+    };
+    if stale > 0 {
+        detail.push_str(&format!(
+            " · {stale} running conversation{} get new tools when restarted or reloaded",
+            if stale == 1 { "" } else { "s" }
+        ));
+    }
+    Some(json!({
+        "id": crate::shared_tools::PROVIDER,
+        "name": format!("Shared by {admin}"),
+        "description": "Skills and MCP servers your agents can use",
+        "icon": {"symbol": "box"},
+        "origin": "admin",
+        "state": {"status": if items.is_empty() { "off" } else { "shared" }, "detail": detail},
+        "actions": [],
+        "offers": [],
+        "items": items,
+    }))
+}
+
+/// A SKILL.md's `description`, on one line, cut short.
+fn skill_description(text: &str) -> String {
+    let Some(front) = text
+        .strip_prefix("---")
+        .and_then(|rest| rest.split_once("\n---"))
+        .map(|(front, _)| front)
+    else {
+        return String::new();
+    };
+    let line = front
+        .lines()
+        .find_map(|line| line.strip_prefix("description:"))
+        .unwrap_or("")
+        .trim()
+        .trim_matches(['"', '\'']);
+    line.chars().take(300).collect()
+}
+
+/// The admin's view, refreshed now and then: each linked person's counts and
+/// clashes, which leave clashing items out of their targets.
+pub fn start_admin(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
+    let _ = std::thread::Builder::new()
+        .name("shared-status".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(15));
+                let (mut people, mut targets) = (false, false);
+                if let Some(peers) = crate::peers::peers() {
+                    for person in peers.directory().people {
+                        let Some(link) = peers.links.get(&person.name) else {
+                            continue;
+                        };
+                        if link.state() != crate::peers::link::State::Linked {
+                            continue;
+                        }
+                        let picked = crate::shared_tools::requested_for(&person.name);
+                        let Ok(said) = link.call(
+                            &peers,
+                            "shared_status",
+                            json!({"names": picked}),
+                            Duration::from_secs(5),
+                        ) else {
+                            continue;
+                        };
+                        let set = crate::shared_tools::Set {
+                            skills: names(&said["clashes"]["skills"]),
+                            mcp: names(&said["clashes"]["mcp"]),
+                        };
+                        targets |= crate::shared_tools::set_clashes(&person.name, set);
+                        people |= crate::shared_tools::set_status(
+                            &person.name,
+                            json!({"stale": said["stale"], "pending": said["pending"]}),
+                        );
+                    }
+                }
+                if let Some(links) = crate::machines::link::links() {
+                    let (mut stale, mut pending) = (0, 0);
+                    for link in links.all() {
+                        if let Ok(said) = link.call(
+                            "shared_reload_status",
+                            json!({"after": u64::MAX}),
+                            Duration::from_secs(5),
+                        ) {
+                            stale += said["stale"].as_u64().unwrap_or(0);
+                            pending += said["pending"].as_u64().unwrap_or(0);
+                        }
+                    }
+                    people |= crate::shared_tools::set_status(
+                        crate::shared_tools::MACHINES,
+                        json!({"stale": stale, "pending": pending}),
+                    );
+                }
+                if people {
+                    publish(&muxscope_protocol::Event::People);
+                }
+                if targets {
+                    publish(&muxscope_protocol::Event::ClaudeProxyTargets);
+                }
+            }
+        });
+}
+
+fn names(value: &Value) -> BTreeSet<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_predates_the_shared_servers_until_it_reloads() {
+        let session = Session {
+            id: "a".into(),
+            process_key: "p".into(),
+            conversation_key: "c".into(),
+            pid: 1,
+            start: "1".into(),
+            started_ms: 1_000,
+            idle: true,
+        };
+        let mut state = Reloader::default();
+        let current = Digests {
+            skills: EMPTY.into(),
+            mcp: "abc".into(),
+        };
+        assert!(stale(&state, &session, &current, 2_000));
+        assert!(
+            !stale(&state, &session, &current, 500),
+            "started after the change"
+        );
+        state.loaded.insert("p".into(), "abc".into());
+        assert!(!stale(&state, &session, &current, 2_000));
+        let nothing = Digests {
+            skills: "x".into(),
+            mcp: EMPTY.into(),
+        };
+        assert!(!stale(&Reloader::default(), &session, &nothing, 2_000));
+    }
+
+    #[test]
+    fn the_empty_digest_is_that_of_nothing() {
+        use sha2::{Digest, Sha256};
+        let digest: String = Sha256::digest(b"")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(&digest[..16], EMPTY);
+    }
+
+    #[test]
+    fn descriptions_come_from_front_matter() {
+        assert_eq!(
+            skill_description("---\nname: a\ndescription: \"Does a\"\n---\n"),
+            "Does a"
+        );
+    }
+}

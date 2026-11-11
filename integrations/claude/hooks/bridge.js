@@ -616,7 +616,9 @@ export class NativeBridge {
     this.pending = command;
     let status = 'rejected';
     try {
-      const known = (await api.command.list()).some(entry => entry.name === name);
+      // Claude leaves /reload-plugins out of the list mods read, yet runs it:
+      // Muxscope reloads the plugin of what the admin shares.
+      const known = name === 'reload-plugins' || (await api.command.list()).some(entry => entry.name === name);
       if (known && this.pending === command && command.session_id === this.session && !this.suspended) {
         status = 'uncertain';
         const result = await api.command.run({ command: name, args });

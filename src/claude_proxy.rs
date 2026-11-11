@@ -19,6 +19,11 @@ pub const PLUGIN: &str = "claude-proxy";
 pub const INSTANCES_ROOT: &str = "/var/lib/muxscope-claude";
 /// Where a machine sees its target's folder.
 pub const MOUNT: &str = "/run/muxscope-claude";
+/// The `muxscope` a machine's processes run, which runs the MCP bridge there.
+pub const MACHINE_BRIDGE: &str = "/usr/local/bin/muxscope";
+/// Under the peer test seam only: where instances' folders stand in for
+/// [`INSTANCES_ROOT`], which tests never touch.
+pub const ROOT_TEST_ENV: &str = "MUXSCOPE_CLAUDE_ROOT_TEST";
 pub const SOCKET: &str = "claude.sock";
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
@@ -85,15 +90,33 @@ pub struct Target {
     /// Whether it gets the admin's Claude login, git login, or both.
     pub claude: bool,
     pub git: bool,
+    /// The admin's skills and MCP servers picked for it.
+    pub shared: crate::shared_tools::Set,
+    /// The `muxscope` its processes run, for the MCP bridge.
+    pub bridge: Option<PathBuf>,
 }
 
-/// An instance the proxy serves: its name, uid, and which logins it takes.
+/// An instance the proxy serves: its name, uid, which logins it takes, and
+/// what is shared with it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Served {
     pub name: String,
     pub uid: u32,
     pub claude: bool,
     pub git: bool,
+    pub shared: crate::shared_tools::Set,
+    /// Their `muxscope`: `~/.local/bin/muxscope` in their home.
+    pub bridge: Option<PathBuf>,
+}
+
+/// Where instances' folders are: [`INSTANCES_ROOT`], or the test seam's.
+pub fn instances_root() -> PathBuf {
+    if std::env::var_os(crate::peers::identity::TEST_ENV).is_some()
+        && let Some(root) = std::env::var_os(ROOT_TEST_ENV)
+    {
+        return PathBuf::from(root);
+    }
+    PathBuf::from(INSTANCES_ROOT)
 }
 
 /// An admin machine's target folder: `<state>/machines/NAME/claude`.
@@ -102,11 +125,11 @@ pub fn machine_dir(machine_directory: &Path) -> PathBuf {
 }
 
 pub fn instance_host_dir(instance: &str) -> PathBuf {
-    Path::new(INSTANCES_ROOT).join(instance).join("host")
+    instances_root().join(instance).join("host")
 }
 
 pub fn instance_machine_dir(instance: &str, machine: &str) -> PathBuf {
-    Path::new(INSTANCES_ROOT)
+    instances_root()
         .join(instance)
         .join("machines")
         .join(machine)
@@ -121,7 +144,7 @@ pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<Pat
         return Some(machine_dir(machine_directory));
     }
     let user = user_name()?;
-    Path::new(INSTANCES_ROOT)
+    instances_root()
         .join(&user)
         .is_dir()
         .then(|| instance_machine_dir(&user, machine))
@@ -270,6 +293,7 @@ pub fn is_instance(home: &Path) -> bool {
 /// (`claude = "own"`) and git (`git = "own"`) has none.
 pub fn targets(
     machines: &[(String, PathBuf)],
+    machines_shared: &crate::shared_tools::Set,
     instances: &[Served],
     reported: &Reported,
     my_uid: u32,
@@ -286,6 +310,8 @@ pub fn targets(
             uid: my_uid,
             claude: true,
             git: true,
+            shared: machines_shared.clone(),
+            bridge: Some(MACHINE_BRIDGE.into()),
         });
     }
     for served in instances {
@@ -300,6 +326,8 @@ pub fn targets(
             uid: *uid,
             claude: served.claude,
             git: served.git,
+            shared: served.shared.clone(),
+            bridge: served.bridge.clone(),
         });
         // Its machines, as its link reported them, only under the uid this
         // registry has for it. The listener's directory check already refuses
@@ -321,6 +349,8 @@ pub fn targets(
                 uid: *uid,
                 claude: served.claude,
                 git: served.git,
+                shared: served.shared.clone(),
+                bridge: Some(MACHINE_BRIDGE.into()),
             });
         }
     }
@@ -351,7 +381,14 @@ pub fn current_targets() -> Result<Vec<Target>> {
     // SAFETY: getuid has no failure mode.
     let my_uid = unsafe { libc::getuid() };
     let reported = merged(&instance_machines().lock().unwrap());
-    Ok(targets(&machines, &instances, &reported, my_uid))
+    let machines_shared = crate::shared_tools::picked_for(crate::shared_tools::MACHINES);
+    Ok(targets(
+        &machines,
+        &machines_shared,
+        &instances,
+        &reported,
+        my_uid,
+    ))
 }
 
 /// The instances the proxy serves: this registry's ready ones that use the
@@ -367,6 +404,9 @@ fn served_instances(state: &Path) -> Result<Vec<Served>> {
             .into_iter()
             .filter(|person| !person.admin)
             .map(|person| Served {
+                shared: crate::shared_tools::picked_for(&person.name),
+                // Every worker of the seam runs this install.
+                bridge: std::env::current_exe().ok(),
                 name: person.name,
                 uid: person.uid,
                 claude: true,
@@ -383,11 +423,30 @@ fn served_instances(state: &Path) -> Result<Vec<Served>> {
                 uid: instance.uid?,
                 claude: instance.claude == crate::instances::registry::Claude::Proxy,
                 git: instance.git == crate::instances::registry::Git::Proxy,
+                shared: crate::shared_tools::picked_for(&instance.name),
+                bridge: home_of(&instance.name).map(|home| home.join(".local/bin/muxscope")),
                 name: instance.name,
             })
         })
-        .filter(|served| served.claude || served.git)
+        .filter(|served| served.claude || served.git || !served.shared.is_empty())
         .collect())
+}
+
+/// A user's home, from the password database.
+fn home_of(name: &str) -> Option<PathBuf> {
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: getpwnam returns a pointer into static storage or null; the
+    // home is copied before any other passwd call.
+    unsafe {
+        let entry = libc::getpwnam(name.as_ptr());
+        if entry.is_null() || (*entry).pw_dir.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr((*entry).pw_dir)
+            .to_str()
+            .ok()
+            .map(PathBuf::from)
+    }
 }
 
 pub fn targets_value() -> Result<Value> {
@@ -583,6 +642,8 @@ mod tests {
             uid,
             claude,
             git,
+            shared: Default::default(),
+            bridge: None,
         };
         let instances = vec![
             served("ana", 1001, true, true),
@@ -594,7 +655,7 @@ mod tests {
         reported.insert("eve".to_owned(), (1999, vec!["x".to_owned()]));
         // Not in this registry (unregistered, or with its own account): none.
         reported.insert("bo".to_owned(), (1003, vec!["lab".to_owned()]));
-        let targets = targets(&machines, &instances, &reported, 1000);
+        let targets = targets(&machines, &Default::default(), &instances, &reported, 1000);
         let ids: Vec<_> = targets
             .iter()
             .map(|t| {

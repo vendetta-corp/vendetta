@@ -130,6 +130,42 @@ pub(crate) enum Command {
     },
     /// Change what people see an instance called.
     Rename { name: String, display_name: String },
+    /// Your skills and MCP servers, and what each person has picked.
+    Shared {
+        /// One person's picks (default: what everyone has).
+        name: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Share one of your skills or MCP servers with a person, everyone, or
+    /// your container projects; nothing is shared until you pick it.
+    Pick {
+        /// The person (none with --everyone or --machines).
+        name: Option<String>,
+        #[arg(long, conflicts_with = "mcp")]
+        skill: Option<String>,
+        #[arg(long)]
+        mcp: Option<String>,
+        /// Stop sharing it.
+        #[arg(long)]
+        off: bool,
+        /// Everyone: current and future people.
+        #[arg(long, conflicts_with = "machines")]
+        everyone: bool,
+        /// Your own container projects.
+        #[arg(long)]
+        machines: bool,
+        /// Then reload their Claude sessions that predate it, each once idle.
+        #[arg(long)]
+        reload: bool,
+    },
+    /// Reload a person's Claude sessions (or your container projects') that
+    /// predate the MCP servers you share now, each once idle.
+    Reload {
+        name: Option<String>,
+        #[arg(long)]
+        machines: bool,
+    },
     /// Run as the person: write their config, Mod, skills, and service.
     #[command(hide = true)]
     Setup {
@@ -254,6 +290,12 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         return list(&system, &directory, json);
     }
+    if matches!(
+        command,
+        Command::Shared { .. } | Command::Pick { .. } | Command::Reload { .. }
+    ) {
+        return shared_command(command);
+    }
     let safety = system.safety()?;
     if let Command::Add { name, .. }
     | Command::Login { name, .. }
@@ -366,6 +408,9 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             dry_run,
         ),
         Command::List { .. }
+        | Command::Shared { .. }
+        | Command::Pick { .. }
+        | Command::Reload { .. }
         | Command::Setup { .. }
         | Command::Place { .. }
         | Command::ClaudeLogin { .. }
@@ -1889,6 +1934,148 @@ fn rename(store: &Store, name: &str, display_name: &str) -> Result<()> {
     })?;
     println!("{name} is now shown as {display_name}");
     Ok(())
+}
+
+/// `shared`, `pick`, and `reload`, through the worker, which keeps the picks
+/// and reaches people.
+fn shared_command(command: Command) -> Result<()> {
+    let client =
+        muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "instance-shared")?;
+    let person = |name: Option<String>, machines: bool| -> Result<String> {
+        match (name, machines) {
+            (_, true) => Ok(crate::shared_tools::MACHINES.to_owned()),
+            (Some(name), false) => Ok(name),
+            (None, false) => anyhow::bail!("Name a person, or --machines"),
+        }
+    };
+    match command {
+        Command::Shared { name, json } => {
+            let listing = client.call("share_items", serde_json::json!({}))?;
+            let picker = match &name {
+                Some(name) => client.call("instances", serde_json::json!({}))?["instances"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|row| row["name"] == name.as_str())
+                    .and_then(|row| {
+                        row["providers"]
+                            .as_array()?
+                            .iter()
+                            .find(|provider| provider["id"] == crate::shared_tools::PROVIDER)
+                            .cloned()
+                    }),
+                None => None,
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&picker.unwrap_or(listing))?
+                );
+                return Ok(());
+            }
+            if listing["plugin"] != "running" {
+                println!("The claude-proxy plugin is not running: nothing can be shared.");
+            }
+            match picker {
+                Some(picker) => {
+                    println!("{}", picker["state"]["detail"].as_str().unwrap_or_default());
+                    for item in picker["items"].as_array().into_iter().flatten() {
+                        println!(
+                            "  {:<11} {:<10} {}{}",
+                            item["status"].as_str().unwrap_or_default(),
+                            item["subtitle"].as_str().unwrap_or_default(),
+                            item["title"].as_str().unwrap_or_default(),
+                            if item["everyone"] == true {
+                                " (everyone)"
+                            } else {
+                                ""
+                            },
+                        );
+                    }
+                }
+                None => {
+                    for (kind, key) in [("MCP server", "mcp"), ("Skill", "skills")] {
+                        for item in listing[key].as_array().into_iter().flatten() {
+                            let name = item["name"].as_str().unwrap_or_default();
+                            let everyone = listing["everyone"][key]
+                                .as_array()
+                                .is_some_and(|names| names.iter().any(|n| n == name));
+                            let note = match item["reason"].as_str() {
+                                Some(reason) => format!(": {reason}"),
+                                None if everyone => " (everyone)".into(),
+                                None => String::new(),
+                            };
+                            println!("  {kind:<10} {name}{note}");
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        Command::Pick {
+            name,
+            skill,
+            mcp,
+            off,
+            everyone,
+            machines,
+            reload,
+        } => {
+            let item = match (skill, mcp) {
+                (Some(skill), None) => format!("skill:{skill}"),
+                (None, Some(mcp)) => format!("mcp:{mcp}"),
+                _ => anyhow::bail!("Name one: --skill NAME or --mcp NAME"),
+            };
+            let mut args = serde_json::json!({"item": item, "on": !off, "reload": reload});
+            if everyone {
+                args["everyone"] = true.into();
+            } else {
+                args["name"] = person(name, machines)?.into();
+            }
+            let said = client.call("instance_share_item", args)?;
+            println!(
+                "{} {}",
+                if off { "No longer shared:" } else { "Shared:" },
+                item
+            );
+            if let Some(reloads) = said["reloads"].as_array() {
+                for reload in reloads {
+                    describe_reload(reload);
+                }
+            }
+            Ok(())
+        }
+        Command::Reload { name, machines } => {
+            let said = client.call(
+                "instance_reload",
+                serde_json::json!({"name": person(name, machines)?}),
+            )?;
+            describe_reload(&said);
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn describe_reload(said: &serde_json::Value) {
+    let name = said["name"].as_str().unwrap_or_default();
+    if let Some(error) = said["error"].as_str() {
+        println!("{name}: {error}");
+        return;
+    }
+    let sessions = said["sessions"].as_array().cloned().unwrap_or_default();
+    if sessions.is_empty() {
+        println!("{name}: no running conversation predates what you share");
+    }
+    let waiting = sessions.iter().filter(|s| s["state"] == "pending").count();
+    if !sessions.is_empty() {
+        println!(
+            "{name}: {} conversation{} reload{}; {waiting} once idle",
+            sessions.len(),
+            if sessions.len() == 1 { "" } else { "s" },
+            if sessions.len() == 1 { "s" } else { "" },
+        );
+    }
 }
 
 fn none_if_empty(text: String) -> String {

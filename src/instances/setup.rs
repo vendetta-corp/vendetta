@@ -294,6 +294,7 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str, admin: &Admin) -> 
     for (name, text) in SKILLS {
         install_skill(home, name, text)?;
     }
+    shared_tools(home)?;
     stamp.sections.extend(added);
     stamp.name = Some(admin.name.clone());
     stamp.admin = Some(StampAdmin {
@@ -303,6 +304,28 @@ pub(crate) fn setup(home: &Path, port: u16, public_url: &str, admin: &Admin) -> 
     stamp.write(home)?;
     println!("Set up Muxscope in {}", home.display());
     Ok(())
+}
+
+/// Where the instance's Claude finds the plugin of what the admin shares
+/// with them, which the admin's proxy keeps in their folder (a missing one
+/// is harmless: nothing is shared until the admin picks it).
+pub(crate) const SHARED_ENVIRONMENT: &str = ".config/environment.d/61-muxscope-shared.conf";
+
+/// Points their Claude at the shared plugin, through their user manager's
+/// environment, as the Claude proxy's variables are.
+pub(crate) fn shared_tools(home: &Path) -> Result<()> {
+    let name = home
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("The home has no name")?;
+    let plugin = crate::claude_proxy::instance_host_dir(name).join("shared/plugin");
+    let environment = home.join(SHARED_ENVIRONMENT);
+    fs::create_dir_all(environment.parent().context("No parent")?)?;
+    write_replacing(
+        &environment,
+        &format!("CLAUDE_CODE_PLUGIN_DIRS={}\n", plugin.display()),
+        0o644,
+    )
 }
 
 /// Where the instance's systemd user manager, and so its worker, tmux, and
