@@ -69,7 +69,7 @@ credentials, cookies, and framing, adds `Authorization: Basic` with your usernam
 token, and streams to `https://HOST`. It answers itself with `403` for anything else
 (the host's API, Git LFS, a push to a host with `push = false`), and keeps the host's
 cookies and challenges from the client. Each target has at most 8 git connections, a
-uid 24, and the plugin 64. Each request is logged with its target, host, repo, status,
+person 24, and the plugin 64. Each request is logged with its target, host, repo, status,
 and size, never a header or body. See [machines](machines.md#your-git-login) and
 [instances](instances.md#git).
 
@@ -117,7 +117,7 @@ until you pick it.
 [plugins.tailscale]
 # admin = "muxscope"            # your name: svc:muxscope; "" serves you by port only
 # prefix = "muxscope-"          # each person's: svc:muxscope-ana; "" serves them by port only
-# tailscale = ["sudo", "-n", "tailscale"]  # what may change what tailscale serves
+# tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
 ```
 
