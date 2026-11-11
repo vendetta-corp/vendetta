@@ -63,7 +63,12 @@ impl System {
         println!("$ {command}");
         match command {
             Cmd::Sudo { args, tolerate } => {
-                let status = Command::new(self.program("sudo")).args(args).status()?;
+                // As another user, the admin's folder is no place to start: it may not
+                // be theirs to read, and a step like a podman build needs one it can.
+                let status = Command::new(self.program("sudo"))
+                    .args(args)
+                    .current_dir("/")
+                    .status()?;
                 ensure!(status.success() || *tolerate, "sudo exited with {status}");
             }
             Cmd::Tailscale(args) => {
@@ -81,6 +86,7 @@ impl System {
                 let stdout = source.stdout.take().context("tar has no stdout")?;
                 let sink = Command::new(self.program("sudo"))
                     .args(sudo)
+                    .current_dir("/")
                     .stdin(stdout)
                     .status();
                 let made = source.wait()?;
@@ -97,6 +103,7 @@ impl System {
     pub(crate) fn sudo_read(&self, args: &[String]) -> Result<Option<String>> {
         let output = Command::new(self.program("sudo"))
             .args(args)
+            .current_dir("/")
             .stderr(Stdio::null())
             .output()?;
         Ok(output
