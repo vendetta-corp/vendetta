@@ -32,7 +32,7 @@ unless another one is set.
 | `messages`, `transcript`, `progress` | New completed replies by cursor, the newest prompts and replies, and a running turn's text. |
 | `todos`, `info`, `commands` | Native todos; a conversation's model, context, cost, and limits; the slash commands it runs. |
 | `question`, `answer` | Read and answer, or `--cancel`, a question an agent asks through its native question tool (Claude Code, omp, OpenCode). A changed or closed question is refused. Never approvals. |
-| `send`, `image` | A prompt to an agent that is idle, waiting for input, or running (`--require-idle` to refuse running); up to ten image files with text. |
+| `send`, `image` | A prompt to an agent that is idle, waiting for input, or running (`--require-idle` to refuse running); up to ten image files with text. `send` to an exited conversation resumes it first, once, as the app does, and sends once it takes input; any failure sends nothing. |
 | `interrupt`, `wait` | End a running turn, as Escape does: natively for Claude Code, omp, and OpenCode, Ctrl+C for others. Wait up to 30 s for a state. |
 | `create`, `resume`, `bind-profile` | Launch or restore managed agents, optionally with an omp/Claude profile; `--name` titles a new Claude session from the start. |
 | `rename` | Name a live or exited conversation; every client shows the name instead of its title. Empty removes it. The Master is always "Master". |
