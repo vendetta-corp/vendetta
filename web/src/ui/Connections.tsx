@@ -1,12 +1,31 @@
 // Providers on screen (docs/app-protocol.md "Providers"): Settings → Connections,
 // and the project source picker New project opens. Everything shown comes from
 // the provider's own data; nothing here names one.
-import { Box, Cloud, Code, Copy, ExternalLink, GitBranch, KeyRound, Lock, Mic, Search, Server, Sparkles, UserRound } from "lucide-react";
+import { Box, Cloud, Code, Copy, ExternalLink, GitBranch, KeyRound, Lock, Mic, Search, Server, Sparkles, UserRound, UsersRound } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
-import { type ButtonAction, type Provider, type ProviderFlow, type ProviderItem, type ProviderSymbol, buttons, flowOf, iconSymbol, parseProviderItems, remaining, statusLine, statusTone } from "../kit/providers";
+import {
+  type ButtonAction,
+  type Provider,
+  type ProviderEntry,
+  type ProviderFlow,
+  type ProviderItem,
+  type ProviderSymbol,
+  SEARCH_AFTER,
+  buttons,
+  entryEveryone,
+  entryGroups,
+  entryStatus,
+  entrySwitch,
+  flowOf,
+  iconSymbol,
+  parseProviderItems,
+  remaining,
+  statusLine,
+  statusTone,
+} from "../kit/providers";
 import { relative } from "../kit/time";
 import { store, useApp } from "../model/store";
-import { Button, SectionLabel, Spinner, cx } from "./common";
+import { Button, SectionLabel, Spinner, Switch, cx } from "./common";
 
 const SYMBOLS: Record<ProviderSymbol, ComponentType<{ size?: number; "aria-hidden"?: boolean }>> = {
   code: Code,
@@ -85,12 +104,99 @@ function ProviderRow({ provider }: { provider: Provider }) {
         ))}
       </div>
       {flow && <Flow provider={provider} kind={flow.kind} flow={flow.flow} call={call} />}
+      {!!provider.items?.length && <ProviderEntries entries={provider.items} label={provider.name} />}
       {refusal && (
         <p className="small tone-alarm-text provider__refusal" role="alert">
           {refusal}
         </p>
       )}
     </div>
+  );
+}
+
+/** What a picker of a provider's rows may change: a row's switch and its "Share with everyone". */
+export interface EntryEdits {
+  /** The row being changed, shown as asked until the answer is read back. */
+  pending?: { id: string; on: boolean; everyone: boolean };
+  disabled: boolean;
+  /** No "Share with everyone" where it means nothing. */
+  everyone: boolean;
+  onSwitch: (entry: ProviderEntry, on: boolean) => void;
+  onEveryone: (entry: ProviderEntry, on: boolean) => void;
+}
+
+/**
+ * A provider's rows (`items`), grouped by subtitle with a search box once
+ * there are many: read-only, or with each row's switch and "Share with
+ * everyone" when `edits` is given. Everything shown is the row's own data.
+ */
+export function ProviderEntries({ entries, label, edits }: { entries: ProviderEntry[]; label: string; edits?: EntryEdits }) {
+  const [query, setQuery] = useState("");
+  const groups = entryGroups(entries, query);
+  return (
+    <div className="entries">
+      {entries.length > SEARCH_AFTER && (
+        <span className="source-picker__search entries__search">
+          <Search size={14} aria-hidden />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label={`Search ${label}`} spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
+        </span>
+      )}
+      {groups.length === 0 && <p className="small muted">Nothing matches.</p>}
+      {groups.map((group) => (
+        <div key={group.title} className="entries__group">
+          {group.title && (
+            <h4 className="entries__heading">
+              {group.title}
+              <span className="mono">{group.entries.length}</span>
+            </h4>
+          )}
+          <ul aria-label={group.title || label}>
+            {group.entries.map((entry) => (
+              <EntryRow key={entry.id} entry={entry} edits={edits} />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EntryRow({ entry, edits }: { entry: ProviderEntry; edits?: EntryEdits }) {
+  const status = entryStatus(entry);
+  const pending = edits?.pending?.id === entry.id ? edits.pending : undefined;
+  const toggle = edits && entrySwitch(entry);
+  const everyone = edits?.everyone ? entryEveryone(entry) : undefined;
+  const everyoneOn = pending?.everyone ? pending.on : everyone?.on;
+  return (
+    <li className={cx("entry", entry.status === "unavailable" && "is-unavailable")} aria-label={entry.title}>
+      <div className="entry__text">
+        <span className="entry__top">
+          <strong>{entry.title}</strong>
+          {status.text && <span className={cx("small", TONE_CLASS[status.tone])}>{status.text}</span>}
+        </span>
+        {status.known && entry.detail && <span className="small muted">{entry.detail}</span>}
+      </div>
+      {pending && <Spinner size={13} label="Working" />}
+      {everyone && edits && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={cx("entry__everyone", everyoneOn && "is-on")}
+          icon={<UsersRound size={14} />}
+          pressed={!!everyoneOn}
+          label={`Share ${entry.title} with everyone`}
+          disabled={edits.disabled}
+          onClick={() => edits.onEveryone(entry, !everyone.on)}
+        >
+          Everyone
+        </Button>
+      )}
+      {toggle && edits && (
+        <span title={toggle.locked ? "Shared with everyone" : undefined}>
+          <Switch checked={pending && !pending.everyone ? pending.on : toggle.on} label={entry.title} disabled={edits.disabled || toggle.locked} onChange={(on) => edits.onSwitch(entry, on)} />
+        </span>
+      )}
+    </li>
   );
 }
 

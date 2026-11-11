@@ -31,13 +31,14 @@ import {
   type LoginTarget,
   plainJobFailure,
   type Instance,
+  OWN_MACHINES,
 } from "../kit/sharing";
 import { relative } from "../kit/time";
-import { type ProviderItem, isSwitch, ownLine, projectSources } from "../kit/providers";
+import { type Provider, type ProviderEntry, type ProviderItem, isSwitch, needsReload, ownLine, projectSources, reloadSummary, statusLine, statusTone } from "../kit/providers";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Button, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
-import { SourcePicker } from "./Connections";
+import { ProviderEntries, ProviderGlyph, SourcePicker } from "./Connections";
 
 // MARK: Marks
 
@@ -206,6 +207,7 @@ export function People() {
   const admin = useApp((s) => s.state.admin);
   const simple = useApp((s) => s.simple);
   const instances = useApp((s) => s.instances);
+  const machinesShared = useApp((s) => s.machinesShared);
   const error = useApp((s) => s.instancesError);
   const online = useApp((s) => s.link.kind === "online");
   const busy = useApp((s) => s.sharingBusy);
@@ -267,6 +269,17 @@ export function People() {
               <JobProgress job={job} onRetry={() => void update(job.target === "all" ? undefined : job.target)} />
             </section>
           )}
+          {machinesShared?.items && (
+            <section className="panel person" aria-label="Your container projects">
+              <div className="person__head">
+                <Container size={18} aria-hidden />
+                <div className="setting__text">
+                  <strong>Your container projects</strong>
+                </div>
+              </div>
+              <SharedPicker provider={machinesShared} name={OWN_MACHINES} their="Your container projects’" everyone={false} />
+            </section>
+          )}
           {!instances && !error && <SkeletonRows count={3} label="Loading people" />}
           {error && !instances && <Empty icon={<CircleAlert size={22} />} title="Couldn’t list people">{error}</Empty>}
           {instances && !instances.length && (
@@ -301,6 +314,11 @@ export function People() {
                 </details>
               )}
               <PersonCapabilities instance={i} />
+              {i.providers
+                .filter((p) => p.items && p.origin !== "own")
+                .map((p) => (
+                  <SharedPicker key={p.id} provider={p} name={i.name} their="Their" everyone />
+                ))}
               {!simple && <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
                 {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
                 {i.projects.map((p) =>
@@ -392,8 +410,8 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
     return () => clearTimeout(t);
   }, [rereading]);
   const failedJob = useJob(failed);
-  const switches = instance.providers.filter(isSwitch);
-  const lines = instance.providers.filter((p) => !isSwitch(p) && p.origin === "own");
+  const switches = instance.providers.filter((p) => isSwitch(p) && !p.items);
+  const lines = instance.providers.filter((p) => !isSwitch(p) && p.origin === "own" && !p.items);
   if (!switches.length && !lines.length) return null;
   const share = async (id: string, on: boolean) => {
     setRefusal(undefined);
@@ -448,6 +466,125 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
         <p className="small tone-alarm-text" role="alert">
           {refusal}
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A provider with rows the admin picks one by one for a person (or their own
+ * container projects): its status line, Reload when it offers one, and each
+ * row's switch and "Share with everyone". Turning on a row whose kind needs a
+ * reload asks whether to reload now. What shows is `instances` read again,
+ * never what was asked.
+ */
+function SharedPicker({ provider, name, their, everyone }: { provider: Provider; name: string; their: string; everyone: boolean }) {
+  const [pending, setPending] = useState<{ id: string; on: boolean; everyone: boolean }>();
+  const [asking, setAsking] = useState<{ entry: ProviderEntry; on: boolean; everyone: boolean }>();
+  const [reloading, setReloading] = useState(false);
+  const [refusal, setRefusal] = useState<string>();
+  const reloadBusy = useApp((s) => s.sharingBusy.has(`reload:${name}`));
+  const send = async (entry: ProviderEntry, on: boolean, all: boolean, reload: boolean) => {
+    setRefusal(undefined);
+    setPending({ id: entry.id, on, everyone: all });
+    const args = { name, provider: provider.id, item: entry.id, on, ...(all ? { everyone: true } : {}), ...(reload ? { reload: true } : {}) };
+    const outcome = await store.sharing("people", "share", args, `item:${name}:${entry.id}`, undefined, 60, true);
+    if (outcome.kind === "failed") setRefusal(outcome.message);
+    else if (outcome.kind === "done" && reload) store.showToast(reloadSummary(outcome.value));
+    await store.refreshInstances();
+    setPending(undefined);
+  };
+  const change = (entry: ProviderEntry, on: boolean, all: boolean) => {
+    if (on && needsReload(entry)) setAsking({ entry, on, everyone: all });
+    else void send(entry, on, all, false);
+  };
+  const reload = async () => {
+    setRefusal(undefined);
+    const outcome = await store.sharing("people", "reload", { name }, `reload:${name}`, undefined, 60, true);
+    if (outcome.kind === "failed") setRefusal(outcome.message);
+    else if (outcome.kind === "done") store.showToast(reloadSummary(outcome.value));
+    void store.refreshInstances();
+  };
+  return (
+    <div className="shared-picker" role="group" aria-label={provider.name}>
+      <div className="setting">
+        <ProviderGlyph provider={provider} size={16} />
+        <div className="setting__text">
+          <strong>{provider.name}</strong>
+          <span className={cx("small", statusTone(provider) === "live" ? "tone-live-text" : statusTone(provider) === "alarm" ? "tone-alarm-text" : "muted")}>{statusLine(provider)}</span>
+        </div>
+        {provider.actions.includes("reload") && (
+          <Button size="sm" icon={<RotateCw size={14} />} busy={reloadBusy} onClick={() => setReloading(true)}>
+            Reload their sessions
+          </Button>
+        )}
+      </div>
+      <ProviderEntries
+        entries={provider.items ?? []}
+        label={provider.name}
+        edits={{ pending, disabled: !!pending, everyone, onSwitch: (entry, on) => change(entry, on, false), onEveryone: (entry, on) => change(entry, on, true) }}
+      />
+      {refusal && (
+        <p className="small tone-alarm-text" role="alert">
+          {refusal}
+        </p>
+      )}
+      {asking && (
+        <Dialog
+          title={`Share ${asking.entry.title}`}
+          onClose={() => setAsking(undefined)}
+          className="dialog--confirm"
+          footer={
+            <>
+              <Button
+                onClick={() => {
+                  setAsking(undefined);
+                  void send(asking.entry, asking.on, asking.everyone, false);
+                }}
+              >
+                Later
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setAsking(undefined);
+                  void send(asking.entry, asking.on, asking.everyone, true);
+                }}
+              >
+                Now
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {asking.everyone ? "Everyone’s" : their} running conversations get it after a reload. Reload them now?
+          </p>
+          <p className="small muted">Each reloads once idle; nothing working, asking, or waiting for approval is interrupted.</p>
+        </Dialog>
+      )}
+      {reloading && (
+        <Dialog
+          title="Reload their sessions"
+          onClose={() => setReloading(false)}
+          className="dialog--confirm"
+          footer={
+            <>
+              <Button onClick={() => setReloading(false)}>Later</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setReloading(false);
+                  void reload();
+                }}
+              >
+                Now
+              </Button>
+            </>
+          }
+        >
+          <p>{their} running conversations get what you share after a reload. Reload them now?</p>
+          <p className="small muted">Each reloads once idle; nothing working, asking, or waiting for approval is interrupted.</p>
+        </Dialog>
       )}
     </div>
   );
