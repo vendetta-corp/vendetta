@@ -1493,6 +1493,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let muted: Bool
 	/// The owner keeps the conversation: auto-delete never removes it.
 	public let kept: Bool
+	/// Its session reloads for new tools the admin shared once it is idle;
+	/// live state, never history.
+	public let reload_pending: Bool?
 	/// When auto-delete will remove this stopped conversation; absent while
 	/// it is live, kept, otherwise exempt, or auto-delete is off.
 	public let deletes_ms: Int64?
@@ -1505,7 +1508,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// Who this chat is shared with.
 	public let shares: [WireShareTo]?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, reload_pending: Bool?, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -1520,6 +1523,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.pins = pins
 		self.muted = muted
 		self.kept = kept
+		self.reload_pending = reload_pending
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.declared = declared

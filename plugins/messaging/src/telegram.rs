@@ -2349,6 +2349,7 @@ mod tests {
             shared: None,
             shared_key: None,
             shares: Vec::new(),
+            reload_pending: false,
         }]);
         bot.send(&destination(), &text).unwrap();
         bot.request_reply(&destination(), "Which one?").unwrap();
