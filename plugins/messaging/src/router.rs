@@ -191,6 +191,9 @@ struct Agent {
     /// The owner keeps its conversation from auto-delete.
     #[serde(default)]
     kept: bool,
+    /// It reloads for the admin's new tools once idle.
+    #[serde(default)]
+    reload_pending: bool,
     /// When auto-delete will remove its stopped conversation.
     #[serde(default)]
     deletes_ms: Option<i64>,
