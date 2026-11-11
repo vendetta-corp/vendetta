@@ -15,7 +15,15 @@ A second machine, created while the worker runs, has its clone's origin on a
 stand-in git host (tests/git_proxy.py's) and pushes there from inside through
 the admin's git proxy, on a synthetic token.
 
-Usage: tests/machines.py [--runtime docker|podman] [--keep]
+With --people (Podman), two people instead, added by the real `muxscope instance
+add` under the test's account (tests/people.py): each gets a Master in its own
+container project and a machine of the same name as the other's. Checked: their
+names and labels never meet, the limits, neither's worker acts on the other's
+container, nothing inside a machine reaches another's sockets, any link socket,
+or any worker's control socket, Claude reaches the admin's proxy only through
+its own target, and removal (one kept) takes only that person's.
+
+Usage: tests/machines.py [--runtime docker|podman] [--people] [--keep]
 """
 import argparse
 import base64
@@ -35,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
 import github  # noqa: E402
 import owned_worker  # noqa: E402
+import people as people_fixture  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -204,10 +213,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
+    parser.add_argument('--people', action='store_true', help='two people\'s machines (Podman)')
     options = parser.parse_args()
     runtime = options.runtime
     assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
+    if options.people:
+        assert runtime == 'podman', 'people\'s machines are rootless Podman\'s'
+        return people_main(options)
     prefix = f'muxscope-test-{os.getpid()}-'
     name = 'demo'
     container = prefix + name
@@ -837,6 +850,202 @@ print(",".join(reached))
         left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
         assert container not in left, f'{container} was left behind'
         assert prefix + 'gitdemo' not in left, 'the git machine was left behind'
+
+
+INSIDE_PROBE = r'''
+import json, socket, sys
+paths = json.loads(sys.argv[1])
+reached = []
+for path in paths:
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(path)
+        reached.append(path)
+    except OSError:
+        pass
+    finally:
+        s.close()
+print(json.dumps(reached))
+'''
+
+
+def people_main(options):
+    """Two people's machines under one Podman (see the module's docstring)."""
+    runtime = 'podman'
+    pid = os.getpid()
+    ana, bo = f'test-a{pid % 100000}', f'test-b{pid % 100000}'
+    scratch = Path(tempfile.mkdtemp(prefix='muxscope-people-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    env = dict(os.environ)
+    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+        env.pop(variable, None)
+    runtime_dir = people_fixture.short_runtime('mxpm-')
+    env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
+    (scratch / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (scratch / 'state').chmod(0o700)
+    tmux_socket = runtime_dir / 'tmux.sock'
+    relay_socket = runtime_dir / 'relay.sock'
+    (scratch / 'relay.py').write_text(RELAY)
+    model, proxy_table = proxy_fixture(scratch)
+    config = scratch / 'config.toml'
+    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
+[machines]
+runtime = "docker"
+image = "muxscope-test-machine"
+prefix = "muxscope-test-{pid}-"
+memory = "1g"
+
+[people]
+memory = "1g"
+cpus = 1.5
+pids = 512
+machines = 2
+
+[plugins.messaging.app]
+listen = "127.0.0.1:{people_fixture.free_port()}"
+public_url = "wss://test.ts.net:8743/v1"
+
+[plugins.relay]
+command = ["{sys.executable}", "{scratch / 'relay.py'}"]
+listen = "{relay_socket}"
+''')
+    names = [f'muxscope.{person}.{machine}' for person in (ana, bo)
+             for machine in ('master', 'demo', 'demo-aside')]
+    tag = None
+    base = 'docker.io/library/debian:trixie-slim'
+    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
+    stack = contextlib.ExitStack()
+    try:
+        stack.enter_context(owned_worker.worker(
+            BINARY, tmux_socket, config, env, scratch / 'worker.log'))
+        owner = Owner(relay_socket)
+        people = people_fixture.People(scratch, BINARY, env, config)
+        stack.callback(people.stop)
+        envs = {}
+        for person, shown in ((ana, 'Ana'), (bo, 'Bo')):
+            envs[person] = people.add(person, shown)
+        # The first add built people's image in Podman, apart from the admin's own.
+        tag = json.loads((scratch / 'state/muxscope/people/image.json').read_text())['tag']
+        assert not (scratch / 'state/muxscope/machines/image.json').exists(), 'the admin\'s image was built'
+        print('PASS two people added, each with their Master, on people\'s own image')
+
+        def person(name, *args, check=True, timeout=600):
+            result = run([str(BINARY), 'person', name, *args], env=env, check=False, timeout=timeout)
+            assert not check or result.returncode == 0, f'{args}: {result.stdout}\n{result.stderr}'
+            return result
+
+        # Each one's Master: an agent in their `master` container project.
+        for name in (ana, bo):
+            control = owned_worker.Control(envs[name])
+            master = wait(lambda: next((a for a in control.call('list_agents')['agents']
+                                        if a.get('machine') and a['project'] == 'master'), None),
+                          f'{name}\'s Master', timeout=180)
+            assert master['title'] == 'Master', master
+            control.close()
+        # The same project name for both: their own containers.
+        for name in (ana, bo):
+            person(name, 'machine', 'project', 'add', 'demo', '--new')
+        listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
+        for name in (ana, bo):
+            for machine in ('master', 'demo'):
+                assert f'muxscope.{name}.{machine}' in listed, listed
+        for name in (ana, bo):
+            labels = json.loads(run([runtime, 'inspect', f'muxscope.{name}.demo', '--format',
+                                     '{{json .Config.Labels}}']).stdout)
+            assert labels['dev.muxscope.person'] == name and labels['dev.muxscope.machine'] == 'demo', labels
+        print('PASS one project name, a container of each person\'s own, labelled theirs')
+
+        limits = run([runtime, 'inspect', f'muxscope.{ana}.demo', '--format',
+                      '{{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}']).stdout.split()
+        assert limits == ['1500000000', '512', str(1 << 30)], limits
+        refused = person(ana, 'machine', 'project', 'add', 'third', '--new', check=False)
+        assert refused.returncode != 0 and 'limit:' in refused.stderr, refused.stderr
+        print('PASS [people] limits: CPUs, processes, memory, and how many machines')
+
+        # Stopping hers leaves his running.
+        state = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
+        person(ana, 'machine', 'stop', 'demo')
+        assert state(f'muxscope.{ana}.demo') == 'exited' and state(f'muxscope.{bo}.demo') == 'running'
+        # A container in her machine's name but with his labels is never hers to act on.
+        bo_instance = labels['dev.muxscope.instance']
+        run([runtime, 'rename', f'muxscope.{ana}.demo', f'muxscope.{ana}.demo-aside'])
+        run([runtime, 'create', '--name', f'muxscope.{ana}.demo', '--label', 'dev.muxscope.machine=demo',
+             '--label', f'dev.muxscope.instance={bo_instance}', tag, 'true'])
+        refused = person(ana, 'machine', 'start', 'demo', check=False)
+        assert refused.returncode != 0 and 'not made by this Muxscope' in refused.stderr, refused.stderr
+        assert state(f'muxscope.{ana}.demo') == 'created', 'she started a container not hers'
+        run([runtime, 'rm', '--force', f'muxscope.{ana}.demo'])
+        run([runtime, 'rename', f'muxscope.{ana}.demo-aside', f'muxscope.{ana}.demo'])
+        person(ana, 'machine', 'start', 'demo')
+        assert state(f'muxscope.{ana}.demo') == 'running' and state(f'muxscope.{bo}.demo') == 'running'
+        print('PASS neither\'s worker acts on the other\'s container')
+
+        # Inside ana's machine: her own target's socket, and nothing else.
+        own = people.root(ana) / 'targets/machines/demo'
+        theirs = people.root(bo) / 'targets/machines/demo'
+        wait(lambda: (own / 'claude.sock').exists() and (theirs / 'claude.sock').exists(),
+             'both machines\' Claude sockets', timeout=60)
+        paths = [str(path) for path in people.links().glob('*/*.sock')]
+        paths += [str(owned_worker.control_socket(e)) for e in (env, envs[ana], envs[bo])]
+        paths += [str(theirs / 'claude.sock'), str(people.root(ana) / 'targets/machines/master/claude.sock')]
+        assert len(paths) >= 9, paths
+        reached = json.loads(run([runtime, 'exec', f'muxscope.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
+                                  json.dumps(paths)]).stdout)
+        assert reached == [], f'reached from inside: {reached}'
+        mine = json.loads(run([runtime, 'exec', f'muxscope.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
+                               json.dumps(['/run/muxscope-claude/claude.sock'])]).stdout)
+        assert mine == ['/run/muxscope-claude/claude.sock'], mine
+        mounts = run([runtime, 'exec', f'muxscope.{ana}.demo', 'ls', '/run/muxscope-claude']).stdout.split()
+        assert 'claude.sock' in mounts, mounts
+        print('PASS inside a machine: its own proxy socket only; no link, control, or other person\'s socket')
+
+        # Claude's requests count against the target they came on.
+        def requests(target_id):
+            targets = {t['id']: t for t in owner.call('claude_login')['targets']}
+            return (targets.get(target_id) or {}).get('requests', 0)
+        before = (requests(f'instance:{ana}/machine:demo'), requests(f'instance:{bo}/machine:demo'))
+        run([runtime, 'exec', f'muxscope.{ana}.demo', 'sh', '-c',
+             'claude -p ok --model claude-test >/dev/null 2>&1 || true'], timeout=240)
+        wait(lambda: requests(f'instance:{ana}/machine:demo') > before[0], 'her request counted', timeout=60)
+        assert requests(f'instance:{bo}/machine:demo') == before[1], 'counted against him'
+        print('PASS Claude reaches the admin\'s proxy through its own target, counted against it')
+
+        # Removal takes only that person's; one keeps their state.
+        people.remove(ana)
+        listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
+        assert not any(n.startswith(f'muxscope.{ana}.') for n in listed), listed
+        assert f'muxscope.{bo}.demo' in listed, listed
+        volumes = run([runtime, 'volume', 'ls', '--format', '{{.Name}}']).stdout.split()
+        assert not any(v.startswith(f'muxscope.{ana}.') for v in volumes), volumes
+        assert not people.root(ana).exists(), 'her folder stayed'
+        assert state(f'muxscope.{bo}.demo') == 'running'
+        people.instance('remove', '--keep-state', '--confirm', bo, '--', bo)
+        kept = people.root(bo).parent / '.removed' / f'{bo}-{time.strftime("%Y%m%d")}'
+        exported = sorted(p.name for p in kept.with_name(kept.name + '.volumes').iterdir())
+        assert f'muxscope.{bo}.demo-claude.tar' in exported and len(exported) == 6, exported
+        assert (kept / 'config/muxscope/config.toml').is_file(), 'state not kept'
+        listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
+        assert not any(n.startswith(f'muxscope.{bo}.') for n in listed), listed
+        print('PASS removal takes one person\'s machines and volumes; --keep-state exports them first')
+    finally:
+        stack.close()
+        model.terminate()
+        model.wait()
+        for name in names:
+            run([runtime, 'rm', '--force', name], check=False)
+            for kind in ('claude', 'state', 'tools'):
+                run([runtime, 'volume', 'rm', f'{name}-{kind}'], check=False)
+        if tag:
+            run([runtime, 'image', 'rm', tag], check=False)
+        if not had_base:
+            run([runtime, 'image', 'rm', base], check=False)
+        run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
+        shutil.rmtree(runtime_dir, ignore_errors=True)
+        if not options.keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        assert not [n for n in left if n in names], f'left behind: {left}'
+    print('machines --people: ok')
 
 
 if __name__ == '__main__':
