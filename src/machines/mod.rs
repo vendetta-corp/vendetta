@@ -194,6 +194,9 @@ pub struct Machine {
     pub container: String,
     pub claude_volume: String,
     pub state_volume: String,
+    /// `~/.local/share`: tools agents install for their own MCP servers,
+    /// kept across `recreate` as their Claude config is.
+    pub tools_volume: String,
     pub repo: PathBuf,
     pub clone: PathBuf,
     pub inbox: PathBuf,
@@ -205,6 +208,11 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// Its volumes: Claude's config, Muxscope's state, and installed tools.
+    pub fn volumes(&self) -> [&String; 3] {
+        [&self.claude_volume, &self.state_volume, &self.tools_volume]
+    }
+
     pub fn new(settings: &Settings, name: &str, state: &Path) -> Result<Self> {
         let project = settings
             .projects
@@ -217,6 +225,7 @@ impl Machine {
             name: name.to_owned(),
             claude_volume: format!("{container}-claude"),
             state_volume: format!("{container}-state"),
+            tools_volume: format!("{container}-tools"),
             container,
             repo: repo.clone(),
             // Named after the machine, so the project inside is named as on the host.

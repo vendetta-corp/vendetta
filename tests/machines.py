@@ -581,7 +581,7 @@ print(",".join(reached))
             finally:
                 run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, check=False)
                 run([runtime, 'rm', '--force', git_container], check=False)
-                for volume in (f'{git_container}-claude', f'{git_container}-state'):
+                for volume in (f'{git_container}-claude', f'{git_container}-state', f'{git_container}-tools'):
                     run([runtime, 'volume', 'rm', volume], check=False)
                 owned_worker.container_projects(env, {name: repo})
             print('PASS a new machine\'s clone has its repo\'s remote as origin and pushes there through the git proxy')
@@ -720,7 +720,7 @@ print(",".join(reached))
         forge.shutdown()
         hub.shutdown()
         run([runtime, 'rm', '--force', container], check=False)
-        for volume in (f'{container}-claude', f'{container}-state'):
+        for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
             run([runtime, 'volume', 'rm', volume], check=False)
         if tag:
             run([runtime, 'image', 'rm', tag], check=False)
