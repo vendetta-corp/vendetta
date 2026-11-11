@@ -192,6 +192,10 @@ upstream = "http://127.0.0.1:{forge.server_address[1]}"
 '''
 
 
+STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
+SHARED_MARK = 'MACHINE-ADMIN-MARK-' + 'q' * 12
+
+
 def machine_agents(control):
     return [agent for agent in control.call('list_agents')['agents'] if agent.get('machine')]
 
@@ -231,8 +235,25 @@ def main():
     hub_url = f'http://127.0.0.1:{hub.server_address[1]}'
     github_table = (f'\n[plugins.github]\nclient_id = "Ov23liTEST"\nweb = "{hub_url}"\n'
                     f'api = "{hub_url}"\ngit = "{hub_url}"\n')
+    # The admin's skills and MCP servers, fixtures: one skill and a stand-in
+    # stdio server whose environment carries a mark only the admin's side has.
+    shared_admin = scratch / 'admin-claude'
+    (shared_admin / 'skills/machine-notes').mkdir(parents=True)
+    (shared_admin / 'skills/machine-notes/SKILL.md').write_text(
+        '---\nname: machine-notes\ndescription: Notes for machines\n---\nbody\n')
+    shared_tools = scratch / 'shared-tools.json'
+    shared_tools.write_text(json.dumps(['ping']))
+    (scratch / 'admin-claude.json').write_text(json.dumps({'mcpServers': {'stand': {
+        'command': sys.executable, 'args': [str(STAND_IN), 'stdio', str(shared_tools)],
+        'env': {'STAND_MARK': SHARED_MARK}}}}))
+    share_table = f'''
+[plugins.claude-proxy.share]
+claude_dir = "{shared_admin}"
+agents_dir = "{scratch / 'admin-agents'}"
+claude_json = "{scratch / 'admin-claude.json'}"
+'''
     config = scratch / 'config.toml'
-    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + git_table + github_table + f'''
+    config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + share_table + git_table + github_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -522,6 +543,40 @@ except OSError as error:
             assert limit == str(1 << 30), f'memory.max is {limit}'
             print('PASS the machine runs under its memory limit')
 
+            # The admin's own container projects get only what is picked for them.
+            assert run([*inside, 'printenv', 'CLAUDE_CODE_PLUGIN_DIRS']).stdout.strip() == \
+                '/run/muxscope-claude/shared/plugin'
+            wait(lambda: any(item['name'] == 'stand' for item in client.call('share_items')['mcp']),
+                 'the plugin never listed the admin\'s servers')
+            assert run([*inside, 'test', '-e', '/run/muxscope-claude/shared/plugin/skills/machine-notes'],
+                       check=False).returncode != 0, 'a skill reached the machine unpicked'
+            for item in ('skill:machine-notes', 'mcp:stand'):
+                client.call('instance_share_item', {'name': '_machines', 'item': item, 'on': True})
+            wait(lambda: run([*inside, 'cat', '/run/muxscope-claude/shared/plugin/skills/machine-notes/SKILL.md'],
+                             check=False).stdout.count('Notes for machines') == 1,
+                 'the picked skill never reached the machine')
+            mcp = json.loads(run([*inside, 'cat', '/run/muxscope-claude/shared/plugin/.mcp.json']).stdout)
+            entry = mcp['mcpServers']['stand']
+            assert entry['command'] == '/usr/local/bin/muxscope' and entry['args'][0] == 'mcp-bridge', entry
+            wait(lambda: run([*inside, 'test', '-S', entry['args'][1]], check=False).returncode == 0,
+                 'the bridge socket never reached the machine')
+            lines = '\n'.join(json.dumps(message) for message in (
+                {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+                 'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
+                            'clientInfo': {'name': 'test', 'version': '1'}}},
+                {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+                {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'ping', 'arguments': {}}},
+            )) + '\n'
+            called = subprocess.run([runtime, 'exec', '-i', container, 'timeout', '15', '/usr/local/bin/muxscope',
+                                     'mcp-bridge', entry['args'][1]], input=lines + '', capture_output=True,
+                                    text=True, timeout=60)
+            assert f'STAND-RESULT-ping-{SHARED_MARK}' in called.stdout, (called.stdout, called.stderr)
+            leaked = run([*inside, 'grep', '-rl', SHARED_MARK, '/run/muxscope-claude', '/home/agent'],
+                         check=False).stdout
+            assert not leaked.strip(), f'the admin\'s mark reached the machine: {leaked}'
+            print('PASS a skill and a server picked for the admin\'s container projects reach the machine; '
+                  'the server runs on the host as the admin, its environment never inside')
+
             with sockets.socket() as listener:
                 listener.bind(('127.0.0.1', 0))
                 listener.listen(1)
@@ -694,6 +749,21 @@ print(",".join(reached))
         run([*cli, 'status', name], env=env)
         assert not marker.exists(), 'the host ran something that read the clone\'s git config'
         print('PASS fetch and update move branches without the host running the clone\'s config')
+
+        # Their own: a skill, a user-scope MCP server, and a tool installed for
+        # it stay across recreate, and theirs is listed beside nothing of ours.
+        run([*inside, 'sh', '-c', 'mkdir -p ~/.claude/skills/own-skill && printf -- '
+             '"---\\nname: own-skill\\ndescription: mine\\n---\\n" > ~/.claude/skills/own-skill/SKILL.md'])
+        run([*inside, 'claude', 'mcp', 'add', '--scope', 'user', 'own-server', '--', '/bin/true'])
+        run([*inside, 'sh', '-c', 'mkdir -p ~/.local/share/bin && printf "#!/bin/sh\\necho own-tool\\n" '
+             '> ~/.local/share/bin/own-tool && chmod +x ~/.local/share/bin/own-tool'])
+        run([*cli, 'recreate', name, '--stop'], env=env, timeout=300)
+        run([*cli, 'start', name], env=env, timeout=300)
+        wait(lambda: run([*inside, 'true'], check=False).returncode == 0, 'the recreated machine')
+        assert run([*inside, 'cat', '/home/agent/.claude/skills/own-skill/SKILL.md']).stdout.count('mine') == 1
+        assert 'own-server' in run([*inside, 'claude', 'mcp', 'list'], check=False).stdout
+        assert run([*inside, 'own-tool']).stdout.strip() == 'own-tool'
+        print('PASS an agent\'s own skill, MCP server, and installed tool stay across recreate')
 
         built = scratch / 'state/muxscope/machines/image.json'
         real = built.read_text()

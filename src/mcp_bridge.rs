@@ -285,6 +285,11 @@ pub fn run(socket: &Path) -> Result<()> {
             answer_alone(&shared, &message);
         }
     }
+    // Claude closed its end: answers still on their way go out first, briefly.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !shared.state.lock().unwrap().in_flight.is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
     Ok(())
 }
 
