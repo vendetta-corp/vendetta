@@ -55,11 +55,11 @@ test.describe("people", () => {
   test("adds a person, shows each step, then the code, QR, and address to hand over", async ({ page }) => {
     await open(page, "#/people");
     await page.getByRole("button", { name: "Add person" }).click();
-    // A Linux user name: capitals become lowercase as they are typed; a leading digit is refused.
+    // Capitals become lowercase as they are typed; a leading digit is refused.
     await dialog(page).getByLabel("Name", { exact: true }).fill("Cara");
     await expect(dialog(page).getByLabel("Name", { exact: true })).toHaveValue("cara");
     await dialog(page).getByLabel("Name", { exact: true }).fill("1cara");
-    await expect(dialog(page).getByText("A Linux user name")).toBeVisible();
+    await expect(dialog(page).getByText("starting with a letter")).toBeVisible();
     await dialog(page).getByLabel("Name", { exact: true }).fill("cara");
     await dialog(page).getByLabel("Display name", { exact: true }).fill("Cara");
     await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
@@ -84,19 +84,11 @@ test.describe("people", () => {
     await expect(dialog(page).getByText("Pairing code for Slowstart")).toBeVisible();
   });
 
-  test("a sudo that needs a password refuses with the worker's sentence", async ({ page }) => {
-    await open(page, "#/people");
-    await page.getByRole("button", { name: "Add person" }).click();
-    await dialog(page).getByLabel("Name", { exact: true }).fill("nosudo");
-    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
-    await expect(page.getByText("sudo asks for a password")).toBeVisible();
-  });
-
   test("removing a person shows the plan and needs their name typed", async ({ page }) => {
     await open(page, "#/people");
     await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "Remove" }).click();
     // The worker's plan says what goes, once.
-    await expect(dialog(page).getByText("Ana's home goes")).toHaveCount(1);
+    await expect(dialog(page).getByText("Ana's folder goes")).toHaveCount(1);
     const remove = dialog(page).getByRole("button", { name: "Remove Ana" });
     await expect(remove).toBeDisabled();
     await dialog(page).getByLabel("Type ana to confirm").fill("ana");
@@ -123,7 +115,7 @@ test.describe("people", () => {
     await expect(boris.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toBeVisible();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-advanced.png`, fullPage: true });
     await voice.click();
-    await expect(takes.getByLabel("Set up what they take from you: running")).toBeVisible();
+    await expect(takes.getByLabel("Build the machine image: running")).toBeVisible();
     await expect(voice).toBeDisabled();
     await expect(takes.locator(".job")).toHaveCount(0, { timeout: 15_000 });
     await expect(voice).toBeEnabled();
@@ -141,7 +133,7 @@ test.describe("people", () => {
     const takes = page.getByRole("group", { name: "What Ana takes from you" });
     const voice = takes.getByRole("switch", { name: "Speech" });
     await voice.click();
-    await expect(takes.getByRole("alert")).toContainText("sudo asks for a password");
+    await expect(takes.getByRole("alert")).toContainText("not a person Muxscope added");
     await expect(voice).toBeChecked();
     await expect(voice).toBeEnabled();
     expect(((await (await fetch(`${MOCK}/sharing/jobs`)).json()) as unknown[]).length).toBe(0);

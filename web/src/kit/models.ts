@@ -190,7 +190,6 @@ const REFUSALS: Wire.Refusal[] = [
   "peer_unsupported",
   "not_container",
   "not_git",
-  "sudo_password",
   "admin_only",
 ];
 

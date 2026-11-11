@@ -19,7 +19,7 @@ export type Instance = Wire.Instance;
 export type Pairing = Wire.Pairing;
 export type ContainerProject = Wire.ContainerProject;
 
-const PEER_STATES: PeerState[] = ["linked", "unreachable", "squatted"];
+const PEER_STATES: PeerState[] = ["linked", "unreachable"];
 
 /** A link state this client does not know reads unreachable: never taken for one that takes input. */
 const peerState = (value: unknown): PeerState => (PEER_STATES.includes(value as PeerState) ? (value as PeerState) : "unreachable");
@@ -152,34 +152,21 @@ export function jobSteps(job: Job): { step: string; state: StepState }[] {
   });
 }
 
-/**
- * What people read for a step's name: the worker's instance and container
- * project steps (src/admin, src/machines/container.rs), and those older
- * versions or the mock name.
- */
+/** What people read for a step's name: the worker's instance and container project steps (src/instances, src/machines/container.rs). */
 export const STEP_LABEL: Record<string, string> = {
-  // Adding a person (`instance add`).
+  // Adding or updating a person (`instance add`, `instance update`).
   record: "Record them",
-  user: "Make their Linux user",
-  groups: "Add them to groups",
-  home: "Make their home",
-  subids: "Give them container IDs",
-  linger: "Let their services run while logged out",
-  copy: "Copy Muxscope to them",
-  setup: "Set up their Muxscope",
-  claude_socket: "Open their Claude login",
+  units: "Set up the services that run their Muxscope",
+  folder: "Write their folder and settings",
   worker: "Start their Muxscope",
-  serve: "Serve their apps",
-  // Updating a person.
-  installed: "Check what is installed",
-  machines: "Update their machines",
+  serve: "Give them their address",
+  master: "Make their Master",
+  restart: "Restart their Muxscope",
+  machines: "Move their stopped machines to the new image",
   // Removing a person.
   removing: "Mark them as leaving",
-  processes: "Stop their processes",
-  mounts: "Unmount their folders",
-  files: "Remove their files",
+  targets: "Remove their Claude and git access",
   forget: "Forget it",
-  folder: "Delete its folder",
   // A container project.
   config: "Configuration",
   image: "Build the machine image",
@@ -191,34 +178,23 @@ export const STEP_LABEL: Record<string, string> = {
   container: "Remove the container",
   volumes: "Remove its volumes",
   recreate: "Recreate the machine",
-  // What a person takes from the admin.
-  share: "Set up what they take from you",
   // Every job.
   ready: "Ready",
-  // Older names.
-  install: "Install Muxscope",
-  service: "Start their Muxscope",
-  login: "Claude login",
-  stop: "Stop the machine",
-  remove: "Remove",
-  pair: "Pairing code",
 };
 
 /** Steps whose name means something else in one kind of job. */
 const STEP_LABEL_BY_KIND: Partial<Record<Wire.JobKind, Record<string, string>>> = {
+  instance_add: { ready: "Mark them ready" },
   project_create: { restart: "Start with the computer" },
-  instance_update: { restart: "Restart their Muxscope" },
-  instance_add: { restart: "Restart their Muxscope" },
   // Removing a person undoes what adding them did.
   instance_remove: {
-    serve: "Stop serving their apps",
-    linger: "Stop running their services while logged out",
-    subids: "Take back their container IDs",
-    user: "Remove their Linux user",
-    home: "Remove their home",
+    serve: "Take away their address",
+    machines: "Remove their containers and volumes",
+    worker: "Stop their Muxscope",
+    folder: "Remove their folder",
     forget: "Forget them",
   },
-  project_remove: { forget: "Forget the project" },
+  project_remove: { folder: "Delete its folder", forget: "Forget the project" },
 };
 
 export const stepLabel = (step: string | undefined, kind?: Wire.JobKind): string =>
@@ -231,12 +207,10 @@ export function parseInstances(value: unknown): Instance[] {
     const i = obj(item);
     const name = str(i.name);
     if (!name) return [];
-    const uid = num(i.uid);
     return [
       {
         name,
         display_name: str(i.display_name) || name,
-        ...(uid !== undefined ? { uid } : {}),
         port: num(i.port) ?? 0,
         web_url: str(i.web_url) ?? "",
         state: str(i.state) ?? "",
@@ -483,7 +457,6 @@ export const REFUSAL_TEXT: Partial<Record<Wire.Refusal, string>> = {
   peer_unsupported: "That can’t be done across a share.",
   not_container: ONLY_CONTAINERS,
   not_git: "That folder isn’t a git repository.",
-  sudo_password: "Run `muxscope instance add NAME` in a terminal once: sudo needs a password here.",
   admin_only: "Only the admin can do that.",
 };
 
@@ -516,9 +489,9 @@ export function folderName(path: string): string {
   return path.trim().replace(/\/+$/, "").split("/").pop() ?? "";
 }
 
-/** Instance names `muxscope instance add` takes: a Linux user name. */
+/** Names `muxscope instance add` takes (`valid_person_name`, at most 31, not root): a lowercase letter, then lowercase letters, digits, dashes, and underscores. */
 export function validPersonName(name: string): boolean {
-  return /^[a-z_][a-z0-9_-]{0,31}$/.test(name);
+  return /^[a-z][a-z0-9_-]{0,30}$/.test(name) && name !== "root";
 }
 
 /** Display names: 1–40 characters, no newline, quote, or control character. */
