@@ -544,7 +544,8 @@ messaging is explicitly configured.
   admin, on the admin's side, reached only through the target's socket (`SO_PEERCRED`);
   its command, arguments, environment, URL, and headers never leave `muxscope-claude-proxy`.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
-  own skill or server of the same name wins. The admin's changes reach people with no
+  own skill or server of the same name wins, on their host and in each machine (the admin's
+  container projects' too). The admin's changes reach people with no
   restart: skills by an idle session's plain plugin reload, a changed server by the bridge's
   reconnect and `list_changed`. An item the admin deleted is unpicked everywhere once gone a
   minute; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the

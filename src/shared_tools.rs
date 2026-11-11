@@ -337,10 +337,42 @@ fn picked_from(picks: &Picks, person: &str) -> Set {
     set
 }
 
+/// The clashes key of one machine of `person` (or of [`MACHINES`]).
+pub fn machine_key(person: &str, machine: &str) -> String {
+    format!("{person}/{machine}")
+}
+
+/// `set` without the names a machine has of its own, as it last said:
+/// a machine's own skill or server wins, as a person's does on their host.
+pub fn without_machine_clashes(set: &Set, person: &str, machine: &str) -> Set {
+    let mut set = set.clone();
+    if let Some(theirs) = clashes().lock().unwrap().get(&machine_key(person, machine)) {
+        set.skills.retain(|name| !theirs.skills.contains(name));
+        set.mcp.retain(|name| !theirs.mcp.contains(name));
+    }
+    set
+}
+
+/// The machines of `person` (or [`MACHINES`]) that have their own `kind`
+/// item named `name`.
+fn machines_with_own(person: &str, kind: Kind, name: &str) -> Vec<String> {
+    let prefix = format!("{person}/");
+    clashes()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(key, set)| key.starts_with(&prefix) && set.has(kind, name))
+        .map(|(key, _)| key[prefix.len()..].to_owned())
+        .collect()
+}
+
 /// What is picked for `person` before their own clashes are left out: the
 /// names their worker is asked whether they have their own of.
 pub fn requested_for(person: &str) -> Set {
     let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    if person == MACHINES {
+        return picks.machines;
+    }
     let mut set = picks.people.get(person).cloned().unwrap_or_default();
     set.skills.extend(picks.everyone.skills.iter().cloned());
     set.mcp.extend(picks.everyone.mcp.iter().cloned());
@@ -469,7 +501,7 @@ pub fn provider(person: &str) -> Value {
             if status == "shared" {
                 on += 1;
             }
-            let detail = if !available {
+            let mut detail = if !available {
                 item["reason"].clone()
             } else if status == "own" {
                 json!("They have their own of this name, which wins")
@@ -478,6 +510,18 @@ pub fn provider(person: &str) -> Value {
             } else {
                 item["description"].clone()
             };
+            if status == "shared" {
+                let own = machines_with_own(person, kind, name);
+                if !own.is_empty() {
+                    let text = detail.as_str().unwrap_or_default();
+                    let joined = own.join(", ");
+                    detail = json!(if text.is_empty() {
+                        format!("Their own wins in {joined}")
+                    } else {
+                        format!("{text} · their own wins in {joined}")
+                    });
+                }
+            }
             let mut actions = Vec::new();
             if available || own.has(kind, name) {
                 if everyone {
@@ -615,6 +659,22 @@ mod tests {
         assert!(picks.everyone.mcp.is_empty() && picks.machines.mcp.is_empty());
         assert!(!picks.people.contains_key("ana"), "an empty person goes");
         assert_eq!(picked_ids(&picks).len(), 2);
+    }
+
+    #[test]
+    fn a_machines_own_names_win_only_in_that_machine() {
+        let mut set = Set::default();
+        set.skills.insert("notes".into());
+        set.mcp.insert("gate".into());
+        let mut theirs = Set::default();
+        theirs.mcp.insert("gate".into());
+        set_clashes(&machine_key("cleo", "shop"), theirs);
+        let shop = without_machine_clashes(&set, "cleo", "shop");
+        assert!(shop.mcp.is_empty() && shop.skills.contains("notes"));
+        assert_eq!(without_machine_clashes(&set, "cleo", "blog"), set);
+        assert_eq!(without_machine_clashes(&set, "dan", "shop"), set);
+        assert_eq!(machines_with_own("cleo", Kind::Mcp, "gate"), ["shop"]);
+        set_clashes(&machine_key("cleo", "shop"), Set::default());
     }
 
     #[test]

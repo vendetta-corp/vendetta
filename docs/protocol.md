@@ -774,11 +774,13 @@ server's command, arguments, environment, URL, and headers never leave the plugi
 | `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
 | `instance_reload {name}` | the admin's owner callers | Asks that person's worker over the link (`reload_sessions`), or each of the admin's machines (`shared_reload`), to reload the Claude sessions that predate the servers shared now: `{name, sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`; `restart`, a session with no Mod connection, is told in its chat to restart (once). |
 | `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |
-| `shared_reload {force, from?}`, `shared_reload_status {after}` | inside a machine, its host | The machine's half of a reload; the status carries `stale`, `pending`, and notes after `after`. |
+| `shared_reload {force, from?}`, `shared_reload_status {after, names?}` | inside a machine, its host | The machine's half of a reload; the status carries `stale`, `pending`, and notes after `after`, and with `names` `{skills, mcp}` its `clashes`: which of them the machine has its own of. |
 
 Over a link the admin asks a person `shared_status {names}`: `{stale, pending, clashes:
-{skills, mcp}}`, how many of their sessions predate the shared servers or wait to reload,
-and which of the asked names they have their own of (theirs win: left out for them).
+{skills, mcp}, machines: {NAME: {skills, mcp}}}`, how many of their sessions predate the shared
+servers or wait to reload, and which of the asked names they have their own of, on their host
+and in each machine that answered within three seconds (theirs win: left out for them there).
+The admin asks its own machines the same with `shared_reload_status {names}`.
 `reload_sessions {}` starts their reload.
 
 Each target's `shared/state.json` is `{skills, mcp}` digests. A worker whose Claude loads
