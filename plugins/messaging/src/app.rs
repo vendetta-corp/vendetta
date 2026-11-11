@@ -2902,6 +2902,10 @@ impl Transport for App {
 
     fn create_group(&mut self, project: &str) -> Result<String> {
         let mut state = self.hub.lock();
+        // A received share may have made it first: one group per project.
+        if let Some(id) = state.group_of(project) {
+            return Ok(id);
+        }
         let id = format!("g{}", state.next_id());
         state.persisted.groups.insert(id.clone(), project.into());
         state.save()?;
