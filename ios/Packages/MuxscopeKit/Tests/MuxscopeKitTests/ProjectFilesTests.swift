@@ -148,7 +148,7 @@ final class ProjectFilesTests: XCTestCase {
     func testATopicKeepsItsDeclaration() throws {
         let fields: JSON = [
             "id": "t", "title": "API", "state": "idle", "master": false, "manager": false, "read": "0", "created_ms": 0,
-            "muted": true, "kept": false, "declared": ["folder": "/src/shop", "id": "api", "paused": false],
+            "muted": true, "kept": false, "reload_pending": false, "declared": ["folder": "/src/shop", "id": "api", "paused": false],
         ]
         let wire = try fields.decode(WireTopic.self)
         let topic = Topic(wire: wire)
