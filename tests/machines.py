@@ -715,6 +715,27 @@ print(",".join(reached))
                  'the resumed agent', timeout=120)
             print('PASS resume_agent starts the machine and its receipt has machine and process_key')
 
+            # `muxscope agent send` to the exited conversation of a stopped machine resumes it there, then sends once.
+            wait(lambda: any(a['process_key'] == resumed['process_key'] and a['state'] in ('idle', 'input')
+                             for a in machine_agents(owner)), 'the resumed agent to be idle', timeout=120)
+            run([*cli, 'stop', name], env=env)
+            wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped', 'stopped again')
+            wait(lambda: any(e.get('machine') and e['exited'] and e['conversation_key'] == agent['conversation_key']
+                             for e in owner.call('list_history')['entries']), 'the conversation exited again')
+            sent = run([str(BINARY), 'agent', 'send', agent['conversation_key'], 'cli resumed send'],
+                       env=env, check=False, timeout=300)
+            assert sent.returncode == 0 and json.loads(sent.stdout)['submitted'] is True, (sent.stdout, sent.stderr)
+            again = wait(lambda: next((a for a in machine_agents(client)
+                                       if a['conversation_key'] == agent['conversation_key']), None),
+                         'the CLI-resumed agent', timeout=60)
+            assert again['process_key'] != resumed['process_key'] and again['machine']['name'] == name, again
+            owners = lambda: [m['text'] for m in client.call('read_agent_history', {'id': again['id']})['messages']
+                              if m['owner'] and 'cli resumed send' in m['text']]
+            wait(lambda: owners(), 'the CLI prompt in the resumed conversation', timeout=60)
+            assert len(owners()) == 1, owners()
+            resumed = {'process_key': again['process_key']}
+            print('PASS muxscope agent send resumes a stopped machine\'s conversation inside it and sends once')
+
             live = next(a for a in machine_agents(owner) if a['process_key'] == resumed['process_key'])
             closed = owner.call('close_agent', {'id': live['id']}, timeout=120)
             assert closed, closed
