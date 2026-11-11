@@ -393,6 +393,7 @@ final class MockSharedItems: @unchecked Sendable {
     var mine: [String: JSON] {
         guard case .object(var fields) = provider("ana") else { return [:] }
         fields["name"] = "Shared by Georgi"
+        fields["description"] = "Skills and servers Georgi shares with you"
         fields["actions"] = []
         fields["state"] = ["status": "shared", "detail": "1 running conversation gets new tools once it restarts"]
         fields["items"] = .array((fields["items"]?.array ?? []).compactMap { row -> JSON? in

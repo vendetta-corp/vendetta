@@ -42,15 +42,27 @@ struct ConnectionsView: View {
                 if !own.isEmpty {
                     if !given.isEmpty { SectionLabel(title: "Yours").quietSettingsRow(separator: false) }
                     ForEach(own, id: \.id) { provider in
-                        ConnectionRow(provider: provider).quietSettingsRow(separator: provider.items == nil)
-                        if provider.items != nil { ProviderEntriesLink(provider: provider, owner: "").quietSettingsRow() }
+                        // One with rows opens them; its status shows on the link.
+                        if provider.items != nil {
+                            ProviderEntriesLink(provider: provider, owner: "", markSize: Quiet.Metrics.mark)
+                                .padding(.vertical, 8)
+                                .quietSettingsRow()
+                        } else {
+                            ConnectionRow(provider: provider).quietSettingsRow()
+                        }
                     }
                 }
                 if !given.isEmpty {
                     SectionLabel(title: "From the admin").quietSettingsRow(separator: false)
                     ForEach(given, id: \.id) { provider in
-                        ConnectionRow(provider: provider).quietSettingsRow(separator: provider.items == nil)
-                        if provider.items != nil { ProviderEntriesLink(provider: provider, owner: "").quietSettingsRow() }
+                        // One with rows opens them; its status shows on the link.
+                        if provider.items != nil {
+                            ProviderEntriesLink(provider: provider, owner: "", markSize: Quiet.Metrics.mark)
+                                .padding(.vertical, 8)
+                                .quietSettingsRow()
+                        } else {
+                            ConnectionRow(provider: provider).quietSettingsRow()
+                        }
                     }
                     note("The admin gives these; they turn them on or off for you.")
                 }
@@ -457,11 +469,13 @@ struct ProviderStatusLine: View {
 struct ProviderEntriesLink: View {
     var provider: WireProvider
     var owner: String
+    /// Connections' rows draw the full mark; People's a small one.
+    var markSize: CGFloat = 28
 
     var body: some View {
         NavigationLink(value: Route.providerItems(provider: provider.id, owner: owner)) {
-            HStack(alignment: .top, spacing: 10) {
-                ConnectionIcon(icon: provider.icon, size: 28)
+            HStack(alignment: .top, spacing: markSize > 28 ? Quiet.Metrics.markGap : 10) {
+                ConnectionIcon(icon: provider.icon, size: markSize)
                 VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                     Text(provider.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
                     Text(provider.statusLine)
