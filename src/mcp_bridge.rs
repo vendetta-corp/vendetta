@@ -125,14 +125,16 @@ fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<b
 /// Keeps a connection to the server: on each, replays the handshake, then
 /// relays what the server says until it ends.
 fn connector(shared: Arc<Shared>, socket: PathBuf) {
-    let started = Instant::now();
+    // Since when the server has not been there: at the start, or after a
+    // connection ended (a changed definition restarts it at once).
+    let mut missing_since = Instant::now();
     let mut ever = false;
     loop {
         let stream = match UnixStream::connect(&socket) {
             Ok(stream) => stream,
             Err(_) => {
-                // Not there yet, or gone: requests are answered here meanwhile.
-                if !ever && started.elapsed() >= FIRST || ever {
+                // Not there for a while: gone, and requests are answered here.
+                if missing_since.elapsed() >= FIRST {
                     let mut state = shared.state.lock().unwrap();
                     if !state.gone {
                         state.gone = true;
@@ -144,7 +146,11 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
                         }
                     }
                 }
-                thread::sleep(if ever { RETRY * 8 } else { RETRY });
+                thread::sleep(if shared.state.lock().unwrap().gone {
+                    RETRY * 8
+                } else {
+                    RETRY
+                });
                 continue;
             }
         };
@@ -210,6 +216,7 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
             shared.emit(&message);
         }
         // The server's connection ended: what was in flight fails, once.
+        missing_since = Instant::now();
         let lost: Vec<String> = {
             let mut state = shared.state.lock().unwrap();
             state.server = None;
