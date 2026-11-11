@@ -245,6 +245,18 @@ claude_json = "{claude_json}"
         print('PASS a picked skill is copied for ana and picked servers run as the admin, with the admin\'s '
               'environment and headers, which never reach her side')
 
+        in_use = lambda: next((t.get('mcp_in_use') for t in georgi.call('claude_login')['targets']
+                               if t['id'] == 'instance:ana'), None)
+        wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
+        second = Bridge(sockets['stand'], envs['ana'])
+        bridges.append(second)
+        second.start()
+        wait(lambda: in_use() == {'stand': 2, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
+        second.close()
+        bridges.remove(second)
+        wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
+        print('PASS the proxy counts each shared server\'s sessions on ana\'s side, counts only')
+
         given = next(p for p in ana.call('providers')['providers'] if p['id'] == 'shared-tools')
         assert given['origin'] == 'admin' and given['name'] == 'Shared by Georgi', given
         assert sorted(item['id'] for item in given['items']) == ['mcp:stand', 'mcp:web', 'skill:notes'], given
