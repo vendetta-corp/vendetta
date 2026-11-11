@@ -513,7 +513,7 @@ fn state_name(state: Option<MachineState>) -> &'static str {
 }
 
 fn list_machines(links: &Links) -> Result<Value> {
-    let built = super::cli::Machines {
+    let context = super::cli::Machines {
         settings: links.settings()?,
         runtime: super::runtime::Runtime {
             kind: super::Kind::Docker,
@@ -521,10 +521,13 @@ fn list_machines(links: &Links) -> Result<Value> {
         },
         state: muxscope_protocol::state_directory(),
         instance: String::new(),
-    }
-    .built()
-    .ok()
-    .flatten();
+    };
+    // An image built by an earlier install is not current, whatever runs it.
+    let built = context
+        .built()
+        .ok()
+        .flatten()
+        .filter(|built| super::cli::built_is_current(&context, built).unwrap_or(false));
     let machines: Vec<Value> = links
         .all()
         .iter()

@@ -136,6 +136,7 @@ extension WireJob {
         case "worker": return "Start their worker"
         case "serve": return removing ? "Stop serving the web client" : "Serve the web client"
         case "installed": return "Installed"
+        case "machines": return "Update their machines"
         case "processes": return "End their processes"
         case "mounts": return "Unmount their folders"
         case "files": return "Remove their files"

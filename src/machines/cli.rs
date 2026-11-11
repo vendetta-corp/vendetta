@@ -164,6 +164,9 @@ pub enum ImageCommand {
         #[arg(long)]
         claude: Option<String>,
     },
+    /// Build the image again when this install's differs from the last built,
+    /// and move stopped machines onto it; running ones are named, never stopped.
+    Refresh,
 }
 
 /// What `image build` made last: the tag new and recreated machines run.
@@ -260,6 +263,9 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Image {
             command: ImageCommand::Build { claude },
         } => build(&context, claude.as_deref()),
+        Command::Image {
+            command: ImageCommand::Refresh,
+        } => refresh(&context),
         Command::Create { name } => create(&context, &context.machine(&name)?),
         Command::Start { name, .. } => {
             let machine = context.machine(&name)?;
@@ -464,12 +470,40 @@ fn tag_prefix(context: &Machines, hash: &str) -> String {
     )
 }
 
-/// Whether the image last built is this install's and still there.
-pub fn image_current(context: &Machines) -> Result<bool> {
-    let Some(built) = context.built()? else {
-        return Ok(false);
-    };
-    let expected = tag_prefix(context, &context_hash(&context_files()?));
+/// The hash of this install's build context, read again only when its
+/// binaries change: a worker asks on every listing.
+fn install_hash() -> Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    /// Each binary's size and modification time, and the hash they made.
+    type Cached = Option<(Vec<(u64, i64, i64)>, String)>;
+    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    let executable = std::env::current_exe()?;
+    let bin = executable.parent().context("No install directory")?;
+    let key = [executable.clone(), bin.join("muxscope-host-tmux")]
+        .iter()
+        .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((cached, hash)) = cache.as_ref()
+        && *cached == key
+    {
+        return Ok(hash.clone());
+    }
+    let hash = context_hash(&context_files()?);
+    *cache = Some((key, hash.clone()));
+    Ok(hash)
+}
+
+/// Whether the image last built is this install's, as `image build` would
+/// make it now, whether or not the runtime still has it.
+pub fn built_is_current(context: &Machines, built: &Built) -> Result<bool> {
+    built_matches(context, built, &install_hash()?)
+}
+
+fn built_matches(context: &Machines, built: &Built, hash: &str) -> Result<bool> {
+    let expected = tag_prefix(context, hash);
     // The proxy's mode is the tag's last part: an image of the other mode is stale.
     let token = context.settings.claude_proxy == super::ProxyMode::Token;
     let rest = built.tag.strip_prefix(&expected);
@@ -482,7 +516,71 @@ pub fn image_current(context: &Machines) -> Result<bool> {
             !rest.ends_with("-token") && (rest.is_empty() || rest.starts_with("-claude"))
         })
     });
-    Ok(ours && context.runtime.image_id(&built.tag)?.is_some())
+    Ok(ours)
+}
+
+/// Whether the image last built is this install's and still there.
+pub fn image_current(context: &Machines) -> Result<bool> {
+    let Some(built) = context.built()? else {
+        return Ok(false);
+    };
+    Ok(built_is_current(context, &built)? && context.runtime.image_id(&built.tag)?.is_some())
+}
+
+/// The Claude version a tag pins (`…-claudeVERSION[-token]`), if any.
+fn pinned_claude(tag: &str) -> Option<&str> {
+    let (_, rest) = tag.rsplit_once(':')?;
+    let (_, pinned) = rest.split_once("-claude")?;
+    let pinned = pinned.strip_suffix("-token").unwrap_or(pinned);
+    (!pinned.is_empty()).then_some(pinned)
+}
+
+/// After an install: the image built again when it is not this install's
+/// (keeping a pinned Claude), then every stopped machine on another image
+/// recreated onto it. A running one is named and left alone: its agents may
+/// be working, and only its owner recreates it.
+fn refresh(context: &Machines) -> Result<()> {
+    if context.settings.projects.is_empty() {
+        println!("No machines");
+        return Ok(());
+    }
+    if !image_current(context)? {
+        let pinned = context
+            .built()?
+            .and_then(|built| pinned_claude(&built.tag).map(str::to_owned));
+        build(context, pinned.as_deref())?;
+    }
+    let built = context.image()?;
+    let mut failed = Vec::new();
+    for name in context.settings.projects.keys() {
+        let machine = context.machine(name)?;
+        let container = match context.owned(&machine) {
+            Ok(Some(container)) => container,
+            Ok(None) => continue,
+            Err(error) => {
+                eprintln!("{name}: {error:#}");
+                failed.push(name.clone());
+                continue;
+            }
+        };
+        if container.image == built.id {
+            continue;
+        }
+        match container.status {
+            Status::Stopped => {
+                if let Err(error) = recreate(context, &machine, false) {
+                    eprintln!("{name}: {error:#}");
+                    failed.push(name.clone());
+                }
+            }
+            _ => println!(
+                "{name} runs on an old image: recreate it once its agents are done \
+                 (muxscope machine recreate {name} --stop)"
+            ),
+        }
+    }
+    ensure!(failed.is_empty(), "Not recreated: {}", failed.join(", "));
+    Ok(())
 }
 
 /// Writes the build context's files, and returns a tag naming them.
@@ -1125,7 +1223,10 @@ fn status(context: &Machines, name: Option<&str>, json_output: bool) -> Result<(
 }
 
 fn status_entries(context: &Machines, name: Option<&str>) -> Result<Vec<serde_json::Value>> {
-    let built = context.built()?;
+    // An image built by an earlier install is not current, whatever runs it.
+    let built = context
+        .built()?
+        .filter(|built| built_is_current(context, built).unwrap_or(false));
     let names: Vec<String> = match name {
         Some(name) => vec![name.to_owned()],
         None => context.settings.projects.keys().cloned().collect(),
@@ -1204,6 +1305,45 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_this_installs_tag_is_current_and_a_pin_carries_over() {
+        let context = Machines {
+            settings: Settings::default(),
+            runtime: Runtime {
+                kind: super::super::Kind::Docker,
+                program: "docker".into(),
+            },
+            state: PathBuf::from("/nonexistent"),
+            instance: String::new(),
+        };
+        let prefix = tag_prefix(&context, "abc123");
+        let built = |tag: String| Built {
+            tag,
+            id: "sha256:1".into(),
+        };
+        assert!(built_matches(&context, &built(prefix.clone()), "abc123").unwrap());
+        assert!(
+            built_matches(
+                &context,
+                &built(format!("{prefix}-claude2.1.300")),
+                "abc123"
+            )
+            .unwrap()
+        );
+        // An image an earlier install built, its context's hash another.
+        assert!(!built_matches(&context, &built(prefix.clone()), "def456").unwrap());
+        assert!(!built_matches(&context, &built(format!("{prefix}-token")), "abc123").unwrap());
+        assert_eq!(
+            pinned_claude(&format!("{prefix}-claude2.1.300")),
+            Some("2.1.300")
+        );
+        assert_eq!(
+            pinned_claude(&format!("{prefix}-claude2.1.300-token")),
+            Some("2.1.300")
+        );
+        assert_eq!(pinned_claude(&prefix), None);
+    }
 
     #[test]
     fn branches_sent_in_are_plain_names() {

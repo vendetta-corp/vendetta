@@ -286,6 +286,13 @@ def scenario(fixture):
     check('sudo systemctl --user -M ana@ restart muxscope-schedule.service muxscope-notify.service'
           in ran, ran)
     check(not any('share/claude' in command for command in ran), f'claude copied again: {ran}')
+    check(any(command.endswith('/muxscope machine image refresh') for command in ran), ran)
+    # Their host Claude's first run asks nothing: onboarding, and the
+    # bypass warning their profile's --dangerously-skip-permissions shows.
+    claude = json.loads((home / '.claude.json').read_text())
+    check(claude.get('hasCompletedOnboarding') is True and 'theme' in claude, claude)
+    settings = json.loads((home / '.claude/settings.json').read_text())
+    check(settings.get('skipDangerousModePermissionPrompt') is True, settings)
     check((home / '.local/bin/muxscope-messaging').read_text() == 'messaging 2\n', 'not updated')
     check((home / '.config/muxscope/config.toml').read_text() == config, 'config rewritten')
     check(fixture.listed()['ana']['version'].endswith('current)'), fixture.listed())

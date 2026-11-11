@@ -608,7 +608,7 @@ message?, reason?, uncertain?}` as `schedule` does. `list` (every device) replie
 elsewhere), the worker's [instance methods](protocol.md#instances):
 
 - `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
-  worker_running, endpoint_up, current, link, projects: [{name, machine?}], address?,
+  worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?,
   providers: [Provider]}]}`: each person's projects and machines, never their chats.
   `providers` are first what the admin gives them ([providers](#providers) with
   `origin: "admin"`, `status` `shared` or `off`, a `detail` such as "Pending update" or

@@ -934,8 +934,15 @@ impl Session {
             if let Some(name) = machine["name"].as_str()
                 && seen.insert(name.to_owned())
             {
-                projects.push(json!({"name": name,
-                    "machine": {"name": name, "state": machine["state"]}}));
+                let mut project = json!({"name": name,
+                    "machine": {"name": name, "state": machine["state"]}});
+                // On an image an earlier install built: it needs a recreate.
+                if machine["image_current"] == false
+                    && matches!(machine["state"].as_str(), Some("running" | "stopped"))
+                {
+                    project["old_image"] = json!(true);
+                }
+                projects.push(project);
             }
         }
         for session in sessions["sessions"].as_array().into_iter().flatten() {

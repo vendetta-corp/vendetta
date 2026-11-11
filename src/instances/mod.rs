@@ -990,9 +990,30 @@ impl Plan<'_> {
                     Cmd::Wait(Wait::Endpoint(self.port)),
                 ],
             ),
+            self.machines(seen, ran),
             Step::new("installed", ran_once(ran, "installed"), Vec::new())
                 .internal(Internal::Installed),
         ]
+    }
+
+    /// Their machine image built again by the new install, and their stopped
+    /// machines moved onto it; a running one is named, never stopped. Their
+    /// worker runs first: a machine's Claude asks it for its socket.
+    fn machines(&self, seen: &Seen, ran: &HashSet<&str>) -> Step {
+        let home = self.home();
+        Step::new(
+            "machines",
+            ran_once(ran, "machines"),
+            vec![self.user(
+                seen,
+                &[
+                    format!("{home}/.local/bin/muxscope"),
+                    "machine".into(),
+                    "image".into(),
+                    "refresh".into(),
+                ],
+            )],
+        )
     }
 
     fn remove_steps(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
@@ -2090,11 +2111,22 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
         .and_then(|client| client.call("instances", serde_json::json!({})))
     {
         for row in &mut rows {
-            let theirs = linked["instances"]
+            let linked_row = linked["instances"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|other| other["name"] == row["name"])
+                .find(|other| other["name"] == row["name"]);
+            // Their machines on an image an earlier install built.
+            row["old_images"] = serde_json::json!(
+                linked_row
+                    .and_then(|other| other["projects"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter(|project| project["old_image"] == true)
+                    .filter_map(|project| project["name"].as_str())
+                    .collect::<Vec<_>>()
+            );
+            let theirs = linked_row
                 .and_then(|other| other["providers"].as_array())
                 .map(|providers| {
                     providers
@@ -2193,6 +2225,22 @@ fn list(system: &System, directory: &std::path::Path, json: bool) -> Result<()> 
             .collect();
         if !connected.is_empty() {
             println!("    connected: {}", connected.join(", "));
+        }
+        if let Some(old) = row["old_images"].as_array().filter(|old| !old.is_empty()) {
+            let names: Vec<&str> = old.iter().filter_map(|name| name.as_str()).collect();
+            print!(
+                "{}",
+                wrapped(
+                    "    ",
+                    "    ",
+                    &format!(
+                        "machines on an old image: {}. Recreate each once its agents \
+                         are done (muxscope machine recreate NAME --stop --instance {}).",
+                        names.join(", "),
+                        row["name"].as_str().unwrap_or_default()
+                    )
+                )
+            );
         }
         if let Some(note) = row["address"]["note"].as_str() {
             print!("{}", wrapped("    ", "    ", note));
@@ -2883,6 +2931,7 @@ mod tests {
                 "setup",
                 "share",
                 "restart",
+                "machines",
                 "installed"
             ]
         );
@@ -2890,6 +2939,11 @@ mod tests {
         assert_eq!(
             steps[4].cmds[1].to_string(),
             "sudo systemctl --user -M ana@ restart muxscope-schedule.service muxscope-notify.service"
+        );
+        assert!(
+            steps[5].cmds[0]
+                .to_string()
+                .ends_with("/home/ana/.local/bin/muxscope machine image refresh")
         );
     }
 

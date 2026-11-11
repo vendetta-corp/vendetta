@@ -66,7 +66,10 @@ Their scheduler and notify worker (which serves the app endpoint) are
 `muxscope-schedule.service` and `muxscope-notify.service` in their user manager.
 `update` copies only what changed, refreshes the Mod, skills, and units, keeps their
 config, makes their Claude proxy folder if it is missing (instances made before it need
-one `update`), and restarts both workers; their agents keep running. `--claude` also copies your
+one `update`), and restarts both workers; their agents keep running. Then, as them, it runs
+`muxscope machine image refresh`: their machine image is built again with the new Muxscope and
+their stopped machines are recreated onto it. A running machine is never stopped: `instance list`
+names it, and their container project says to recreate it. `--claude` also copies your
 current Claude Code.
 
 ## What they take from you
