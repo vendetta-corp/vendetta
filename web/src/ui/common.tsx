@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { Asterisk, BellOff, Bookmark, Braces, CodeXml, Container, Cpu, Crown, Folder, Loader2, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
+import { Asterisk, BellOff, Bookmark, Braces, CodeXml, Container, Cpu, Crown, Folder, Loader2, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -138,6 +138,31 @@ export function KeptMark({ className }: { className?: string }) {
   return (
     <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title="Kept: never deleted automatically">
       <Bookmark size={12} aria-hidden />
+    </span>
+  );
+}
+
+/** What a chat waiting to reload for new tools says: plain words in Simple, when it happens in Advanced. */
+export function reloadWords(simple: boolean): { label: string; title: string } {
+  return simple
+    ? { label: "Updating tools", title: "Updating tools: new tools arrive once it finishes what it is doing" }
+    : { label: "Updating tools when idle", title: "Updating tools when idle: its session reloads for the new tools it was given" };
+}
+
+/** A chat whose session reloads for new tools once it is idle: a quiet mark beside its name, never a state of its own; with `words`, it says so. */
+export function ReloadMark({ words = false, className }: { words?: boolean; className?: string }) {
+  const simple = useApp((s) => s.simple);
+  const { label, title } = reloadWords(simple);
+  if (words)
+    return (
+      <span className={cx("reload-mark", "reload-mark--words", className)} title={title}>
+        <RefreshCw size={11} aria-hidden />
+        {label}
+      </span>
+    );
+  return (
+    <span className={cx("reload-mark", className)} role="img" aria-label={label} title={title}>
+      <RefreshCw size={12} aria-hidden />
     </span>
   );
 }
