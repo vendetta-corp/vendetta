@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
 """Real Claude Code takes what the admin shares, and reloads for it in place.
 
-The setup of tests/shared_tools.py (georgi the admin, ana a person, on the peer
-seam, fixture skills and a stand-in stdio MCP server), with real Claude
-sessions in ana's owned tmux: an isolated CLAUDE_CONFIG_DIR with the Mod
-installed, `CLAUDE_CODE_PLUGIN_DIRS` at her shared plugin, and a synthetic
-loopback model. A Claude session of georgi's own stands for someone the share
-is not for.
+The setup of tests/shared_tools.py: the admin (the test's login name) with the
+real `muxscope-claude-proxy` reading fixture skills and a stand-in stdio MCP
+server, and ana, a person added by the real `muxscope instance add`
+(tests/people.py). A person has no host Claude: her Claude runs in her
+machines, each of which mounts its target at /run/muxscope-claude. Her worker
+asks the admin's proxy for machine `shop`'s target (`claude_target`), and the
+test stands in for that machine without a container: a user and mount
+namespace of the test's own, where the target's folder is
+/run/muxscope-claude and the release `muxscope` is /usr/local/bin/muxscope,
+holding the machine's own worker (`MUXSCOPE_MACHINE`, as a machine's runs) and
+its owned tmux. Its Claude sessions take an isolated CLAUDE_CONFIG_DIR with the
+Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/muxscope-claude/shared/plugin,
+as a machine's do, and a synthetic loopback model. The admin's reload reaches a
+machine from her worker over its machine link, as `shared_reload`; with no
+container to link, the test calls the machine worker's `shared_reload` with
+what her worker sends. A Claude session of the admin's own, on the host,
+stands for someone the share is not for.
 
 Checks: ana's session lists the shared skill and calls nothing it was not
 given; an edited skill reaches her idle session through a plain plugin reload,
-the same process; once a server is shared, the admin's reload has her idle
-session load it in place (same process, same conversation, never a resent
-prompt) and her chat a one-line note, while a session mid-turn reads
-`reload_pending` and reloads only once its turn ends; and georgi's session is
-never reloaded.
+the same process; once a server is shared, the reload has her idle session load
+it in place (same process, same conversation, never a resent prompt) and her
+chat a one-line note, while a session mid-turn reads `reload_pending` and
+reloads only once its turn ends; and the admin's session is never reloaded.
 
 Usage: tests/claude_shared.py
 """
@@ -32,7 +42,9 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from shared_tools import BINARY, PROXY, STAND_IN, skill, wait  # noqa: E402
+from people import People, short_runtime  # noqa: E402
+from shared_tools import (BINARY, PROXY, STAND_IN, admin_env, machine_target, proxy_table,  # noqa: E402
+                          skill, wait)
 
 KEY = 'sk-ant-api03-' + 'x' * 80
 HOLD = 'SYNTHETIC HOLD THIS TURN'
@@ -97,6 +109,45 @@ class Model(http.server.BaseHTTPRequestHandler):
         ]))
 
 
+NAMESPACE_FLAG = '--machine-namespace'
+
+
+def hold_namespace(target, binary, scratch):
+    """The machine stand-in: a user and mount namespace of this user's own,
+    where `target` is /run/muxscope-claude and `binary` is
+    /usr/local/bin/muxscope; prints `ready`, then holds it until stdin ends."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    uid, gid = os.getuid(), os.getgid()
+    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
+    Path('/proc/self/setgroups').write_text('deny')
+    Path('/proc/self/uid_map').write_text(f'{uid} {uid} 1')
+    Path('/proc/self/gid_map').write_text(f'{gid} {gid} 1')
+    MS_BIND, MS_REC, MS_PRIVATE = 4096, 16384, 1 << 18
+
+    def mount(source, where, kind, flags, data=None):
+        encode = lambda value: None if value is None else str(value).encode()
+        if libc.mount(encode(source), encode(where), encode(kind), flags, encode(data)) != 0:
+            raise OSError(ctypes.get_errno(), f'mount {source} on {where}')
+    mount(None, '/', None, MS_REC | MS_PRIVATE)
+
+    def overlay(folder):
+        """A writable `folder` that still shows what it held, through links."""
+        kept = scratch / ('old' + str(folder).replace('/', '-'))
+        kept.mkdir()
+        mount(folder, kept, None, MS_BIND | MS_REC)
+        mount('tmpfs', folder, 'tmpfs', 0, 'mode=0755')
+        for entry in os.listdir(kept):
+            os.symlink(kept / entry, Path(folder) / entry)
+    overlay('/run')
+    os.mkdir('/run/muxscope-claude', 0o700)
+    mount(target, '/run/muxscope-claude', None, MS_BIND)
+    overlay('/usr/local/bin')
+    os.symlink(binary, '/usr/local/bin/muxscope')
+    print('ready', flush=True)
+    sys.stdin.read()
+
+
 def main():
     claude = shutil.which('claude')
     if not claude:
@@ -107,11 +158,6 @@ def main():
     scratch = Path(tempfile.mkdtemp(prefix='mxcs-'))
     model = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
-    people = ('georgi', 'ana')
-    seam = [{'name': person, 'display_name': person.capitalize(), 'admin': person == 'georgi',
-             'socket': f'muxscope-test-cshare-{os.getpid()}-{person}'} for person in people]
-    targets_root = scratch / 'targets'
-    targets_root.mkdir(mode=0o700)
     admin = scratch / 'admin'
     skills = admin / 'claude/skills'
     skills.mkdir(parents=True)
@@ -121,73 +167,89 @@ def main():
     claude_json = admin / 'claude.json'
     claude_json.write_text(json.dumps({'mcpServers': {'stand': {
         'command': sys.executable, 'args': [str(STAND_IN), 'stdio', str(tools)]}}}))
-    ana_plugin = targets_root / 'ana/host/shared/plugin'
-    envs, tmux, configs = {}, {}, {}
-    for person in people:
-        env = {key: value for key, value in os.environ.items()
-               if key not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG')
-               and not key.startswith(('CLAUDE', 'ANTHROPIC'))}
-        home = scratch / person[0]
-        config_dir = home / 'claude'
-        config_dir.mkdir(parents=True)
-        env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
-                   XDG_RUNTIME_DIR=str(home / 'run'), CLAUDE_CONFIG_DIR=str(config_dir),
-                   MUXSCOPE_CLAUDE_ROOT_TEST=str(targets_root),
-                   MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': seam}),
-                   ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=f'http://127.0.0.1:{model.server_address[1]}',
-                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-                   ENABLE_TOOL_SEARCH='false')
-        if person == 'ana':
-            env['CLAUDE_CODE_PLUGIN_DIRS'] = str(ana_plugin)
-        (home / 'run').mkdir(mode=0o700)
-        (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
-        (home / 'state').chmod(0o700)
-        envs[person], tmux[person] = env, home / 'run/tmux.sock'
-        configs[person] = scratch / f'{person}.toml'
-        env['MUXSCOPE_CONFIG'] = str(configs[person])
-        subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
-        (config_dir / 'settings.json').write_text(json.dumps({'permissions': {
+    runtimes = [short_runtime('mxc-'), short_runtime('mxm-')]
+    claude_env = dict(ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=f'http://127.0.0.1:{model.server_address[1]}',
+                      DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
+                      ENABLE_TOOL_SEARCH='false')
+    # The admin: their own Claude folder is the test's (which a person's
+    # worker, inheriting it, reads for her own names).
+    env = admin_env(scratch, runtimes[0])
+    env.update(claude_env)
+    config = scratch / 'georgi.toml'
+    tmux = {'georgi': runtimes[0] / 'tmux.sock', 'shop': runtimes[1] / 'tmux.sock'}
+    config.write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table(scratch, admin, claude_json))
+    people = People(scratch, BINARY, env, config)
+    # The machine's worker: its own state, config, and runtime, as in a container.
+    machine = scratch / 'm'
+    machine_env = {key: value for key, value in env.items() if not key.startswith('CLAUDE')}
+    machine_env.update(claude_env)
+    machine_env.update(XDG_STATE_HOME=str(machine / 'state'), XDG_CONFIG_HOME=str(machine / 'config'),
+                       XDG_RUNTIME_DIR=str(runtimes[1]), CLAUDE_CONFIG_DIR=str(machine / 'claude'),
+                       CLAUDE_CODE_PLUGIN_DIRS='/run/muxscope-claude/shared/plugin', MUXSCOPE_MACHINE='shop')
+    for variable in ('MUXSCOPE_INSTANCE_ROOT', 'MUXSCOPE_INSTANCE_BIN'):
+        machine_env.pop(variable, None)
+    (machine / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (machine / 'state').chmod(0o700)
+    machine_config = scratch / 'machine.toml'
+    machine_config.write_text(owned_worker.tmux_table(tmux['shop']))
+    envs = {'georgi': env, 'shop': machine_env}
+    for who, folder in (('georgi', scratch / 'host-claude'), ('shop', machine / 'claude')):
+        folder.mkdir(parents=True, exist_ok=True)
+        subprocess.run([str(BINARY), 'install-claude'], check=True, env=envs[who], capture_output=True)
+        (folder / 'settings.json').write_text(json.dumps({'permissions': {
             'allow': ['mcp__plugin_shared_stand']}}))
-        projects = json.loads((config_dir / '.claude.json').read_text()) \
-            if (config_dir / '.claude.json').exists() else {}
+        projects = json.loads((folder / '.claude.json').read_text()) \
+            if (folder / '.claude.json').exists() else {}
         projects.update({'hasCompletedOnboarding': True, 'theme': 'dark',
                          'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}})
         projects.setdefault('projects', {})[str(scratch)] = {'hasTrustDialogAccepted': True}
-        (config_dir / '.claude.json').write_text(json.dumps(projects))
-    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + f'''
-[plugins.claude-proxy]
-credentials = "{scratch / 'no-credentials.json'}"
-claude = "/bin/false"
-upstream = "http://127.0.0.1:9"
-
-[plugins.claude-proxy.share]
-claude_dir = "{admin / 'claude'}"
-agents_dir = "{admin / 'agents'}"
-claude_json = "{claude_json}"
-''')
-    configs['ana'].write_text(owned_worker.tmux_table(tmux['ana']))
+        (folder / '.claude.json').write_text(json.dumps(projects))
     stack = contextlib.ExitStack()
+    holder = None
 
-    def tmux_of(person, *args):
-        return subprocess.run(['tmux', '-f', '/dev/null', '-S', str(tmux[person]), *args],
-                              capture_output=True, text=True, env=envs[person]).stdout
+    def tmux_of(who, *args):
+        return subprocess.run(['tmux', '-f', '/dev/null', '-S', str(tmux[who]), *args],
+                              capture_output=True, text=True, env=envs[who]).stdout
 
     try:
-        for person in people:
-            tmux_of(person, 'new-session', '-d', '-s', 'base', '-x', '160', '-y', '45', '-c', str(scratch),
-                    'sleep 100000')
-            stack.enter_context(owned_worker.worker(BINARY, tmux[person], configs[person], envs[person],
-                                                    scratch / f'{person}.log'))
-        georgi = owned_worker.Control(envs['georgi'], 'claude-shared-test')
-        ana = owned_worker.Control(envs['ana'], 'claude-shared-test')
+        tmux_of('georgi', 'new-session', '-d', '-s', 'base', '-x', '160', '-y', '45', '-c', str(scratch),
+                'sleep 100000')
+        stack.enter_context(owned_worker.worker(BINARY, tmux['georgi'], config, env, scratch / 'georgi.log'))
+        stack.callback(people.stop)
+        ana_env = people.add('ana', 'Ana')
+        georgi = owned_worker.Control(env, 'claude-shared-test')
+        ana = owned_worker.Control(ana_env, 'claude-shared-test')
         wait(lambda: any(s['name'] == 'notes' for s in georgi.call('share_items')['skills']),
              'no inventory from the plugin', timeout=60)
+        shop = machine_target(ana, people, 'ana', 'shop')
+        ana_plugin = shop / 'shared/plugin'
         georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:notes', 'on': True})
         wait(lambda: (ana_plugin / 'skills/notes/SKILL.md').exists(), 'ana never got notes')
 
-        def start(person, name):
-            tmux_of(person, 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(scratch), 'claude')
-            screen = lambda: tmux_of(person, 'capture-pane', '-p', '-t', name)
+        # Her machine: the namespace, its tmux, and its worker, all inside.
+        holder = subprocess.Popen([sys.executable, __file__, NAMESPACE_FLAG, str(shop), str(BINARY), str(scratch)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        assert holder.stdout.readline().strip() == 'ready', 'the machine\'s namespace did not start'
+        enter = scratch / 'inside'
+        enter.write_text('#!/bin/sh\nexec nsenter -t %d -U -m --preserve-credentials --wd="$PWD" -- "$@"\n'
+                         % holder.pid)
+        enter.chmod(0o700)
+        inside_muxscope = scratch / 'inside-muxscope'
+        inside_muxscope.write_text(f'#!/bin/sh\nexec "{enter}" "{BINARY}" "$@"\n')
+        inside_muxscope.chmod(0o700)
+        seen = subprocess.run([str(enter), 'cat', '/run/muxscope-claude/shared/plugin/skills/notes/SKILL.md'],
+                              capture_output=True, text=True, env=machine_env)
+        assert 'NOTES-DESCRIPTION-ONE' in seen.stdout, (seen.stdout, seen.stderr)
+        subprocess.run([str(enter), 'tmux', '-f', '/dev/null', '-S', str(tmux['shop']), 'new-session', '-d', '-s',
+                        'base', '-x', '160', '-y', '45', '-c', str(scratch), 'sleep 100000'],
+                       env=machine_env, check=True)
+        stack.enter_context(owned_worker.worker(inside_muxscope, tmux['shop'], machine_config, machine_env,
+                                                scratch / 'machine.log'))
+        inner = owned_worker.Control(machine_env, 'claude-shared-test')
+
+        def start(who, name):
+            tmux_of(who, 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(scratch), 'claude')
+            screen = lambda: tmux_of(who, 'capture-pane', '-p', '-t', name)
             wait(lambda: '❯' in screen(), lambda: f'{name} did not start:\n{screen()}', timeout=60)
             return screen
 
@@ -202,18 +264,18 @@ claude_json = "{claude_json}"
             """Types `text` in the owned pane, as Claude lists skills only for a
             typed prompt; the turn's request that has `want`, or none."""
             seen = len(requests)
-            tmux_of('ana', 'send-keys', '-t', name, '-l', text)
+            tmux_of('shop', 'send-keys', '-t', name, '-l', text)
             time.sleep(.5)
-            tmux_of('ana', 'send-keys', '-t', name, 'Enter')
+            tmux_of('shop', 'send-keys', '-t', name, 'Enter')
             wait(lambda: any(text in text_of(r) for r in requests[seen:]),
                  f'the model never got {text!r}', timeout=60)
             time.sleep(3)
             return next((r for r in requests[seen:] if text in text_of(r) and want in json.dumps(r)), None)
 
-        start('ana', 'one')
-        first = wait(lambda: agents(ana) and agents(ana)[0], 'ana\'s first session is not listed', timeout=60)
+        start('shop', 'one')
+        first = wait(lambda: agents(inner) and agents(inner)[0], 'ana\'s first session is not listed', timeout=60)
         pid_one = first['pid']
-        wait(lambda: ready(ana, pid_one), 'ana\'s first session never took input', timeout=60)
+        wait(lambda: ready(inner, pid_one), 'ana\'s first session never took input', timeout=60)
         start('georgi', 'own')
         own = wait(lambda: agents(georgi) and agents(georgi)[0], 'georgi\'s session is not listed', timeout=60)
         own_helper = lambda: sorted(p.name for p in (scratch / 'g/state/muxscope').glob(
@@ -222,67 +284,80 @@ claude_json = "{claude_json}"
         own_before = own_helper()
         request = prompt('one', 'FIRST PROMPT', 'NOTES-DESCRIPTION-ONE')
         assert request and 'shared:notes' in json.dumps(request), 'ana\'s session does not list the shared skill'
-        print('PASS ana\'s session lists the skill the admin shares with her')
+        assert not any(tool.get('name', '').startswith('mcp__') for tool in request.get('tools', [])), \
+            'a tool she was not given'
+        print('PASS ana\'s machine session lists the skill the admin shares with her, and no tool she was not given')
 
         skill(skills, 'notes', 'NOTES-DESCRIPTION-TWO')
         wait(lambda: 'TWO' in (ana_plugin / 'skills/notes/SKILL.md').read_text(), 'the edit never reached ana')
         time.sleep(12)
-        wait(lambda: ready(ana, pid_one), 'ana\'s session did not settle', timeout=60)
+        wait(lambda: ready(inner, pid_one), 'ana\'s session did not settle', timeout=60)
         request = prompt('one', 'SECOND PROMPT', 'NOTES-DESCRIPTION-TWO')
         assert request, 'the edited skill did not reach her session'
         print('PASS an edited skill reaches ana\'s idle session by a plain plugin reload, the same process')
 
         # A second session of hers runs a long turn while the server comes.
-        start('ana', 'two')
-        two = wait(lambda: next((a for a in agents(ana) if a['pid'] != pid_one), None),
+        start('shop', 'two')
+        two = wait(lambda: next((a for a in agents(inner) if a['pid'] != pid_one), None),
                    'ana\'s second session is not listed', timeout=60)
         pid_two = two['pid']
-        wait(lambda: ready(ana, pid_two), 'ana\'s second session never took input', timeout=60)
+        wait(lambda: ready(inner, pid_two), 'ana\'s second session never took input', timeout=60)
+        # A process's start reads to the second (the boot time's), so the server comes clearly later.
+        time.sleep(2)
         georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': True})
         wait(lambda: (ana_plugin / '.mcp.json').exists() and 'stand' in (ana_plugin / '.mcp.json').read_text(),
              'the server never reached ana\'s plugin')
-        receipt = ana.call('send_message', {'id': ready(ana, pid_two)['id'], 'text': HOLD})
+        receipt = inner.call('send_message', {'id': ready(inner, pid_two)['id'], 'text': HOLD})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: any(HOLD in text_of(r) and r.get('tools') for r in requests),
              'the held turn never reached the model')
-        wait(lambda: next(a for a in agents(ana) if a['pid'] == pid_two)['state'] == 'running',
-             lambda: f'the held session does not read running: {agents(ana)}\n{tmux_of("ana", "capture-pane", "-p", "-t", "two")}')
-        notes_before = len(ana.call('agent_notes')['notes'])
-        reloaded = georgi.call('instance_reload', {'name': 'ana'}, timeout=90)
+        wait(lambda: next(a for a in agents(inner) if a['pid'] == pid_two)['state'] == 'running',
+             lambda: f'the held session does not read running: {agents(inner)}\n'
+                     f'{tmux_of("shop", "capture-pane", "-p", "-t", "two")}')
+        notes_before = len(inner.call('agent_notes')['notes'])
+        # What her worker sends each of her machines for the admin's reload.
+        # Once the machine's worker has seen the new server, both sessions predate it.
+        wait(lambda: inner.call('shared_reload_status', {'after': 0})['stale'] == 2,
+             'the machine\'s worker never saw both sessions predate the server')
+        reloaded = inner.call('shared_reload', {'force': True, 'from': 'Georgi'}, timeout=90)
         states = sorted(s['state'] for s in reloaded['sessions'])
         assert states == ['pending', 'reloading'], reloaded
         wait(lambda: any(n['text'] == 'Reloaded to pick up new tools from Georgi'
-                         for n in ana.call('agent_notes')['notes'][notes_before:]),
+                         for n in inner.call('agent_notes')['notes'][notes_before:]),
              'ana\'s idle session never reloaded', timeout=60)
-        held = next(a for a in agents(ana) if a['pid'] == pid_two)
+        held = next(a for a in agents(inner) if a['pid'] == pid_two)
         assert held['state'] == 'running' and held['reload_pending'] is True, held
-        wait(lambda: ready(ana, pid_one), 'ana\'s first session did not come back', timeout=60)
+        wait(lambda: ready(inner, pid_one), 'ana\'s first session did not come back', timeout=60)
         request = prompt('one', 'THIRD PROMPT', 'mcp__plugin_shared_stand__ping')
         assert request, 'the shared server\'s tool did not reach her session'
         # The same conversation, carried on: each earlier prompt in it once.
         assert text_of(request).count('FIRST PROMPT') == 1, 'the conversation lost or repeated a prompt'
         assert text_of(request).count('SECOND PROMPT') == 1, 'the conversation lost or repeated a prompt'
-        print('PASS the admin\'s reload has ana\'s idle session load the new server in place, and her chat '
-              'gets its note')
+        print('PASS the reload has ana\'s idle session load the new server in place, and her chat gets its note')
 
         release.set()
-        wait(lambda: len([n for n in ana.call('agent_notes')['notes'][notes_before:]
+        wait(lambda: len([n for n in inner.call('agent_notes')['notes'][notes_before:]
                           if n['text'].startswith('Reloaded')]) == 2,
              'the held session never reloaded once its turn ended', timeout=90)
-        assert all(a['pid'] in (pid_one, pid_two) for a in agents(ana)), 'a session was replaced'
-        assert not any(a['reload_pending'] for a in agents(ana)), agents(ana)
+        assert all(a['pid'] in (pid_one, pid_two) for a in agents(inner)), 'a session was replaced'
+        assert not any(a['reload_pending'] for a in agents(inner)), agents(inner)
         print('PASS a session mid-turn waits, then reloads once idle, never interrupted')
 
         assert own_helper() == own_before, 'georgi\'s session was reloaded'
         print('PASS a session of someone the share is not for is never reloaded')
-        georgi.close()
-        ana.close()
+        for control in (georgi, ana, inner):
+            control.close()
     finally:
         release.set()
         stack.close()
-        for person in people:
-            subprocess.run(['tmux', '-S', str(tmux[person]), 'kill-server'], capture_output=True)
+        for who in tmux:
+            subprocess.run(['tmux', '-S', str(tmux[who]), 'kill-server'], capture_output=True)
+        if holder:
+            holder.stdin.close()
+            holder.wait(timeout=10)
         model.shutdown()
+        for runtime_dir in runtimes:
+            shutil.rmtree(runtime_dir, ignore_errors=True)
         if os.environ.get('SHARED_KEEP'):
             (scratch / 'requests.json').write_text(json.dumps(requests))
             print('kept', scratch)
@@ -291,6 +366,9 @@ claude_json = "{claude_json}"
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == [NAMESPACE_FLAG]:
+        hold_namespace(*map(Path, sys.argv[2:5]))
+        sys.exit(0)
     try:
         main()
     except AssertionError as error:
