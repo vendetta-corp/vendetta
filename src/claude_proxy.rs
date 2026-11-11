@@ -382,13 +382,19 @@ pub fn current_targets() -> Result<Vec<Target>> {
     let my_uid = unsafe { libc::getuid() };
     let reported = merged(&instance_machines().lock().unwrap());
     let machines_shared = crate::shared_tools::picked_for(crate::shared_tools::MACHINES);
-    Ok(targets(
-        &machines,
-        &machines_shared,
-        &instances,
-        &reported,
-        my_uid,
-    ))
+    let mut targets = targets(&machines, &machines_shared, &instances, &reported, my_uid);
+    // A machine's own skill or server of a name wins, as a person's does.
+    for target in &mut targets {
+        if let Some(machine) = &target.machine {
+            let person = target
+                .instance
+                .as_deref()
+                .unwrap_or(crate::shared_tools::MACHINES);
+            target.shared =
+                crate::shared_tools::without_machine_clashes(&target.shared, person, machine);
+        }
+    }
+    Ok(targets)
 }
 
 /// The instances the proxy serves: this registry's ready ones that use the

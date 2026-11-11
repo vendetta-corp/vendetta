@@ -745,9 +745,13 @@ fn serve(
                         std::env::var_os(crate::machines::INSIDE_ENV).is_some(),
                         "shared_reload_status is a machine's, asked by its host"
                     );
-                    Ok(crate::shared_reload::notes_after(
-                        params["after"].as_u64().unwrap_or(0),
-                    ))
+                    let mut status =
+                        crate::shared_reload::notes_after(params["after"].as_u64().unwrap_or(0));
+                    // The machine's own skills and servers win over the admin's.
+                    if !params["names"].is_null() {
+                        status["clashes"] = crate::shared_reload::clashes(&params["names"]);
+                    }
+                    Ok(status)
                 }
                 // A machine about to start: the proxy reads its targets now,
                 // not at its next pass, so the socket and gitconfig are there.

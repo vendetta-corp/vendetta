@@ -555,6 +555,7 @@ impl Session {
                 );
                 let mut status = crate::shared_reload::status();
                 status["clashes"] = crate::shared_reload::clashes(&params["names"]);
+                status["machines"] = crate::shared_reload::machine_clashes(&params["names"]);
                 Ok(status)
             }
             "voice_offer" | "transcribe" | "narrate_start" | "narrate_piece" | "narrate_end" => {

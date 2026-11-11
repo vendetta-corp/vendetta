@@ -632,6 +632,53 @@ pub fn clashes(names: &Value) -> Value {
     json!({"skills": asked("skills", &skills), "mcp": asked("mcp", &servers)})
 }
 
+/// On a person's host: each of their machines' own names among `names`,
+/// asked of all at once within a few seconds; a machine that does not answer
+/// in time is left out this time.
+pub fn machine_clashes(names: &Value) -> Value {
+    let Some(links) = crate::machines::link::links() else {
+        return json!({});
+    };
+    let answers: Vec<(String, Option<Value>)> = std::thread::scope(|scope| {
+        let asked: Vec<_> = links
+            .all()
+            .into_iter()
+            .map(|link| {
+                scope.spawn(move || {
+                    let said = link
+                        .call(
+                            "shared_reload_status",
+                            json!({"after": u64::MAX, "names": names}),
+                            Duration::from_secs(3),
+                        )
+                        .ok()
+                        .map(|said| said["clashes"].clone())
+                        .filter(|clashes| clashes.is_object());
+                    (link.machine.name.clone(), said)
+                })
+            })
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect()
+    });
+    let mut machines = serde_json::Map::new();
+    for (name, clashes) in answers {
+        if let Some(clashes) = clashes {
+            machines.insert(name, clashes);
+        }
+    }
+    Value::Object(machines)
+}
+
+fn clash_set(value: &Value) -> crate::shared_tools::Set {
+    crate::shared_tools::Set {
+        skills: names(&value["skills"]),
+        mcp: names(&value["mcp"]),
+    }
+}
+
 /// What this person is given, for their Connections: each shared skill and
 /// server by name, read from their shared folder.
 pub fn provider(admin: &str) -> Option<Value> {
@@ -743,15 +790,21 @@ pub fn start_admin(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>
                             &peers,
                             "shared_status",
                             json!({"names": picked}),
-                            Duration::from_secs(5),
+                            Duration::from_secs(10),
                         ) else {
                             continue;
                         };
-                        let set = crate::shared_tools::Set {
-                            skills: names(&said["clashes"]["skills"]),
-                            mcp: names(&said["clashes"]["mcp"]),
-                        };
-                        targets |= crate::shared_tools::set_clashes(&person.name, set);
+                        targets |= crate::shared_tools::set_clashes(
+                            &person.name,
+                            clash_set(&said["clashes"]),
+                        );
+                        for (machine, clashes) in said["machines"].as_object().into_iter().flatten()
+                        {
+                            targets |= crate::shared_tools::set_clashes(
+                                &crate::shared_tools::machine_key(&person.name, machine),
+                                clash_set(clashes),
+                            );
+                        }
                         people |= crate::shared_tools::set_status(
                             &person.name,
                             json!({"stale": said["stale"], "pending": said["pending"]}),
@@ -760,14 +813,22 @@ pub fn start_admin(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>
                 }
                 if let Some(links) = crate::machines::link::links() {
                     let (mut stale, mut pending) = (0, 0);
+                    let picked = crate::shared_tools::requested_for(crate::shared_tools::MACHINES);
                     for link in links.all() {
                         if let Ok(said) = link.call(
                             "shared_reload_status",
-                            json!({"after": u64::MAX}),
+                            json!({"after": u64::MAX, "names": picked}),
                             Duration::from_secs(5),
                         ) {
                             stale += said["stale"].as_u64().unwrap_or(0);
                             pending += said["pending"].as_u64().unwrap_or(0);
+                            targets |= crate::shared_tools::set_clashes(
+                                &crate::shared_tools::machine_key(
+                                    crate::shared_tools::MACHINES,
+                                    &link.machine.name,
+                                ),
+                                clash_set(&said["clashes"]),
+                            );
                         }
                     }
                     people |= crate::shared_tools::set_status(
