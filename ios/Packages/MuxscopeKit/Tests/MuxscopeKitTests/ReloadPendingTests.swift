@@ -7,7 +7,7 @@ final class ReloadPendingTests: XCTestCase {
     func topic(_ fields: [String: JSON] = [:]) -> JSON {
         var topic: [String: JSON] = [
             "id": "t1", "title": "api", "state": "running", "group": "g", "master": false, "manager": false, "read": "0",
-            "created_ms": 0, "muted": false, "kept": false,
+            "created_ms": 0, "muted": false, "kept": false, "reload_pending": false,
         ]
         for (key, value) in fields { topic[key] = value }
         return .object(topic)
@@ -18,8 +18,10 @@ final class ReloadPendingTests: XCTestCase {
     func testAChatCarriesItsPendingReload() {
         XCTAssertTrue(chat(["reload_pending": true]).reloadPending)
         XCTAssertFalse(chat(["reload_pending": false]).reloadPending)
-        // A server that does not send it has none pending.
-        XCTAssertFalse(chat().reloadPending)
+        // Always sent, as `muted` and `kept` are: without it a topic is unreadable.
+        var missing = topic()
+        if case .object(var fields) = missing { fields["reload_pending"] = nil; missing = .object(fields) }
+        XCTAssertNil(try? missing.decode(WireTopic.self))
     }
 
     func testATopicEventSetsAndClearsIt() {

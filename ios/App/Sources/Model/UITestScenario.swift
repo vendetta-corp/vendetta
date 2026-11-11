@@ -1249,7 +1249,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
             "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
-            "muted": .bool(muted.contains(id)), "kept": false,
+            "muted": .bool(muted.contains(id)), "kept": false, "reload_pending": false,
         ]
         if let manager = teams.first(where: { $0.value.contains(id) })?.key { topic["managed_by"] = .string(manager) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
