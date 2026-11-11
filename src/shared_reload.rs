@@ -725,6 +725,11 @@ pub fn start_admin(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>
             loop {
                 std::thread::sleep(Duration::from_secs(15));
                 let (mut people, mut targets) = (false, false);
+                // Items the admin deleted lose their picks.
+                match crate::shared_tools::prune() {
+                    Ok(pruned) => (people, targets) = (pruned, pruned),
+                    Err(error) => eprintln!("Shared tools: unpicking deleted items: {error:#}"),
+                }
                 if let Some(peers) = crate::peers::peers() {
                     for person in peers.directory().people {
                         let Some(link) = peers.links.get(&person.name) else {

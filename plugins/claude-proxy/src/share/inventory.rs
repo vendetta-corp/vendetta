@@ -127,6 +127,30 @@ type Fingerprint = Vec<(PathBuf, u64, u32, i64, i64)>;
 #[derive(Default)]
 pub struct Reader {
     skills: HashMap<PathBuf, (Fingerprint, Skill)>,
+    /// Each JSON file as it last parsed: one caught half-written (an editor's
+    /// or Claude's own save) reads as it was, never as empty.
+    json: HashMap<PathBuf, Value>,
+}
+
+impl Reader {
+    /// A JSON file: none when it is not there; as it last parsed when it is
+    /// there but does not parse now.
+    fn json(&mut self, path: &Path) -> Option<Value> {
+        match std::fs::read(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.json.remove(path);
+                None
+            }
+            Err(_) => self.json.get(path).cloned(),
+            Ok(raw) => match serde_json::from_slice::<Value>(&raw) {
+                Ok(value) => {
+                    self.json.insert(path.to_path_buf(), value.clone());
+                    Some(value)
+                }
+                Err(_) => self.json.get(path).cloned(),
+            },
+        }
+    }
 }
 
 impl Reader {
@@ -134,7 +158,8 @@ impl Reader {
     pub fn read(&mut self, paths: &Paths) -> Inventory {
         let mut inventory = Inventory::default();
         let mut seen = HashMap::new();
-        for (folder, source) in skill_sources(paths) {
+        let plugins = self.enabled_plugins(paths);
+        for (folder, source) in skill_sources(paths, &plugins) {
             let Ok(entries) = std::fs::read_dir(&folder) else {
                 continue;
             };
@@ -173,8 +198,68 @@ impl Reader {
             }
         }
         self.skills = seen;
-        inventory.servers = servers(paths);
+        inventory.servers = self.servers(paths, &plugins);
         inventory
+    }
+
+    /// Enabled installed plugins and their folders.
+    fn enabled_plugins(&mut self, paths: &Paths) -> Vec<(String, PathBuf)> {
+        let enabled = self
+            .json(&paths.claude_dir.join("settings.json"))
+            .and_then(|settings| settings["enabledPlugins"].as_object().cloned())
+            .unwrap_or_default();
+        let installed = self
+            .json(&paths.claude_dir.join("plugins/installed_plugins.json"))
+            .and_then(|installed| installed["plugins"].as_object().cloned())
+            .unwrap_or_default();
+        installed
+            .into_iter()
+            .filter(|(key, _)| enabled.get(key) == Some(&Value::Bool(true)))
+            .filter_map(|(key, installs)| {
+                let root = installs
+                    .as_array()?
+                    .iter()
+                    .find_map(|install| install["installPath"].as_str())?;
+                let name = key.split('@').next()?.to_owned();
+                Some((name, PathBuf::from(root)))
+            })
+            .collect()
+    }
+
+    /// The admin's user-scope servers, then enabled plugins' servers.
+    fn servers(
+        &mut self,
+        paths: &Paths,
+        plugins: &[(String, PathBuf)],
+    ) -> BTreeMap<String, Server> {
+        let mut servers = BTreeMap::new();
+        let user = self
+            .json(&paths.claude_json)
+            .and_then(|config| config["mcpServers"].as_object().cloned())
+            .unwrap_or_default();
+        for (name, definition) in user {
+            if let Some(server) = server(&name, &definition, "user", None) {
+                servers.entry(name).or_insert(server);
+            }
+        }
+        for (plugin, root) in plugins {
+            let Some(config) = self.json(&root.join(".mcp.json")) else {
+                continue;
+            };
+            let map = config["mcpServers"]
+                .as_object()
+                .or(config.as_object())
+                .cloned()
+                .unwrap_or_default();
+            for (name, definition) in map {
+                if let Some(server) =
+                    server(&name, &definition, &format!("plugin {plugin}"), Some(root))
+                {
+                    servers.entry(name).or_insert(server);
+                }
+            }
+        }
+        servers
     }
 }
 
@@ -188,40 +273,15 @@ pub fn valid_name(name: &str) -> bool {
         && !name.starts_with('.')
 }
 
-fn skill_sources(paths: &Paths) -> Vec<(PathBuf, String)> {
+fn skill_sources(paths: &Paths, plugins: &[(String, PathBuf)]) -> Vec<(PathBuf, String)> {
     let mut sources = vec![
         (paths.claude_dir.join("skills"), "skills".to_owned()),
         (paths.agents_dir.join("skills"), "agents".to_owned()),
     ];
-    for (plugin, root) in enabled_plugins(paths) {
+    for (plugin, root) in plugins {
         sources.push((root.join("skills"), format!("plugin {plugin}")));
     }
     sources
-}
-
-/// Enabled installed plugins and their folders.
-fn enabled_plugins(paths: &Paths) -> Vec<(String, PathBuf)> {
-    let read = |path: PathBuf| -> Option<Value> {
-        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
-    };
-    let enabled = read(paths.claude_dir.join("settings.json"))
-        .and_then(|settings| settings["enabledPlugins"].as_object().cloned())
-        .unwrap_or_default();
-    let installed = read(paths.claude_dir.join("plugins/installed_plugins.json"))
-        .and_then(|installed| installed["plugins"].as_object().cloned())
-        .unwrap_or_default();
-    installed
-        .into_iter()
-        .filter(|(key, _)| enabled.get(key) == Some(&Value::Bool(true)))
-        .filter_map(|(key, installs)| {
-            let root = installs
-                .as_array()?
-                .iter()
-                .find_map(|install| install["installPath"].as_str())?;
-            let name = key.split('@').next()?.to_owned();
-            Some((name, PathBuf::from(root)))
-        })
-        .collect()
 }
 
 fn fingerprint(root: &Path) -> Result<Fingerprint> {
@@ -431,42 +491,6 @@ pub fn description(text: &str) -> String {
     }
 }
 
-/// The admin's user-scope servers, then enabled plugins' servers.
-fn servers(paths: &Paths) -> BTreeMap<String, Server> {
-    let mut servers = BTreeMap::new();
-    let user = std::fs::read(&paths.claude_json)
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-        .and_then(|config| config["mcpServers"].as_object().cloned())
-        .unwrap_or_default();
-    for (name, definition) in user {
-        if let Some(server) = server(&name, &definition, "user", None) {
-            servers.entry(name).or_insert(server);
-        }
-    }
-    for (plugin, root) in enabled_plugins(paths) {
-        let Some(config) = std::fs::read(root.join(".mcp.json"))
-            .ok()
-            .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-        else {
-            continue;
-        };
-        let map = config["mcpServers"]
-            .as_object()
-            .or(config.as_object())
-            .cloned()
-            .unwrap_or_default();
-        for (name, definition) in map {
-            if let Some(server) =
-                server(&name, &definition, &format!("plugin {plugin}"), Some(&root))
-            {
-                servers.entry(name).or_insert(server);
-            }
-        }
-    }
-    servers
-}
-
 fn server(name: &str, definition: &Value, source: &str, root: Option<&Path>) -> Option<Server> {
     if !valid_name(name) || !definition.is_object() {
         return None;
@@ -658,6 +682,31 @@ mod tests {
         let second = reader.read(&paths);
         assert_ne!(second.skills["a"].hash, first);
         assert_eq!(second.skills["a"].description, "Two");
+    }
+
+    #[test]
+    fn a_config_caught_half_written_reads_as_it_was_and_a_removed_one_as_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let mut reader = Reader::default();
+        std::fs::write(
+            &paths.claude_json,
+            json!({"mcpServers": {"gate": {"command": "/bin/gate"}}}).to_string(),
+        )
+        .unwrap();
+        assert!(reader.read(&paths).servers.contains_key("gate"));
+        std::fs::write(&paths.claude_json, "{\"mcpServers\": {\"ga").unwrap();
+        assert!(reader.read(&paths).servers.contains_key("gate"));
+        std::fs::write(&paths.claude_json, json!({"mcpServers": {}}).to_string()).unwrap();
+        assert!(reader.read(&paths).servers.is_empty());
+        std::fs::write(
+            &paths.claude_json,
+            json!({"mcpServers": {"gate": {"command": "/bin/gate"}}}).to_string(),
+        )
+        .unwrap();
+        assert!(reader.read(&paths).servers.contains_key("gate"));
+        std::fs::remove_file(&paths.claude_json).unwrap();
+        assert!(reader.read(&paths).servers.is_empty());
     }
 
     #[test]
