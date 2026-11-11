@@ -112,6 +112,32 @@ impl Tmux {
         }
     }
 
+    /// The socket's folder, made private (0700) when it does not exist yet:
+    /// tmux given `-S` creates the socket but not its folder, which is
+    /// missing for a user whose tmux has never run. A folder made here must
+    /// be a real one of this user's, private, never a link or another's.
+    pub fn prepare_socket_folder(&self) -> Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let folder = self.socket.parent().context("Missing socket folder")?;
+        match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(error) => {
+                return Err(error).with_context(|| format!("Cannot create {}", folder.display()));
+            }
+        }
+        let metadata = std::fs::symlink_metadata(folder)
+            .with_context(|| format!("Cannot inspect {}", folder.display()))?;
+        ensure!(
+            metadata.file_type().is_dir()
+                && metadata.uid() == muxscope_protocol::process::uid()
+                && metadata.mode() & 0o077 == 0,
+            "{} is not this user's private folder",
+            folder.display()
+        );
+        Ok(())
+    }
+
     /// A tmux client. What it prints separates fields with tabs: tmux 3.5
     /// prints other control characters escaped, and keeps tabs out of titles
     /// and session names. A path may hold one, so it comes last and is split
@@ -496,6 +522,7 @@ impl Tmux {
 
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
         validate_session(name, cwd)?;
+        self.prepare_socket_folder()?;
         // Creation rejects duplicate names atomically; never attach to or reuse
         // an existing project as a fallback. Capture identity in the same queue.
         let receipt = self.call(&[
