@@ -97,7 +97,9 @@ until you pick it.
   content's SHA-256 in `reviewed`; any change flags it again.
 - **MCP servers** run on your side, as you: a stdio server is started for each connection
   with its command and environment, an HTTP one reached with its `headers` (or what its
-  `headersHelper` prints). The target's Claude runs `muxscope mcp-bridge SOCKET`, its tools
+  `headersHelper` prints). A server that won't start shows as unavailable ("Couldn't start") in
+  your picker, why in the Claude proxy's log only; their Claude is told "NAME couldn't start on
+  YOUR side", and it starts for them once it can. The target's Claude runs `muxscope mcp-bridge SOCKET`, its tools
   named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server
   with Claude's own sign-in (`oauth`) or the old SSE transport can't be shared. **A shared
   server acts as you**: whoever you share it with can do with it what you can.

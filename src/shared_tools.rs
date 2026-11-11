@@ -134,6 +134,16 @@ fn reports() -> &'static Mutex<Option<Value>> {
     REPORT.get_or_init(Mutex::default)
 }
 
+/// A skill or server name as the plugin reports it.
+pub fn valid_item_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 fn valid_item(item: &Value, kind: Kind) -> bool {
     let Some(fields) = item.as_object() else {
         return false;
@@ -151,7 +161,11 @@ fn valid_item(item: &Value, kind: Kind) -> bool {
         && text("id", 64)
         && item["id"] == item["name"]
         && text("source", 128)
-        && matches!(item["state"].as_str(), Some("ok" | "refused"))
+        && match kind {
+            Kind::Skill => matches!(item["state"].as_str(), Some("ok" | "refused")),
+            // A server that would not start stays shared, to start once it can.
+            Kind::Mcp => matches!(item["state"].as_str(), Some("ok" | "refused" | "failed")),
+        }
         && (item["reason"].is_null() || text("reason", 400))
         && match kind {
             Kind::Skill => item["description"].is_null() || text("description", 1200),
@@ -293,7 +307,7 @@ fn items(kind: Kind) -> Vec<Value> {
 fn shareable(kind: Kind) -> BTreeSet<String> {
     items(kind)
         .into_iter()
-        .filter(|item| item["state"] == "ok")
+        .filter(|item| matches!(item["state"].as_str(), Some("ok" | "failed")))
         .filter_map(|item| item["name"].as_str().map(str::to_owned))
         .collect()
 }
@@ -490,6 +504,8 @@ pub fn provider(person: &str) -> Value {
             let everyone = person != MACHINES && picks.everyone.has(kind, name);
             let picked = own.has(kind, name) || everyone;
             let available = item["state"] == "ok";
+            // Would not start: still shareable, shown as unavailable.
+            let shareable = available || item["state"] == "failed";
             let status = if !available {
                 "unavailable"
             } else if picked && theirs.has(kind, name) {
@@ -527,7 +543,7 @@ pub fn provider(person: &str) -> Value {
                 }
             }
             let mut actions = Vec::new();
-            if available || own.has(kind, name) {
+            if shareable || own.has(kind, name) {
                 if everyone {
                     actions.push("unshare_all");
                 } else {
@@ -536,7 +552,7 @@ pub fn provider(person: &str) -> Value {
                     } else {
                         "share"
                     });
-                    if person != MACHINES && available {
+                    if person != MACHINES && shareable {
                         actions.push("share_all");
                     }
                 }

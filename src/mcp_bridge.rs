@@ -7,7 +7,9 @@
 //! (`notifications/tools/list_changed`), so the session lists them again
 //! without a restart. Calls in flight then get an error and are never sent
 //! again. While the server is gone (no longer shared), lists are empty and
-//! calls are refused, until it comes back.
+//! calls are refused, until it comes back. A server that could not start on
+//! the admin's side says so (the cause stays in the admin's log), and the
+//! bridge tries again now and then.
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -25,6 +27,9 @@ const MAX_LINE: usize = 4 * 1024 * 1024;
 const FIRST: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(250);
 const REPLAY: &str = "muxscope-bridge-initialize";
+use muxscope_protocol::MCP_START_FAILED as START_FAILED;
+/// How long a server that would not start waits before the next try.
+const START_AGAIN: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct State {
@@ -33,8 +38,11 @@ struct State {
     /// Claude's `initialize` and `initialized`, replayed on each new connection.
     initialize: Option<Value>,
     initialized: Option<Value>,
-    /// Requests sent to the server and not yet answered, by id.
-    in_flight: BTreeMap<String, ()>,
+    /// Requests sent to the server and not yet answered: each by id, with
+    /// the request.
+    in_flight: BTreeMap<String, Value>,
+    /// The server could not start on the admin's side: what calls are told.
+    start_failed: Option<String>,
     /// What the server said it can do, from its first `initialize` answer.
     capabilities: Value,
     /// The bridge answered `initialize` itself: the server was not there.
@@ -100,9 +108,12 @@ fn answer_alone(shared: &Shared, message: &Value) {
         "resources/templates/list" => json!({"resourceTemplates": []}),
         "ping" => json!({}),
         _ => {
+            let failed = shared.state.lock().unwrap().start_failed.clone();
             shared.error(
                 id,
-                "This server is not shared with you now; it may be back once the admin shares it again",
+                failed.as_deref().unwrap_or(
+                    "This server is not shared with you now; it may be back once the admin shares it again",
+                ),
             );
             return;
         }
@@ -175,10 +186,15 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
             let mut answer = Vec::new();
             match read_line(&mut reader, &mut answer) {
                 Ok(true) => {
-                    if let Ok(value) = serde_json::from_slice::<Value>(&answer) {
-                        shared.state.lock().unwrap().capabilities =
-                            value["result"]["capabilities"].clone();
+                    let value = serde_json::from_slice::<Value>(&answer).unwrap_or_default();
+                    if value["method"] == START_FAILED {
+                        start_failed(&shared, &value);
+                        missing_since = Instant::now();
+                        thread::sleep(START_AGAIN);
+                        continue;
                     }
+                    shared.state.lock().unwrap().capabilities =
+                        value["result"]["capabilities"].clone();
                 }
                 _ => continue,
             }
@@ -204,6 +220,11 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
             let Ok(message) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
+            if message["method"] == START_FAILED {
+                start_failed(&shared, &message);
+                break;
+            }
+            shared.state.lock().unwrap().start_failed = None;
             if !message["id"].is_null() && message.get("method").is_none() {
                 let mut state = shared.state.lock().unwrap();
                 state.in_flight.remove(&key(&message["id"]));
@@ -217,20 +238,60 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
         }
         // The server's connection ended: what was in flight fails, once.
         missing_since = Instant::now();
-        let lost: Vec<String> = {
+        let (lost, failed) = {
             let mut state = shared.state.lock().unwrap();
             state.server = None;
-            std::mem::take(&mut state.in_flight).into_keys().collect()
+            (
+                std::mem::take(&mut state.in_flight),
+                state.start_failed.clone(),
+            )
         };
-        for id in lost {
-            if let Ok(id) = serde_json::from_str::<Value>(&id) {
-                shared.error(
-                    &id,
+        for request in lost.into_values() {
+            match &failed {
+                // Claude's handshake is answered here, so the server's tools
+                // can come once it starts.
+                Some(_) if request["method"] == "initialize" => answer_alone(&shared, &request),
+                Some(text) => shared.error(&request["id"], text),
+                None => shared.error(
+                    &request["id"],
                     "The server changed while this ran; it was not sent again",
-                );
+                ),
             }
         }
+        if failed.is_some() {
+            thread::sleep(START_AGAIN);
+        }
     }
+}
+
+/// The admin's proxy could not start the server: calls are told so until it
+/// starts, and lists are empty meanwhile.
+fn start_failed(shared: &Shared, message: &Value) {
+    let name = message["params"]["server"]
+        .as_str()
+        .filter(|name| crate::shared_tools::valid_item_name(name))
+        .unwrap_or("This server");
+    let text = format!("{name} couldn't start on {}'s side", admin_name());
+    let mut state = shared.state.lock().unwrap();
+    state.start_failed = Some(text);
+    state.gone = true;
+    drop(state);
+    shared.changed.notify_all();
+}
+
+/// The admin's name as this person's directory has it; inside a machine, or
+/// unknown, "the admin".
+fn admin_name() -> String {
+    crate::peers::identity::directory(&muxscope_protocol::state_directory(), None)
+        .ok()
+        .and_then(|directory| {
+            directory
+                .people
+                .into_iter()
+                .find(|person| person.admin)
+                .map(|person| person.display_name)
+        })
+        .unwrap_or_else(|| "the admin".into())
 }
 
 pub fn run(socket: &Path) -> Result<()> {
@@ -265,7 +326,7 @@ pub fn run(socket: &Path) -> Result<()> {
         }
         if state.server.is_some() {
             if !message["id"].is_null() {
-                state.in_flight.insert(key(&message["id"]), ());
+                state.in_flight.insert(key(&message["id"]), message.clone());
             }
             let mut out = line.clone();
             if !out.ends_with(b"\n") {
