@@ -546,7 +546,19 @@ impl Session {
                     self.person.admin,
                     "admin_only: only the admin reloads a person's sessions for what they share"
                 );
-                crate::shared_reload::request(Some(&self.person.display_name))
+                // The admin's name as the directory has it now: the link's
+                // record is from when it connected, before the admin's
+                // directory may have named them.
+                let from = self
+                    .directory()
+                    .people
+                    .into_iter()
+                    .find(|person| person.admin && person.uid == self.person.uid)
+                    .map_or_else(
+                        || self.person.display_name.clone(),
+                        |person| person.display_name,
+                    );
+                crate::shared_reload::request(Some(&from))
             }
             "shared_status" => {
                 ensure!(
@@ -555,6 +567,7 @@ impl Session {
                 );
                 let mut status = crate::shared_reload::status();
                 status["clashes"] = crate::shared_reload::clashes(&params["names"]);
+                status["machines"] = crate::shared_reload::machine_clashes(&params["names"]);
                 Ok(status)
             }
             "voice_offer" | "transcribe" | "narrate_start" | "narrate_piece" | "narrate_end" => {

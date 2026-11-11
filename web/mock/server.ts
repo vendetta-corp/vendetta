@@ -53,7 +53,8 @@ const topics: Record<string, J> = {
   t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managed_by: "t2", read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
   // A manager: Web client parity and Resumed audit are its team.
   t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, manager: true, read: "0", created_ms: now - 200 * minute },
-  t3: { id: "t3", title: "Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute },
+  // Waiting on approval, its session reloads for new tools the admin shared once it is idle.
+  t3: { id: "t3", title: "Release notes", state: "approval", group: "g-mux", master: false, read: "0", created_ms: now - 300 * minute, reload_pending: true },
   t4: { id: "t4", title: "Checkout copy", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 400 * minute },
   t5: { id: "t5", title: "Product photos", state: "idle", group: "g-shop", master: false, read: "0", created_ms: now - 500 * minute },
   // A long conversation being resumed: its provider has reported nothing yet.
@@ -1535,7 +1536,7 @@ function screens(list: J[]): J {
 
 const sockets = new Set<any>();
 
-/** A chat as the server sends it: `manager`, `muted`, and `kept` always, `managed_by` only while that manager has a chat, `deletes_ms` while auto-delete would remove it. */
+/** A chat as the server sends it: `manager`, `muted`, `kept`, and `reload_pending` always, `managed_by` only while that manager has a chat, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
   const { managed_by, offBoard: _offBoard, peerMachine: _peerMachine, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
@@ -1545,6 +1546,7 @@ function wireTopic(t: J): J {
     manager: t.manager === true,
     muted: t.muted === true,
     kept: kept.has(key),
+    reload_pending: t.reload_pending === true,
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...(managed_by && topics[managed_by] ? { managed_by } : {}),
     ...machineOf(t.id),
@@ -2977,6 +2979,14 @@ Bun.serve({
       const message = add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "" });
       emit({ type: "message", message });
       return new Response(message.id);
+    }
+    if (url.pathname === "/reload-pending") {
+      // A chat's session waits to reload for new tools, or (with `off`) has reloaded.
+      const topic = url.searchParams.get("topic") ?? "";
+      if (!topics[topic]) return new Response("no such topic", { status: 404 });
+      topics[topic].reload_pending = !url.searchParams.has("off");
+      emit({ type: "topic", topic: topics[topic] });
+      return new Response("set");
     }
     if (url.pathname === "/tools") {
       // A running agent's tool calls in flight change: `tools` is their JSON list, none when left out.

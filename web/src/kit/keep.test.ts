@@ -5,7 +5,7 @@ import type * as Wire from "./wire";
 
 const hour = 3_600_000;
 const now = Date.UTC(2026, 10, 4, 12);
-const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "coach", state: "exited", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
+const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "coach", state: "exited", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
 const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "coach", provider: "claude", project: "peak-coach", state: "exited", updated_ms: 0, conversation_key: "k1", kept: false, ...fields });
 
 describe("keeping conversations from auto-delete", () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness, commandList, heldBand, shownInput, shownUsage } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, commandList, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -1562,4 +1562,18 @@ test('an approval waits two minutes; a subagent\'s dialog or a person-only tool 
     if (call) await call.catch(() => {});
     await harness.close();
   }
+});
+
+test('a reminder names the shared skills that came, changed, or went, and nothing when none did', () => {
+  assert.equal(skillDescription('---\nname: probe\ndescription: "Probe things"\n---\nBody'), 'Probe things');
+  assert.equal(skillDescription('No front matter'), '');
+  assert.deepEqual(sharedPluginDirs('/x/own:/var/lib/muxscope-claude/ana/host/shared/plugin'),
+    ['/var/lib/muxscope-claude/ana/host/shared/plugin']);
+  const now = [{ name: 'shared:notes', description: 'Take notes' }, { name: 'shared:probe', description: 'Probe things' }];
+  assert.equal(skillsReminder(now, now), null);
+  const text = skillsReminder([{ name: 'shared:notes', description: 'Take notes' }, { name: 'shared:gone', description: 'x' }], now);
+  assert.match(text, /^<system-reminder>/);
+  assert.match(text, /Now available:\n- shared:probe: Probe things/);
+  assert.match(text, /No longer available:\n- shared:gone/);
+  assert.doesNotMatch(text, /shared:notes/);
 });

@@ -68,6 +68,53 @@ export function shownUsage(usage) {
   return { limits, cost_usd: Number.isFinite(usd) && usd >= 0 ? usd : null };
 }
 
+const MAX_SHARED_SKILLS = 200;
+
+/** A SKILL.md's front-matter `description`, on one line, cut short. */
+export function skillDescription(text) {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text ?? ''));
+  const line = front?.[1].split(/\r?\n/).find(line => line.startsWith('description:')) ?? '';
+  return clip(line.slice('description:'.length).trim().replace(/^["']|["']$/g, ''), 300);
+}
+
+/** The shared plugin folders among Claude's plugin folders: the admin's
+ * proxy keeps each at `.../shared/plugin`. */
+export function sharedPluginDirs(value) {
+  return String(value ?? '').split(':').filter(dir => /\/shared\/plugin\/?$/.test(dir));
+}
+
+/** The admin's shared skills as Claude names them, `shared:NAME`, each with
+ * its description, read from the shared plugin folder. */
+async function sharedSkills(api) {
+  const skills = [];
+  for (const dir of sharedPluginDirs(await api.pluginDirs())) {
+    let entries = [];
+    try { entries = await api.fs.list(`${dir}/skills`); } catch { continue; }
+    for (const entry of entries) {
+      if (skills.length >= MAX_SHARED_SKILLS || entry.name.startsWith('.')) continue;
+      try {
+        skills.push({ name: `shared:${entry.name}`, description: skillDescription(await api.fs.read(`${dir}/skills/${entry.name}/SKILL.md`)) });
+      } catch { /* No SKILL.md: not a skill Claude lists. */ }
+    }
+  }
+  return skills.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** The reminder of shared skills that came, changed, or went since `known`;
+ * null when none did. */
+export function skillsReminder(known, now) {
+  const before = new Map((Array.isArray(known) ? known : []).map(skill => [skill.name, skill.description]));
+  const after = new Set(now.map(skill => skill.name));
+  const added = now.filter(skill => before.get(skill.name) !== skill.description);
+  const removed = [...before.keys()].filter(name => !after.has(name)).sort();
+  if (!added.length && !removed.length) return null;
+  const lines = ['<system-reminder>', 'The skills shared with this session changed; use them with the Skill tool by name.'];
+  if (added.length) lines.push('Now available:', ...added.map(skill => `- ${skill.name}: ${skill.description}`));
+  if (removed.length) lines.push('No longer available:', ...removed.map(name => `- ${name}`));
+  lines.push('</system-reminder>');
+  return lines.join('\n');
+}
+
 /** A held prompt: the helper's command id, which names its fate, and its text. */
 const heldPrompt = prompt => /^[a-f0-9]{32}$/.test(prompt?.id ?? '') && typeof prompt.text === 'string';
 
@@ -102,6 +149,8 @@ export function commandList(list) {
 export class NativeBridge {
   constructor() {
     this.session = null;
+    /** Shared skills that came or went at a reload, for the next prompt sent. */
+    this.reminder = null;
     this.cwd = null;
     this.seq = 0;
     this.epoch = 0;
@@ -328,6 +377,37 @@ export class NativeBridge {
     if (e.reason === 'aborted' && this.aborting !== e.turnId) this.stopped = true;
     if (this.aborting === e.turnId) this.aborting = null;
   }
+  // The shared skills the model has been listed are kept in the session
+  // (across reloads). At start, a fresh session's are what Claude lists it;
+  // after a plugin reload, what changed waits as a reminder for the next
+  // Muxscope prompt, unless Claude lists them itself first (a typed prompt).
+  async skillsAtStart(api) {
+    this.reminder = null;
+    try {
+      const { value, version } = await api.skills.get();
+      const now = await sharedSkills(api);
+      if (value === undefined) { await api.skills.set(now, version); return; }
+      const text = skillsReminder(value, now);
+      if (text) this.reminder = { text, now };
+    } catch { /* Unknown leaves what was kept, and tells nothing. */ }
+  }
+  async skillsListed(api) {
+    this.reminder = null;
+    try {
+      const { version } = await api.skills.get();
+      await api.skills.set(await sharedSkills(api), version);
+    } catch { /* Unknown leaves what was kept. */ }
+  }
+  // Tells the model once, as a row it reads, never as the owner's input.
+  async remind(api) {
+    const reminder = this.reminder;
+    this.reminder = null;
+    try {
+      const { version } = await api.skills.get();
+      if (!(await api.skills.set(reminder.now, version)).isSet) return;
+      await api.session.append({ message: { type: 'user', content: [{ type: 'text', text: reminder.text }] } });
+    } catch { /* Not told: Claude's own listing comes with a typed prompt. */ }
+  }
   inputEntered(e, result) {
     if (result?.drop === undefined && e.origin === undefined) this.stopped = false;
   }
@@ -520,6 +600,17 @@ export class NativeBridge {
       if (this.currentTurn !== null && this.state === 'running')
         return from ? this.holdNamed(api, command, socket, from) : this.hold(api, command, socket);
       if (turns === 0 || (from && Number.isSafeInteger(turns))) return this.nameFirst(api, command, socket, from ?? command.text, turns);
+    }
+    // Claude lists skills it has not listed yet only with typed prompts: this
+    // prompt is preceded, once, by a reminder of the shared skills that came
+    // or went since the model was last told; a row the model reads, never the
+    // owner's input. The guards again after it.
+    if (this.reminder) {
+      this.pending = command;
+      await this.remind(api);
+      if (this.pending === command) this.pending = null;
+      if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle')) return this.settle(api, command, 'rejected', socket);
+      if (this.currentTurn !== null && this.state === 'running') return this.hold(api, command, socket);
     }
     const before = { state: this.state, epoch: this.epoch, activity: this.activity };
     // No await between the final identity/readiness guard and native dispatch.

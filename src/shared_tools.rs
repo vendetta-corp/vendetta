@@ -15,6 +15,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 pub const PROVIDER: &str = "shared-tools";
@@ -23,6 +24,11 @@ pub const MACHINES: &str = "_machines";
 const FILE: &str = "shared-items.json";
 /// Report bounds: the admin may have many skills.
 const MAX_ITEMS: usize = 2000;
+/// How long a picked item may be missing before its picks go: an editor's
+/// save that removes and writes again comes back well within it.
+const GRACE: Duration = Duration::from_secs(60);
+/// The test seam's grace, in seconds.
+const GRACE_TEST_ENV: &str = "MUXSCOPE_SHARE_GRACE_TEST";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -173,9 +179,102 @@ pub fn report(value: Value) -> Result<bool> {
     Ok(changed)
 }
 
-/// The plugin ended: its report goes with it.
+/// The plugin ended: its report goes with it, and what was missing from it
+/// is judged afresh from the next.
 pub fn forget() -> bool {
+    missing().lock().unwrap().clear();
     reports().lock().unwrap().take().is_some()
+}
+
+/// Picked items the plugin's report no longer has, and since when.
+fn missing() -> &'static Mutex<BTreeMap<String, Instant>> {
+    static MISSING: OnceLock<Mutex<BTreeMap<String, Instant>>> = OnceLock::new();
+    MISSING.get_or_init(Mutex::default)
+}
+
+fn grace() -> Duration {
+    std::env::var_os(crate::peers::identity::TEST_ENV)
+        .and(std::env::var(GRACE_TEST_ENV).ok())
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(GRACE, Duration::from_secs)
+}
+
+/// Every picked item's id, `kind:name`.
+fn picked_ids(picks: &Picks) -> BTreeSet<String> {
+    std::iter::once(&picks.everyone)
+        .chain(picks.people.values())
+        .chain(std::iter::once(&picks.machines))
+        .flat_map(|set| {
+            set.skills
+                .iter()
+                .map(|name| format!("skill:{name}"))
+                .chain(set.mcp.iter().map(|name| format!("mcp:{name}")))
+        })
+        .collect()
+}
+
+/// Removes `gone` from every pick.
+fn without(picks: &mut Picks, gone: &BTreeSet<String>) {
+    for set in std::iter::once(&mut picks.everyone)
+        .chain(picks.people.values_mut())
+        .chain(std::iter::once(&mut picks.machines))
+    {
+        set.skills
+            .retain(|name| !gone.contains(&format!("skill:{name}")));
+        set.mcp
+            .retain(|name| !gone.contains(&format!("mcp:{name}")));
+    }
+    picks.people.retain(|_, set| !set.is_empty());
+}
+
+/// Picks of items the admin deleted: one missing from the plugin's report
+/// for [`GRACE`] is unpicked everywhere, so adding it again never shares
+/// it again unasked. Nothing goes while the plugin has not reported.
+/// Returns whether any pick went.
+pub fn prune() -> Result<bool> {
+    let present: BTreeSet<String> = {
+        let report = reports().lock().unwrap();
+        let Some(report) = report.as_ref() else {
+            return Ok(false);
+        };
+        [(Kind::Skill, "skills"), (Kind::Mcp, "mcp")]
+            .into_iter()
+            .flat_map(|(kind, key)| {
+                report[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(move |item| item["name"].as_str())
+                    .map(move |name| format!("{}:{name}", kind.name()))
+            })
+            .collect()
+    };
+    let state = muxscope_protocol::state_directory();
+    let picked = picked_ids(&load(&state)?);
+    let gone: BTreeSet<String> = {
+        let mut missing = missing().lock().unwrap();
+        missing.retain(|id, _| picked.contains(id) && !present.contains(id));
+        let now = Instant::now();
+        for id in picked.difference(&present) {
+            missing.entry(id.clone()).or_insert(now);
+        }
+        let grace = grace();
+        missing
+            .iter()
+            .filter(|(_, since)| since.elapsed() >= grace)
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    if gone.is_empty() {
+        return Ok(false);
+    }
+    change(&state, |picks| without(picks, &gone))?;
+    let mut missing = missing().lock().unwrap();
+    for id in &gone {
+        missing.remove(id);
+        eprintln!("Shared tools: {id} is gone from your skills and servers; it is unpicked");
+    }
+    Ok(true)
 }
 
 fn items(kind: Kind) -> Vec<Value> {
@@ -238,10 +337,42 @@ fn picked_from(picks: &Picks, person: &str) -> Set {
     set
 }
 
+/// The clashes key of one machine of `person` (or of [`MACHINES`]).
+pub fn machine_key(person: &str, machine: &str) -> String {
+    format!("{person}/{machine}")
+}
+
+/// `set` without the names a machine has of its own, as it last said:
+/// a machine's own skill or server wins, as a person's does on their host.
+pub fn without_machine_clashes(set: &Set, person: &str, machine: &str) -> Set {
+    let mut set = set.clone();
+    if let Some(theirs) = clashes().lock().unwrap().get(&machine_key(person, machine)) {
+        set.skills.retain(|name| !theirs.skills.contains(name));
+        set.mcp.retain(|name| !theirs.mcp.contains(name));
+    }
+    set
+}
+
+/// The machines of `person` (or [`MACHINES`]) that have their own `kind`
+/// item named `name`.
+fn machines_with_own(person: &str, kind: Kind, name: &str) -> Vec<String> {
+    let prefix = format!("{person}/");
+    clashes()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(key, set)| key.starts_with(&prefix) && set.has(kind, name))
+        .map(|(key, _)| key[prefix.len()..].to_owned())
+        .collect()
+}
+
 /// What is picked for `person` before their own clashes are left out: the
 /// names their worker is asked whether they have their own of.
 pub fn requested_for(person: &str) -> Set {
     let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    if person == MACHINES {
+        return picks.machines;
+    }
     let mut set = picks.people.get(person).cloned().unwrap_or_default();
     set.skills.extend(picks.everyone.skills.iter().cloned());
     set.mcp.extend(picks.everyone.mcp.iter().cloned());
@@ -348,6 +479,7 @@ pub fn provider(person: &str) -> Value {
         .get(person)
         .cloned()
         .unwrap_or_default();
+    let in_use = crate::claude_proxy::mcp_in_use(person);
     let mut list = Vec::new();
     let mut on = 0;
     for kind in [Kind::Mcp, Kind::Skill] {
@@ -370,7 +502,7 @@ pub fn provider(person: &str) -> Value {
             if status == "shared" {
                 on += 1;
             }
-            let detail = if !available {
+            let mut detail = if !available {
                 item["reason"].clone()
             } else if status == "own" {
                 json!("They have their own of this name, which wins")
@@ -379,6 +511,21 @@ pub fn provider(person: &str) -> Value {
             } else {
                 item["description"].clone()
             };
+            if status == "shared" && kind == Kind::Mcp {
+                detail = with_sessions(detail, in_use.get(name).copied().unwrap_or(0));
+            }
+            if status == "shared" {
+                let own = machines_with_own(person, kind, name);
+                if !own.is_empty() {
+                    let text = detail.as_str().unwrap_or_default();
+                    let joined = own.join(", ");
+                    detail = json!(if text.is_empty() {
+                        format!("Their own wins in {joined}")
+                    } else {
+                        format!("{text} · their own wins in {joined}")
+                    });
+                }
+            }
             let mut actions = Vec::new();
             if available || own.has(kind, name) {
                 if everyone {
@@ -446,6 +593,18 @@ pub fn provider(person: &str) -> Value {
     })
 }
 
+/// A shared server's detail with how many sessions use it now, if any.
+fn with_sessions(detail: Value, sessions: u64) -> Value {
+    if sessions == 0 {
+        return detail;
+    }
+    json!(format!(
+        "{} · in use by {sessions} session{}",
+        detail.as_str().unwrap_or_default(),
+        if sessions == 1 { "" } else { "s" }
+    ))
+}
+
 /// A share call from the apps or the CLI: `{name, item, on}` or
 /// `{name, item, everyone, on}`.
 pub fn share_call(args: &Value) -> Result<Value> {
@@ -488,6 +647,64 @@ mod tests {
         ] {
             assert!(report(bad).is_err());
         }
+    }
+
+    #[test]
+    fn a_gone_item_is_unpicked_everywhere_and_nothing_else() {
+        let mut picks = Picks::default();
+        picks.everyone.mcp.insert("gate".into());
+        picks.everyone.skills.insert("a".into());
+        picks
+            .people
+            .entry("ana".into())
+            .or_default()
+            .mcp
+            .insert("gate".into());
+        picks
+            .people
+            .entry("bo".into())
+            .or_default()
+            .skills
+            .insert("b".into());
+        picks.machines.mcp.insert("gate".into());
+        assert_eq!(
+            picked_ids(&picks).into_iter().collect::<Vec<_>>(),
+            ["mcp:gate", "skill:a", "skill:b"]
+        );
+        without(&mut picks, &BTreeSet::from(["mcp:gate".to_owned()]));
+        assert!(picks.everyone.mcp.is_empty() && picks.machines.mcp.is_empty());
+        assert!(!picks.people.contains_key("ana"), "an empty person goes");
+        assert_eq!(picked_ids(&picks).len(), 2);
+    }
+
+    #[test]
+    fn a_shared_servers_detail_counts_its_sessions() {
+        let runs = json!("Runs as you: they can use it as you can");
+        assert_eq!(with_sessions(runs.clone(), 0), runs);
+        assert_eq!(
+            with_sessions(runs.clone(), 1),
+            "Runs as you: they can use it as you can · in use by 1 session"
+        );
+        assert_eq!(
+            with_sessions(runs, 3),
+            "Runs as you: they can use it as you can · in use by 3 sessions"
+        );
+    }
+
+    #[test]
+    fn a_machines_own_names_win_only_in_that_machine() {
+        let mut set = Set::default();
+        set.skills.insert("notes".into());
+        set.mcp.insert("gate".into());
+        let mut theirs = Set::default();
+        theirs.mcp.insert("gate".into());
+        set_clashes(&machine_key("cleo", "shop"), theirs);
+        let shop = without_machine_clashes(&set, "cleo", "shop");
+        assert!(shop.mcp.is_empty() && shop.skills.contains("notes"));
+        assert_eq!(without_machine_clashes(&set, "cleo", "blog"), set);
+        assert_eq!(without_machine_clashes(&set, "dan", "shop"), set);
+        assert_eq!(machines_with_own("cleo", Kind::Mcp, "gate"), ["shop"]);
+        set_clashes(&machine_key("cleo", "shop"), Set::default());
     }
 
     #[test]

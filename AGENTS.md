@@ -544,13 +544,20 @@ messaging is explicitly configured.
   admin, on the admin's side, reached only through the target's socket (`SO_PEERCRED`);
   its command, arguments, environment, URL, and headers never leave `muxscope-claude-proxy`.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
-  own skill or server of the same name wins. The admin's changes reach people with no
+  own skill or server of the same name wins, on their host and in each machine (the admin's
+  container projects' too). The admin's changes reach people with no
   restart: skills by an idle session's plain plugin reload, a changed server by the bridge's
-  reconnect and `list_changed`. A newly shared server reaches a running session only by the
+  reconnect and `list_changed`. Claude lists new skills to the model only with a typed prompt,
+  so the Mod tells a running session the shared skills that came or went at a reload once,
+  as a row the model reads (`$.session.append`), never the owner's input, before its next
+  Muxscope prompt, unless Claude listed them first. An item the admin deleted is unpicked everywhere once gone a
+  minute; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the
   admin's reload request: `/reload-plugins --force` in that person's sessions that predate
   it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
   registering again, then one note in its chat; never sent again on its own, and never
-  another person's session.
+  another person's session. A session it cannot reach (no Mod connection, refused, or never
+  confirmed) is told once in its chat to restart for the new tools, never again, and never
+  one that reloaded.
 - A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
   what the admin shares: each person connects their own account, its credential stays in their
   user (0600, in memory, never logged), and never reaches their worker's other callers, the link,
@@ -674,9 +681,10 @@ Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, wh
 workers for an admin and a person on the peer seam, the real plugin reading fixture skills and
 stand-in stdio and HTTP MCP servers: nothing shared until picked, the bridge running servers as
 the admin with nothing of theirs on the person's side, the admin's changes with no restart, own
-names winning, everyone's picks, and unsharing; and `python3 tests/claude_shared.py`, which has
+names winning, everyone's picks, a deleted item unpicked, and unsharing; and `python3 tests/claude_shared.py`, which has
 real Claude in the person's environment on a synthetic model take a shared skill, reload for an
-edit and for a new server in place, a busy session only once idle, and leave another's alone.
+edit and for a new server in place, a busy session only once idle, a session with no Mod told
+once to restart, a new or unshared skill told once before a Muxscope prompt, and leave another's alone.
 `tests/machines.py` checks a machine gets what is picked for it and keeps its own across recreate.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
