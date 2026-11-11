@@ -142,6 +142,18 @@ Git LFS included.
 - `muxscope claude-proxy status` counts each machine's git requests and refusals.
 - Without the plugin's git table, git in a machine has no login, as before.
 
+## Skills and MCP servers
+
+A machine's Claude loads the plugin of what you pick for your container projects (or
+what the admin picks for the person whose machine it is), from `/run/muxscope-claude/shared`
+([plugins](plugins.md#skills-and-mcp-servers-you-share)): shared servers run on the
+host, never inside. A machine made before this gets it at `recreate`.
+
+What agents add themselves stays when the machine is recreated: `claude mcp add`
+(user and local scope), `~/.claude/skills`, and installed plugins live in the Claude
+volume, and `~/.local/share` is a volume of its own (`NAME-tools`), where uv, pipx, and
+npm put the tools their servers need. `remove --purge` deletes all three.
+
 ## Branches
 
 Agents commit on the clone, at
@@ -164,8 +176,8 @@ There is no sudo, so agents cannot become root inside.
 bypass mode: any one of them can act as any other, and as the machine's worker, and use
 your Claude limits through the proxy's socket. The boundary is the container's edge. The host treats everything a
 machine says as untrusted, names only that machine's agents with its keys, and never opens
-a path of the machine's. The container gets the clone, two volumes (Claude's config and
-Muxscope's state), its Claude proxy socket, and nothing else of the host: no Docker
+a path of the machine's. The container gets the clone, three volumes (Claude's config,
+Muxscope's state, and installed tools), its Claude proxy socket, and nothing else of the host: no Docker
 socket, no runtime directory, no published ports. Its network reaches the internet.
 
 ## Docker or Podman

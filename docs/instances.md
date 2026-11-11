@@ -87,6 +87,27 @@ own: nothing", and "at the next update" for one not set up yet). The apps' Peopl
 has a switch per capability for each person, which runs the same update; a capability
 you have not configured shows as such, and turns on for them once you do.
 
+## Skills and MCP servers you pick
+
+Unlike the capabilities above, nothing of your skills and MCP servers is shared until you
+pick it, one by one, for a person, for everyone (people added later too), or for your own
+container projects:
+
+```sh
+muxscope instance shared [ana]                    # your skills and servers; ana's picks
+muxscope instance pick ana --skill writing-plans  # --mcp NAME for a server; --off to stop
+muxscope instance pick --everyone --skill humanizer
+muxscope instance pick --machines --mcp gateway   # your own container projects
+muxscope instance pick ana --mcp gateway --reload # then reload her sessions, each once idle
+muxscope instance reload ana
+```
+
+The apps' People screen has a switch for each, with "Share with everyone", and "Reload
+their sessions". A shared MCP server runs on your side, as you: they can use it as you can.
+Their Claude loads what you pick from a plugin your proxy keeps in their folder
+(`instance update` points it there once). Their own skills and servers stay theirs, and
+one of the same name wins over yours. See [plugins](plugins.md#skills-and-mcp-servers-you-share).
+
 ## Their own accounts
 
 What you share reaches them through you. Their own accounts are the opposite, and theirs
