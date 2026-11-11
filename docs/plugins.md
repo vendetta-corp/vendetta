@@ -108,7 +108,9 @@ until you pick it.
   People's "Reload their sessions" (or `muxscope instance reload NAME`) runs
   `/reload-plugins --force` in each of their sessions that predate it, once idle, never one
   working, asking, or awaiting approval, and their chat says "Reloaded to pick up new tools
-  from YOU". Their next message in it is not cached.
+  from YOU". Their next message in it is not cached. A session it cannot reach (no Mod
+  connection, or the reload is refused or never confirmed) gets "Restart this conversation
+  to use the new tools from YOU" in its chat instead, once.
 - A person's own skill or server of the same name wins: yours is left out for them.
 
 ### Tailscale

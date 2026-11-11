@@ -11,7 +11,9 @@
 //! predate the change, each once idle, never one working, asking, or awaiting
 //! approval, and never again on its own. A reload is confirmed by the Mod
 //! registering again, as a plugin reload restarts it; then its chat gets a
-//! one-line note.
+//! one-line note. A session the reload cannot reach (no Mod connection, or
+//! the reload is refused or never confirmed) gets one note to restart the
+//! conversation instead, once, never again and never after a reload.
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -29,6 +31,8 @@ const SETTLED: Duration = Duration::from_secs(3);
 /// The digest of nothing shared.
 const EMPTY: &str = "e3b0c44298fc1c14";
 const NOTES: usize = 64;
+/// Refusals of an idle session's reload before it is given up on.
+const REFUSALS: u8 = 5;
 /// How long after a request the host follows its machines' reloads.
 const FOLLOW: Duration = Duration::from_secs(24 * 3600);
 
@@ -86,6 +90,7 @@ struct Pending {
     /// When it went out, and the Mod's helper then.
     dispatched: Option<(Instant, Option<String>)>,
     idle_since: Option<Instant>,
+    refusals: u8,
 }
 
 #[derive(Default)]
@@ -95,6 +100,8 @@ struct Reloader {
     mcp_since_ms: i64,
     /// Sessions whose plugins reloaded since the current servers.
     loaded: BTreeMap<String, String>,
+    /// Sessions told to restart for new tools: told once, never again.
+    told: BTreeSet<String>,
     pending: BTreeMap<String, Pending>,
     /// Stale sessions and pending reloads, as the last pass counted them.
     stale: usize,
@@ -215,6 +222,7 @@ fn pass() -> Result<bool> {
     let client = client()?;
     let live = sessions(&client)?;
     let mut work = Vec::new();
+    let before_waiting = forced(&reloader().lock().unwrap());
     {
         let mut state = reloader().lock().unwrap();
         match state.seen.clone() {
@@ -239,6 +247,7 @@ fn pass() -> Result<bool> {
                                 start: session.start.clone(),
                                 dispatched: None,
                                 idle_since: None,
+                                refusals: 0,
                             });
                     }
                 }
@@ -248,6 +257,7 @@ fn pass() -> Result<bool> {
         let alive: BTreeSet<&str> = live.iter().map(|s| s.process_key.as_str()).collect();
         state.pending.retain(|key, _| alive.contains(key.as_str()));
         state.loaded.retain(|key, _| alive.contains(key.as_str()));
+        state.told.retain(|key| alive.contains(key.as_str()));
         let since = state.mcp_since_ms;
         state.stale = live
             .iter()
@@ -270,6 +280,12 @@ fn pass() -> Result<bool> {
     }
     for (key, pending) in work {
         let before = helper(pending.pid, &pending.start);
+        // No Mod connection: nothing can reload it in place.
+        if before.is_none() {
+            let mut state = reloader().lock().unwrap();
+            changed |= give_up(&mut state, &key, &current.mcp);
+            continue;
+        }
         let text = if pending.force {
             "/reload-plugins --force"
         } else {
@@ -285,9 +301,15 @@ fn pass() -> Result<bool> {
             continue;
         };
         match sent {
-            // Refused before it went out (no longer idle): waits for idle again.
+            // Refused before it went out: waits for idle again, until it has
+            // been refused too often while reading idle.
             Ok(receipt) if receipt["submitted"] != true => {
                 entry.idle_since = None;
+                entry.refusals += 1;
+                if entry.refusals >= REFUSALS {
+                    eprintln!("Shared tools: the reload of {key} was refused {REFUSALS} times");
+                    changed |= give_up(&mut state, &key, &current.mcp);
+                }
             }
             // Out, or uncertain: the plugin reload restarts the Mod, whose
             // reply is lost with it. Never sent again; the Mod confirms it.
@@ -309,27 +331,61 @@ fn pass() -> Result<bool> {
         }
     }
     for (key, confirmed) in done {
+        if !confirmed {
+            eprintln!("Shared tools: the reload of {key} was not confirmed; it is not sent again");
+            changed |= give_up(&mut state, &key, &current.mcp);
+            continue;
+        }
         let Some(pending) = state.pending.remove(&key) else {
             continue;
         };
         if pending.force {
-            if confirmed {
-                state.loaded.insert(key.clone(), current.mcp.clone());
-                let from = pending.from.unwrap_or_else(|| "the admin".into());
-                note(
-                    &mut state,
-                    &pending.conversation_key,
-                    &format!("Reloaded to pick up new tools from {from}"),
-                );
-                changed = true;
-            } else {
-                eprintln!(
-                    "Shared tools: the reload of {key} was not confirmed; it is not sent again"
-                );
-            }
+            state.loaded.insert(key.clone(), current.mcp.clone());
+            let from = pending.from.unwrap_or_else(|| "the admin".into());
+            note(
+                &mut state,
+                &pending.conversation_key,
+                &format!("Reloaded to pick up new tools from {from}"),
+            );
+            changed = true;
         }
     }
+    let waiting = forced(&state);
+    changed |= waiting != before_waiting;
     Ok(changed)
+}
+
+/// The sessions waiting for the admin's reload, for listings to follow.
+fn forced(state: &Reloader) -> BTreeSet<String> {
+    state
+        .pending
+        .iter()
+        .filter(|(_, pending)| pending.force)
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// A reload that cannot reach `key`: it is dropped and, if it was the
+/// admin's and the session has neither reloaded for these servers nor been
+/// told before, its chat is told once to restart. Returns whether a note
+/// was added.
+fn give_up(state: &mut Reloader, key: &str, mcp: &str) -> bool {
+    let Some(pending) = state.pending.remove(key) else {
+        return false;
+    };
+    if !pending.force
+        || state.loaded.get(key).map(String::as_str) == Some(mcp)
+        || !state.told.insert(key.to_owned())
+    {
+        return false;
+    }
+    let from = pending.from.unwrap_or_else(|| "the admin".into());
+    note(
+        state,
+        &pending.conversation_key,
+        &format!("Restart this conversation to use the new tools from {from}"),
+    );
+    true
 }
 
 fn stale(state: &Reloader, session: &Session, current: &Digests, since: i64) -> bool {
@@ -376,11 +432,19 @@ pub fn request(from: Option<&str>) -> Result<Value> {
                     start: session.start.clone(),
                     dispatched: None,
                     idle_since: None,
+                    refusals: 0,
                 });
             // A plain reload not yet out becomes the admin's.
             if entry.dispatched.is_none() {
                 entry.force = true;
                 entry.from = from.map(str::to_owned);
+            }
+            // No Mod connection: told to restart now, not when idle.
+            if helper(session.pid, &session.start).is_none() {
+                give_up(&mut state, &session.process_key, &current.mcp);
+                sessions.push(json!({"conversation_key": session.conversation_key,
+                    "state": "restart"}));
+                continue;
             }
             sessions.push(json!({"conversation_key": session.conversation_key,
                 "state": if session.idle { "reloading" } else { "pending" }}));
@@ -758,6 +822,52 @@ mod tests {
             mcp: EMPTY.into(),
         };
         assert!(!stale(&Reloader::default(), &session, &nothing, 2_000));
+    }
+
+    fn waiting(force: bool) -> Pending {
+        Pending {
+            force,
+            from: Some("Georgi".into()),
+            id: "a".into(),
+            conversation_key: "c".into(),
+            pid: 1,
+            start: "1".into(),
+            dispatched: None,
+            idle_since: None,
+            refusals: 0,
+        }
+    }
+
+    #[test]
+    fn a_reload_that_cannot_reach_a_session_tells_its_chat_to_restart_once() {
+        let mut state = Reloader::default();
+        state.pending.insert("p".into(), waiting(true));
+        assert!(give_up(&mut state, "p", "abc"));
+        assert!(state.pending.is_empty());
+        let texts: Vec<_> = state
+            .notes
+            .iter()
+            .map(|(_, key, text)| (key, text))
+            .collect();
+        assert_eq!(
+            texts,
+            [(
+                &"c".to_owned(),
+                &"Restart this conversation to use the new tools from Georgi".to_owned()
+            )]
+        );
+        // Asked again and failing again: never a second note.
+        state.pending.insert("p".into(), waiting(true));
+        assert!(!give_up(&mut state, "p", "abc"));
+        assert_eq!(state.notes.len(), 1);
+        // A skills reload is not the admin's request: nothing to say.
+        state.pending.insert("q".into(), waiting(false));
+        assert!(!give_up(&mut state, "q", "abc"));
+        // A session that already reloaded for these servers is never told.
+        state.loaded.insert("r".into(), "abc".into());
+        state.pending.insert("r".into(), waiting(true));
+        assert!(!give_up(&mut state, "r", "abc"));
+        assert_eq!(state.notes.len(), 1);
     }
 
     #[test]
