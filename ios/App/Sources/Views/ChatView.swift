@@ -76,6 +76,7 @@ struct ChatView: View {
                     if typeSize.isAccessibilitySize { ManagerLink(topic: info, part: .member) }
                     MutedMark(topic: info)
                     KeptMark(kept: info.kept)
+                    ReloadMark(topic: info)
                     DeclaredMark(declared: info.declared, state: false)
                     // Its state, if not running, shows beside the chat's below.
                     MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)

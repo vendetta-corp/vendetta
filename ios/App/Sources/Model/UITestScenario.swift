@@ -1256,6 +1256,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         topic["avatar"] = pictures[id]
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
+        // Cart totals and Deploy reload for the admin's new tools once idle.
+        if ["t-thinking", "t-approval"].contains(id), ["running", "question", "approval"].contains(topic["state"]?.string ?? "") {
+            topic["reload_pending"] = true
+        }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
         topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false] }
