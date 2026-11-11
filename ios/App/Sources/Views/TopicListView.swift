@@ -1749,6 +1749,7 @@ struct TopicRow: View {
                     titleText(unread: unread)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
+                    ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
                     SharedMark(shared: topic.shared)
@@ -1785,6 +1786,7 @@ struct TopicRow: View {
                     titleText(unread: unread)
                     MutedMark(topic: topic)
                     KeptMark(kept: topic.kept)
+                    ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: topic.machine)
                     SharedMark(shared: topic.shared, name: false)
@@ -2242,6 +2244,31 @@ struct MutedMark: View {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Muted")
                 .accessibilityIdentifier("muted-\(topic.id)")
+        }
+    }
+}
+
+/// The mark of an agent whose session reloads for new tools the admin shared
+/// once it is idle: a small glyph beside the muted and kept ones, never its
+/// state; in Simple, with the plain words beside it.
+struct ReloadMark: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    var size: CGFloat? = nil
+
+    var body: some View {
+        if topic.reloadPending {
+            HStack(spacing: 2) {
+                Image(systemName: "wrench.and.screwdriver.fill")
+                if model.simple { Text("Updating tools").lineLimit(1) }
+            }
+            .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
+            .foregroundStyle(.secondary)
+            // The title keeps its room before the words.
+            .layoutPriority(model.simple ? -1 : 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(model.simple ? "Updating tools" : "Updating tools when idle")
+            .accessibilityIdentifier("reload-\(topic.id)")
         }
     }
 }
