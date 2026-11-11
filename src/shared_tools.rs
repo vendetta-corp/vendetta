@@ -401,6 +401,8 @@ pub fn provider(person: &str) -> Value {
                 "status": status,
                 "detail": detail,
                 "everyone": everyone,
+                // Running conversations get a server only after a reload.
+                "reload": kind == Kind::Mcp,
                 "actions": actions,
             }));
         }

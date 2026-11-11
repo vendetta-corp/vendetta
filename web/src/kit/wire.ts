@@ -599,6 +599,25 @@ export interface ProviderOffer {
 }
 
 /**
+ * One row beneath a provider: grouped by `subtitle`, with a switch from
+ * `share`/`unshare` and "Share with everyone" from `share_all`/`unshare_all`
+ * (locked on while `everyone`). Clients skip actions they do not know and
+ * show an unknown `status` as its `detail`. With `reload`, turning it on asks
+ * whether to reload the person's running conversations now.
+ */
+export interface ProviderEntry {
+	id: string;
+	title: string;
+	subtitle?: string;
+	/** `shared`, `off`, `unavailable`, `own` (theirs wins), or one a newer client knows. */
+	status: string;
+	detail?: string;
+	everyone?: boolean;
+	reload?: boolean;
+	actions: string[];
+}
+
+/**
  * Something a person can connect or is given (docs/app-protocol.md,
  * "Providers"), rendered from this data alone. Clients skip offer kinds,
  * actions, and flow kinds they do not know, and show an unknown status as
@@ -618,6 +637,8 @@ export interface Provider {
 	 */
 	actions: string[];
 	offers: ProviderOffer[];
+	/** Rows beneath it, such as each skill and MCP server the admin may share. */
+	items?: ProviderEntry[];
 }
 
 /** One person's instance, as the admin's People screen lists it. */
@@ -645,6 +666,15 @@ export interface Instance {
 	 * worker last said (`origin: "own"`, no actions).
 	 */
 	providers: Provider[];
+}
+
+/**
+ * The People `instances` answer: each person's instance, and the picker of
+ * what the admin shares with their own container projects (`name: "_machines"`).
+ */
+export interface InstancesResult {
+	instances: Instance[];
+	machines_shared?: Provider;
 }
 
 /** `providers` → `list`, and the `providers` event. */

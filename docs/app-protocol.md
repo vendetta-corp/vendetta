@@ -633,7 +633,7 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
   off for that person at once (no job); `share {provider: "shared-tools", item, everyone:
   true, on}` for everyone. The provider's `reload` action is `reload {name}`: their Claude
   sessions that predate the servers shared now reload, each once idle (`{name, sessions}`).
-  Turning an MCP server on, or `reload` on the provider, asks first: "Their running
+  Turning on an item with `reload: true` (an MCP server), or `reload` on the provider, asks first: "Their running
   conversations get it after a reload. Reload them now?" (Now sends `reload: true`).
   `instances` also carries `machines_shared`, the same provider for your own container
   projects: show it as "Your container projects" above the people, with `name: "_machines"`. A refusal (`unknown_capability`, `sudo_password`)
@@ -745,7 +745,7 @@ state: {status, account?, detail?, flow?}, actions, offers, items?}`.
   `git_host {hosts}` needs nothing from clients. Skip unknown kinds.
 
 - `items`, when present: rows beneath the provider, each `{id, title, subtitle?, status,
-  detail?, everyone?, actions}`. Group them by `subtitle`, with a search box once there are
+  detail?, everyone?, reload?, actions}`. Group them by `subtitle`, with a search box once there are
   more than 8. Show `status` as for a provider (`own` reads "Theirs wins") and `detail`
   under the title. A row with `share`/`unshare` has a switch; `share_all`/`unshare_all`
   is "Share with everyone" (shown on, and the row's switch locked on, while `everyone`).
