@@ -486,8 +486,9 @@ agent's alerts from the merged list, as for its own, so mutes, holds, and the re
 
 ## People and shares
 
-Each person on the computer runs a full Muxscope as their own Linux user: the **admin**,
-whose Muxscope is not an [instance](instances.md), and each instance. A person shares a
+Each person on the computer has a full Muxscope, all under the admin's account: the
+**admin**'s own, and each [person](instances.md)'s, whose agents run only in their
+container projects. A person shares a
 [container project](machines.md), every conversation of it now and later, with another
 person, who then has it in full: they read, prompt, answer, interrupt, resume, and start
 agents in it. Stopping, deleting, and the machine itself stay with the sharer. Only whole
@@ -496,13 +497,14 @@ shares carry neither a kind nor a role.
 
 ### Instance links
 
-Workers reach each other on this computer only, over one abstract Unix socket each,
-`@muxscope-peer-<uid>`, never a network or a file. Machines have network namespaces of
-their own and never reach it. Both ends check the other's uid with `SO_PEERCRED`: the
-listener takes only uids of people it knows, and the connector checks the listener is
-the uid it meant (another user holding the name makes the link `squatted`). A peer is
-named by its uid alone. The admin knows people from its `instances.json`; an instance
-knows the admin from its `instance.json` and everyone else from the admin's link.
+Workers reach each other on this computer only, over Unix sockets in a private folder,
+`$XDG_RUNTIME_DIR/muxscope/links/SERVER/CALLER.sock` (0700 folders, 0600 sockets): each
+worker serves one socket per person it knows, and the socket a connection arrives on
+names the caller. Only Muxscope's own processes run on the host under this account;
+machines see none of these folders. Both ends check the peer is this account
+(`SO_PEERCRED`), and a hello must name the person its socket serves. The admin knows
+people from its `instances.json`; a person knows the admin from their `[person]` and
+everyone else from the admin's link.
 
 Every worker links to everyone in its directory. A link speaks the frames above but answers
 only these, with the caller's shares applied:
@@ -517,12 +519,11 @@ only these, with the caller's shares applied:
   was given; `create_agent {project, provider?, name?, model?, effort?}` in a project
   shared with it;
 - `leave_share {id}`;
-- from the admin only: `directory {people}` (to instances), `projects {}` (project names
-  and machine states, never chats), `pair {}` (a pairing code of this instance's app),
+- from the admin only: `directory {people}` (to people), `projects {}` (project names
+  and machine states, never chats), `pair {}` (a pairing code of this person's app),
   `jobs {}`, and the [container project](#container-projects) methods; to the
-  admin only, from an instance: `claude_target {machine}`, which makes that machine a
-  [Claude proxy](#claude-proxy) target for the instance's uid before its container
-  exists, `{dir}`; and [voice](#voice-for-people) (`voice_offer`, `transcribe`,
+  admin only, from a person: `claude_target {machine}`, which makes that machine a
+  [Claude proxy](#claude-proxy) target of theirs before its container exists, `{dir}`; and [voice](#voice-for-people) (`voice_offer`, `transcribe`,
   `narrate_start`, `narrate_piece`, `narrate_end`) to people who take it. The
   instance runs them as itself; they take names, URLs, and choices, never commands.
 
@@ -536,8 +537,8 @@ never repeats it.
 A person who takes voice from the admin (`instance --voice proxy`, the default; their
 worker reads `shared.json` in its state folder) and has no `[transcription]` or
 narration of their own uses the admin's, through the admin's worker, whose credentials
-never leave it. The admin answers only people its registry gives voice, under the uid
-the link came from (the seam's people under `MUXSCOPE_PEER_TEST`):
+never leave it. The admin answers only people its registry gives voice, named by the
+socket their link came on:
 
 | Link method | Result |
 |---|---|
@@ -597,9 +598,9 @@ A person makes at most 4 calls into one of the sharer's machines at once, and al
 people together 8, so the owner keeps the rest of its link; more are refused
 (`machine_busy`), as is a call while every channel of the link is busy, which leaves the
 calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds.
-The
-listener takes a connection only from a uid in its directory, read from the socket before
-anything else, at most 16 at once from each uid and 64 in all. A link
+A
+worker serves only the people in its directory, at most 16 connections at once from each
+and 64 in all. A link
 takes frames of at most 24 MiB from another person's worker and keeps no listing entry
 larger than 64 KiB; a `Client`'s queue holds 1024 events, and on overflow the queued
 ones give way to one `resync`.
@@ -607,7 +608,7 @@ ones give way to one `resync`.
 ### Who sent a prompt
 
 A prompt over a link is recorded with `origin {kind: "person", name, via?}`: `name` the
-display name of the link's uid, `via` `{kind, name?}` what of theirs sent it (`app`,
+display name of the link's person, `via` `{kind, name?}` what of theirs sent it (`app`,
 `chooser`, `agent` with its title, `dictation`, `schedule`), as their worker says, shown
 and never trusted for rights. A peer cannot claim any other origin.
 
@@ -638,11 +639,11 @@ escaping.
 agents" adds the person's own agents (a machine's agents reach only their machine).
 Refusals start with a reason code and `: `, as machines' do: `share_none`, `sharer_only`
 (only the sharer does that), `share_revoked`, `machine_busy`, `peer_unreachable`, `peer_unsupported`, `not_container`, `not_git`,
-`sudo_password`, `admin_only`.
+`admin_only`, `contained` (a person's worker never runs anything on the host).
 
 | Method | Callers | Notes |
 |---|---|---|
-| `people {}` | any | `{me: {name, display_name, admin}, people: [{name, display_name, admin, state}]}`, `state` `linked`, `unreachable`, or `squatted`. Names only. |
+| `people {}` | any | `{me: {name, display_name, admin}, people: [{name, display_name, admin, state}]}`, `state` `linked` or `unreachable`. Names only. |
 | `shares {}` | owner callers, host agents | `{given: [{id, project, person, name, created_ms}], received: [{id, project, by, person, state}]}`. |
 | `share {project, person}` | owner callers, host agents | Shares a container project in full. Refuses `not_container`, an unknown person, and oneself; sharing the same again gives the same share back. `{share}`. Kept in `shares.json`. `muxscope share` calls these. |
 | `unshare {id}` | owner callers, host agents | The sharer's. |
@@ -653,13 +654,12 @@ A share ends when its project stops being a container project or its person is r
 ### Instances
 
 Admin only (`admin_only` elsewhere), owner callers. They run `muxscope instance`'s steps
-in the worker, without a terminal: `sudo` must not ask for a password (`sudo_password`
-otherwise, changing nothing). A paired app device of the admin can therefore cause
-`sudo` actions.
+in the worker, without a terminal; none needs root. A paired app device of the admin can
+therefore add and remove people and their containers.
 
 | Method | Notes |
 |---|---|
-| `instances {}` | `{instances: [{name, display_name, uid, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?, providers}]}`: the registry, with each person's project names and machine states over the link (`old_image` when a machine runs on an image an earlier install built); never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
+| `instances {}` | `{instances: [{name, display_name, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?, providers}]}`: the registry, with each person's project names and machine states over the link (`old_image` when a machine runs on an image an earlier install built); never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
 | `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
@@ -697,11 +697,8 @@ which `claude_login` reports.
 
 ### Testing people
 
-Tests run several owned workers as one user, so `MUXSCOPE_PEER_TEST` stands in for
-distinct uids: JSON `{me, people: [{name, display_name?, admin, socket}]}`. With it set,
-a worker takes the people and socket names from it, a link names its person in its
-`hello`'s `plugin` as `peer:NAME`, and only this user may connect; the worker logs
-that it is set. Never set it outside tests.
+Tests add people with the real `muxscope instance add` under their own account, with
+`systemctl` and `tailscale` stood in (`MUXSCOPE_INSTANCE_BIN`, tests/people.py).
 
 ## Providers
 
@@ -718,7 +715,7 @@ keeps only known fields (an offer keeps its own, up to 2 KiB).
 | `provider_call {provider, action, args?}` | any of this user's callers, agents included | The owning plugin's answer: the worker publishes `provider_call {call, provider}` and waits 30 s for `list`, 10 s otherwise (`provider_timeout`; never resent). One call per provider and action at a time (`provider_busy`). |
 | `provider_take {call}` | the owning plugin | `{call, provider, action, args}`, once. |
 | `provider_reply {call, result?, error?}` | the owning plugin | Answers a call it took. |
-| `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, seen inside as `/run/muxscope-providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
+| `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (none for a person's worker) (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, seen inside as `/run/muxscope-providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
 
 Events: `providers` (topic `providers`), and `provider_call {call, provider}` (topic
 `provider_calls`), which names only a call's number: its plugin reads it with
@@ -742,17 +739,17 @@ instance's host Claude, an instance's machine) on a Unix socket of its own, and 
 
 | Method | Callers | Result |
 |---|---|---|
-| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine"\|"instance", instance, machine, dir, inside, uid, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/muxscope-claude` in a machine), the uid its peer must have, and which logins it gets: the admin's machines, each instance's host and machines (as the admin's link lists them or `claude_target` asked) when the instance takes the admin's Claude or git login. Empty on an instance. |
+| `claude_proxy_targets {}` | the supervised `claude-proxy` plugin | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/muxscope-claude` in a machine), and which logins it gets: the admin's machines, and each person's machines (as the admin's link lists them or `claude_target` asked) when they take the admin's Claude or git login, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
 | `claude_proxy_sync {}` | any | Publishes `claude_proxy`, so the plugin rereads its targets now; `muxscope machine` calls it before a machine starts. `{}`. |
-| `claude_target {machine}` | any, on an instance (`muxscope machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
+| `claude_target {machine}` | any, on a person's worker (`muxscope machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
 | `claude_proxy_report {source, targets}` | the supervised `claude-proxy` plugin | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
 | `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. Each target: `{id, kind, instance, machine, state, last_used_ms,
 requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms}`, `state` one of `waiting`, `ready`,
-`active` (used in the last two minutes), `refused` (a connection from another uid in the
-last hour), or `error`. Counts are since the plugin started; `last_used_ms` persists.
+`active` (used in the last two minutes), `refused` (a connection from another account in
+the last hour), or `error`. Connections are limited per target and per person. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and
 every 10 seconds.
 
@@ -764,7 +761,7 @@ or for the admin's own container projects (`_machines`). The `claude-proxy` plug
 reads them as the admin and keeps, in each [target](#claude-proxy)'s folder, a Claude
 plugin the target's Claude loads (`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the
 picked skills copied and one `muxscope mcp-bridge SOCKET` entry per picked server, whose
-socket (`shared/mcp/*.sock`, the target's uid only) runs the server as the admin. A
+socket (`shared/mcp/*.sock`, in the target's folder) runs the server as the admin. A
 server's command, arguments, environment, URL, and headers never leave the plugin.
 
 | Method | Callers | Result |

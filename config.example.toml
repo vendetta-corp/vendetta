@@ -386,12 +386,12 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # body = false # true passes the request body on, after the prompt, as untrusted data.
 # per_minute = 6 # Runs accepted a minute, 1–60.
 
-# Your Claude login for project machines and instances, never copied: one Unix socket
+# Your Claude login for project machines and people's, never copied: one Unix socket
 # each (docs/machines.md#your-claude-login). `muxscope claude-proxy status` shows it.
 # [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
 # claude = "~/.local/bin/claude" # Runs `claude auth status` to refresh near expiry.
-# Your git login for a git host, for machines and instances (docs/plugins.md#claude-proxy).
+# Your git login for a git host, for machines and people's (docs/plugins.md#claude-proxy).
 # [plugins.claude-proxy.git.hosts."git.example.dev"]
 # username = "you"
 # token = { command = ["/home/you/bin/forge-token"] } # Prints the token; kept in memory only.
@@ -405,7 +405,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # claude_json = "~/.claude.json"
 # reviewed = [] # "SKILL/PATH:SHA256" of a file the secret scan flagged that you checked.
 
-# Your app endpoint and each instance's on the tailnet, by port and at its own name
+# Your app endpoint and each person's on the tailnet, by port and at its own name
 # (svc:muxscope, svc:muxscope-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).
 # Your own GitHub, as a provider (docs/plugins.md#github); connect from Settings → Connections.
 # [plugins.github]
@@ -414,7 +414,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # [plugins.tailscale]
 # admin = "muxscope" # "" serves yours by port only.
 # prefix = "muxscope-" # "" serves each person's by port only.
-# tailscale = ["sudo", "-n", "tailscale"] # What may change what tailscale serves.
+# tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
 # and shown with `muxscope hud-kitty start`. They read agents from the worker's control
@@ -520,6 +520,17 @@ skip_projects = [] # regexes; a match is never auto-deleted, whatever projects s
 # prefix = "muxscope-"
 # claude_proxy = "socket" # or "token" for a Claude whose socket mode broke
 # checkouts = "~/projects" # where new and cloned container projects go
+# cpus = 2.0         # each machine's CPUs, when limited
+# pids = 1024        # each machine's processes, when limited
+
+# People on this computer (docs/instances.md): each a Muxscope under your account, their
+# agents only in their container projects, in your rootless Podman.
+# [people]
+# memory = "2g"  # each of their machines
+# cpus = 2.0     # each of their machines
+# pids = 1024    # each of their machines
+# machines = 5   # per person
+# master = true  # each person's Master, in their `master` container project
 
 [keys]
 # Omitted actions keep their defaults. [] unbinds an action.

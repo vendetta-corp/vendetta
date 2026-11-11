@@ -108,8 +108,8 @@ your devices.
 Both talk to one private WebSocket that you publish yourself, for example on your
 tailnet, and pair each device once. [The apps](docs/apps.md)
 
-Someone else in the house can have their own, Master included, under their own Linux
-user: `muxscope instance add NAME`. [Instances](docs/instances.md)
+Someone else in the house can have their own, Master included, their agents in
+containers: `muxscope instance add NAME`. [People](docs/instances.md)
 
 ### Telegram and Discord
 

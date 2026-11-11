@@ -67,7 +67,7 @@ messaging is explicitly configured.
 - `plugins/hud`: the `muxscope-hud` plugin: a column of sections over every window, one `[plugins.hud]` for every desktop, whose `platform` picks the renderer (`auto` finds it). The desktop-neutral core: `section.rs`, the model every section builds; `sources.rs` with the built-ins `agents.rs`, `todo.rs` (with `tasks.rs`), and `notifications.rs`, the worker's alerts, and `command.rs`, a program that prints its own sections as JSON lines (`docs/hud-sections.md`); `dictation.rs`, the running dictation shown above them; `open.rs`, what a click runs. Cards' minimized state and the column's place are `muxscope-ui-common`'s `cards`. `hyprland/` draws on Hyprland (`card.rs`, `dictation.rs`), where an agent click opens it through `muxscope agent-focus` in the most recently focused terminal showing the worker's tmux (`open.rs`). `renderer.rs` serves the cards on a private socket to a program that draws them, the macOS app (`plugins/dictation-macos/Sources/MuxscopeDictation/HUD.swift`, protocol and layout in its Core's `HUDProtocol.swift`), which sends back clicks, minimizing, and the column's place, and never runs a click itself.
 - `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
 - `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
-- `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each machine, each instance's host Claude and machines) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `git.rs` is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `git.rs` is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `src/shared_tools.rs`: the admin's skills and MCP servers picked one by one (`shared-items.json`), the
   picker as a provider with items, and each target's picks; `plugins/claude-proxy/src/share/` reads them
   as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
@@ -76,7 +76,7 @@ messaging is explicitly configured.
   plugin reloads, the admin's reload request, own names that win, and `agent_notes`.
 - `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
 - `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
-- `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each instance's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` for an instance, through `instance set-url` as them).
+- `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` writes a person's config).
 - `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -86,19 +86,22 @@ messaging is explicitly configured.
 - `src/preview.rs`: terminal emulator and viewport scrolling.
 - `src/config.rs`, `src/keys.rs`, and `config.example.toml`: configuration, shortcuts, and defaults.
 - `install.sh`: local binary, initial config, and integration installation.
-- `src/peers/`: people and shares between instances on this computer: `identity.rs`
-  (who is who: the admin's registry, an instance's stamp, the test seam), `shares.rs`
-  (`shares.json`), `serve.rs` (the abstract link socket, answering only what is shared,
-  by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
+- `src/peers/`: people and shares on this computer: `identity.rs`
+  (who is who: the admin's registry, a person's `[person]`), `shares.rs`
+  (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
+  only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
   (shared entries merged into listings, calls forwarded, `people` and share methods),
   and `cli.rs` (`muxscope share`).
 - `src/voice_share.rs`: voice for people: the admin's worker serves its `[transcription]` and its
   messaging narration voice (`crates/voice`, the ElevenLabs reading both share) over the instance
   link to people who take it; a person's worker without its own forwards its plugins' calls there.
   `src/capabilities.rs`: what the admin has configured to share.
-- `src/instances/`: `muxscope instance`, another person's Muxscope under their own Linux user: checked
-  steps through `sudo` (`system.rs` is the runner and what it observes), `instances.json`, and `setup.rs`,
-  what runs as them. `docs/instances.md` is its guide.
+- `src/person.rs`: a person's Muxscope under the admin's account: `[person]`, `[people]` limits,
+  the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `muxscope
+  person NAME …`, which the `muxscope-person-{schedule,notify}@NAME` units run.
+- `src/instances/`: `muxscope instance`, people: checked steps with no root (`system.rs` runs
+  `systemctl --user`, `tailscale`, and `muxscope person`), `instances.json`, and `setup.rs`, their
+  folder and config as the admin writes them. `docs/instances.md` is its guide.
 
 ## Behavior to preserve
 
@@ -509,7 +512,8 @@ messaging is explicitly configured.
 - The admin's Claude login never leaves `muxscope-claude-proxy`: it reads only the access
   token and expiry from Claude's credentials file, keeps it in memory, never writes the
   file, logs a header value or body, or sends the token anywhere but the API. Each target
-  has its own socket, accepting only its uid (`SO_PEERCRED`), and forwards only the allow
+  has its own socket in a private folder mounted into that machine alone, accepting only
+  this account (`SO_PEERCRED`), connections limited per target and per person, and forwards only the allow
   list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`). Only Claude
   refreshes the login (`claude auth status`, once per expiry). Every target's Claude runs
   socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
@@ -517,11 +521,10 @@ messaging is explicitly configured.
 - The admin's git login never leaves `muxscope-claude-proxy` either: its token comes from the
   configured `TokenSource` (run as the admin, with the host's `env` and the session bus), is held
   in memory only, and goes only to `https://HOST` for a configured host. A target reaches it only
-  through its own `git.sock` (`SO_PEERCRED`), which forwards only git's smart-HTTP clone, fetch, and
+  through its own `git.sock`, which forwards only git's smart-HTTP clone, fetch, and
   push for `OWNER/REPO` (no push with `push = false`), drops the client's credentials and the
-  host's cookies, and never answers `401`. An instance's git config includes the proxy's
-  `gitconfig` once (`--git proxy`, the default) or not at all (`--git own`); a machine's
-  `/etc/gitconfig` includes the mounted one.
+  host's cookies, and never answers `401`. A machine's `/etc/gitconfig` includes the mounted
+  one; a person with `--git own` gets none.
 - Tailscale serve entries are the `tailscale` plugin's while it runs; the core and
   `muxscope instance` never run `tailscale` then, and without it work by port as before.
   It changes only entries it made or took over for a target (`tailscale/owned.json`),
@@ -531,6 +534,17 @@ messaging is explicitly configured.
   address changes. The port entry stays while the target lives, so no paired device
   loses its address. A name waiting for approval says so, with the one-time step, in
   `instance list` and the apps' People.
+- A person is a Muxscope under the admin's account: their workers are the admin's user units
+  (`muxscope-person-{schedule,notify}@NAME`) in `people/NAME`, their config the admin's (`[person]`;
+  `update` writes its tables again and keeps the rest), and nothing needs root. Their agents run
+  only in their container projects, in the admin's rootless Podman as the image's user,
+  `muxscope.NAME.PROJECT`, labelled theirs, within `[people]` limits; every host launch, session,
+  project-file team, and host plugin of theirs is refused (`contained`). Workers link over one
+  socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or
+  what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
+  control socket or another person's. Their Master is an agent in their `master` container
+  project. Removal plans list each machine and goes only as planned; `--keep-state` exports
+  volumes first.
 - A person (instance) has the admin's capabilities through the admin by default: Claude, git,
   voice (transcription and narration), and any added later, each on unless the admin turns it
   off (`instance add/update --claude-login|--git|--voice own`, or the People screen's switch per
@@ -541,7 +555,7 @@ messaging is explicitly configured.
 - The admin's skills and MCP servers are the exception to a person having the admin's
   capabilities by default: none is shared until the admin picks it for that person, for
   everyone, or for the admin's own container projects. A shared MCP server runs as the
-  admin, on the admin's side, reached only through the target's socket (`SO_PEERCRED`);
+  admin, on the admin's side, reached only through the target's socket;
   its command, arguments, environment, URL, and headers never leave `muxscope-claude-proxy`.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
   own skill or server of the same name wins. The admin's changes reach people with no
@@ -553,12 +567,13 @@ messaging is explicitly configured.
   another person's session.
 - A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
   what the admin shares: each person connects their own account, its credential stays in their
-  user (0600, in memory, never logged), and never reaches their worker's other callers, the link,
-  the admin, or a container; there is no `instance` flag for it. The admin sees only its status and
+  folder (0600, in memory, never logged; the admin's own agents could read it, which the owner
+  accepts), and never reaches their worker's other callers, the link, the admin's worker, or
+  another's container; there is no `instance` flag for it. The admin sees only its status and
   account name. A provider call is never resent, and the CLI (`muxscope providers`) drives every
   flow, agents included.
 - Voice for people: the admin's worker transcribes and narrates only for people its registry gives
-  voice, under the link's uid, within bounds per person (one transcription, 16 MiB, two readings
+  voice, named by the socket their link arrives on, within bounds per person (one transcription, 16 MiB, two readings
   idle-closed after two minutes, 4,500-character pieces, 40,000 a reading); only a rewrite preset
   crosses, never a command. Neither side keeps or logs audio or text, and nothing is retried.
   A person's voice follows the link: their messaging plugin asks again every 10 s and tells
@@ -622,15 +637,20 @@ whose folder for its socket has never existed.
 Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
 and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
 traffic through new, reused, and exact-conversation runs.
-Sharing changes also run `python3 tests/sharing.py`, which has three owned workers stand
-for three people (`MUXSCOPE_PEER_TEST`) with an owned machine: shares, roles, the sender
+Sharing changes also run `python3 tests/sharing.py`, which has the admin's owned worker and two
+people added by `muxscope instance add` (`tests/people.py`) with an owned machine: shares, roles, the sender
 line, revocation, a link's raw caller, and the sharer's worker going away.
 Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the chooser on an
-owned worker against a scripted sharer on that seam: the received project's row, a
+owned worker against a scripted sharer on its link socket: the received project's row, a
 viewer's and a collaborator's actions, sender labels, and an unreachable sharer.
 Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
-command against stand-in `sudo` and `tailscale` (`tests/stand_in_instances.py`) on a fake root,
-failing at several steps and rerunning; never a real user, sudo, or tailnet.
+command with people's real workers under the test's account, against stand-in `systemctl` and
+`tailscale` (`tests/stand_in_instances.py`; the units are the test's own XDG_CONFIG_HOME's),
+failing at several steps and rerunning; never sudo, the owner's units, or the tailnet.
+People's machines also run `python3 tests/machines.py --runtime podman --people`: two people
+(`test-*`) each with a Master and a machine of the same name, their names, labels, and limits,
+neither acting on the other's container, nothing inside reaching another's or any link or
+control socket, Claude counted against its own target, and removal, one kept.
 Machine changes also run `python3 tests/machines.py`, which has an owned worker on an owned tmux
 server link an owned machine (`muxscope-test-*` container, volumes, and image) whose Claude talks
 to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
@@ -653,7 +673,7 @@ token in any log; `tests/machines.py` pushes from inside a machine, and `tests/i
 checks the git step.
 Tailscale plugin changes also run `python3 tests/tailscale.py`, which has an owned worker
 supervise the real plugin on stand-in `tailscale` and `curl` (`tests/stand_in_instances.py`)
-with `muxscope instance` on a fake root: the admin's port taken over and other entries kept,
+with `muxscope instance` and stand-in `systemctl`: the admin's port taken over and other entries kept,
 a name waiting for approval, the switch once it answers, back after misses, an untagged
 node, a taken port, and removal; never the real tailnet.
 Providers layer changes also run `python3 tests/providers.py`, which has an owned worker supervise a
@@ -666,12 +686,12 @@ token, repositories with a search, a refused token, disconnect, and no token in 
 `tests/machines.py` pushes to it from inside a machine, and `tests/sharing.py` checks the admin sees a
 person's providers' state.
 Voice for people, instance capability, or narration changes also run `python3 tests/voice_people.py`,
-which has two owned workers on the peer seam: an admin with a stand-in `[transcription] command`
+which has the admin's owned worker and a person added through `tests/people.py`: an admin with a stand-in `[transcription] command`
 and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice
 from it. A recording is transcribed and pieces are read through the admin, the person's app device
 gets the voice features and a reading, limits refuse, and either side turning voice off gives none.
-Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, which has owned
-workers for an admin and a person on the peer seam, the real plugin reading fixture skills and
+Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, which has the
+admin's owned worker and a person added through `tests/people.py`, the real plugin reading fixture skills and
 stand-in stdio and HTTP MCP servers: nothing shared until picked, the bridge running servers as
 the admin with nothing of theirs on the person's side, the admin's changes with no restart, own
 names winning, everyone's picks, and unsharing; and `python3 tests/claude_shared.py`, which has

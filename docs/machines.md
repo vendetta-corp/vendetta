@@ -88,7 +88,7 @@ project already has it, which the refusal names.
 | `muxscope machine recreate NAME [--stop]` | Moves a stopped machine onto the current image, keeping its login, history, and clone. |
 | `muxscope machine remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
 | `muxscope machine status [NAME] [--json]` | State, image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
-| `muxscope machine login NAME` | Runs `claude` inside, for `/login`: only for an instance with its own Claude account. |
+| `muxscope machine login NAME` | Runs `claude` inside, for `/login`: only for a person with their own Claude account. |
 | `muxscope machine fetch NAME` | Brings the machine's branches into your repo as `refs/remotes/machine/*`. |
 | `muxscope machine update NAME [REF]` | Sends your `REF` (default: your current branch) into the machine. |
 | `muxscope machine shell NAME` | A shell in the clone. |
@@ -185,16 +185,19 @@ socket, no runtime directory, no published ports. Its network reaches the intern
 
 | | Docker | Podman |
 |---|---|---|
-| For | your own instance | another Linux user's instance, such as a second person's |
-| Files in the clone | yours (the image's user is your uid) | that user's (`--userns=keep-id`) |
-| Who controls machines | the `docker` group, which is root-equivalent | that user alone |
+| For | your own machines | yours, and [people](instances.md)'s, which run only in Podman |
+| Files in the clone | yours (the image's user is your uid) | yours (`--userns=keep-id`) |
+| Who controls machines | the `docker` group, which is root-equivalent | you alone |
 | After a crash | restarted | restarted |
 | After a reboot | restarted by dockerd | restarted only with linger and `systemctl --user enable podman-restart.service` |
 | Memory limit | always | needs the memory controller delegated to the user (systemd's default) |
 | Runtime state | dockerd's | under `/run/user/UID`, whatever `XDG_RUNTIME_DIR` says |
 
-A second person's instance uses Podman and is never in the `docker` group, so it cannot
-reach your machines.
+People's machines run in your rootless Podman, named `muxscope.NAME.PROJECT` and labelled
+with the person; each person's Muxscope acts only on its own. `[people]` sets their
+machines' memory, CPUs, processes, and how many each may have
+([people](instances.md#what-add-makes)). A machine sees only its own clone, volumes, and
+Claude proxy socket: never another's, a worker's socket, or your files.
 
 ## What differs from local agents
 

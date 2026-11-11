@@ -597,17 +597,17 @@ Sharing adds these `reason`s: `share_none`, `sharer_only` (only the sharer stops
 or runs that command), `share_revoked`, `machine_busy`,
 `peer_unreachable` (the sharer's Muxscope cannot be reached), `peer_unsupported`,
 `not_container`, `not_git` (offer "Make it a git repository", which sends the same
-request with `make_git: true`), `sudo_password`, and `admin_only`.
+request with `make_git: true`), and `admin_only`.
 
 ### People
 
 `people {request, action, args?}` replies `people_result {request, action, ok, value?,
 message?, reason?, uncertain?}` as `schedule` does. `list` (every device) replies
-`{people: [{name, display_name, admin, me, state}]}`, `state` `linked`, `unreachable`, or
-`squatted`: whom a share can name; a `people {people}` event follows each change. The rest are the admin's devices' only (`admin_only`
+`{people: [{name, display_name, admin, me, state}]}`, `state` `linked` or `unreachable`:
+whom a share can name; a `people {people}` event follows each change. The rest are the admin's devices' only (`admin_only`
 elsewhere), the worker's [instance methods](protocol.md#instances):
 
-- `instances` → `{instances: [{name, display_name, uid?, port, web_url, state,
+- `instances` → `{instances: [{name, display_name, port, web_url, state,
   worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?,
   providers: [Provider]}]}`: each person's projects and machines, never their chats.
   `providers` are first what the admin gives them ([providers](#providers) with
@@ -636,14 +636,15 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
   Turning on an item with `reload: true` (an MCP server), or `reload` on the provider, asks first: "Their running
   conversations get it after a reload. Reload them now?" (Now sends `reload: true`).
   `instances` also carries `machines_shared`, the same provider for your own container
-  projects: show it as "Your container projects" above the people, with `name: "_machines"`. A refusal (`unknown_capability`, `sudo_password`)
+  projects: show it as "Your container projects" above the people, with `name: "_machines"`. A refusal (`unknown_capability`)
   is shown as its message; the switch stays as `instances` says.
-- `remove_plan {name}` → `{plan, lines}`; show the lines (their home goes: their
+- `remove_plan {name}` → `{plan, lines}`; show the lines (their folder goes: their
   conversations, chats, paired devices, and container projects), have the name typed,
   then `remove {plan}` → `{job}`.
 - `rename {name, display_name}`.
 
-A paired admin device can cause `sudo` actions: revoke a lost one at once.
+A paired admin device can add and remove people and their containers: revoke a lost one
+at once.
 
 ### Container projects
 
