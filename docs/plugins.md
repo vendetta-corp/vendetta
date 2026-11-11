@@ -102,7 +102,8 @@ until you pick it.
   with Claude's own sign-in (`oauth`) or the old SSE transport can't be shared. **A shared
   server acts as you**: whoever you share it with can do with it what you can.
 - Your changes reach everyone at once, with no restart: a new skill or server shows in the
-  picker; an edited skill is copied again and each idle session reloads its plugins; a
+  picker; an edited skill is copied again and each idle session reloads its plugins, and the
+  model of a running session is told of skills that came or went before its next prompt; a
   changed server is restarted and the bridge tells Claude to list its tools again; a
   removed one goes, and once it has been gone a minute it is unpicked everywhere, so adding
   it back shares it with no one until you pick it again. A running conversation gets a newly shared server only once reloaded:

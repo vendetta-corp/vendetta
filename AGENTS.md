@@ -547,7 +547,10 @@ messaging is explicitly configured.
   own skill or server of the same name wins, on their host and in each machine (the admin's
   container projects' too). The admin's changes reach people with no
   restart: skills by an idle session's plain plugin reload, a changed server by the bridge's
-  reconnect and `list_changed`. An item the admin deleted is unpicked everywhere once gone a
+  reconnect and `list_changed`. Claude lists new skills to the model only with a typed prompt,
+  so the Mod tells a running session the shared skills that came or went at a reload once,
+  as a row the model reads (`$.session.append`), never the owner's input, before its next
+  Muxscope prompt, unless Claude listed them first. An item the admin deleted is unpicked everywhere once gone a
   minute; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the
   admin's reload request: `/reload-plugins --force` in that person's sessions that predate
   it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
@@ -681,7 +684,7 @@ the admin with nothing of theirs on the person's side, the admin's changes with 
 names winning, everyone's picks, a deleted item unpicked, and unsharing; and `python3 tests/claude_shared.py`, which has
 real Claude in the person's environment on a synthetic model take a shared skill, reload for an
 edit and for a new server in place, a busy session only once idle, a session with no Mod told
-once to restart, and leave another's alone.
+once to restart, a new or unshared skill told once before a Muxscope prompt, and leave another's alone.
 `tests/machines.py` checks a machine gets what is picked for it and keeps its own across recreate.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
