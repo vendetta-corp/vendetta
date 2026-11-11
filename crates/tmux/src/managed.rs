@@ -1,7 +1,7 @@
 //! Native project agent panes. A gate preserves the root PID across exec so
 //! provenance is installed before providers or their hooks can run.
 use crate::{LaunchDestination, LaunchReceipt, Tmux, server_identity, server_parts};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::process::process_start;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -604,14 +604,22 @@ pub(crate) fn launch(
             launch.arg(std::ffi::OsString::from_vec(bytes));
         }
     }
+    if current.is_none() {
+        tmux.prepare_socket_folder()
+            .context("Managed launch did not start")?;
+    }
     let output = launch
         .output()
         .context("Managed launch may have started; do not replay")?;
-    ensure!(
-        output.status.success(),
-        "Managed launch may have started; do not replay: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        // With no server before and none after, nothing of this launch runs:
+        // its pane would hold the server open on the gate.
+        if current.is_none() && matches!(tmux.server_running(), Ok(false)) {
+            bail!("Managed launch did not start: {}", error.trim());
+        }
+        bail!("Managed launch may have started; do not replay: {error}");
+    }
     let launched =
         String::from_utf8(output.stdout).context("Invalid launch identity; do not replay")?;
     let fields: Vec<_> = launched.trim_end_matches('\n').split('\t').collect();
@@ -772,6 +780,47 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_first_launch_makes_the_socket_folder_private_and_a_missing_parent_starts_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_str().unwrap().to_owned();
+        let tmux = Tmux {
+            socket: dir.path().join("tmux-test").join("default"),
+        };
+        let launched = launch(
+            &tmux,
+            &cwd,
+            "first",
+            &LaunchDestination::New { name: "first" },
+            &["sleep", "30"],
+        );
+        let running = tmux.server_running();
+        let _ = tmux.command().arg("kill-server").status();
+        launched.unwrap();
+        assert!(running.unwrap());
+        let mode = std::fs::metadata(dir.path().join("tmux-test"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+
+        let tmux = Tmux {
+            socket: dir.path().join("missing").join("tmux-test").join("default"),
+        };
+        let error = launch(
+            &tmux,
+            &cwd,
+            "first",
+            &LaunchDestination::New { name: "first" },
+            &["sleep", "30"],
+        )
+        .unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.starts_with("Managed launch did not start"), "{error}");
+        assert!(!error.contains("may have started"), "{error}");
+    }
     const TOKEN: &str = "v1-12345678-1234-1234-1234-123456789abc";
 
     #[test]
