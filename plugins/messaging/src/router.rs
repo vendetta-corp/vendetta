@@ -9719,6 +9719,8 @@ mod tests {
         refuse_reads: Option<String>,
         /// The worker's fired alerts, newest first.
         alerts: Vec<Value>,
+        /// The worker's notes for agents' chats, oldest first.
+        notes: Vec<Value>,
         /// The worker's tracked prompts, as `prompts` lists them.
         prompts: Vec<Value>,
         idle_activity: Option<String>,
@@ -12851,6 +12853,7 @@ mod tests {
                 "confirm_master_start" => Ok(json!({"confirmed":true})),
                 "report_shown" => Ok(json!({})),
                 "alerts" => Ok(json!({"alerts":harness.alerts})),
+                "agent_notes" => Ok(json!({"notes":harness.notes})),
                 "prompts" => Ok(json!({"prompts":harness.prompts})),
                 "deletions_list" => Ok(json!({"requests":harness.deletions})),
                 "deletions_transition" => {
