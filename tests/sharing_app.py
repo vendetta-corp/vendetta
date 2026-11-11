@@ -3,14 +3,15 @@
 
 After cargo build --release --locked:
     python3 tests/sharing_app.py [--runtime docker|podman] [--keep]
-Two owned workers stand for two people on this computer, georgi (the admin) and
-ana, as tests/sharing.py has them (`MUXSCOPE_PEER_TEST`), each with its own
-state, tmux server, and the real messaging plugin's app endpoint, and a device
-paired with each. georgi's worker links an owned machine (`muxscope-test-*`
-container, volumes, and image) whose Claude talks to a synthetic loopback model
-inside it.
+Two people on this computer: the admin (the test's login name, shown as
+Georgi), whose owned worker has its own state and tmux server, and ana, added by
+the real `muxscope instance add` under the same account with only `systemctl`
+and `tailscale` stood in (tests/people.py). Each runs the real messaging
+plugin's app endpoint, with a device paired with each. The admin's worker links
+an owned machine (`muxscope-test-*` container, volumes, and image) whose Claude
+talks to a synthetic loopback model inside it.
 
-Checks: the admin flag on georgi's device only; people for the share sheet, and
+Checks: the admin flag on the admin's device only; people for the share sheet, and
 admin requests refused on ana's; a project share from georgi's device; ana's
 chat in a group of its own with the sharer, georgi's with who sees it; no chat
 shares or roles; ana's prompt
@@ -39,6 +40,7 @@ import owned_worker  # noqa: E402
 from app_machine_live import PAGES, Device, connect, listening  # noqa: E402
 from app_transport import free_port  # noqa: E402
 from machines import BINARY, RELAY, TOKEN, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
+from people import ADMIN, People, short_runtime  # noqa: E402
 from web_push import PushService, bun  # noqa: E402
 
 PEOPLE = ('georgi', 'ana')
@@ -71,38 +73,29 @@ def main():
     name = 'groceries'
     container = prefix + name
     scratch = Path(tempfile.mkdtemp(prefix='mxsa-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
-    sockets_of = {person: f'muxscope-test-peer-{pid}-{person}' for person in PEOPLE}
-    seam = [{'name': person, 'display_name': person.capitalize(), 'admin': person == 'georgi',
-             'socket': sockets_of[person]} for person in PEOPLE]
-    envs, configs, tmux, ports = {}, {}, {}, {}
-    runtime_dirs = []
+    env = dict(os.environ)
+    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+        env.pop(variable, None)
+    runtime_dir = short_runtime('mxsa-')
+    runtime_dirs = [runtime_dir]
+    home = scratch / 'georgi'
+    env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir))
+    (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (home / 'state').chmod(0o700)
+    # Where the admin's config is read by default: `[instances] display_name`
+    # is read from there, whatever the worker's --config says.
+    configs = {'georgi': home / 'config/muxscope/config.toml'}
+    configs['georgi'].parent.mkdir(parents=True)
+    env['MUXSCOPE_CONFIG'] = str(configs['georgi'])
+    envs = {'georgi': env}
+    tmux = runtime_dir / 'tmux.sock'
+    ports = {'georgi': free_port()}
     repo = scratch / name
-    for person in PEOPLE:
-        env = dict(os.environ)
-        for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
-            env.pop(variable, None)
-        runtime_dir = Path(tempfile.mkdtemp(prefix=f'mxsa-{person[0]}-'))
-        runtime_dirs.append(runtime_dir)
-        home = scratch / person
-        env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
-                   XDG_RUNTIME_DIR=str(runtime_dir),
-                   MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': seam}))
-        (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
-        (home / 'state').chmod(0o700)
-        envs[person] = env
-        tmux[person] = runtime_dir / 'tmux.sock'
-        ports[person] = free_port()
-        configs[person] = scratch / f'{person}.toml'
-        env['MUXSCOPE_CONFIG'] = str(configs[person])
-    relay_socket = runtime_dirs[0] / 'relay.sock'
+    relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
-    app = {person: f'''
-[plugins.messaging.app]
-listen = "127.0.0.1:{ports[person]}"
-public_url = "wss://{person}.example.invalid:{ports[person]}/v1"
-''' for person in PEOPLE}
     model, proxy_table = proxy_fixture(scratch)
-    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table + f'''
+    configs['georgi'].write_text(owned_worker.tmux_table(tmux) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
@@ -112,8 +105,15 @@ memory = "1g"
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
-''' + app['georgi'])
-    configs['ana'].write_text(owned_worker.tmux_table(tmux['ana']) + app['ana'])
+
+[instances]
+display_name = "Georgi"
+
+[plugins.messaging.app]
+listen = "127.0.0.1:{ports['georgi']}"
+public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
+''')
+    people = People(scratch, BINARY, env, configs['georgi'])
     owned_worker.container_projects(envs['georgi'], {name: repo})
     cli = [str(BINARY), '--config', str(configs['georgi']), 'machine']
     tag = None
@@ -136,18 +136,19 @@ listen = "{relay_socket}"
         run([*inside, 'sh', '-c', f'mkdir -p {PAGES} && echo "<p>shared plan</p>" > {PAGES}/plan.html'])
         print('PASS image build and machine create, its Claude through the proxy')
 
-        for person in PEOPLE:
-            run(['tmux', '-S', str(tmux[person]), '-f', '/dev/null', 'new-session', '-d', '-s',
-                 name if person == 'georgi' else person, '-x', '160', '-y', '45', '-c', str(scratch)],
-                env=envs[person])
-            workers.enter_context(owned_worker.worker(
-                BINARY, tmux[person], configs[person], envs[person], scratch / f'{person}.log'))
+        run(['tmux', '-S', str(tmux), '-f', '/dev/null', 'new-session', '-d', '-s', name,
+             '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
+        workers.enter_context(owned_worker.worker(
+            BINARY, tmux, configs['georgi'], env, scratch / 'georgi.log'))
+        workers.callback(people.stop)
+        envs['ana'] = people.add('ana', 'Ana')
+        ports['ana'] = people.app_port('ana')
         owner = Owner(relay_socket)
         ana_control = owned_worker.Control(envs['ana'])
-        wait(lambda: any(p['name'] == 'georgi' and p['state'] == 'linked'
-                         for p in ana_control.call('people')['people']), 'ana linked to georgi', timeout=60)
+        wait(lambda: any(p['name'] == ADMIN and p['state'] == 'linked'
+                         for p in ana_control.call('people')['people']), 'ana linked to the admin', timeout=60)
         wait(lambda: any(p['name'] == 'ana' and p['state'] == 'linked'
-                         for p in owner.call('people')['people']), 'georgi linked to ana', timeout=60)
+                         for p in owner.call('people')['people']), 'the admin linked to ana', timeout=60)
 
         devices = {}
         for person in PEOPLE:
@@ -175,14 +176,14 @@ listen = "{relay_socket}"
             features[person] = wait(flag, f'features.admin {expected}', timeout=60)['features']
         print('PASS features.admin is on the admin\'s devices only')
 
-        people = request(ana, 'people', 'list')
-        assert people['ok'], people
-        listed = {p['name']: p for p in people['value']['people']}
+        sheet = request(ana, 'people', 'list')
+        assert sheet['ok'], sheet
+        listed = {p['name']: p for p in sheet['value']['people']}
         assert listed['ana']['me'] and not listed['ana']['admin'], listed
-        assert listed['georgi'] == {'name': 'georgi', 'display_name': 'Georgi', 'admin': True, 'me': False,
-                                    'state': 'linked'}, listed
+        assert listed[ADMIN] == {'name': ADMIN, 'display_name': 'Georgi', 'admin': True, 'me': False,
+                                 'state': 'linked'}, listed
         for kind, action, args in (('people', 'add', {'name': 'mira'}), ('people', 'instances', {}),
-                                   ('claude_login', None, {}), ('projects', 'list', {'instance': 'georgi'})):
+                                   ('claude_login', None, {}), ('projects', 'list', {'instance': ADMIN})):
             refused = request(ana, kind, action, args)
             assert not refused['ok'] and refused['reason'] == 'admin_only' and not refused['uncertain'], refused
         print('PASS every device lists people; ana\'s devices are refused the admin\'s requests')
@@ -216,7 +217,7 @@ listen = "{relay_socket}"
         assert group['name'] == name and group['shared_by'] == 'Georgi', group
         received = request(ana, 'shares', 'list')['value']['received']
         assert [(s['id'], s['by'], s.get('group')) for s in received] == [(share_id, 'Georgi', theirs['group'])], \
-            received
+            (received, share_id, theirs['group'])
         topic = theirs['id']
         print('PASS a project share from the app: ana\'s chat in a group of its own, georgi\'s lists her')
 
@@ -275,11 +276,12 @@ listen = "{relay_socket}"
                       lambda m: any(b['mime'] == 'text/html' for b in m.get('blobs') or []))
         blob = next(b for b in paged['blobs'] if b['mime'] == 'text/html')
         assert b'shared plan' in base64.b64decode(ana.fetch(blob['id'])['data'])
-        copied = scratch / 'ana/state/muxscope/pages' / f'georgi--{name}--plan.html'
+        pages = people.root('ana') / 'state/muxscope/pages'
+        copied = pages / f'{ADMIN}--{name}--plan.html'
         assert copied.read_bytes().startswith(b'<p>shared plan'), copied
         assert copied.stat().st_mode & 0o777 == 0o600
-        assert not (scratch / 'ana/state/muxscope/pages' / f'{name}--plan.html').exists()
-        print('PASS a shared reply\'s image comes inline and its page is kept as georgi--groceries--plan')
+        assert not (pages / f'{name}--plan.html').exists()
+        print(f'PASS a shared reply\'s image comes inline and its page is kept as {ADMIN}--{name}--plan')
 
         service = PushService()
         browser = bun('keys')
@@ -325,10 +327,10 @@ listen = "{relay_socket}"
             device.client.close()
         print('sharing app test passed')
     except BaseException:
-        for person in PEOPLE:
-            log = scratch / f'{person}.log'
-            if log.exists():
-                print(f'--- {person}.log', log.read_text()[-5000:], sep='\n')
+        log = scratch / 'georgi.log'
+        if log.exists():
+            print('--- georgi.log', log.read_text()[-5000:], sep='\n')
+        print('--- ana\'s worker', people.log('ana')[-5000:], sep='\n')
         raise
     finally:
         workers.close()
@@ -340,8 +342,7 @@ listen = "{relay_socket}"
             run([runtime, 'image', 'rm', tag], check=False)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
-        for person in PEOPLE:
-            run(['tmux', '-S', str(tmux[person]), 'kill-server'], check=False)
+        run(['tmux', '-S', str(tmux), 'kill-server'], check=False)
         for runtime_dir in runtime_dirs:
             shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:

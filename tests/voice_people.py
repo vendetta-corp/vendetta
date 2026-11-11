@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Voice for people through the admin, on owned workers and stand-ins only.
 
-Two owned workers stand for two people on the peer seam (`MUXSCOPE_PEER_TEST`):
-georgi, the admin, with a stand-in `[transcription] command` and narration
-through a loopback stand-in voice service on a synthetic key; and ana, who has
-neither and takes voice from the admin (`shared.json`, as `instance share`
-writes it). Ana's worker starts first; her connected app device gets voice
-once the admin is up, and loses it when the admin stops giving it or she
-takes her own, each with no restart. Checks: ana's worker offers
+The admin (the test's login name) runs an owned worker with a stand-in
+`[transcription] command` and narration through a loopback stand-in voice
+service on a synthetic key. Ana and bea are people added by the real
+`muxscope instance add` under the same account (tests/people.py): ana has
+neither and takes voice from the admin (`--voice proxy`, the default), bea
+keeps her own (`--voice own`). Ana's worker starts first; her connected app
+device gets voice once the admin is up, and loses it when the admin stops
+giving it or she takes her own, each with no restart. The admin serves voice
+by the socket a person's link arrives on: bea, on hers, is refused, and a
+hello naming someone else on another's socket gets nothing. Checks: ana's worker offers
 transcription and narration from the admin; a recording is transcribed by the admin's service; narration audio comes
 back piece by piece with the admin's key, which never reaches ana; ana's app
 device gets the voice features and hears a reading; one transcription at a
@@ -27,7 +30,6 @@ from pathlib import Path
 import re
 import shutil
 import socket as sockets
-import subprocess
 import sys
 import tempfile
 import threading
@@ -36,8 +38,9 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_machine_live import listening  # noqa: E402
-from app_transport import Client, free_port  # noqa: E402
+from app_transport import Client  # noqa: E402
 from machines import RELAY, Owner, run, wait  # noqa: E402
+from people import ADMIN, People, raw, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -107,26 +110,18 @@ def main():
     scratch = Path(tempfile.mkdtemp(prefix='muxscope-voice-'))
     speech = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Speech)
     threading.Thread(target=speech.serve_forever, daemon=True).start()
-    people = ('georgi', 'ana')
-    sockets_of = {person: f'muxscope-test-voice-{os.getpid()}-{person}' for person in people}
-    seam = [{'name': person, 'display_name': person.capitalize(), 'admin': person == 'georgi',
-             'socket': sockets_of[person]} for person in people]
-    envs, tmux, relays, configs, runtime_dirs = {}, {}, {}, {}, []
-    for person in people:
-        env = {key: value for key, value in os.environ.items()
-               if key not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG')}
-        runtime_dir = Path(tempfile.mkdtemp(prefix=f'mxv-{person[0]}-'))
-        runtime_dirs.append(runtime_dir)
-        home = scratch / person
-        env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
-                   XDG_RUNTIME_DIR=str(runtime_dir),
-                   MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': seam}))
-        (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
-        (home / 'state').chmod(0o700)
-        envs[person], tmux[person] = env, runtime_dir / 'tmux.sock'
-        relays[person] = runtime_dir / 'relay.sock'
-        configs[person] = scratch / f'{person}.toml'
-        env['MUXSCOPE_CONFIG'] = str(configs[person])
+    env = {key: value for key, value in os.environ.items()
+           if key not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG')}
+    runtime_dir = short_runtime('mxv-')
+    home = scratch / 'admin'
+    env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir))
+    (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (home / 'state').chmod(0o700)
+    admin_config = scratch / 'admin.toml'
+    env['MUXSCOPE_CONFIG'] = str(admin_config)
+    tmux = runtime_dir / 'tmux.sock'
+    relays = {'admin': runtime_dir / 'relay.sock', 'ana': runtime_dir / 'ana-relay.sock'}
     (scratch / 'relay.py').write_text(RELAY)
     # The admin's stand-ins: a transcription command that says what it heard
     # (slowly while told to), and the voice service's key from a command.
@@ -159,40 +154,35 @@ voice = "{VOICE}"
 endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
 '''
 
-    def write_georgi(with_voice):
-        configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + relay('georgi')
-                                     + (voice if with_voice else ''))
-    write_georgi(True)
-    port = free_port()
-    configs['ana'].write_text(owned_worker.tmux_table(tmux['ana']) + relay('ana') + f'''
-[plugins.messaging.app]
-listen = "127.0.0.1:{port}"
-public_url = "wss://example.invalid:{port}/v1"
-''')
-    # What `instance share` writes for ana: she takes everything from the admin.
-    shared = scratch / 'ana/state/muxscope/shared.json'
-    shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'voice': 'proxy'}))
+    def write_admin(with_voice):
+        admin_config.write_text(owned_worker.tmux_table(tmux) + relay('admin')
+                                + '\n[people]\nmaster = false\n' + (voice if with_voice else ''))
+    write_admin(True)
+    people = People(scratch, BINARY, env, admin_config)
+    links = people.links()
     audio = base64.b64encode((ROOT / 'fixtures/media/tiny.wav').read_bytes()).decode()
     outputs = []
-    georgi_worker = contextlib.ExitStack()
-    ana_worker = contextlib.ExitStack()
+    admin_worker = contextlib.ExitStack()
     try:
-        for person in people:
-            run(['tmux', '-S', str(tmux[person]), '-f', '/dev/null', 'new-session', '-d', '-s', person,
-                 '-x', '120', '-y', '40', '-c', str(scratch)], env=envs[person])
+        run(['tmux', '-S', str(tmux), '-f', '/dev/null', 'new-session', '-d', '-s', 'admin',
+             '-x', '120', '-y', '40', '-c', str(scratch)], env=env)
         # Ana's worker starts first, with no admin to link to: no voice yet.
-        ana_worker.enter_context(owned_worker.worker(
-            BINARY, tmux['ana'], configs['ana'], envs['ana'], scratch / 'ana.log'))
+        ana_env = people.add('ana', 'Ana', extra=relay('ana'))
+        people.add('bea', 'Bea', shares=('--voice', 'own'))
+        # What `instance add` wrote for ana: she takes everything from the admin.
+        shared = people.root('ana') / 'state/muxscope/shared.json'
+        assert json.loads(shared.read_text())['voice'] == 'proxy', shared.read_text()
+        port = people.app_port('ana')
         ana = Owner(relays['ana'])
-        control = owned_worker.Control(envs['ana'])
+        control = owned_worker.Control(ana_env)
         assert ana.call('transcription', timeout=30) == {'available': False, 'provider': None}
-        device, snapshot = paired(port, envs['ana'])
+        device, snapshot = paired(port, ana_env)
         assert snapshot['features']['transcription'] is False and snapshot['features']['narration'] is False
         # Then the admin: voice comes to ana's connected device, with no restart.
-        georgi_worker.enter_context(owned_worker.worker(
-            BINARY, tmux['georgi'], configs['georgi'], envs['georgi'], scratch / 'georgi.log'))
-        wait(lambda: any(p['name'] == 'georgi' and p['state'] == 'linked'
-                         for p in control.call('people')['people']), 'ana linked to georgi', timeout=60)
+        admin_worker.enter_context(owned_worker.worker(
+            BINARY, tmux, admin_config, env, scratch / 'admin.log'))
+        wait(lambda: any(p['name'] == ADMIN and p['state'] == 'linked'
+                         for p in control.call('people')['people']), 'ana linked to the admin', timeout=60)
         features = features_now(device, {'transcription': True, 'narration': True},
                                 'voice on ana\'s device once the admin is up')
         assert features['narration_rewrite'] is False and features['voice_max_seconds'] == 900, features
@@ -204,6 +194,29 @@ public_url = "wss://example.invalid:{port}/v1"
         assert heard['text'] == f'{HEARD} True' and heard['cut'] is False, heard
         outputs.append(json.dumps(heard))
         print('PASS ana\'s worker transcribes with the admin\'s service')
+
+        # The admin serves voice by the socket a link arrives on.
+        call, connection = raw(links / ADMIN / 'ana.sock', 'ana')
+        offer = call('voice_offer')
+        assert offer.get('result', {}).get('transcription') is True, offer
+        connection.close()
+        call, connection = raw(links / ADMIN / 'bea.sock', 'bea')
+        refused = call('voice_offer').get('error') or ''
+        assert refused.startswith('voice_unavailable') and 'bea' in refused, refused
+        refused = call('transcribe', {'audio': audio, 'max_seconds': 60}).get('error') or ''
+        assert refused.startswith('voice_unavailable'), refused
+        connection.close()
+        for path, claim in ((links / ADMIN / 'bea.sock', 'ana'), (links / ADMIN / 'ana.sock', 'bea'),
+                            (links / ADMIN / 'ana.sock', ADMIN)):
+            with sockets.socket(sockets.AF_UNIX) as connection:
+                connection.settimeout(30)
+                connection.connect(str(path))
+                connection.sendall((json.dumps({'type': 'request', 'id': 1, 'method': 'hello', 'params': {
+                    'plugin': f'peer:{claim}', 'protocol': 1}}) + '\n').encode())
+                said = connection.makefile().readline()
+                assert said == '', f'{path.name} called as {claim} said {said!r}'
+        print('PASS voice by the link\'s socket: bea, who keeps her own, is refused, and a hello naming '
+              'someone else on another\'s socket gets nothing')
 
         narration = ana.call('narration', timeout=30)
         assert narration == {'available': True, 'provider': 'admin', 'rewrite': None}, narration
@@ -268,12 +281,12 @@ public_url = "wss://example.invalid:{port}/v1"
         print('PASS with her own voice, ana takes none from the admin, and her device follows both ways')
 
         # An admin without voice gives ana none, nor her app.
-        georgi_worker.close()
-        write_georgi(False)
-        georgi_worker.enter_context(owned_worker.worker(
-            BINARY, tmux['georgi'], configs['georgi'], envs['georgi'], scratch / 'georgi-again.log'))
-        wait(lambda: any(p['name'] == 'georgi' and p['state'] == 'linked'
-                         for p in control.call('people')['people']), 'ana linked to georgi again', timeout=60)
+        admin_worker.close()
+        write_admin(False)
+        admin_worker.enter_context(owned_worker.worker(
+            BINARY, tmux, admin_config, env, scratch / 'admin-again.log'))
+        wait(lambda: any(p['name'] == ADMIN and p['state'] == 'linked'
+                         for p in control.call('people')['people']), 'ana linked to the admin again', timeout=60)
         features_now(device, {'transcription': False, 'narration': False},
                      'voice off on ana\'s device once the admin gives none')
         assert ana.call('transcription', timeout=30) == {'available': False, 'provider': None}
@@ -282,18 +295,18 @@ public_url = "wss://example.invalid:{port}/v1"
         control.close()
         print('PASS an admin that stops giving voice takes it from ana and her connected device, with no restart')
     finally:
-        ana_worker.close()
-        georgi_worker.close()
-        for person in people:
-            subprocess.run(['tmux', '-S', str(tmux[person]), 'kill-server'], capture_output=True)
+        people.stop()
+        admin_worker.close()
+        run(['tmux', '-S', str(tmux), 'kill-server'], check=False)
         speech.shutdown()
-        logs = ''.join(path.read_text(errors='replace') for path in scratch.glob('*.log'))
+        logs = ''.join(path.read_text(errors='replace') for path in scratch.rglob('*.log'))
+        assert people.log('ana'), 'ana\'s worker logged nothing'
+
         for secret in (KEY, KEY[:20]):
             assert secret not in logs and all(secret not in text for text in outputs), 'The key reached a log'
         assert HEARD not in logs, 'A transcript reached a log'
         assert 'Read this to Ana' not in logs and 'Hello Ana' not in logs, 'Narrated text reached a log'
-        for runtime_dir in runtime_dirs:
-            shutil.rmtree(runtime_dir, ignore_errors=True)
+        shutil.rmtree(runtime_dir, ignore_errors=True)
         if os.environ.get('VOICE_KEEP'):
             print('kept', scratch)
         else:
