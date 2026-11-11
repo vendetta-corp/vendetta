@@ -29,6 +29,9 @@ enum Route: Hashable {
     case claudeLogin
     /// What this person can connect or is given.
     case connections
+    /// A provider's rows: `owner` a person, `_machines` for the admin's
+    /// container projects (both from People), or "" for this person's own (Connections).
+    case providerItems(provider: String, owner: String)
     /// Every agent's terminal on the canvas, with what needs you, works,
     /// ended, and comes up, across every project.
     case overview
@@ -50,6 +53,7 @@ enum Route: Hashable {
         case .sharing: return "sharing"
         case .claudeLogin: return "claude-login"
         case .connections: return "connections"
+        case .providerItems(let provider, let owner): return owner.isEmpty ? "items/\(provider)" : "items/\(provider)/\(owner)"
         case .overview: return "overview"
         }
     }
@@ -71,6 +75,9 @@ enum Route: Hashable {
         case "sharing": self = .sharing
         case "claude-login": self = .claudeLogin
         case "connections": self = .connections
+        case "items" where parts.count == 2 && !parts[1].isEmpty:
+            let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
+            self = .providerItems(provider: rest[0], owner: rest.count == 2 ? rest[1] : "")
         case "overview": self = .overview
         default: return nil
         }
@@ -248,6 +255,12 @@ final class AppModel {
     var instancesError: String?
     /// The People screen's provider switches being switched, their jobs, and refusals.
     var providerSwitches = ProviderSwitches()
+    /// What the admin's own container projects are given (`machines_shared`), as `instances` last said.
+    var machinesShared: WireProvider?
+    /// Rows' switches (a skill or MCP server, for a person or everyone) while their request is out.
+    var itemSwitches = ProviderEntrySwitches()
+    /// People whose reload is on its way, by name.
+    var reloading: Set<String> = []
     /// This person's providers, as last read or pushed; nil until read.
     var providers: Providers?
     var providersError: String?

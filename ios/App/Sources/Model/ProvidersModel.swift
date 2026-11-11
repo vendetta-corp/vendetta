@@ -77,6 +77,33 @@ extension AppModel {
     }
 }
 
+extension AppModel {
+    /// Turns one row on or off, for a person, the admin's container projects,
+    /// or everyone. It takes effect at once (no job); the switch shows what
+    /// was asked until `instances` is read again. Never retried.
+    func shareItem(_ share: ProviderEntryShare, title: String) async {
+        itemSwitches.asked(share)
+        let whom = share.instance == nil ? " with everyone" : ""
+        let outcome = await change(share.request, success: share.on ? "Sharing \(title)\(whom)" : "Stopped sharing \(title)\(whom)")
+        // With a reload: each person's reload as it went, or why it could not.
+        if case .done(let value) = outcome, let reload = value["reloads"].array?.first {
+            toast = Toast(text: reload["error"].string ?? reloadSummary(reload), isError: reload["error"].string != nil)
+        }
+        await refreshInstances()
+        itemSwitches.settled(share)
+    }
+
+    /// Their sessions that predate what is shared reload, each once idle.
+    func reloadSessions(_ name: String) async {
+        reloading.insert(name)
+        defer { reloading.remove(name) }
+        if case .done(let value) = await change(.reload(name: name)) {
+            toast = Toast(text: reloadSummary(value))
+        }
+        await refreshInstances()
+    }
+}
+
 struct ProviderItemsError: Error, Equatable {
     var message: String
 }
