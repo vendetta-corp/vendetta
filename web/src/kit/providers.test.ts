@@ -128,7 +128,7 @@ describe("providers", () => {
 
   describe("items", () => {
     const rows = [
-      { id: "mcp:one", title: "one", subtitle: "Server", status: "shared", detail: "Runs as you", everyone: false, actions: ["unshare", "share_all"] },
+      { id: "mcp:one", title: "one", subtitle: "Server", status: "shared", detail: "Runs as you", everyone: false, reload: true, actions: ["unshare", "share_all"] },
       { id: "skill:two", title: "two", subtitle: "Recipe", status: "off", detail: "Writes things", actions: ["share", "share_all", "levitate"] },
       { id: "skill:three", title: "three", subtitle: "Recipe", status: "shared", everyone: true, actions: ["unshare_all"] },
       { id: "skill:four", title: "four", subtitle: "Recipe", status: "unavailable", detail: "Holds something secret-shaped", actions: [] },
@@ -144,7 +144,7 @@ describe("providers", () => {
     test("a provider's rows: malformed ones and repeats left out, unknown actions skipped", () => {
       const p = provider({ items: rows });
       expect(p.items?.map((i) => i.id)).toEqual(["mcp:one", "skill:two", "skill:three", "skill:four", "skill:five", "skill:six"]);
-      expect(p.items?.[1]).toEqual({ id: "skill:two", title: "two", subtitle: "Recipe", status: "off", detail: "Writes things", everyone: false, actions: ["share", "share_all"] });
+      expect(p.items?.[1]).toEqual({ id: "skill:two", title: "two", subtitle: "Recipe", status: "off", detail: "Writes things", everyone: false, reload: false, actions: ["share", "share_all"] });
       expect(provider({}).items).toBeUndefined();
       expect(provider({ items: "nope" }).items).toBeUndefined();
       expect(parseEntries([])).toEqual([]);
@@ -172,6 +172,9 @@ describe("providers", () => {
       expect(entryEveryone(six)).toBeUndefined();
       expect(needsReload(one)).toBe(true);
       expect(needsReload(two)).toBe(false);
+      // The row's flag decides, never its id.
+      expect(needsReload(parseEntries([{ id: "mcp:x", title: "x", status: "off", actions: [] }])[0])).toBe(false);
+      expect(needsReload(parseEntries([{ id: "y", title: "y", status: "off", reload: true, actions: [] }])[0])).toBe(true);
     });
 
     test("grouped by subtitle in order, and searched by title, detail, or group", () => {
