@@ -94,6 +94,20 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 "add" => ("instance_add", picked(&["name", "display_name", "port"])),
                 "pair" => ("instance_pair", json!({"name": text("name")?})),
                 "update" => ("instance_update", picked(&["name"])),
+                // One of the admin's skills or MCP servers, picked for a
+                // person, everyone, or the admin's own container projects.
+                "share" if args.get("item").is_some_and(|item| !item.is_null()) => (
+                    "instance_share_item",
+                    json!({
+                        "name": args["name"],
+                        "item": text("item")?,
+                        "on": args["on"].as_bool().context("Missing on")?,
+                        "everyone": args["everyone"].as_bool().unwrap_or(false),
+                        "reload": args["reload"].as_bool().unwrap_or(false),
+                    }),
+                ),
+                // Their Claude sessions that predate what is shared reload once idle.
+                "reload" => ("instance_reload", json!({"name": text("name")?})),
                 // A provider the admin gives a person, switched on or off.
                 "share" => (
                     "instance_share",
@@ -506,6 +520,32 @@ mod tests {
         .unwrap();
         assert_eq!(method, "container_project_create");
         assert_eq!(args, json!({"from": {"new": "soup"}}));
+    }
+
+    #[test]
+    fn a_shared_item_and_a_reload_go_to_their_own_methods_for_the_admin_only() {
+        let args =
+            json!({"name": "ana", "provider": "shared-tools", "item": "mcp:gate", "on": true});
+        assert!(call("people", "share", &args, false).is_err());
+        let (method, sent) = call("people", "share", &args, true).unwrap();
+        assert_eq!(method, "instance_share_item");
+        assert_eq!(
+            sent,
+            json!({"name": "ana", "item": "mcp:gate", "on": true, "everyone": false, "reload": false})
+        );
+        let (method, _) = call(
+            "people",
+            "share",
+            &json!({"name": "ana", "provider": "voice", "on": true}),
+            true,
+        )
+        .unwrap();
+        assert_eq!(method, "instance_share");
+        let (method, sent) = call("people", "reload", &json!({"name": "_machines"}), true).unwrap();
+        assert_eq!(
+            (method, sent),
+            ("instance_reload", json!({"name": "_machines"}))
+        );
     }
 
     #[test]
