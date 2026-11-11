@@ -2,24 +2,26 @@
 """The admin's skills and MCP servers, shared one by one, on owned workers and
 stand-ins only.
 
-Three people on the peer seam (`MUXSCOPE_PEER_TEST`): georgi, the admin, whose
-owned worker supervises the real `muxscope-claude-proxy` reading fixture
-skills and a fixture `.claude.json` (never the owner's); ana, whose owned
-worker takes what georgi picks for her; and bo, who has no worker. Instances'
-folders stand in under the scratch folder (`MUXSCOPE_CLAUDE_ROOT_TEST`). The
-servers are stand-ins: a stdio one that says the mark its environment gave it,
-and a loopback streamable-HTTP one that answers only the admin's bearer token.
+The admin is the test's login name, whose owned worker supervises the real
+`muxscope-claude-proxy` reading fixture skills and a fixture `.claude.json`
+(never the owner's). ana and bo are people added by the real `muxscope
+instance add` (tests/people.py): workers under the test's account, with no
+host Claude. What is shared reaches a person's machines: each asks the
+admin's proxy for its target (`claude_target`, through her worker), and the
+proxy keeps the target's `shared/` folder, which the machine mounts at
+/run/muxscope-claude. The servers are stand-ins: a stdio one that says the mark
+its environment gave it, and a loopback streamable-HTTP one that answers only
+the admin's bearer token.
 
 Checks: the inventory lists names and states only; nothing is shared until
-picked; a picked skill is copied into ana's plugin and a picked server bridged,
-run as the admin with the admin's environment and headers, which never reach
-her side; a skill holding a secret is never shared; the admin's changes reach
-her without restarts (a new skill listed, an edited one copied again, a changed
-server listed again through `list_changed`, a removed one empty and refused);
-her own skill of a name wins over the admin's; everyone's picks reach her and
-bo but ana's alone never reach bo; her Connections list what she is given; a
-reload asked for her answers; unsharing takes it away; and no mark or token
-reaches a log.
+picked; a picked skill is copied into ana's machine target and a picked server
+bridged, run as the admin with the admin's environment and headers, which never
+reach her side; a skill holding a secret is never shared; the admin's changes
+reach her without restarts (a new skill listed, an edited one copied again, a
+changed server listed again through `list_changed`, a removed one empty and
+refused); a name her worker says is her own wins over the admin's; everyone's
+picks reach her and bo but ana's alone never reach bo; a reload asked for her
+answers; unsharing takes it away; and no mark or token reaches a log.
 
 Usage: tests/shared_tools.py
 """
@@ -37,6 +39,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from people import People, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -114,15 +117,62 @@ class Bridge:
         self.process.wait(timeout=10)
 
 
+def admin_env(scratch, runtime_dir):
+    """The admin's environment: the test's own state, config, and runtime,
+    and a Claude folder of the test's (a person's worker, which inherits it,
+    reads its own names there)."""
+    env = {key: value for key, value in os.environ.items()
+           if key not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG')
+           and not key.startswith(('CLAUDE', 'ANTHROPIC'))}
+    home = scratch / 'g'
+    env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir), CLAUDE_CONFIG_DIR=str(scratch / 'host-claude'))
+    (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (home / 'state').chmod(0o700)
+    (scratch / 'host-claude/skills').mkdir(parents=True)
+    return env
+
+
+def proxy_table(scratch, admin, claude_json):
+    return f"""
+[plugins.claude-proxy]
+credentials = "{scratch / 'no-credentials.json'}"
+claude = "/bin/false"
+upstream = "http://127.0.0.1:9"
+
+[plugins.claude-proxy.share]
+claude_dir = "{admin / 'claude'}"
+agents_dir = "{admin / 'agents'}"
+claude_json = "{claude_json}"
+
+[instances]
+display_name = "Georgi"
+"""
+
+
+def machine_target(control, people, name, machine):
+    """`name`'s machine's target at the admin's proxy, asked for as their
+    machine asks before its container exists: its folder."""
+    def ask():
+        # Their link to the admin may still be coming up.
+        frame = control.receive(control.send('claude_target', {'machine': machine}))
+        return frame.get('result')
+    asked = wait(ask, f'{name}\'s worker never got a target for {machine}', timeout=60)
+    folder = people.root(name) / 'targets/machines' / machine
+    assert asked == {'dir': str(folder)}, asked
+    return folder
+
+
+def inside(target, path):
+    """A path as the target's machine sees it, on the host."""
+    return target / Path(path).relative_to('/run/muxscope-claude')
+
+
 def main():
     for binary in (BINARY, PROXY):
         assert binary.is_file(), f'Build the release binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='mxshare-'))
-    people = ('georgi', 'ana', 'bo')
-    seam = [{'name': person, 'display_name': person.capitalize(), 'admin': person == 'georgi',
-             'socket': f'muxscope-test-share-{os.getpid()}-{person}'} for person in people]
-    targets_root = scratch / 'targets'
-    targets_root.mkdir(mode=0o700)
+    runtime_dir = short_runtime('mxs-')
     admin = scratch / 'admin'
     skills = admin / 'claude/skills'
     agents = admin / 'agents/skills'
@@ -152,38 +202,12 @@ def main():
         temporary.write_text(json.dumps({'mcpServers': listed}))
         temporary.replace(claude_json)
     servers()
-    envs, tmux, configs, runtime_dirs = {}, {}, {}, []
-    for person in ('georgi', 'ana'):
-        env = {key: value for key, value in os.environ.items()
-               if key not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG')
-               and not key.startswith(('CLAUDE', 'ANTHROPIC'))}
-        runtime_dir = Path(tempfile.mkdtemp(prefix=f'mxs-{person[0]}-'))
-        runtime_dirs.append(runtime_dir)
-        home = scratch / person
-        env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
-                   XDG_RUNTIME_DIR=str(runtime_dir), CLAUDE_CONFIG_DIR=str(home / 'claude'),
-                   MUXSCOPE_CLAUDE_ROOT_TEST=str(targets_root),
-                   MUXSCOPE_PEER_TEST=json.dumps({'me': person, 'people': seam}))
-        (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
-        (home / 'state').chmod(0o700)
-        (home / 'claude/skills').mkdir(parents=True)
-        envs[person], tmux[person] = env, runtime_dir / 'tmux.sock'
-        configs[person] = scratch / f'{person}.toml'
-        env['MUXSCOPE_CONFIG'] = str(configs[person])
-    configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + f'''
-[plugins.claude-proxy]
-credentials = "{scratch / 'no-credentials.json'}"
-claude = "/bin/false"
-upstream = "http://127.0.0.1:9"
-
-[plugins.claude-proxy.share]
-claude_dir = "{admin / 'claude'}"
-agents_dir = "{admin / 'agents'}"
-claude_json = "{claude_json}"
-''')
-    configs['ana'].write_text(owned_worker.tmux_table(tmux['ana']))
-    ana_plugin = targets_root / 'ana/host/shared/plugin'
-    bo_plugin = targets_root / 'bo/host/shared/plugin'
+    env = admin_env(scratch, runtime_dir)
+    tmux = runtime_dir / 'tmux.sock'
+    config = scratch / 'georgi.toml'
+    config.write_text(owned_worker.tmux_table(tmux) + proxy_table(scratch, admin, claude_json))
+    people = People(scratch, BINARY, env, config)
+    own_skills = scratch / 'host-claude/skills'
     mcp_of = lambda plugin: (json.loads((plugin / '.mcp.json').read_text())['mcpServers']
                              if (plugin / '.mcp.json').exists() else None)
     skills_of = lambda plugin: (sorted(path.name for path in (plugin / 'skills').iterdir()
@@ -192,13 +216,15 @@ claude_json = "{claude_json}"
     bridges = []
     stack = contextlib.ExitStack()
     try:
-        for person in ('georgi', 'ana'):
-            subprocess.run(['tmux', '-S', str(tmux[person]), '-f', '/dev/null', 'new-session', '-d', '-s',
-                            person, '-x', '120', '-y', '40', '-c', str(scratch)], env=envs[person], check=True)
-            stack.enter_context(owned_worker.worker(BINARY, tmux[person], configs[person], envs[person],
-                                                    scratch / f'{person}.log'))
-        georgi = owned_worker.Control(envs['georgi'], 'shared-test')
-        ana = owned_worker.Control(envs['ana'], 'shared-test')
+        subprocess.run(['tmux', '-S', str(tmux), '-f', '/dev/null', 'new-session', '-d', '-s',
+                        'georgi', '-x', '120', '-y', '40', '-c', str(scratch)], env=env, check=True)
+        stack.enter_context(owned_worker.worker(BINARY, tmux, config, env, scratch / 'georgi.log'))
+        stack.callback(people.stop)
+        ana_env = people.add('ana', 'Ana')
+        bo_env = people.add('bo', 'Bo')
+        georgi = owned_worker.Control(env, 'shared-test')
+        ana = owned_worker.Control(ana_env, 'shared-test')
+        bo = owned_worker.Control(bo_env, 'shared-test')
         log = lambda: (scratch / 'georgi.log').read_text(errors='replace')[-3000:]
 
         items = wait(lambda: (lambda listed: listed if listed['plugin'] == 'running' and listed['mcp'] else None)(
@@ -213,9 +239,18 @@ claude_json = "{claude_json}"
         print('PASS the inventory lists names and states only; a skill holding a token and an SSE server '
               'cannot be shared')
 
+        # A person has no host Claude: what is shared reaches their machines'
+        # targets, which their worker asks the admin's proxy for.
+        ana_shop = machine_target(ana, people, 'ana', 'shop')
+        bo_shop = machine_target(bo, people, 'bo', 'shop')
+        ana_plugin = ana_shop / 'shared/plugin'
+        bo_plugin = bo_shop / 'shared/plugin'
         wait(lambda: mcp_of(ana_plugin) == {} and skills_of(ana_plugin) == [],
              lambda: f'ana\'s plugin is not empty before any pick:\n{log()}')
-        print('PASS nothing is shared until picked')
+        for path in (ana_shop, ana_shop / 'shared', ana_plugin):
+            assert path.stat().st_mode & 0o777 == 0o700, (path, oct(path.stat().st_mode))
+        print('PASS nothing is shared until picked: a person\'s machine target, made through her worker\'s '
+              'claude_target, starts empty and private')
 
         for item in ('skill:notes', 'mcp:stand', 'mcp:web', 'skill:leaky'):
             georgi.call('instance_share_item', {'name': 'ana', 'item': item, 'on': True})
@@ -226,27 +261,28 @@ claude_json = "{claude_json}"
         for secret in (MARK, BEARER, str(STAND_IN), str(port)):
             assert secret not in plugin_text, f'{secret} reached ana\'s plugin'
         assert skills_of(bo_plugin) in (None, []), 'bo got ana\'s picks'
-        sockets = {name: entry['args'][1] for name, entry in mcp_of(ana_plugin).items()}
-        stand = Bridge(sockets['stand'], envs['ana'])
+        entries = mcp_of(ana_plugin)
+        assert all(entry['command'] == '/usr/local/bin/muxscope' and entry['args'][0] == 'mcp-bridge'
+                   for entry in entries.values()), entries
+        sockets = {name: inside(ana_shop, entry['args'][1]) for name, entry in entries.items()}
+        wait(lambda: all(path.is_socket() for path in sockets.values()), 'the bridge sockets in ana\'s target')
+        stand = Bridge(sockets['stand'], ana_env)
         bridges.append(stand)
         assert stand.start()['result']['serverInfo']['name'] == 'stand-in'
         assert stand.tools() == ['ping']
         called = stand.call('tools/call', {'name': 'ping', 'arguments': {}})
         assert called['result']['content'][0]['text'] == f'STAND-RESULT-ping-{MARK}', called
-        webby = Bridge(sockets['web'], envs['ana'])
+        webby = Bridge(sockets['web'], ana_env)
         bridges.append(webby)
         webby.start()
         assert webby.tools() == ['web_tool']
         called = webby.call('tools/call', {'name': 'web_tool', 'arguments': {}})
         assert called['result']['content'][0]['text'] == 'STAND-RESULT-web_tool-http', called
-        print('PASS a picked skill is copied for ana and picked servers run as the admin, with the admin\'s '
-              'environment and headers, which never reach her side')
-
-        given = next(p for p in ana.call('providers')['providers'] if p['id'] == 'shared-tools')
-        assert given['origin'] == 'admin' and given['name'] == 'Shared by Georgi', given
-        assert sorted(item['id'] for item in given['items']) == ['mcp:stand', 'mcp:web', 'skill:notes'], given
-        assert all(item['actions'] == [] for item in given['items'])
-        print('PASS ana\'s Connections list what she is given, read-only')
+        target_text = b''.join(path.read_bytes() for path in ana_shop.rglob('*') if path.is_file())
+        for secret in (MARK, BEARER):
+            assert secret.encode() not in target_text, f'{secret} reached ana\'s target'
+        print('PASS a picked skill is copied into ana\'s machine target and picked servers run as the admin, '
+              'with the admin\'s environment and headers, which never reach her side')
 
         skill(skills, 'fresh', 'Written just now')
         wait(lambda: any(s['name'] == 'fresh' for s in georgi.call('share_items')['skills']),
@@ -273,20 +309,23 @@ claude_json = "{claude_json}"
         assert not any(s['name'] == 'web' for s in georgi.call('share_items')['mcp'])
         print('PASS a server the admin removes leaves ana: empty, refused, and gone from her plugin')
 
-        skill(scratch / 'ana/claude/skills', 'notes', 'Her own notes')
+        # Her worker says which names are her own (`shared_status`'s clashes):
+        # it reads the Claude folder its environment names.
+        skill(own_skills, 'notes', 'Her own notes')
         wait(lambda: skills_of(ana_plugin) == [], 'the admin\'s notes stayed beside ana\'s own', timeout=40)
-        shutil.rmtree(scratch / 'ana/claude/skills/notes')
+        shutil.rmtree(own_skills / 'notes')
         wait(lambda: skills_of(ana_plugin) == ['notes'], 'the admin\'s notes did not come back', timeout=40)
-        print('PASS ana\'s own skill of a name wins over the admin\'s')
+        print('PASS a name ana\'s worker says is her own wins over the admin\'s')
 
         georgi.call('instance_share_item', {'everyone': True, 'item': 'skill:linked', 'on': True})
         wait(lambda: skills_of(ana_plugin) == ['linked', 'notes'] and skills_of(bo_plugin) == ['linked'],
              lambda: f'everyone\'s pick: {skills_of(ana_plugin)} {skills_of(bo_plugin)}', timeout=15)
-        print('PASS everyone\'s picks reach every person; ana\'s own picks never reach bo')
+        assert mcp_of(bo_plugin) == {}, 'bo got ana\'s servers'
+        print('PASS everyone\'s picks reach every person\'s machines; ana\'s own picks never reach bo')
 
         reloaded = georgi.call('instance_reload', {'name': 'ana'}, timeout=60)
         assert reloaded['name'] == 'ana' and reloaded['sessions'] == [], reloaded
-        print('PASS a reload asked for ana answers (no session of hers runs)')
+        print('PASS a reload asked for ana answers (no machine of hers runs a session)')
 
         georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': False})
         georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:notes', 'on': False})
@@ -296,21 +335,19 @@ claude_json = "{claude_json}"
                     'list_changed once unshared', timeout=20)
         assert stand.tools() == []
         print('PASS unsharing takes it away from ana, her connected bridge included')
-        georgi.close()
-        ana.close()
+        for control in (georgi, ana, bo):
+            control.close()
     finally:
         for bridge in bridges:
             with contextlib.suppress(Exception):
                 bridge.close()
         stack.close()
         web.terminate()
-        for person in ('georgi', 'ana'):
-            subprocess.run(['tmux', '-S', str(tmux[person]), 'kill-server'], capture_output=True)
-        logs = ''.join(path.read_text(errors='replace') for path in scratch.glob('*.log'))
+        subprocess.run(['tmux', '-S', str(tmux), 'kill-server'], capture_output=True)
+        logs = ''.join(path.read_text(errors='replace') for path in scratch.rglob('*.log'))
         for secret in (MARK, BEARER, 'SECOND-MARK'):
             assert secret not in logs, f'{secret} reached a log'
-        for runtime_dir in runtime_dirs:
-            shutil.rmtree(runtime_dir, ignore_errors=True)
+        shutil.rmtree(runtime_dir, ignore_errors=True)
         if os.environ.get('SHARED_KEEP'):
             print('kept', scratch)
         else:
