@@ -28,7 +28,7 @@ enum Bench {
         var topic: [String: JSON] = [
             "id": .string("t\(index)"), "title": .string("Agent \(index) on the checkout"), "state": .string(state),
             "group": .string("g\(index % 20)"), "master": .bool(index == 0), "manager": false, "read": "0",
-            "created_ms": .number(1_700_000_000_000), "muted": false,
+            "created_ms": .number(1_700_000_000_000), "muted": false, "reload_pending": false,
         ]
         if tools > 0 {
             topic["tools"] = .array((0..<tools).map { ["name": "Bash", "detail": .string("cargo test -p crate\($0)")] })
