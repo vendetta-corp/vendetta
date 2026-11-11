@@ -156,6 +156,29 @@ pub fn validate(config: &Config) -> Result<()> {
             );
         }
     }
+    // A person's Muxscope serves their apps and machines only: nothing that
+    // works on the host's terminals or desktop, nor the admin's own services.
+    if config.person.is_some() {
+        for name in [
+            HUD_KITTY,
+            DICTATION,
+            HUD,
+            HOST_KITTY,
+            muxscope_protocol::HOST_TMUX,
+            SHORTCUTS,
+            WEBHOOKS,
+            crate::claude_proxy::PLUGIN,
+            crate::tailnet::PLUGIN,
+        ] {
+            ensure!(
+                config
+                    .plugins
+                    .get(name)
+                    .is_none_or(|plugin| !plugin.enabled),
+                "plugins.{name}: a person's Muxscope runs no {name}"
+            );
+        }
+    }
     if let Some(plugin) = config.plugins.get(muxscope_protocol::HOST_TMUX) {
         plugin
             .settings::<muxscope_protocol::HostTmux>()

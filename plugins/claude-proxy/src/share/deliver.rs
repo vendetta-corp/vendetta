@@ -11,8 +11,8 @@
 //! shared/state.json               what changed: {skills, mcp} digests
 //! ```
 //!
-//! In an instance's folder everything is readable by its group (setgid
-//! folders, never chmodded); in the admin's own, private.
+//! Everything is private: only the account's own processes and the one
+//! container it is mounted into read it.
 use super::inventory::{Server, Skill, hex};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
@@ -30,8 +30,6 @@ pub const PLUGIN_NAME: &str = "shared";
 pub struct Place<'a> {
     pub dir: &'a Path,
     pub inside: &'a Path,
-    /// The admin's own target: private modes.
-    pub own: bool,
     /// The `muxscope` executable as the target's processes see it.
     pub bridge: &'a Path,
 }
@@ -65,27 +63,22 @@ pub fn digests(skills: &[&Skill], servers: &[&Server]) -> (String, String) {
     )
 }
 
-fn folder(path: &Path, own: bool) -> Result<()> {
+fn folder(path: &Path) -> Result<()> {
     if path.is_dir() {
         return Ok(());
     }
     if let Some(parent) = path.parent() {
-        folder(parent, own)?;
+        folder(parent)?;
     }
     std::fs::DirBuilder::new()
-        .mode(if own { 0o700 } else { 0o750 })
+        .mode(0o700)
         .create(path)
         .or_else(|error| if path.is_dir() { Ok(()) } else { Err(error) })
         .with_context(|| format!("Make {}", path.display()))
 }
 
-fn file_mode(own: bool, executable: bool) -> u32 {
-    match (own, executable) {
-        (true, false) => 0o600,
-        (true, true) => 0o700,
-        (false, false) => 0o640,
-        (false, true) => 0o750,
-    }
+fn file_mode(executable: bool) -> u32 {
+    if executable { 0o700 } else { 0o600 }
 }
 
 /// Writes `path` whole, through a temporary file beside it.
@@ -120,9 +113,9 @@ fn store(place: &Place, skill: &Skill) -> Result<String> {
     }
     let temporary = store.join(format!(".tmp-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temporary);
-    folder(&temporary, place.own)?;
+    folder(&temporary)?;
     for relative in &skill.folders {
-        folder(&temporary.join(relative), place.own)?;
+        folder(&temporary.join(relative))?;
     }
     for file in &skill.files {
         let content = std::fs::read(&file.source)
@@ -130,9 +123,9 @@ fn store(place: &Place, skill: &Skill) -> Result<String> {
         // The content must be what was scanned.
         let target = temporary.join(&file.relative);
         if let Some(parent) = target.parent() {
-            folder(parent, place.own)?;
+            folder(parent)?;
         }
-        write(&target, &content, file_mode(place.own, file.executable))?;
+        write(&target, &content, file_mode(file.executable))?;
     }
     match std::fs::rename(&temporary, &destination) {
         Ok(()) => Ok(name),
@@ -164,9 +157,9 @@ fn link(place: &Place, skill: &str, stored: &str) -> Result<()> {
 pub fn sync(place: &Place, skills: &[&Skill], servers: &[&Server]) -> Result<(String, String)> {
     let root = place.root();
     for sub in ["plugin/.claude-plugin", "plugin/skills", "store", "mcp"] {
-        folder(&root.join(sub), place.own)?;
+        folder(&root.join(sub))?;
     }
-    let mode = file_mode(place.own, false);
+    let mode = file_mode(false);
     let manifest = json!({
         "name": PLUGIN_NAME,
         "version": "1.0.0",
@@ -281,7 +274,6 @@ mod tests {
         let place = Place {
             dir: target.path(),
             inside: Path::new("/run/muxscope-claude"),
-            own: true,
             bridge: Path::new("/usr/local/bin/muxscope"),
         };
         let one = skill(source.path(), "one", "---\ndescription: one\n---\n");

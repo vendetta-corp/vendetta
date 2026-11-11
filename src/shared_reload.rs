@@ -32,22 +32,12 @@ const NOTES: usize = 64;
 /// How long after a request the host follows its machines' reloads.
 const FOLLOW: Duration = Duration::from_secs(24 * 3600);
 
-/// This worker's shared folder, if its Claude loads one: a machine's mount,
-/// an instance's host folder, or the test seam's stand-in for it.
+/// This worker's shared folder, if its Claude loads one: only a machine's
+/// mount. The admin's Claude has its own; a person's run only in machines.
 pub fn local_dir() -> Option<PathBuf> {
-    if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
-        return Some(Path::new(crate::claude_proxy::MOUNT).join("shared"));
-    }
-    if std::env::var_os(crate::peers::identity::TEST_ENV).is_some() {
-        let directory =
-            crate::peers::identity::directory(&muxscope_protocol::state_directory(), None).ok()?;
-        return (!directory.me.admin)
-            .then(|| crate::claude_proxy::instance_host_dir(&directory.me.name).join("shared"));
-    }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    crate::claude_proxy::is_instance(&home)
-        .then(|| crate::claude_proxy::instance_host_dir(&crate::peers::identity::own_name()))
-        .map(|dir| dir.join("shared"))
+    std::env::var_os(crate::machines::INSIDE_ENV)
+        .is_some()
+        .then(|| Path::new(crate::claude_proxy::MOUNT).join("shared"))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

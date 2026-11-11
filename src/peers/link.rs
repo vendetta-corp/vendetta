@@ -40,8 +40,6 @@ pub enum State {
     Linked,
     #[default]
     Unreachable,
-    /// Another user holds the socket name: nothing goes there.
-    Squatted,
 }
 
 /// What a person's worker last listed of what it shares with this one.
@@ -161,18 +159,9 @@ impl Link {
     }
 
     /// A new connection to this person's worker, checked to be theirs.
-    fn connect(&self, me: &str, claimed: bool) -> Result<Client, State> {
+    fn connect(&self, me: &str) -> Result<Client, State> {
         let person = self.person.lock().unwrap().clone();
         let stream = super::serve::connect(&person.socket).map_err(|_| State::Unreachable)?;
-        let (_, uid) = muxscope_protocol::process::peer(&stream).map_err(|_| State::Unreachable)?;
-        let expected = if claimed {
-            super::identity::current_uid()
-        } else {
-            person.uid
-        };
-        if uid != expected {
-            return Err(State::Squatted);
-        }
         Client::over_bounded(stream, &format!("peer:{me}"), REFRESH_CALL, MAX_FRAME)
             .map_err(|_| State::Unreachable)
     }
@@ -214,13 +203,12 @@ impl Link {
     /// end by closing it.
     pub fn connect_fresh(&self, peers: &Peers) -> Result<Client> {
         let directory = peers.directory();
-        self.connect(&directory.me.name, directory.claimed)
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "peer_unreachable: {}'s Muxscope cannot be reached",
-                    self.person.lock().unwrap().display_name
-                )
-            })
+        self.connect(&directory.me.name).map_err(|_| {
+            anyhow::anyhow!(
+                "peer_unreachable: {}'s Muxscope cannot be reached",
+                self.person.lock().unwrap().display_name
+            )
+        })
     }
 
     fn lease(&self, peers: &Peers) -> Result<Client> {
@@ -230,18 +218,13 @@ impl Link {
             return Ok(client);
         }
         let directory = peers.directory();
-        self.connect(&directory.me.name, directory.claimed)
-            .map_err(|state| {
-                anyhow::anyhow!(
-                    "peer_unreachable: {}'s Muxscope cannot be reached{}",
-                    self.person.lock().unwrap().display_name,
-                    if state == State::Squatted {
-                        " (another user holds its socket)"
-                    } else {
-                        ""
-                    }
-                )
-            })
+        self.connect(&directory.me.name).map_err(|state| {
+            let _ = state;
+            anyhow::anyhow!(
+                "peer_unreachable: {}'s Muxscope cannot be reached",
+                self.person.lock().unwrap().display_name,
+            )
+        })
     }
 }
 
@@ -310,7 +293,7 @@ fn run(peers: &Arc<Peers>, link: &Arc<Link>) {
             return;
         }
         let directory = peers.directory();
-        match link.connect(&directory.me.name, directory.claimed) {
+        match link.connect(&directory.me.name) {
             Ok(client) => {
                 backoff = Duration::from_secs(1);
                 let result = linked(peers, link, &client, &heartbeat);
@@ -327,13 +310,9 @@ fn run(peers: &Arc<Peers>, link: &Arc<Link>) {
 }
 
 impl State {
-    /// What a link that just ended is: unreachable, unless squatted.
+    /// What a link that just ended is.
     fn min_down(self) -> State {
-        if self == State::Squatted {
-            State::Squatted
-        } else {
-            State::Unreachable
-        }
+        State::Unreachable
     }
 }
 
@@ -416,8 +395,8 @@ fn linked(
     }
 }
 
-/// The admin's Claude proxy serves each instance's machines: their names,
-/// as the instance lists them, become targets for its uid.
+/// The admin's Claude proxy serves each person's machines: their names,
+/// as their worker lists them over its own socket, become their targets.
 fn claude_targets(peers: &Peers, link: &Link, client: &Client) {
     let person = link.person.lock().unwrap().clone();
     if !peers.directory().me.admin || person.admin {
@@ -432,7 +411,7 @@ fn claude_targets(peers: &Peers, link: &Link, client: &Client) {
         .flatten()
         .filter_map(|project| project["machine"]["name"].as_str().map(str::to_owned))
         .collect();
-    if crate::claude_proxy::set_instance_machines(&person.name, person.uid, machines) {
+    if crate::claude_proxy::set_instance_machines(&person.name, machines) {
         (peers.context.publish)(&Event::ClaudeProxyTargets);
     }
 }
@@ -572,7 +551,6 @@ mod tests {
         let bob = Person {
             name: "bob".into(),
             display_name: "Bob".into(),
-            uid: 1002,
             admin: false,
             socket: "s".into(),
         };

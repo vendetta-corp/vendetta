@@ -59,6 +59,15 @@ pub(crate) fn config_path() -> Option<&'static Path> {
         .and_then(|config| config.path.as_deref())
 }
 
+/// The Master's project as configured, whatever the server: a person's is
+/// their `master` container project.
+pub(crate) fn project_name() -> Option<String> {
+    CONFIGURATION
+        .get()
+        .map(|config| config.project.clone())
+        .filter(|project| !project.is_empty())
+}
+
 pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
     let Some(config) = CONFIGURATION.get() else {
         return Ok(None);

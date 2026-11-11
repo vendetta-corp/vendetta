@@ -1,6 +1,6 @@
-//! People and shares between instances on this computer (docs/protocol.md,
-//! "People and shares"). Each worker listens on one abstract Unix socket,
-//! answers other people's workers a fixed set of calls about what it shares
+//! People and shares on this computer (docs/protocol.md, "People and
+//! shares"). Each worker serves one Unix socket per person it knows, which
+//! names the caller, answers other people's workers a fixed set of calls about what it shares
 //! with them (`serve`), links to theirs (`link`), and lists what they share
 //! beside its own (`route`). `shares` is what this person shares; `identity`
 //! is who is who.
@@ -39,6 +39,8 @@ pub struct Peers {
     pub state: PathBuf,
     directory: Mutex<identity::Directory>,
     pub links: link::Links,
+    listeners: serve::Listeners,
+    admitted: Mutex<Option<Arc<Mutex<serve::Admitted>>>>,
 }
 
 static PEERS: OnceLock<Arc<Peers>> = OnceLock::new();
@@ -55,7 +57,7 @@ impl Peers {
 
     /// Takes a directory the admin's link sent: an instance's only source of
     /// people other than the admin.
-    pub fn take_directory(&self, sent: Vec<identity::Person>) {
+    pub fn take_directory(self: &Arc<Self>, sent: Vec<identity::Person>) {
         if identity::save_sent(&self.state, &sent).is_err() {
             eprintln!("People from the admin not saved");
         }
@@ -64,7 +66,7 @@ impl Peers {
 
     /// Reads the directory again (the registry or the admin's last), and
     /// links anyone new.
-    pub fn reload(&self) {
+    pub fn reload(self: &Arc<Self>) {
         let display = display_name_setting();
         match identity::directory(&self.state, display.as_deref()) {
             Ok(directory) => {
@@ -84,6 +86,7 @@ impl Peers {
                 *self.directory.lock().unwrap() = directory;
                 if changed {
                     (self.context.publish)(&Event::People);
+                    serve::resync(self);
                     self.links.sync(self);
                 }
             }
@@ -103,12 +106,6 @@ pub fn start(context: Context) -> Option<Arc<Peers>> {
     if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
         return None;
     }
-    if std::env::var_os(identity::TEST_ENV).is_some() {
-        eprintln!(
-            "{} is set: peers name themselves, as only tests may let them",
-            identity::TEST_ENV
-        );
-    }
     let state = muxscope_protocol::state_directory();
     let display = display_name_setting();
     let directory = match identity::directory(&state, display.as_deref()) {
@@ -123,12 +120,14 @@ pub fn start(context: Context) -> Option<Arc<Peers>> {
         state,
         directory: Mutex::new(directory),
         links: link::Links::default(),
+        listeners: serve::Listeners::default(),
+        admitted: Mutex::new(None),
     });
     if PEERS.set(peers.clone()).is_err() {
         return PEERS.get().cloned();
     }
     if let Err(error) = serve::listen(peers.clone()) {
-        eprintln!("Instance link socket unavailable: {error:#}");
+        eprintln!("Link sockets unavailable: {error:#}");
     }
     peers.links.sync(&peers);
     link::supervise(peers.clone());

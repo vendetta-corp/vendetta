@@ -1,0 +1,289 @@
+//! A person on this computer: a Muxscope worker, its state, and an app port,
+//! all under the admin's Linux account, whose agents run only in their
+//! container projects. The admin's `muxscope instance` makes the layout here;
+//! the `muxscope-person-*@NAME` units run `muxscope person NAME …` in it.
+//!
+//! ```text
+//! <admin state>/people/NAME/          0700
+//!   state/      XDG_STATE_HOME: their worker's whole state
+//!   config/     XDG_CONFIG_HOME: config/muxscope/config.toml
+//!   targets/    their machines' Claude proxy targets (machines/M)
+//! <admin runtime>/muxscope/people/NAME/   their XDG_RUNTIME_DIR
+//! <admin runtime>/muxscope/links/S/C.sock the socket worker S serves caller C on
+//! ```
+//!
+//! A worker is a person's when its config has `[person]`, which the admin
+//! writes. Only Muxscope's own processes run on the host under this account;
+//! people's code runs in containers, which see none of these folders, so the
+//! socket a call arrives on says who makes it.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// `[person]` in a person's config.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// Their name: the admin's registry's.
+    pub name: String,
+    /// The admin's name, whose worker they link to.
+    pub admin: String,
+    /// Their folder, `<admin state>/people/NAME`.
+    pub root: PathBuf,
+    /// Where every worker's link sockets are.
+    pub links: PathBuf,
+}
+
+impl Settings {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            muxscope_protocol::valid_person_name(&self.name),
+            "[person] name is not a person's name"
+        );
+        ensure!(
+            !self.admin.is_empty() && !self.admin.contains('/'),
+            "[person] admin is not a name"
+        );
+        ensure!(
+            self.root.is_absolute() && self.links.is_absolute(),
+            "[person] root and links must be absolute"
+        );
+        Ok(())
+    }
+
+    /// Their machines' Claude proxy target folder.
+    pub fn machine_target(&self, machine: &str) -> PathBuf {
+        machine_target(&self.root, machine)
+    }
+}
+
+/// `[people]` in the admin's config: what each person's machines may use,
+/// and whether each person gets a Master.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    /// Make each person's Master: an agent in their `master` container project.
+    pub master: bool,
+    /// Each machine's memory, as `podman run --memory` takes it.
+    pub memory: String,
+    /// Each machine's CPUs.
+    pub cpus: f64,
+    /// Each machine's processes.
+    pub pids: u32,
+    /// Machines per person.
+    pub machines: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            master: true,
+            memory: "2g".into(),
+            cpus: 2.0,
+            pids: 1024,
+            machines: 5,
+        }
+    }
+}
+
+impl Limits {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            crate::machines::memory_bytes(&self.memory).is_some_and(|bytes| bytes >= 128 << 20),
+            "[people] memory must be at least 128m, as 512m or 2g"
+        );
+        ensure!(
+            self.cpus > 0.0 && self.cpus <= 1024.0,
+            "[people] cpus must be above 0"
+        );
+        ensure!(self.pids >= 64, "[people] pids must be at least 64");
+        ensure!(
+            (1..=64).contains(&self.machines),
+            "[people] machines must be 1..64"
+        );
+        Ok(())
+    }
+}
+
+/// This worker's `[person]`, read once from its config: `None` for the admin
+/// and anyone else.
+pub fn current() -> Option<&'static Settings> {
+    static CURRENT: OnceLock<Option<Settings>> = OnceLock::new();
+    CURRENT
+        .get_or_init(|| {
+            let config = crate::config::Config::load(None).ok()?;
+            config.person
+        })
+        .as_ref()
+}
+
+/// Whether this worker is a person's.
+pub fn is_person() -> bool {
+    current().is_some()
+}
+
+/// The refusal for anything a person's worker never does on the host.
+pub fn refuse_host(what: &str) -> Result<()> {
+    if let Some(person) = current() {
+        bail!(
+            "contained: {}'s agents run only in their container projects; {what} needs one",
+            person.name
+        );
+    }
+    Ok(())
+}
+
+pub fn people_root(admin_state: &Path) -> PathBuf {
+    admin_state.join("people")
+}
+
+pub fn root(admin_state: &Path, name: &str) -> PathBuf {
+    people_root(admin_state).join(name)
+}
+
+pub fn state_home(root: &Path) -> PathBuf {
+    root.join("state")
+}
+
+/// Their state directory, as `muxscope_protocol::state_directory` gives it
+/// in their worker.
+pub fn state_directory(root: &Path) -> PathBuf {
+    state_home(root).join("muxscope")
+}
+
+pub fn config_home(root: &Path) -> PathBuf {
+    root.join("config")
+}
+
+pub fn config_file(root: &Path) -> PathBuf {
+    config_home(root).join("muxscope/config.toml")
+}
+
+pub fn machine_target(root: &Path, machine: &str) -> PathBuf {
+    root.join("targets/machines").join(machine)
+}
+
+/// Every worker's link sockets: `<runtime>/muxscope/links`.
+pub fn links_root(admin_runtime: &Path) -> PathBuf {
+    admin_runtime.join("muxscope/links")
+}
+
+/// A person's `XDG_RUNTIME_DIR`.
+pub fn runtime(admin_runtime: &Path, name: &str) -> PathBuf {
+    admin_runtime.join("muxscope/people").join(name)
+}
+
+/// The socket `server`'s worker serves `caller` on.
+pub fn link_socket(links: &Path, server: &str, caller: &str) -> PathBuf {
+    links.join(server).join(format!("{caller}.sock"))
+}
+
+/// The admin's `XDG_CONFIG_HOME` (empty when unset), which Podman reads
+/// its configuration from in a person's worker.
+pub const ADMIN_CONFIG_HOME: &str = "MUXSCOPE_ADMIN_CONFIG_HOME";
+
+/// The admin's runtime directory, which the layout needs.
+pub fn admin_runtime() -> Result<PathBuf> {
+    muxscope_protocol::runtime_directory().context("XDG_RUNTIME_DIR is not set")
+}
+
+/// `muxscope person NAME CMD…`: runs `muxscope CMD…` as NAME's worker, in
+/// their folders. The units run it; so do tests.
+pub fn run(name: &str, command: &[String]) -> Result<()> {
+    ensure!(
+        muxscope_protocol::valid_person_name(name),
+        "Not a person's name: {name}"
+    );
+    ensure!(
+        !is_person(),
+        "A person's Muxscope cannot start another person's"
+    );
+    let admin_state = muxscope_protocol::state_directory();
+    let registry = crate::instances::registry::Store::peek(&admin_state)?;
+    let entry = registry
+        .get(name)
+        .with_context(|| format!("{name} is not a person Muxscope added"))?;
+    ensure!(
+        entry.state != crate::instances::registry::State::Removing,
+        "{name} is being removed"
+    );
+    let root = root(&admin_state, name);
+    let config = config_file(&root);
+    ensure!(
+        config.is_file(),
+        "{name}'s configuration {} is missing",
+        config.display()
+    );
+    let runtime = runtime(&admin_runtime()?, name);
+    muxscope_protocol::private_state_directory(&runtime)?;
+    // `messaging …` is their messaging plugin's own command, beside this one.
+    let (program, args) = match command.split_first() {
+        Some((first, rest)) if first == "messaging" => {
+            (crate::plugins::sibling("muxscope-messaging")?, rest)
+        }
+        _ => (std::env::current_exe()?, command),
+    };
+    let mut child = std::process::Command::new(program);
+    child
+        .args(args)
+        // Podman reads its own configuration from the admin's folders.
+        .env(
+            ADMIN_CONFIG_HOME,
+            std::env::var_os("XDG_CONFIG_HOME").unwrap_or_default(),
+        )
+        .env("XDG_STATE_HOME", state_home(&root))
+        .env("XDG_CONFIG_HOME", config_home(&root))
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env_remove(muxscope_protocol::CONFIG_ENV)
+        .env_remove(muxscope_protocol::SOCKET_ENV)
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .current_dir(&root);
+    use std::os::unix::process::CommandExt;
+    Err(child.exec()).context("Start the person's Muxscope")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_layout_is_under_the_admins_folders() {
+        let root = root(Path::new("/s/muxscope"), "ana");
+        assert_eq!(root, Path::new("/s/muxscope/people/ana"));
+        assert_eq!(
+            state_directory(&root),
+            Path::new("/s/muxscope/people/ana/state/muxscope")
+        );
+        assert_eq!(
+            config_file(&root),
+            Path::new("/s/muxscope/people/ana/config/muxscope/config.toml")
+        );
+        assert_eq!(
+            machine_target(&root, "pinebox"),
+            Path::new("/s/muxscope/people/ana/targets/machines/pinebox")
+        );
+        let links = links_root(Path::new("/run/user/1000"));
+        assert_eq!(
+            link_socket(&links, "ana", "georgi"),
+            Path::new("/run/user/1000/muxscope/links/ana/georgi.sock")
+        );
+    }
+
+    #[test]
+    fn limits_default_and_check() {
+        let limits = Limits::default();
+        limits.validate().unwrap();
+        assert_eq!((limits.cpus, limits.pids, limits.machines), (2.0, 1024, 5));
+        assert!(
+            Limits {
+                machines: 0,
+                ..Limits::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+}

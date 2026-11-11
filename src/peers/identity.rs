@@ -1,25 +1,22 @@
 //! Who this worker's person is, and whom it knows: the admin from its
-//! registry, an instance from its stamp and the directory the admin's link
-//! sends. A peer is always named by its uid, never by what it says, except
-//! under the test seam, where every worker runs as the same user.
+//! registry, a person from their `[person]` and the directory the admin's
+//! link sends. Every worker runs under the admin's account, so a peer is named
+//! by the socket it called on (`links/SERVER/CALLER.sock`), never by what it
+//! says nor by its uid.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-
-/// The hidden variable that stands in for distinct uids in tests: a JSON
-/// [`TestSeam`]. Read only when set; the worker says so at start.
-pub const TEST_ENV: &str = "MUXSCOPE_PEER_TEST";
 
 /// One person on this computer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     pub name: String,
     pub display_name: String,
-    pub uid: u32,
     pub admin: bool,
-    /// The abstract socket name its worker listens on.
-    pub socket: String,
+    /// The socket this worker calls them on; never sent.
+    #[serde(skip)]
+    pub socket: PathBuf,
 }
 
 /// This worker's person and everyone else it knows.
@@ -27,16 +24,11 @@ pub struct Person {
 pub struct Directory {
     pub me: Person,
     pub people: Vec<Person>,
-    /// Peers identify themselves by name (the test seam): same-uid processes
-    /// are never a boundary, so this only stands in for distinct users.
-    pub claimed: bool,
+    /// Every worker's link sockets.
+    pub links: PathBuf,
 }
 
 impl Directory {
-    pub fn by_uid(&self, uid: u32) -> Option<&Person> {
-        self.people.iter().find(|person| person.uid == uid)
-    }
-
     pub fn by_name(&self, name: &str) -> Option<&Person> {
         self.people.iter().find(|person| person.name == name)
     }
@@ -48,24 +40,16 @@ impl Directory {
             .find(|person| person.name == name)
             .map(|person| person.display_name.as_str())
     }
-}
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TestSeam {
-    me: String,
-    people: Vec<TestPerson>,
-}
+    /// The socket this worker serves `caller` on.
+    pub fn serving(&self, caller: &str) -> PathBuf {
+        crate::person::link_socket(&self.links, &self.me.name, caller)
+    }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TestPerson {
-    name: String,
-    #[serde(default)]
-    display_name: Option<String>,
-    #[serde(default)]
-    admin: bool,
-    socket: String,
+    /// The folder of this worker's link sockets.
+    pub fn serving_folder(&self) -> PathBuf {
+        self.links.join(&self.me.name)
+    }
 }
 
 pub fn current_uid() -> u32 {
@@ -103,131 +87,105 @@ pub fn own_name() -> String {
     user_name(uid).unwrap_or_else(|| format!("uid{uid}"))
 }
 
-pub fn socket_name(uid: u32) -> String {
-    format!("muxscope-peer-{uid}")
-}
-
-/// The stamp an instance's `setup` writes, in this user's home.
-fn stamp(home: &Path) -> Result<Option<crate::instances::setup::Stamp>> {
-    let path = home.join(crate::instances::setup::STAMP);
-    if !path.exists() {
-        return Ok(None);
-    }
-    crate::instances::setup::Stamp::read(home).map(Some)
-}
-
 /// Where an instance keeps the directory its admin last sent.
 pub fn people_path(state: &Path) -> PathBuf {
     state.join("people.json")
 }
 
-/// This worker's directory, from the test seam, else the stamp and the
-/// admin's last directory, else the registry.
+/// This worker's directory: a person's from their `[person]` and the
+/// admin's last directory, else the admin's from the registry.
 pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> {
-    if let Some(seam) = std::env::var_os(TEST_ENV) {
-        return seam_directory(seam.to_str().context("MUXSCOPE_PEER_TEST is not UTF-8")?);
+    if let Some(settings) = crate::person::current() {
+        return Ok(person_directory(state, settings));
     }
-    let uid = current_uid();
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    match stamp(&home)? {
-        Some(stamp) => {
-            let name = stamp.name.clone().unwrap_or_else(own_name);
-            let mut people = Vec::new();
-            if let Some(admin) = &stamp.admin {
-                people.push(Person {
-                    name: admin.name.clone(),
-                    display_name: admin.name.clone(),
-                    uid: admin.uid,
-                    admin: true,
-                    socket: socket_name(admin.uid),
-                });
-            }
-            let mut me_display = name.clone();
-            if let Ok(raw) = std::fs::read(people_path(state))
-                && let Ok(sent) = serde_json::from_slice::<Vec<Person>>(&raw)
-            {
-                merge_sent(&mut people, &mut me_display, uid, sent);
-            }
-            Ok(Directory {
-                me: Person {
-                    name,
-                    display_name: me_display,
-                    uid,
-                    admin: false,
-                    socket: socket_name(uid),
-                },
-                people,
-                claimed: false,
-            })
-        }
-        None => {
-            let name = own_name();
-            let registry = crate::instances::registry::Store::peek(state)?;
-            let people = registry
-                .instances
-                .iter()
-                .filter(|instance| {
-                    instance.state == crate::instances::registry::State::Ready
-                        && muxscope_protocol::valid_person_name(&instance.name)
-                })
-                .filter_map(|instance| {
-                    let uid = instance.uid?;
-                    Some(Person {
-                        name: instance.name.clone(),
-                        display_name: instance
-                            .display_name
-                            .clone()
-                            .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
-                            .unwrap_or_else(|| instance.name.clone()),
-                        uid,
-                        admin: false,
-                        socket: socket_name(uid),
-                    })
-                })
-                .collect();
-            Ok(Directory {
-                me: Person {
-                    display_name: display_name
-                        .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
-                        .map_or_else(|| name.clone(), str::to_owned),
-                    name,
-                    uid,
-                    admin: true,
-                    socket: socket_name(uid),
-                },
-                people,
-                claimed: false,
-            })
-        }
+    let name = own_name();
+    let links = crate::person::links_root(&crate::person::admin_runtime()?);
+    let registry = crate::instances::registry::Store::peek(state)?;
+    let people = registry
+        .instances
+        .iter()
+        .filter(|instance| {
+            instance.state == crate::instances::registry::State::Ready
+                && muxscope_protocol::valid_person_name(&instance.name)
+                && instance.name != name
+        })
+        .map(|instance| Person {
+            socket: crate::person::link_socket(&links, &instance.name, &name),
+            name: instance.name.clone(),
+            display_name: instance
+                .display_name
+                .clone()
+                .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
+                .unwrap_or_else(|| instance.name.clone()),
+            admin: false,
+        })
+        .collect();
+    Ok(Directory {
+        me: Person {
+            display_name: display_name
+                .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
+                .map_or_else(|| name.clone(), str::to_owned),
+            socket: PathBuf::new(),
+            name,
+            admin: true,
+        },
+        people,
+        links,
+    })
+}
+
+fn person_directory(state: &Path, settings: &crate::person::Settings) -> Directory {
+    let me = &settings.name;
+    let mut people = vec![Person {
+        name: settings.admin.clone(),
+        display_name: settings.admin.clone(),
+        admin: true,
+        socket: crate::person::link_socket(&settings.links, &settings.admin, me),
+    }];
+    let mut me_display = me.clone();
+    if let Ok(raw) = std::fs::read(people_path(state))
+        && let Ok(sent) = serde_json::from_slice::<Vec<Person>>(&raw)
+    {
+        merge_sent(&mut people, &mut me_display, me, sent);
+    }
+    for person in &mut people {
+        person.socket = crate::person::link_socket(&settings.links, &person.name, me);
+    }
+    Directory {
+        me: Person {
+            name: me.clone(),
+            display_name: me_display,
+            admin: false,
+            socket: PathBuf::new(),
+        },
+        people,
+        links: settings.links.clone(),
     }
 }
 
-/// Takes the admin's directory into an instance's: everyone else, and the
-/// names it gives, but never a uid the admin's record and this one disagree
-/// on, nor this person's own uid for anyone else.
-fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, uid: u32, sent: Vec<Person>) {
+/// Takes the admin's directory into a person's: everyone else, and the
+/// names it gives; never another admin, nor anyone in place of one known.
+fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent: Vec<Person>) {
     for person in sent {
-        if !muxscope_protocol::valid_person_name(&person.name)
-            || !muxscope_protocol::sharing::valid_display_name(&person.display_name)
-        {
+        if !muxscope_protocol::sharing::valid_display_name(&person.display_name) {
             continue;
         }
-        if person.uid == uid {
+        if person.name == me {
             *me_display = person.display_name;
             continue;
         }
-        if let Some(known) = people.iter_mut().find(|known| known.uid == person.uid) {
-            if known.admin && known.name == person.name {
+        if let Some(known) = people.iter_mut().find(|known| known.name == person.name) {
+            if known.admin {
                 known.display_name = person.display_name;
             }
             continue;
         }
-        if people.iter().any(|known| known.name == person.name) {
+        if !muxscope_protocol::valid_person_name(&person.name) {
             continue;
         }
         people.push(Person {
             admin: false,
-            socket: socket_name(person.uid),
+            socket: PathBuf::new(),
             ..person
         });
     }
@@ -242,65 +200,36 @@ pub fn save_sent(state: &Path, sent: &[Person]) -> Result<()> {
     )
 }
 
-fn seam_directory(raw: &str) -> Result<Directory> {
-    let seam: TestSeam = serde_json::from_str(raw).context("Invalid MUXSCOPE_PEER_TEST")?;
-    let uid = current_uid();
-    let mut me = None;
-    let mut people = Vec::new();
-    for person in seam.people {
-        let entry = Person {
-            display_name: person.display_name.unwrap_or_else(|| person.name.clone()),
-            name: person.name,
-            uid,
-            admin: person.admin,
-            socket: person.socket,
-        };
-        if entry.name == seam.me {
-            me = Some(entry);
-        } else {
-            people.push(entry);
-        }
-    }
-    Ok(Directory {
-        me: me.context("MUXSCOPE_PEER_TEST lists no `me`")?,
-        people,
-        claimed: true,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn person(name: &str, uid: u32, admin: bool) -> Person {
+    fn person(name: &str, admin: bool) -> Person {
         Person {
             name: name.into(),
             display_name: name.to_uppercase(),
-            uid,
             admin,
-            socket: socket_name(uid),
+            socket: PathBuf::new(),
         }
     }
 
     #[test]
-    fn an_instance_takes_names_from_its_admin_but_never_its_uids() {
-        let mut people = vec![person("georgi", 1000, true)];
+    fn a_person_takes_names_from_their_admin_but_never_another_admin() {
+        let mut people = vec![person("georgi", true)];
         let mut me = "ana".to_string();
         merge_sent(
             &mut people,
             &mut me,
-            1001,
+            "ana",
             vec![
-                person("georgi", 1000, false),
-                person("ana", 1001, false),
-                person("bob", 1002, false),
-                // Another name for the admin's uid, or a known name on
-                // another uid, never replaces what is known.
-                person("mallory", 1000, false),
-                person("bob", 1003, false),
+                person("georgi", false),
+                person("ana", false),
+                person("bob", false),
+                person("bob", false),
+                person("mallory", true),
                 Person {
                     display_name: "Bad\"Name".into(),
-                    ..person("eve", 1004, false)
+                    ..person("eve", false)
                 },
             ],
         );
@@ -308,26 +237,21 @@ mod tests {
         assert_eq!(
             people,
             vec![
-                Person {
-                    display_name: "GEORGI".into(),
-                    ..person("georgi", 1000, true)
-                },
-                person("bob", 1002, false),
+                person("georgi", true),
+                person("bob", false),
+                person("mallory", false)
             ]
         );
     }
 
     #[test]
-    fn the_seam_names_each_worker() {
-        let directory = seam_directory(
-            r#"{"me":"ana","people":[{"name":"georgi","admin":true,"socket":"t-g"},
-                {"name":"ana","display_name":"Ana","socket":"t-a"}]}"#,
-        )
+    fn sockets_are_never_sent() {
+        let sent = serde_json::to_value(Person {
+            socket: "/run/x.sock".into(),
+            ..person("ana", false)
+        })
         .unwrap();
-        assert_eq!(directory.me.display_name, "Ana");
-        assert!(directory.claimed);
-        assert!(directory.by_name("georgi").unwrap().admin);
-        assert_eq!(directory.by_name("georgi").unwrap().socket, "t-g");
+        assert!(sent.get("socket").is_none());
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub const TMUX_NAME: &str = "muxscope";
 pub const HOME: &str = "/home/agent";
 pub const LABEL_MACHINE: &str = "dev.muxscope.machine";
 pub const LABEL_INSTANCE: &str = "dev.muxscope.instance";
+/// A person's machines also carry their name.
+pub const LABEL_PERSON: &str = "dev.muxscope.person";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -43,6 +45,11 @@ pub struct Settings {
     pub runtime_path: Option<PathBuf>,
     pub image: String,
     pub memory: String,
+    /// Each machine's CPUs and processes, when limited.
+    pub cpus: Option<f64>,
+    pub pids: Option<u32>,
+    /// The most container projects, when limited.
+    pub max_projects: Option<usize>,
     pub prefix: String,
     /// How machines' Claude reaches the admin's Claude proxy.
     pub claude_proxy: ProxyMode,
@@ -80,6 +87,9 @@ impl Default for Settings {
             runtime_path: None,
             image: "muxscope-machine".into(),
             memory: "2g".into(),
+            cpus: None,
+            pids: None,
+            max_projects: None,
             prefix: "muxscope-".into(),
             claude_proxy: ProxyMode::Socket,
             checkouts: "~/projects".into(),
@@ -175,8 +185,9 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
             !RESERVED.contains(&name.as_str()),
             "{name}: that name is one of Muxscope's own files there"
         );
+        // A person's Master runs in its own machine; the admin's on the host.
         ensure!(
-            name != master_project,
+            name != master_project || crate::person::is_person(),
             "{name}: the Master's project cannot be a machine"
         );
         ensure!(
@@ -203,8 +214,13 @@ pub struct Machine {
     pub directory: PathBuf,
     pub memory: String,
     /// The Claude proxy target's folder, mounted at /run/muxscope-claude;
-    /// none for an instance with its own Claude account.
+    /// none for a person with their own Claude and git.
     pub claude_dir: Option<PathBuf>,
+    /// A person's own Claude login, inside the machine.
+    pub own_claude: bool,
+    /// Its CPUs and processes, when limited.
+    pub cpus: Option<f64>,
+    pub pids: Option<u32>,
 }
 
 impl Machine {
@@ -232,6 +248,9 @@ impl Machine {
             clone: directory.join(name),
             inbox: directory.join("inbox"),
             claude_dir: crate::claude_proxy::machine_target_dir(&directory, name),
+            own_claude: crate::claude_proxy::own_claude(),
+            cpus: settings.cpus,
+            pids: settings.pids,
             directory,
             memory: project
                 .memory
@@ -246,9 +265,13 @@ impl Machine {
     }
 }
 
+/// `~` is this person's home: a person's own folder under the admin's.
 pub fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
-        Ok(rest) => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
+        Ok(rest) => match crate::person::current() {
+            Some(person) => person.root.join("home").join(rest),
+            None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
+        },
         Err(_) => path.to_path_buf(),
     }
 }

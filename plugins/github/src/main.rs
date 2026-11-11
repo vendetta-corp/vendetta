@@ -40,7 +40,7 @@ const RESYNC: Duration = Duration::from_secs(10);
 const REFRESH_AHEAD_MS: u64 = 5 * 60 * 1000;
 const GIT_LIMITS: Limits = Limits {
     per_target: 8,
-    per_uid: 24,
+    per_person: 24,
     in_all: 64,
 };
 
@@ -465,6 +465,7 @@ impl Git {
                             dir: PathBuf::from(target["dir"].as_str()?),
                             inside: PathBuf::from(target["inside"].as_str()?),
                             uid: u32::try_from(target["uid"].as_u64()?).ok()?,
+                            owner: String::new(),
                         },
                     ))
                 })
@@ -501,9 +502,9 @@ impl Git {
                     quiet_error(&context.id, &error);
                 }
             });
-            let served = listen(&spot, git::SOCKET, &self.slots, self.my_uid, None, handler)
-                .and_then(|listener| {
-                    write_gitconfig(&spot, &[HOST.to_owned()], true)?;
+            let served =
+                listen(&spot, git::SOCKET, &self.slots, None, handler).and_then(|listener| {
+                    write_gitconfig(&spot, &[HOST.to_owned()])?;
                     Ok(listener)
                 });
             match served {

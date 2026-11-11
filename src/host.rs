@@ -538,6 +538,7 @@ impl Hosts {
     }
 
     pub(crate) fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
+        crate::person::refuse_host("a terminal session")?;
         crate::machines::refuse_clone(cwd)?;
         self.default_host()?.create_session(name, cwd)
     }
@@ -795,6 +796,7 @@ impl Host for Hosts {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
+        crate::person::refuse_host("a launch")?;
         crate::machines::refuse_clone(cwd)?;
         self.destination_host(&destination)?
             .place(cwd, destination, command)

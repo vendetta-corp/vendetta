@@ -25,7 +25,12 @@ pub struct Spot {
     pub dir: PathBuf,
     /// `dir` as the target's processes see it.
     pub inside: PathBuf,
+    /// The account its processes run as: the admin's, whose processes alone
+    /// connect; containers reach only the sockets mounted into them.
     pub uid: u32,
+    /// Whose it is, for its share of connections: a person's name, or empty
+    /// for the admin's own.
+    pub owner: String,
 }
 
 /// One socket of a target, with its connections.
@@ -37,21 +42,21 @@ pub struct Listener {
     pub thread: Option<thread::JoinHandle<()>>,
 }
 
-/// The connections open, in all and per uid.
+/// The connections open, in all and per person.
 pub struct Slots {
     limits: Limits,
-    counts: Mutex<(usize, std::collections::HashMap<u32, usize>)>,
+    counts: Mutex<(usize, std::collections::HashMap<String, usize>)>,
 }
 
 /// One connection's place, given back when it ends.
 pub struct Slot {
     slots: Arc<Slots>,
     target: Arc<AtomicUsize>,
-    uid: u32,
+    owner: String,
 }
 
 impl Slots {
-    /// The connections held in all, and the uids holding any.
+    /// The connections held in all, and the people holding any.
     pub fn held(&self) -> (usize, usize) {
         let counts = self.counts.lock().unwrap();
         (counts.0, counts.1.len())
@@ -64,25 +69,25 @@ impl Slots {
         })
     }
 
-    /// A place for a connection of `uid` on a target with `target` open, or
-    /// none when the target, the uid, or the proxy is full.
-    pub fn take(self: &Arc<Self>, target: &Arc<AtomicUsize>, uid: u32) -> Option<Slot> {
+    /// A place for a connection of `owner`'s on a target with `target`
+    /// open, or none when the target, the person, or the proxy is full.
+    pub fn take(self: &Arc<Self>, target: &Arc<AtomicUsize>, owner: &str) -> Option<Slot> {
         let mut counts = self.counts.lock().unwrap();
-        let of_uid = counts.1.get(&uid).copied().unwrap_or(0);
+        let theirs = counts.1.get(owner).copied().unwrap_or(0);
         let limits = self.limits;
         if counts.0 >= limits.in_all
-            || of_uid >= limits.per_uid
+            || theirs >= limits.per_person
             || target.load(Ordering::Acquire) >= limits.per_target
         {
             return None;
         }
         counts.0 += 1;
-        counts.1.insert(uid, of_uid + 1);
+        counts.1.insert(owner.to_owned(), theirs + 1);
         target.fetch_add(1, Ordering::AcqRel);
         Some(Slot {
             slots: self.clone(),
             target: target.clone(),
-            uid,
+            owner: owner.to_owned(),
         })
     }
 }
@@ -92,10 +97,10 @@ impl Drop for Slot {
         self.target.fetch_sub(1, Ordering::AcqRel);
         let mut counts = self.slots.counts.lock().unwrap();
         counts.0 -= 1;
-        if let Some(of_uid) = counts.1.get_mut(&self.uid) {
-            *of_uid -= 1;
-            if *of_uid == 0 {
-                counts.1.remove(&self.uid);
+        if let Some(theirs) = counts.1.get_mut(&self.owner) {
+            *theirs -= 1;
+            if *theirs == 0 {
+                counts.1.remove(&self.owner);
             }
         }
     }
@@ -129,39 +134,22 @@ pub fn admitted(stream: &UnixStream, uid: u32) -> Result<(), Option<(u32, i32)>>
     }
 }
 
-/// The target's folder and its socket, made afresh: 0700 and 0600 for the
-/// admin's own targets; 2750 and 0660 under an instance's folder, whose group
-/// and setgid bit each new folder takes from the one above. Those folders are
-/// never chmodded: the admin is not in the instance's group, and the kernel
-/// clears setgid on such a chmod, which would hand everything below the
-/// admin's own group and shut the instance out.
-pub fn bind(spot: &Spot, my_uid: u32, socket: &str) -> Result<UnixListener> {
-    use std::os::unix::fs::MetadataExt;
-    let own = spot.uid == my_uid;
+/// The target's folder and its socket, made afresh, private: 0700 and 0600.
+/// What tells targets apart is which folder is mounted where.
+pub fn bind(spot: &Spot, socket: &str) -> Result<UnixListener> {
     let mut missing = Vec::new();
     let mut folder = spot.dir.as_path();
     while !folder.exists() {
         missing.push(folder.to_path_buf());
         folder = folder.parent().context("The target folder has no parent")?;
     }
-    let group = std::fs::metadata(folder)?.gid();
     for folder in missing.iter().rev() {
         std::fs::DirBuilder::new()
-            .mode(if own { 0o700 } else { 0o750 })
+            .mode(0o700)
             .create(folder)
             .with_context(|| format!("Make {}", folder.display()))?;
-        if own {
-            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-        }
     }
-    if !own {
-        let meta = std::fs::metadata(&spot.dir)?;
-        anyhow::ensure!(
-            meta.gid() == group && meta.mode() & 0o2050 == 0o2050,
-            "{} must be setgid and group-readable in the instance's group ({group})",
-            spot.dir.display()
-        );
-    }
+    std::fs::set_permissions(&spot.dir, std::fs::Permissions::from_mode(0o700))?;
     let path = spot.dir.join(socket);
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()) => {
@@ -172,10 +160,7 @@ pub fn bind(spot: &Spot, my_uid: u32, socket: &str) -> Result<UnixListener> {
     }
     let listener =
         UnixListener::bind(&path).with_context(|| format!("Listen on {}", path.display()))?;
-    std::fs::set_permissions(
-        &path,
-        std::fs::Permissions::from_mode(if own { 0o600 } else { 0o660 }),
-    )?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     Ok(listener)
 }
@@ -191,12 +176,11 @@ pub fn remove_stale(dir: &Path, name: &str) {
     }
 }
 
-/// The target's `gitconfig`, replaced whole: readable by the target's group
-/// in an instance's folder, private in the admin's own.
-pub fn write_gitconfig(spot: &Spot, hosts: &[String], own: bool) -> Result<()> {
+/// The target's `gitconfig`, replaced whole, private.
+pub fn write_gitconfig(spot: &Spot, hosts: &[String]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let text = crate::git::gitconfig(hosts, &spot.inside.join(crate::git::SOCKET));
-    let mode = if own { 0o600 } else { 0o640 };
+    let mode = 0o600;
     let temporary = spot.dir.join(".gitconfig.tmp");
     let _ = std::fs::remove_file(&temporary);
     let mut file = std::fs::OpenOptions::new()
@@ -214,17 +198,16 @@ pub fn write_gitconfig(spot: &Spot, hosts: &[String], own: bool) -> Result<()> {
 
 pub type Handler = Arc<dyn Fn(UnixStream) + Send + Sync>;
 
-/// Serves `socket` in the target's folder: each connection of the target's
-/// uid, while its slots last, goes to `handler` on a thread of its own.
+/// Serves `socket` in the target's folder: each connection of this
+/// account, while its person's slots last, goes to `handler` on a thread of its own.
 pub fn listen(
     spot: &Spot,
     socket: &str,
     slots: &Arc<Slots>,
-    my_uid: u32,
     busy: Option<&'static str>,
     handler: Handler,
 ) -> Result<Listener> {
-    let listener = bind(spot, my_uid, socket)?;
+    let listener = bind(spot, socket)?;
     let state = Listener {
         stop: Arc::new(AtomicBool::new(false)),
         connections: Arc::new(Mutex::new(Vec::new())),
@@ -235,6 +218,7 @@ pub fn listen(
     let accepting = Accepting {
         id: spot.id.clone(),
         uid: spot.uid,
+        owner: spot.owner.clone(),
         path: spot.dir.join(socket),
         slots: slots.clone(),
         stop: state.stop.clone(),
@@ -266,6 +250,7 @@ pub fn quiet_error(id: &str, error: &anyhow::Error) {
 pub struct Accepting {
     pub id: String,
     pub uid: u32,
+    pub owner: String,
     pub path: PathBuf,
     pub slots: Arc<Slots>,
     pub stop: Arc<AtomicBool>,
@@ -281,6 +266,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
     let Accepting {
         id,
         uid,
+        owner,
         path,
         slots,
         stop,
@@ -314,7 +300,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
             }
             continue;
         }
-        let Some(slot) = slots.take(&open, uid) else {
+        let Some(slot) = slots.take(&open, &owner) else {
             if let Some(body) = busy {
                 let mut stream = stream;
                 let _ = write!(
@@ -359,13 +345,13 @@ pub fn stop_listener(listener: Listener) {
     }
 }
 
-/// Connections served at once: per target, per uid (an instance's targets all
-/// admit its one uid), and in all, so no uid can take every slot. Git's have
-/// their own, smaller.
+/// Connections served at once: per target, per person (all their targets
+/// together), and in all, so no one can take every slot. Git's have their
+/// own, smaller.
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub per_target: usize,
-    pub per_uid: usize,
+    pub per_person: usize,
     pub in_all: usize,
 }
 

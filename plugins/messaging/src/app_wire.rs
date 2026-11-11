@@ -680,8 +680,6 @@ pub enum PeerState {
     Linked,
     /// What it shows is the last it reported, and it takes no input.
     Unreachable,
-    /// Another user holds its socket name: nothing goes there.
-    Squatted,
 }
 
 /// A project another person shares with this one, in full.

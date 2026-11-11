@@ -1,9 +1,8 @@
-//! The owner's record of the instances Muxscope made: `instances.json` in the
-//! owner's state directory. Only users listed here are Muxscope's to change.
+//! The admin's record of the people Muxscope made: `instances.json` in the
+//! admin's state directory. Only people listed here are Muxscope's to change.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -32,17 +31,8 @@ pub(crate) enum Mode {
     Own,
 }
 
-impl Mode {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Proxy => "proxy",
-            Self::Own => "own",
-        }
-    }
-}
-
 /// Whose Claude login: the admin's, through the Claude proxy, or their own
-/// account (`instance login`).
+/// account, logged in inside each machine.
 pub(crate) type Claude = Mode;
 /// Whose git login for the admin's git hosts.
 pub(crate) type Git = Mode;
@@ -133,16 +123,12 @@ impl Modes {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Instance {
     pub(crate) name: String,
-    pub(crate) uid: Option<u32>,
     pub(crate) port: u16,
     pub(crate) public_url: String,
     pub(crate) state: State,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) failed_step: Option<String>,
     pub(crate) created: String,
-    /// The owner's artifact hashes at the last add or update.
-    #[serde(default)]
-    pub(crate) installed: BTreeMap<String, String>,
     /// What people see them called; their name when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) display_name: Option<String>,
@@ -152,8 +138,8 @@ pub(crate) struct Instance {
     pub(crate) git: Git,
     #[serde(default)]
     pub(crate) voice: Voice,
-    /// The choices last set up on their side; different ones are set up by
-    /// the next add or update.
+    /// The choices last written to their folder; different ones are written
+    /// by the next add or update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) applied: Option<Modes>,
 }

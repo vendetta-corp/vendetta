@@ -48,6 +48,7 @@ mod open;
 mod overview;
 mod overview_ui;
 mod pages;
+mod person;
 mod personal_hub;
 mod plugins;
 mod preview;
@@ -207,10 +208,17 @@ enum Action {
         #[command(subcommand)]
         command: pages::Command,
     },
-    /// Add, update, and remove another person's Muxscope under their own Linux user.
+    /// Add, update, and remove people: a Muxscope each under your account, their agents in containers.
     Instance {
         #[command(subcommand)]
         command: instances::Command,
+    },
+    /// Runs a person's Muxscope command in their folders (their units run this).
+    #[command(hide = true)]
+    Person {
+        name: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
     },
     /// Project machines: containers that run a project's agents on a private clone.
     Machine {
@@ -342,6 +350,9 @@ fn main() -> Result<()> {
             sound,
         };
         return alerts::command(&timer.into(), "Timer");
+    }
+    if let Some(Action::Person { name, command }) = &cli.command {
+        return person::run(name, command);
     }
     if let Some(Action::Instance { command }) = cli.command {
         return instances::command(cli.config, command);

@@ -1,6 +1,6 @@
-//! The far end of other people's links: this worker's abstract socket, which
-//! answers only what this person shares with the caller, as the caller's uid
-//! names them, and only the calls a share allows. Each call reads the shares afresh, so
+//! The far end of other people's links: this worker's socket for each
+//! caller, which answers only what this person shares with them, as the
+//! socket names them, and only the calls a share allows. Each call reads the shares afresh, so
 //! one ended or lowered takes effect on the next call.
 //!
 //! A peer's calls run on a control of their own with the owner's rights, so
@@ -153,37 +153,40 @@ pub fn prompt_allowed(text: &str) -> bool {
     SHARED_COMMANDS.contains(&command.as_str())
 }
 
-#[cfg(target_os = "linux")]
-fn bind(name: &str) -> Result<UnixListener> {
-    use std::os::linux::net::SocketAddrExt;
-    let address = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes())?;
-    UnixListener::bind_addr(&address)
-        .with_context(|| format!("Another process holds the instance link socket @{name}"))
+/// Binds `path`, a socket only this worker serves: a stale one from an
+/// earlier run is replaced; a live one means another worker holds it.
+fn bind(path: &std::path::Path) -> Result<UnixListener> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        ensure!(
+            UnixStream::connect(path).is_err(),
+            "Another process serves the link socket {}",
+            path.display()
+        );
+        std::fs::remove_file(path)?;
+    }
+    let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn bind(_name: &str) -> Result<UnixListener> {
-    bail!("Instance links need Linux")
+/// Connects to another worker's socket for this one, within [`IO_TIMEOUT`].
+pub fn connect(path: &std::path::Path) -> Result<UnixStream> {
+    connect_within(path, IO_TIMEOUT)
 }
 
-#[cfg(target_os = "linux")]
-pub fn connect(name: &str) -> Result<UnixStream> {
-    connect_within(name, IO_TIMEOUT)
-}
-
-#[cfg(target_os = "linux")]
-fn connect_within(name: &str, wait: std::time::Duration) -> Result<UnixStream> {
+fn connect_within(path: &std::path::Path, wait: std::time::Duration) -> Result<UnixStream> {
     use std::os::fd::{FromRawFd, OwnedFd};
-    let bytes = name.as_bytes();
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
     // SAFETY: a zeroed sockaddr_un is a valid empty address.
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    ensure!(bytes.len() < address.sun_path.len(), "Socket name too long");
+    ensure!(bytes.len() < address.sun_path.len(), "Socket path too long");
     address.sun_family = libc::AF_UNIX as libc::sa_family_t;
-    // The leading NUL makes the name abstract.
-    for (slot, byte) in address.sun_path[1..].iter_mut().zip(bytes) {
+    for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
         *slot = *byte as libc::c_char;
     }
-    let length = std::mem::size_of::<libc::sa_family_t>() + 1 + bytes.len();
+    let length = std::mem::size_of::<libc::sa_family_t>() + bytes.len() + 1;
     // SAFETY: socket has no preconditions; the descriptor is owned at once.
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
     ensure!(fd >= 0, std::io::Error::last_os_error());
@@ -210,75 +213,131 @@ fn connect_within(name: &str, wait: std::time::Duration) -> Result<UnixStream> {
     let connected =
         unsafe { libc::connect(fd, (&raw const address).cast(), length as libc::socklen_t) };
     ensure!(connected == 0, std::io::Error::last_os_error());
-    Ok(UnixStream::from(socket))
+    let stream = UnixStream::from(socket);
+    // Only this account's workers are peers.
+    let (_, uid) = muxscope_protocol::process::peer(&stream)?;
+    ensure!(
+        uid == super::identity::current_uid(),
+        "{} is not served by this account",
+        path.display()
+    );
+    Ok(stream)
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn connect(_name: &str) -> Result<UnixStream> {
-    bail!("Instance links need Linux")
+/// The sockets this worker serves, one per person it knows: the socket a
+/// connection arrives on names its caller.
+#[derive(Default)]
+pub struct Listeners(Mutex<HashMap<String, (PathBuf, Arc<AtomicBool>)>>);
+
+impl Listeners {
+    /// Serves everyone in the directory and no one else.
+    pub fn sync(&self, peers: &Arc<Peers>, live: &Arc<Mutex<Admitted>>) -> Result<()> {
+        let directory = peers.directory();
+        let folder = directory.serving_folder();
+        muxscope_protocol::private_state_directory(&directory.links)?;
+        muxscope_protocol::private_state_directory(&folder)?;
+        let mut serving = self.0.lock().unwrap();
+        let wanted: HashSet<&str> = directory.people.iter().map(|p| p.name.as_str()).collect();
+        serving.retain(|name, (path, stop)| {
+            if wanted.contains(name.as_str()) {
+                return true;
+            }
+            stop.store(true, Ordering::Release);
+            let _ = UnixStream::connect(&*path);
+            let _ = std::fs::remove_file(&*path);
+            false
+        });
+        for person in &directory.people {
+            if serving.contains_key(&person.name) {
+                continue;
+            }
+            let path = directory.serving(&person.name);
+            let listener = match bind(&path) {
+                Ok(listener) => listener,
+                Err(error) => {
+                    eprintln!("Link socket for {} unavailable: {error:#}", person.name);
+                    continue;
+                }
+            };
+            let stop = Arc::new(AtomicBool::new(false));
+            serving.insert(person.name.clone(), (path, stop.clone()));
+            let (peers, live, name) = (peers.clone(), live.clone(), person.name.clone());
+            thread::Builder::new()
+                .name("peer-accept".into())
+                .spawn(move || accept(&peers, &live, listener, &name, &stop))?;
+        }
+        Ok(())
+    }
+}
+
+fn accept(
+    peers: &Arc<Peers>,
+    live: &Arc<Mutex<Admitted>>,
+    listener: UnixListener,
+    name: &str,
+    stop: &AtomicBool,
+) {
+    for stream in listener.incoming() {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(stream) = stream else { continue };
+        // This account's workers only, and the caller's slots before
+        // anything is read.
+        let Ok((_, uid)) = muxscope_protocol::process::peer(&stream) else {
+            continue;
+        };
+        if uid != super::identity::current_uid() || !live.lock().unwrap().admit(name) {
+            continue;
+        }
+        let (serving, counted, caller) = (peers.clone(), live.clone(), name.to_owned());
+        let spawned = thread::Builder::new()
+            .name("peer-connection".into())
+            .spawn(move || {
+                if let Err(error) = connection(&serving, stream, &caller) {
+                    eprintln!("Link from {caller} ended: {error:#}");
+                }
+                counted.lock().unwrap().leave(&caller);
+            });
+        if spawned.is_err() {
+            live.lock().unwrap().leave(name);
+        }
+    }
 }
 
 pub fn listen(peers: Arc<Peers>) -> Result<()> {
-    let listener = bind(&peers.directory().me.socket)?;
     let live = Arc::new(Mutex::new(Admitted::default()));
-    thread::Builder::new()
-        .name("peer-accept".into())
-        .spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(stream) = stream else { continue };
-                // Whose it is, before anything is read: nobody this worker
-                // knows holds no slot, and nobody holds another's.
-                let Ok((_, uid)) = muxscope_protocol::process::peer(&stream) else {
-                    continue;
-                };
-                if !live.lock().unwrap().admit(&peers.directory(), uid) {
-                    continue;
-                }
-                let (serving, counted) = (peers.clone(), live.clone());
-                let spawned =
-                    thread::Builder::new()
-                        .name("peer-connection".into())
-                        .spawn(move || {
-                            if let Err(error) = connection(&serving, stream) {
-                                eprintln!("Instance link ended: {error:#}");
-                            }
-                            counted.lock().unwrap().leave(uid);
-                        });
-                if spawned.is_err() {
-                    live.lock().unwrap().leave(uid);
-                }
-            }
-        })?;
+    peers.listeners.sync(&peers, &live)?;
+    *peers.admitted.lock().unwrap() = Some(live);
     Ok(())
 }
 
-/// The most connections one uid holds: a link's events and its pool of calls.
-const PER_UID: usize = 16;
+/// Serves anyone new in the directory, and stops serving anyone gone.
+pub fn resync(peers: &Arc<Peers>) {
+    let live = peers.admitted.lock().unwrap().clone();
+    if let Some(live) = live
+        && let Err(error) = peers.listeners.sync(peers, &live)
+    {
+        eprintln!("Link sockets not updated: {error:#}");
+    }
+}
 
-/// Connections served, by uid.
+/// The most connections one person holds: a link's events and its pool of calls.
+const PER_PERSON: usize = 16;
+
+/// Connections served, by caller.
 #[derive(Default)]
-struct Admitted(HashMap<u32, usize>);
+pub struct Admitted(HashMap<String, usize>);
 
 impl Admitted {
-    /// Takes a slot for a connection from `uid`: a person in the directory
-    /// (under the test seam, this user, whose people all run as it), within
-    /// its own and the total limits.
-    fn admit(&mut self, directory: &Directory, uid: u32) -> bool {
-        let known = if directory.claimed {
-            uid == super::identity::current_uid()
-        } else {
-            directory.by_uid(uid).is_some()
-        };
-        let limit = if directory.claimed {
-            MAX_CONNECTIONS
-        } else {
-            PER_UID
-        };
+    /// Takes a slot for a connection from `name`, within its own and the
+    /// total limits.
+    fn admit(&mut self, name: &str) -> bool {
         let total: usize = self.0.values().sum();
-        let theirs = self.0.entry(uid).or_default();
-        if !known || *theirs >= limit || total >= MAX_CONNECTIONS {
+        let theirs = self.0.entry(name.to_owned()).or_default();
+        if *theirs >= PER_PERSON || total >= MAX_CONNECTIONS {
             if *theirs == 0 {
-                self.0.remove(&uid);
+                self.0.remove(name);
             }
             return false;
         }
@@ -286,11 +345,11 @@ impl Admitted {
         true
     }
 
-    fn leave(&mut self, uid: u32) {
-        if let Some(count) = self.0.get_mut(&uid) {
+    fn leave(&mut self, name: &str) {
+        if let Some(count) = self.0.get_mut(name) {
             *count = count.saturating_sub(1);
             if *count == 0 {
-                self.0.remove(&uid);
+                self.0.remove(name);
             }
         }
     }
@@ -321,21 +380,15 @@ fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
     muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 
-/// The person on the other end: by the kernel's uid; under the test seam,
-/// by the name the hello's label gives, from this same user only.
-fn caller(directory: &Directory, uid: u32, label: &str) -> Option<Person> {
-    if directory.claimed {
-        let name = label.strip_prefix("peer:")?;
-        (uid == super::identity::current_uid())
-            .then(|| directory.by_name(name).cloned())
-            .flatten()
-    } else {
-        directory.by_uid(uid).cloned()
-    }
+/// The person on the other end: whom the socket serves, when the hello
+/// names the same person.
+fn caller(directory: &Directory, socket: &str, label: &str) -> Option<Person> {
+    (label.strip_prefix("peer:") == Some(socket))
+        .then(|| directory.by_name(socket).cloned())
+        .flatten()
 }
 
-fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
-    let (_, uid) = muxscope_protocol::process::peer(&stream)?;
+fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()> {
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
     // Watched while a long call runs: the caller leaving stops it.
@@ -352,9 +405,9 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream) -> Result<()> {
     reader.get_ref().set_read_timeout(None)?;
     ensure!(method == "hello", "hello must come first");
     let hello: Hello = serde_json::from_value(params)?;
-    let Some(person) = caller(&peers.directory(), uid, &hello.plugin) else {
-        // Nobody this worker knows: nothing is said, not even why.
-        bail!("uid {uid} is nobody this worker knows");
+    let Some(person) = caller(&peers.directory(), socket, &hello.plugin) else {
+        // Not who this socket serves: nothing is said, not even why.
+        bail!("{socket}'s socket was called as {:?}", hello.plugin);
     };
     if hello.protocol != PROTOCOL {
         return respond(&writer, id, Err(anyhow::anyhow!("Unsupported protocol")));
@@ -885,11 +938,8 @@ impl Session {
             "admin_only: only the admin's Claude proxy serves an instance's machines"
         );
         let machine = params["machine"].as_str().unwrap_or_default();
-        let (dir, changed) = crate::claude_proxy::request_instance_machine(
-            &self.person.name,
-            self.person.uid,
-            machine,
-        )?;
+        let (dir, changed) =
+            crate::claude_proxy::request_instance_machine(&self.person.name, machine)?;
         if changed {
             (self.peers.context.publish)(&Event::ClaudeProxyTargets);
         }
@@ -995,16 +1045,18 @@ mod tests {
         muxscope_protocol::machine_key(machine, &inner).unwrap()
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_listener_that_never_accepts_holds_no_connect() {
-        let name = format!("muxscope-test-peer-{}", std::process::id());
-        let _listener = bind(&name).unwrap();
+        let folder = std::env::temp_dir().join(format!("muxscope-peer-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("bob.sock");
+        let _listener = bind(&path).unwrap();
+        assert!(bind(&path).is_err(), "a live socket is never taken over");
         let mut held = Vec::new();
         let started = std::time::Instant::now();
         // Its queue fills; the next connect gives up instead of waiting.
         let refused = loop {
-            match connect_within(&name, std::time::Duration::from_millis(200)) {
+            match connect_within(&path, std::time::Duration::from_millis(200)) {
                 Ok(stream) => held.push(stream),
                 Err(error) => break error,
             }
@@ -1012,39 +1064,30 @@ mod tests {
         };
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
         assert!(!held.is_empty(), "{refused:#}");
-        assert!(connect_within("muxscope-test-peer-nobody", IO_TIMEOUT).is_err());
+        assert!(connect_within(&folder.join("nobody.sock"), IO_TIMEOUT).is_err());
+        drop(held);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
-    fn person(name: &str, uid: u32) -> Person {
+    fn person(name: &str) -> Person {
         Person {
             name: name.into(),
             display_name: name.into(),
-            uid,
             admin: false,
-            socket: format!("s-{uid}"),
+            socket: PathBuf::new(),
         }
     }
 
     #[test]
-    fn only_known_uids_hold_slots_and_each_a_few() {
-        let directory = Directory {
-            me: person("georgi", 1000),
-            people: vec![person("ana", 1001), person("bob", 1002)],
-            claimed: false,
-        };
+    fn each_caller_holds_a_few_slots() {
         let mut admitted = Admitted::default();
-        assert!(!admitted.admit(&directory, 4242), "a stranger");
-        assert!(admitted.0.is_empty());
-        for _ in 0..PER_UID {
-            assert!(admitted.admit(&directory, 1001));
+        for _ in 0..PER_PERSON {
+            assert!(admitted.admit("ana"));
         }
-        assert!(!admitted.admit(&directory, 1001), "ana past her slots");
-        assert!(
-            admitted.admit(&directory, 1002),
-            "bob is not held up by ana"
-        );
-        admitted.leave(1001);
-        assert!(admitted.admit(&directory, 1001));
+        assert!(!admitted.admit("ana"), "ana past her slots");
+        assert!(admitted.admit("bob"), "bob is not held up by ana");
+        admitted.leave("ana");
+        assert!(admitted.admit("ana"));
     }
 
     #[test]
@@ -1155,27 +1198,21 @@ mod tests {
     }
 
     #[test]
-    fn only_known_uids_are_callers() {
-        let me = Person {
-            name: "georgi".into(),
-            display_name: "Georgi".into(),
-            uid: 1000,
-            admin: true,
-            socket: "s".into(),
-        };
-        let ana = Person {
-            name: "ana".into(),
-            uid: 1001,
-            admin: false,
-            ..me.clone()
-        };
+    fn the_socket_names_the_caller() {
         let directory = Directory {
-            me: me.clone(),
-            people: vec![ana.clone()],
-            claimed: false,
+            me: Person {
+                admin: true,
+                ..person("georgi")
+            },
+            people: vec![person("ana"), person("bob")],
+            links: PathBuf::from("/run/links"),
         };
-        assert_eq!(caller(&directory, 1001, "peer:georgi"), Some(ana));
-        assert_eq!(caller(&directory, 1000, "peer:ana"), None, "not by label");
-        assert_eq!(caller(&directory, 1002, ""), None);
+        assert_eq!(caller(&directory, "ana", "peer:ana"), Some(person("ana")));
+        assert_eq!(caller(&directory, "ana", "peer:bob"), None, "not by label");
+        assert_eq!(caller(&directory, "eve", "peer:eve"), None);
+        assert_eq!(
+            directory.serving("ana"),
+            PathBuf::from("/run/links/georgi/ana.sock")
+        );
     }
 }

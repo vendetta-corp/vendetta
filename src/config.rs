@@ -37,6 +37,10 @@ pub struct Config {
     pub machines: crate::machines::Settings,
     /// The people on this computer: the admin's own display name.
     pub instances: Instances,
+    /// This worker's person, when it is a person's: written by the admin.
+    pub person: Option<crate::person::Settings>,
+    /// What each person's machines may use (the admin's).
+    pub people: crate::person::Limits,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -263,6 +267,8 @@ impl Default for Config {
             launch: crate::terminal::Settings::default(),
             machines: crate::machines::Settings::default(),
             instances: Instances::default(),
+            person: None,
+            people: crate::person::Limits::default(),
         }
     }
 }
@@ -349,6 +355,10 @@ impl Config {
         );
         crate::notifications::validate(&config.notifications)?;
         config.master.validate()?;
+        if let Some(person) = &config.person {
+            person.validate()?;
+        }
+        config.people.validate()?;
         crate::plugins::validate(&config)?;
         crate::personal_hub::validate(&config)?;
         if let Some(transcription) = &config.transcription {

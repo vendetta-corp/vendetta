@@ -43,7 +43,11 @@ pub struct Plan {
     pub memory: Option<String>,
 }
 
+/// This person's home: a person's own folder under the admin's, else `HOME`.
 fn home() -> Result<PathBuf> {
+    if let Some(person) = crate::person::current() {
+        return Ok(person.root.join("home"));
+    }
     Ok(PathBuf::from(
         std::env::var_os("HOME").context("HOME is not set")?,
     ))
@@ -226,10 +230,18 @@ pub fn resolve(
         !super::RESERVED.contains(&name.as_str()),
         "{became} is one of Muxscope's own names there: pick another"
     );
+    // A person's Master runs in its own container project; the admin's on the host.
     ensure!(
-        name != config_loaded.master.project,
+        name != config_loaded.master.project || config_loaded.person.is_some(),
         "{became} is the Master's project, which cannot be a container project"
     );
+    if let Some(most) = config_loaded.machines.max_projects {
+        let have = super::projects::read(&muxscope_protocol::state_directory())?.len();
+        ensure!(
+            have < most,
+            "limit: you have {have} container projects, the most you may have"
+        );
+    }
     let mut settings = config_loaded.machines.clone();
     settings.projects.insert(
         name.clone(),
