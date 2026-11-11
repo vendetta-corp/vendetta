@@ -1563,7 +1563,6 @@ pub struct Topic {
     pub kept: bool,
     /// Its session reloads for new tools the admin shared once it is idle;
     /// live state, never history.
-    #[serde(default)]
     pub reload_pending: bool,
     /// When auto-delete will remove this stopped conversation; absent while
     /// it is live, kept, otherwise exempt, or auto-delete is off.
