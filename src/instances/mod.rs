@@ -491,9 +491,15 @@ fn observe(
         setup::person_current(&layout.person(admin, name, entry.port, &entry.public_url))
     });
     let state = crate::person::state_directory(&layout.root);
-    let machines: Vec<String> = crate::machines::projects::read(&state)
+    let projects: Vec<String> = crate::machines::projects::read(&state)
         .map(|projects| projects.keys().cloned().collect())
         .unwrap_or_default();
+    // A project is still a machine while its clone is there: removal takes it.
+    let machines: Vec<String> = projects
+        .iter()
+        .filter(|name| state.join("machines").join(name).join(name).exists())
+        .cloned()
+        .collect();
     Ok(Seen {
         units: units_current() && system.enabled(RESTART_UNIT),
         folder,
@@ -506,7 +512,7 @@ fn observe(
             None => system.serve_status().unwrap_or_default(),
         },
         tailnet,
-        master: machines.iter().any(|machine| machine == setup::MASTER),
+        master: projects.iter().any(|project| project == setup::MASTER),
         image: crate::machines::cli::Machines::for_people(admin.config.clone())
             .and_then(|context| crate::machines::cli::image_current(&context))
             .unwrap_or(false),
