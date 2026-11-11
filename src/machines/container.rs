@@ -400,7 +400,8 @@ fn prepare(plan: &Plan) -> Result<()> {
 
 /// Podman restarts machines after a reboot only with this user's restart unit.
 fn enable_restart(kind: Kind) -> Result<()> {
-    if kind != Kind::Podman {
+    // A person's machines are the admin's Podman's: `instance add` enables it.
+    if kind != Kind::Podman || crate::person::is_person() {
         return Ok(());
     }
     let enabled = Process::new("systemctl")

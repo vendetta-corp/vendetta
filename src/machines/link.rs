@@ -938,9 +938,11 @@ impl Links {
         // Relink at once, whatever the backoff says.
         *link.retry.lock().unwrap() = (Instant::now(), Duration::from_secs(1));
         if known.state != Some(MachineState::Running) {
+            let state = muxscope_protocol::state_directory();
             let context = super::cli::Machines {
-                instance: super::instance(&muxscope_protocol::state_directory()),
-                state: muxscope_protocol::state_directory(),
+                instance: super::instance(&state),
+                built: super::cli::built_file(&state),
+                state,
                 runtime: runtime.clone(),
                 settings: settings.clone(),
             };

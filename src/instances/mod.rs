@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use system::{Cmd, Serve, System, Wait};
 
 const FIRST_PORT: u16 = 8744;
+/// Podman's unit that starts `unless-stopped` containers after a reboot.
+const RESTART_UNIT: &str = "podman-restart.service";
 
 /// What a person takes from the admin, from now on: each of the admin's
 /// capabilities through the admin (`proxy`, the default) or their own (`own`).
@@ -311,6 +313,7 @@ enum Internal {
     Record,
     Units,
     Folder,
+    Image,
     Ready,
     Removing,
     Targets,
@@ -363,6 +366,8 @@ struct Seen {
     machines: Vec<String>,
     /// Their Master's container project exists.
     master: bool,
+    /// People's machine image is this install's, in Podman.
+    image: bool,
     targets: bool,
     root: bool,
     archive_exists: bool,
@@ -490,7 +495,7 @@ fn observe(
         .map(|projects| projects.keys().cloned().collect())
         .unwrap_or_default();
     Ok(Seen {
-        units: units_current(),
+        units: units_current() && system.enabled(RESTART_UNIT),
         folder,
         shared: setup::shared(&state),
         active: system.active(&units),
@@ -502,6 +507,9 @@ fn observe(
         },
         tailnet,
         master: machines.iter().any(|machine| machine == setup::MASTER),
+        image: crate::machines::cli::Machines::for_people(admin.config.clone())
+            .and_then(|context| crate::machines::cli::image_current(&context))
+            .unwrap_or(false),
         machines,
         targets: layout.root.join("targets").exists(),
         root: layout.root.exists(),
@@ -531,6 +539,8 @@ impl Plan<'_> {
                     units_folder().display()
                 )),
                 Cmd::systemctl(["daemon-reload"]),
+                // Podman starts people's machines again after a reboot.
+                Cmd::systemctl(["enable", RESTART_UNIT]),
             ],
         )
         .internal(Internal::Units)
@@ -547,6 +557,21 @@ impl Plan<'_> {
             ))],
         )
         .internal(Internal::Folder)
+    }
+
+    /// People's machine image: built in rootless Podman by this install,
+    /// whatever runtime the admin's own machines use.
+    fn image(&self, seen: &Seen) -> Step {
+        // Only for someone who has or gets a machine: their Master's, or one of theirs.
+        let needed = self.master || !seen.machines.is_empty();
+        Step::new(
+            "image",
+            done_if(seen.image || !needed),
+            vec![Cmd::Note(
+                "build people's machine image in rootless Podman (people/image.json)".into(),
+            )],
+        )
+        .internal(Internal::Image)
     }
 
     fn add(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
@@ -571,6 +596,7 @@ impl Plan<'_> {
                 Vec::new(),
             )
             .internal(Internal::Ready),
+            self.image(seen),
         ];
         steps.push(Step::new(
             "master",
@@ -608,6 +634,7 @@ impl Plan<'_> {
         let mut restart = vec!["restart".to_owned()];
         restart.extend(system::units(self.name));
         let mut steps = vec![
+            self.image(seen),
             self.units(seen),
             self.folder(seen),
             Step::new(
@@ -938,6 +965,7 @@ fn describe(internal: Internal) -> &'static str {
         Internal::Record => "record the person in instances.json",
         Internal::Units => "write the template units",
         Internal::Folder => "write their folder, config, and what they take from you",
+        Internal::Image => "build people's machine image",
         Internal::Ready => "mark the person ready",
         Internal::Removing => "mark the person as being removed",
         Internal::Targets => "remove their Claude proxy targets",
@@ -993,12 +1021,6 @@ fn add(
             !root_of(name).exists(),
             "{} exists and is not a person Muxscope added",
             root_of(name).display()
-        );
-    }
-    if admin.people.master {
-        ensure!(
-            admin.machines.runtime == crate::machines::Kind::Podman,
-            "People's agents run in rootless Podman: set [machines] runtime = \"podman\""
         );
     }
     let (owner_url, owner_port) = owner_app(admin.config.clone())?;
@@ -1072,6 +1094,7 @@ fn add(
             }
             Internal::Units => write_units(),
             Internal::Folder => write_folder(admin, store, name),
+            Internal::Image => build_image(admin),
             Internal::Ready => store.update(name, |entry| {
                 entry.state = State::Ready;
                 entry.failed_step = None;
@@ -1116,10 +1139,6 @@ fn update(
             .cloned()
             .collect(),
     };
-    // One image for everyone, built by this install once.
-    if !dry && !chosen.is_empty() {
-        image_current(admin)?;
-    }
     let mut failed = Vec::new();
     for instance in chosen {
         let name = instance.name.as_str();
@@ -1152,6 +1171,7 @@ fn update(
                 |action, _| match action {
                     Internal::Units => write_units(),
                     Internal::Folder => write_folder(admin, store, name),
+                    Internal::Image => build_image(admin),
                     _ => Ok(()),
                 },
             )?;
@@ -1171,22 +1191,11 @@ fn update(
     Ok(())
 }
 
-/// Builds the machine image when this install's differs from the last built,
-/// without touching anyone's machines.
-fn image_current(admin: &Admin) -> Result<()> {
-    if admin.machines.runtime != crate::machines::Kind::Podman {
-        return Ok(());
-    }
-    let context = crate::machines::cli::Machines::load(admin.config.clone())?;
-    if crate::machines::cli::image_current(&context).unwrap_or(false) {
-        return Ok(());
-    }
-    println!("$ muxscope machine image build");
-    let status = std::process::Command::new(std::env::current_exe()?)
-        .args(["machine", "image", "build"])
-        .status()?;
-    ensure!(status.success(), "The machine image did not build");
-    Ok(())
+/// Builds people's machine image in rootless Podman, as `image build` does,
+/// recorded apart from the admin's own machines' image.
+fn build_image(admin: &Admin) -> Result<()> {
+    let context = crate::machines::cli::Machines::for_people(admin.config.clone())?;
+    crate::machines::cli::build(&context, None)
 }
 
 /// `remove --plan` and `--expect`: the plan names what goes, and removal
@@ -1945,7 +1954,7 @@ mod tests {
         assert_eq!(
             names(&steps),
             [
-                "record", "units", "folder", "worker", "serve", "ready", "master", "pair"
+                "record", "units", "folder", "worker", "serve", "ready", "image", "master", "pair"
             ]
         );
         let shown: Vec<String> = steps

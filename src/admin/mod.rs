@@ -14,10 +14,10 @@ use muxscope_protocol::Event;
 use serde_json::{Value, json};
 use std::{ffi::OsString, time::Duration};
 
-const ADD_STEPS: [&str; 7] = [
-    "record", "units", "folder", "worker", "serve", "ready", "master",
+const ADD_STEPS: [&str; 8] = [
+    "record", "units", "folder", "worker", "serve", "ready", "image", "master",
 ];
-const UPDATE_STEPS: [&str; 4] = ["units", "folder", "restart", "machines"];
+const UPDATE_STEPS: [&str; 5] = ["image", "units", "folder", "restart", "machines"];
 const INSTANCE_REMOVE_STEPS: [&str; 7] = [
     "removing", "serve", "machines", "worker", "targets", "folder", "forget",
 ];
