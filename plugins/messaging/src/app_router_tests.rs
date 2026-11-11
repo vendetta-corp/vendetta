@@ -2566,3 +2566,47 @@ fn app_chat_leaves_out_notices_that_only_report_state() {
     let messages = app_messages(&hub);
     assert_eq!(messages.len(), before, "{:?}", &messages[before..]);
 }
+
+#[test]
+fn an_exited_chat_shows_its_history_after_a_restart() {
+    let (directory, harness, _hub, mut router) = app_fixture("idle");
+    harness.lock().transcript_history = vec![
+        json!({"owner":true,"text":"Plan the week","ts_ms":1_700_000_000_000_i64,"key":7}),
+        json!({"owner":false,"text":"Here is the plan","ts_ms":1_700_000_001_000_i64,"key":8}),
+    ];
+    router.tick().unwrap();
+    assert_eq!(harness.lock().history_reads, 1);
+    let live = harness.lock().agents[0].clone();
+    drop(router);
+    // The worker restarts: its chats' messages are gone, the conversation exited.
+    {
+        let mut harness = harness.lock();
+        harness.agents.clear();
+        harness.history = vec![json!({"id": "history-a", "conversation_key": live["conversation_key"],
+            "process_key": live["process_key"], "provider": live["provider"], "exited": true,
+            "cwd": "/tmp"})];
+        harness.calls.clear();
+    }
+    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
+    let mut router = open_with(directory.path().join("state.json"), harness.clone(), "", stop, transport);
+    assert!(app_messages(&hub).is_empty());
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let reads: Vec<_> = harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "read_agent_history")
+        .map(|(_, args)| args.clone())
+        .collect();
+    // Read once, by its history entry, with thinking as live history is.
+    assert_eq!(reads, [json!({"id":"history-a","responses":true,"reasoning":true})]);
+    let texts: Vec<_> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["history"] == true)
+        .map(|message| message["text"].clone())
+        .collect();
+    assert_eq!(texts, [json!("Plan the week"), json!("Here is the plan")]);
+}
