@@ -14,7 +14,7 @@
 //   /sharing/prompt?topic=t9&text=…
 //                                 Ana prompts a chat of a project Georgi shares with her
 //   /sharing/job-fail?step=image  the next job fails at that step
-//   /sharing/share-refuse         the next `share` is refused (sudo_password)
+//   /sharing/share-refuse         the next `share` is refused
 //   /sharing/jobs                 the jobs so far
 //   /sharing/picks                what the admin picked of their tools, and the reloads asked
 type J = any;
@@ -42,9 +42,9 @@ const INITIAL_PEOPLE: J[] = [
   { name: "boris", display_name: "Boris", admin: false, me: false, state: "unreachable" },
 ];
 
-const INSTANCE_STEPS = ["record", "user", "groups", "home", "linger", "subids", "copy", "setup", "claude_socket", "worker", "serve", "ready"];
-const UPDATE_STEPS = ["copy", "setup", "claude_socket", "worker", "ready"];
-const REMOVE_STEPS = ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"];
+const INSTANCE_STEPS = ["record", "units", "folder", "worker", "serve", "ready", "image", "master"];
+const UPDATE_STEPS = ["image", "units", "folder", "restart", "machines"];
+const REMOVE_STEPS = ["removing", "serve", "machines", "worker", "targets", "folder", "forget"];
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
 const PROJECT_REMOVE_STEPS = ["shares", "container", "folder", "forget"];
 const STEP_MS = 600;
@@ -197,7 +197,7 @@ export function createSharing(d: SharingDeps) {
     ];
     instances = [
       {
-        name: "ana", display_name: "Ana", uid: 1001, port: 8798, web_url: "https://host.tailnet.ts.net:8798", state: "ready",
+        name: "ana", display_name: "Ana", port: 8798, web_url: "https://host.tailnet.ts.net:8798", state: "ready",
         worker_running: true, endpoint_up: true, current: true, link: "linked",
         projects: [{ name: "recipes", machine: { name: "recipes", state: "running" } }, { name: "notes" }],
         capabilities: capabilities(),
@@ -209,7 +209,7 @@ export function createSharing(d: SharingDeps) {
         },
       },
       {
-        name: "boris", display_name: "Boris", uid: 1002, port: 8799, web_url: "https://host.tailnet.ts.net:8799", state: "ready",
+        name: "boris", display_name: "Boris", port: 8799, web_url: "https://host.tailnet.ts.net:8799", state: "ready",
         worker_running: false, endpoint_up: false, current: false, link: "unreachable", projects: [],
         // Turned off here, but their side not updated since.
         capabilities: capabilities({ speech: { on: false, applied: false } }),
@@ -440,11 +440,10 @@ export function createSharing(d: SharingDeps) {
             const name = String(args.name ?? "");
             if (!/^[a-z][a-z0-9-]{0,30}$/.test(name)) return fail("invalid", "A name is lowercase letters, digits, and dashes, starting with a letter."), true;
             if (instanceOf(name) || name === ME.name) return fail("exists", `${name} already exists.`), true;
-            if (name === "nosudo") return fail("sudo_password", "Run `muxscope instance add nosudo` in a terminal once: sudo asks for a password."), true;
             const display = String(args.display_name ?? "") || name[0].toUpperCase() + name.slice(1);
             const job: J = startJob("instance_add", undefined, name, INSTANCE_STEPS, () => {
               const web_url = `https://host.tailnet.ts.net:${8800 + instances.length}`;
-              instances.push({ name, display_name: display, uid: 1003 + instances.length, port: 8800 + instances.length, web_url, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], capabilities: capabilities() });
+              instances.push({ name, display_name: display, port: 8800 + instances.length, web_url, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], capabilities: capabilities() });
               people.push({ name, display_name: display, admin: false, me: false, state: "linked" });
               projects[name] = [];
               // As the worker: Done carries the first code once their Muxscope linked;
@@ -481,10 +480,10 @@ export function createSharing(d: SharingDeps) {
             if (typeof args.on !== "boolean") return fail("invalid", "Missing on"), true;
             if (refuseShare) {
               refuseShare = false;
-              return fail("sudo_password", `Run \`muxscope instance update ${instance.name}\` in a terminal once: sudo asks for a password.`), true;
+              return fail("unknown", `${instance.name} is not a person Muxscope added`), true;
             }
             const on = args.on;
-            const job = startJob("instance_update", undefined, instance.name, ["share", "restart", "ready"], () => {
+            const job = startJob("instance_update", undefined, instance.name, UPDATE_STEPS, () => {
               Object.assign(capability, { on, applied: true });
             });
             return ok({ job: job.id }), true;
@@ -501,10 +500,10 @@ export function createSharing(d: SharingDeps) {
             return ok({
               plan: JSON.stringify({ name: instance.name, projects: instance.projects.length }),
               lines: [
-                `${name}'s home goes: their conversations, chats, paired devices, and their container projects with their clones.`,
-                `Linux user ${instance.name} (uid ${instance.uid}) and its home /home/${instance.name}`,
-                `Shares to and from ${name}`,
-                `Their Claude socket directory /var/lib/muxscope-claude/${instance.name}`,
+                `${name}'s folder goes: their conversations, chats, paired devices, and their projects' clones (~/.local/state/muxscope/people/${instance.name}, 1.2G)`,
+                `Their workers: muxscope-person-schedule@${instance.name}.service, muxscope-person-notify@${instance.name}.service`,
+                ...instance.projects.filter((p: J) => p.machine).map((p: J) => `Machine ${p.name}: container muxscope.${instance.name}.${p.name} and volumes muxscope.${instance.name}.${p.name}-state`),
+                `tailscale serve https:${instance.port} → http://127.0.0.1:${instance.port}`,
               ],
             }), true;
           }

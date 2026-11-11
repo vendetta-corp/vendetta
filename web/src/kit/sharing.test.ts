@@ -100,7 +100,7 @@ describe("shared chats", () => {
   });
 
   test("sharing's refusals are kept as reasons", () => {
-    for (const reason of ["machine_busy", "share_none", "sharer_only", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "sudo_password", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
+    for (const reason of ["machine_busy", "share_none", "sharer_only", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
     expect(parseRefusal("nope")).toBeUndefined();
   });
 });
@@ -184,7 +184,7 @@ describe("parsers", () => {
   });
 
   test("instances list each person's projects with their machines, never chats", () => {
-    const [ana] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", uid: 1001, port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: false, link: "linked", projects: [{ name: "garden", machine: { name: "garden", state: "stopped" } }, { name: "notes" }] }] });
+    const [ana] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: false, link: "linked", projects: [{ name: "garden", machine: { name: "garden", state: "stopped" } }, { name: "notes" }] }] });
     const [named] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], address: { state: "waiting", service: "svc:muxscope-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", service_web_url: null, note: "muxscope-ana.t.ts.net is waiting for approval.", policy: "P" } }] });
     expect(named.address).toEqual({ state: "waiting", service: "svc:muxscope-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", note: "muxscope-ana.t.ts.net is waiting for approval.", policy: "P" });
     expect(parseInstances({ instances: [{ name: "b", address: { state: "off" } }] })[0].address).toBeUndefined();
@@ -208,9 +208,9 @@ describe("parsers", () => {
       ],
     });
     expect(ana.providers.map((p) => p.id)).toEqual(["speech", "acme"]);
-    // An older worker lists none: no switches.
+    // None listed: no switches.
     expect(parseInstances({ instances: [{ name: "b" }] })[0].providers).toEqual([]);
-    expect(stepLabel("share", "instance_update")).toBe("Set up what they take from you");
+    expect(stepLabel("units", "instance_update")).toBe("Set up the services that run their Muxscope");
   });
 
   test("container projects", () => {
@@ -267,6 +267,10 @@ describe("parsers", () => {
   test("names", () => {
     expect(validPersonName("ana")).toBe(true);
     expect(validPersonName("1ana")).toBe(false);
+    expect(validPersonName("_ana")).toBe(false);
+    expect(validPersonName("root")).toBe(false);
+    expect(validPersonName("a".repeat(31))).toBe(true);
+    expect(validPersonName("a".repeat(32))).toBe(false);
     expect(validDisplayName("Ana")).toBe(true);
     expect(validDisplayName('A"na')).toBe(false);
     expect(validDisplayName("")).toBe(false);
@@ -283,12 +287,12 @@ describe("parsers", () => {
   });
 
   test("removing a person's steps say what goes, never how they were added", () => {
-    for (const step of ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]) {
+    for (const step of ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]) {
       const label = stepLabel(step, "instance_remove");
       expect(label, step).not.toMatch(/^(Make|Give|Let|Serve|Record|Add|Copy|Set up|Start)/);
     }
-    expect(stepLabel("user", "instance_remove")).toBe("Remove their Linux user");
-    expect(stepLabel("user", "instance_add")).toBe("Make their Linux user");
+    expect(stepLabel("worker", "instance_remove")).toBe("Stop their Muxscope");
+    expect(stepLabel("worker", "instance_add")).toBe("Start their Muxscope");
   });
 
   // The worker's own cases (crates/protocol), which the iOS kit runs too.
@@ -357,9 +361,9 @@ describe("the board", () => {
 describe("job steps", () => {
   // The worker's own step lists (src/admin/mod.rs, src/machines/container.rs).
   const REAL: [Wire.JobKind, string[]][] = [
-    ["instance_add", ["record", "user", "groups", "home", "subids", "linger", "copy", "setup", "worker", "serve", "ready"]],
-    ["instance_update", ["copy", "setup", "restart", "installed"]],
-    ["instance_remove", ["removing", "serve", "linger", "processes", "mounts", "files", "subids", "user", "home", "forget"]],
+    ["instance_add", ["record", "units", "folder", "worker", "serve", "ready", "image", "master"]],
+    ["instance_update", ["image", "units", "folder", "restart", "machines"]],
+    ["instance_remove", ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]],
     ["project_create", ["config", "image", "clone", "claude", "create", "restart", "ready"]],
     ["project_remove", ["shares", "container", "forget"]],
     ["machine_recreate", ["recreate"]],
@@ -373,14 +377,11 @@ describe("job steps", () => {
     const removing = REAL.find(([kind]) => kind === "instance_remove")![1].map((step) => stepLabel(step, "instance_remove"));
     expect(removing).toEqual([
       "Mark them as leaving",
-      "Stop serving their apps",
-      "Stop running their services while logged out",
-      "Stop their processes",
-      "Unmount their folders",
-      "Remove their files",
-      "Take back their container IDs",
-      "Remove their Linux user",
-      "Remove their home",
+      "Take away their address",
+      "Remove their containers and volumes",
+      "Stop their Muxscope",
+      "Remove their Claude and git access",
+      "Remove their folder",
       "Forget them",
     ]);
     for (const step of REAL.find(([kind]) => kind === "instance_add")![1]) expect(removing).not.toContain(stepLabel(step, "instance_add"));

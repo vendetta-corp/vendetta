@@ -569,7 +569,8 @@ test("Mark in the viewer opens the editor over it at the viewer's time, and clos
   await tile.locator(".video-tile__surface").click();
   await tile.getByRole("button", { name: "Full screen" }).click();
   await expect(viewer(page)).toBeVisible();
-  await page.waitForTimeout(800);
+  // Played past the start, however long that takes here.
+  await expect.poll(() => viewer(page).locator("video").first().evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 15_000 }).toBeGreaterThan(0.2);
   await page.getByTestId("viewer-mark").click();
   const editor = page.getByRole("dialog", { name: "Marks" });
   await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/, { timeout: 15_000 });

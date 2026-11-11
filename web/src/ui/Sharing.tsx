@@ -284,7 +284,7 @@ export function People() {
           {error && !instances && <Empty icon={<CircleAlert size={22} />} title="Couldn’t list people">{error}</Empty>}
           {instances && !instances.length && (
             <Empty icon={<UsersRound size={22} />} title="Nobody else yet" action={<Button icon={<UserRoundPlus size={14} />} onClick={() => setAdding(true)}>Add person</Button>}>
-              Each person gets their own Muxscope under their own Linux user, with their own chats.
+              Each person gets their own Muxscope on this computer, with their own chats. Their agents run only in their container projects.
             </Empty>
           )}
           {instances?.map((i) => (
@@ -364,7 +364,7 @@ export function People() {
               </div>
             </section>
           ))}
-          <p className="small muted">A paired admin device can add and remove people, which runs sudo on this computer. Revoke a lost one at once.</p>
+          <p className="small muted">A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once.</p>
         </div>
       </div>
       {adding && <AddPersonDialog onClose={() => setAdding(false)} />}
@@ -651,7 +651,7 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
             <span className="field__label">Name</span>
             <input value={name} onChange={(e) => setName(e.target.value.trim().toLowerCase())} placeholder="ana" aria-label="Name" autoFocus={finePointer()} spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
             <span className={cx("field__help", ((name && !nameOk) || nameTaken) && "is-error")} aria-live="polite">
-              {nameTaken ? "Someone is already called that." : name && !nameOk ? "A Linux user name: lowercase letters, digits, dashes, and underscores." : "Their Linux user’s name. Their home and their own Muxscope go under it."}
+              {nameTaken ? "Someone is already called that." : name && !nameOk ? "Lowercase letters, digits, dashes, and underscores, starting with a letter." : "Lowercase letters, digits, dashes, and underscores."}
             </span>
           </label>
           <label className="field">
