@@ -340,6 +340,8 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
                 "git_refused": live.git_stats.refused.load(Ordering::Relaxed),
                 "git_last_used_ms": Some(live.git_stats.last_used_ms.load(Ordering::Relaxed))
                     .filter(|used| *used > 0),
+                // Each shared server's sessions using it now; counts only.
+                "mcp_in_use": live.share.in_use(),
             })
         }).collect::<Vec<_>>(),
     })

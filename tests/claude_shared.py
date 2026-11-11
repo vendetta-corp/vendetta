@@ -24,7 +24,10 @@ given; an edited skill reaches her idle session through a plain plugin reload,
 the same process; once a server is shared, the reload has her idle session load
 it in place (same process, same conversation, never a resent prompt) and her
 chat a one-line note, while a session mid-turn reads `reload_pending` and
-reloads only once its turn ends; and the admin's session is never reloaded.
+reloads only once its turn ends; a running session learns a newly shared skill,
+and one unshared, once, before its next Muxscope prompt; a session of hers
+with no Mod is told once, in its chat, to restart for the new tools, and never
+again; and the admin's session is never reloaded.
 
 Usage: tests/claude_shared.py
 """
@@ -204,6 +207,11 @@ def main():
                          'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}})
         projects.setdefault('projects', {})[str(scratch)] = {'hasTrustDialogAccepted': True}
         (folder / '.claude.json').write_text(json.dumps(projects))
+    # The same Claude without the Mod, in her machine: nothing can reload it in place.
+    plain = machine / 'claude-plain'
+    plain.mkdir()
+    shutil.copy(machine / 'claude/settings.json', plain / 'settings.json')
+    shutil.copy(machine / 'claude/.claude.json', plain / '.claude.json')
     stack = contextlib.ExitStack()
     holder = None
 
@@ -247,8 +255,8 @@ def main():
                                                 scratch / 'machine.log'))
         inner = owned_worker.Control(machine_env, 'claude-shared-test')
 
-        def start(who, name):
-            tmux_of(who, 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(scratch), 'claude')
+        def start(who, name, command='claude'):
+            tmux_of(who, 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(scratch), command)
             screen = lambda: tmux_of(who, 'capture-pane', '-p', '-t', name)
             wait(lambda: '❯' in screen(), lambda: f'{name} did not start:\n{screen()}', timeout=60)
             return screen
@@ -296,12 +304,58 @@ def main():
         assert request, 'the edited skill did not reach her session'
         print('PASS an edited skill reaches ana\'s idle session by a plain plugin reload, the same process')
 
+        # A new skill shared with her running session.
+        helper_one = lambda: sorted(p.name for p in (machine / 'state/muxscope').glob(
+            f'claude-native-{pid_one}-*.json'))
+        before_probe = helper_one()
+        skill(skills, 'probe', 'PROBE-DESCRIPTION-NEW')
+        wait(lambda: any(s['name'] == 'probe' for s in georgi.call('share_items')['skills']),
+             'the new skill never reached the picker', timeout=30)
+        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:probe', 'on': True})
+        wait(lambda: (ana_plugin / 'skills/probe/SKILL.md').exists(), 'ana never got probe')
+        wait(lambda: helper_one() != before_probe, 'her session never reloaded for the new skill', timeout=60)
+        wait(lambda: ready(inner, pid_one), 'ana\'s session did not settle', timeout=60)
+        changed = 'The skills shared with this session changed'
+
+        def via_mod(text):
+            seen = len(requests)
+            receipt = inner.call('send_message', {'id': ready(inner, pid_one)['id'], 'text': text})
+            assert receipt.get('submitted') is True, receipt
+            wait(lambda: any(text in text_of(r) for r in requests[seen:]), f'{text} never ran', timeout=60)
+            time.sleep(3)
+            wait(lambda: ready(inner, pid_one), 'ana\'s session did not settle', timeout=60)
+            return next(r for r in requests[seen:] if text in text_of(r))
+
+        request = via_mod('PROBE VIA MOD')
+        assert 'shared:probe: PROBE-DESCRIPTION-NEW' in text_of(request), 'a Muxscope prompt never told of the new skill'
+        assert 'shared:notes' not in text_of(request).split(changed)[1].split('system-reminder')[0], \
+            'a skill Claude listed with a typed prompt was told again'
+        assert text_of(request).index(changed) < text_of(request).index('PROBE VIA MOD'), 'told after the prompt'
+        request = via_mod('PROBE AGAIN')
+        assert text_of(request).count(changed) == 1, 'the new skill was told twice'
+        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:probe', 'on': False})
+        before_probe = helper_one()
+        wait(lambda: not (ana_plugin / 'skills/probe').exists(), 'probe stayed with ana')
+        wait(lambda: helper_one() != before_probe, 'her session never reloaded for the removed skill', timeout=60)
+        wait(lambda: ready(inner, pid_one), 'ana\'s session did not settle', timeout=60)
+        request = via_mod('PROBE GONE')
+        gone = text_of(request)[text_of(request).rfind('No longer available:'):]
+        assert gone.startswith('No longer available:') and '- shared:probe' in gone[:60], \
+            'a Muxscope prompt never told it went'
+        print('PASS a running session learns a newly shared skill, and one unshared, once, before its next '
+              'Muxscope prompt')
+
         # A second session of hers runs a long turn while the server comes.
         start('shop', 'two')
         two = wait(lambda: next((a for a in agents(inner) if a['pid'] != pid_one), None),
                    'ana\'s second session is not listed', timeout=60)
         pid_two = two['pid']
         wait(lambda: ready(inner, pid_two), 'ana\'s second session never took input', timeout=60)
+        # A third, with no Mod.
+        start('shop', 'three', f'env CLAUDE_CONFIG_DIR={plain} claude')
+        three = wait(lambda: next((a for a in agents(inner) if a['pid'] not in (pid_one, pid_two)), None),
+                     'ana\'s session with no Mod is not listed', timeout=60)
+        pid_three = three['pid']
         # A process's start reads to the second (the boot time's), so the server comes clearly later.
         time.sleep(2)
         georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': True})
@@ -317,11 +371,15 @@ def main():
         notes_before = len(inner.call('agent_notes')['notes'])
         # What her worker sends each of her machines for the admin's reload.
         # Once the machine's worker has seen the new server, both sessions predate it.
-        wait(lambda: inner.call('shared_reload_status', {'after': 0})['stale'] == 2,
-             'the machine\'s worker never saw both sessions predate the server')
+        wait(lambda: inner.call('shared_reload_status', {'after': 0})['stale'] == 3,
+             'the machine\'s worker never saw all three sessions predate the server')
         reloaded = inner.call('shared_reload', {'force': True, 'from': 'Georgi'}, timeout=90)
         states = sorted(s['state'] for s in reloaded['sessions'])
-        assert states == ['pending', 'reloading'], reloaded
+        assert states == ['pending', 'reloading', 'restart'], reloaded
+        restart = 'Restart this conversation to use the new tools from Georgi'
+        three_key = next(a for a in agents(inner) if a['pid'] == pid_three)['conversation_key']
+        told = [n for n in inner.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
+        assert [n['conversation_key'] for n in told] == [three_key], told
         wait(lambda: any(n['text'] == 'Reloaded to pick up new tools from Georgi'
                          for n in inner.call('agent_notes')['notes'][notes_before:]),
              'ana\'s idle session never reloaded', timeout=60)
@@ -339,9 +397,18 @@ def main():
         wait(lambda: len([n for n in inner.call('agent_notes')['notes'][notes_before:]
                           if n['text'].startswith('Reloaded')]) == 2,
              'the held session never reloaded once its turn ended', timeout=90)
-        assert all(a['pid'] in (pid_one, pid_two) for a in agents(inner)), 'a session was replaced'
+        assert all(a['pid'] in (pid_one, pid_two, pid_three) for a in agents(inner)), 'a session was replaced'
         assert not any(a['reload_pending'] for a in agents(inner)), agents(inner)
         print('PASS a session mid-turn waits, then reloads once idle, never interrupted')
+
+        # Asked again: the Mod-less session is not told twice, the reloaded never.
+        again = inner.call('shared_reload', {'force': True, 'from': 'Georgi'}, timeout=90)
+        assert [s['state'] for s in again['sessions']] == ['restart'], again
+        time.sleep(6)
+        told = [n for n in inner.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
+        assert [n['conversation_key'] for n in told] == [three_key], told
+        print('PASS a session with no Mod is told once to restart for the new tools, never again, '
+              'and a reloaded one never')
 
         assert own_helper() == own_before, 'georgi\'s session was reloaded'
         print('PASS a session of someone the share is not for is never reloaded')

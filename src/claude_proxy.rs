@@ -294,7 +294,19 @@ pub fn current_targets() -> Result<Vec<Target>> {
     let people = served_people(&state)?;
     let reported = merged(&person_machines().lock().unwrap());
     let machines_shared = crate::shared_tools::picked_for(crate::shared_tools::MACHINES);
-    Ok(targets(&machines, &machines_shared, &people, &reported))
+    let mut targets = targets(&machines, &machines_shared, &people, &reported);
+    // A machine's own skill or server of a name wins: a person has their own only there.
+    for target in &mut targets {
+        if let Some(machine) = &target.machine {
+            let person = target
+                .instance
+                .as_deref()
+                .unwrap_or(crate::shared_tools::MACHINES);
+            target.shared =
+                crate::shared_tools::without_machine_clashes(&target.shared, person, machine);
+        }
+    }
+    Ok(targets)
 }
 
 /// The people the proxy serves: this registry's ready ones that use the
@@ -356,7 +368,12 @@ fn valid(report: &Value) -> bool {
                                 | "git_requests"
                                 | "git_refused"
                                 | "git_last_used_ms"
+                                | "mcp_in_use"
                         )
+                    }) && target.get("mcp_in_use").is_none_or(|in_use| {
+                        in_use.as_object().is_some_and(|counts| {
+                            counts.len() <= 256 && counts.values().all(Value::is_u64)
+                        })
                     })
                 })
             })
@@ -379,6 +396,48 @@ pub fn report(report: Value) -> Result<bool> {
 /// The plugin ended: its report goes with it.
 pub fn forget() -> bool {
     reports().lock().unwrap().take().is_some()
+}
+
+/// How many Claude sessions use each shared server now, summed over a
+/// person's targets (their host and machines), or over the admin's own
+/// machines for [`crate::shared_tools::MACHINES`].
+pub fn mcp_in_use(person: &str) -> std::collections::BTreeMap<String, u64> {
+    let report = reports().lock().unwrap();
+    report
+        .as_ref()
+        .map(|report| in_use_of(report, person))
+        .unwrap_or_default()
+}
+
+fn in_use_of(report: &Value, person: &str) -> std::collections::BTreeMap<String, u64> {
+    let mut counts = std::collections::BTreeMap::new();
+    let targets = report["targets"].as_array().into_iter().flatten();
+    for target in targets {
+        let owner = target["instance"]
+            .as_str()
+            .unwrap_or(crate::shared_tools::MACHINES);
+        if owner != person {
+            continue;
+        }
+        for (name, count) in target["mcp_in_use"].as_object().into_iter().flatten() {
+            *counts.entry(name.clone()).or_default() += count.as_u64().unwrap_or(0);
+        }
+    }
+    counts
+}
+
+/// Every person's in-use counts, to tell when People should hear of them.
+pub fn mcp_in_use_all() -> Value {
+    let report = reports().lock().unwrap();
+    json!(
+        report
+            .as_ref()
+            .and_then(|report| report["targets"].as_array())
+            .into_iter()
+            .flatten()
+            .map(|target| json!([target["id"], target["mcp_in_use"]]))
+            .collect::<Vec<_>>()
+    )
 }
 
 /// `claude_login`: the latest report, or that the plugin is not running.
@@ -569,6 +628,23 @@ mod tests {
         // One they already have is no new machine.
         assert!(request_instance_machine("test-many", "l3").is_ok());
         assert!(request_instance_machine("test-many", "r2").is_ok());
+    }
+
+    #[test]
+    fn shared_servers_in_use_are_summed_over_a_persons_host_and_machines() {
+        let report = json!({"source": {}, "targets": [
+            {"id": "instance:ana", "instance": "ana", "mcp_in_use": {"gate": 2, "web": 0}},
+            {"id": "instance:ana/machine:shop", "instance": "ana", "machine": "shop", "mcp_in_use": {"gate": 1}},
+            {"id": "instance:bo", "instance": "bo", "mcp_in_use": {"gate": 5}},
+            {"id": "machine:blog", "machine": "blog", "mcp_in_use": {"gate": 1}},
+        ]});
+        assert!(valid(&report));
+        let ana = in_use_of(&report, "ana");
+        assert_eq!((ana["gate"], ana["web"]), (3, 0));
+        assert_eq!(in_use_of(&report, crate::shared_tools::MACHINES)["gate"], 1);
+        assert!(!valid(&json!({"source": {}, "targets": [
+            {"id": "x", "mcp_in_use": {"gate": "/bin/gate"}},
+        ]})));
     }
 
     #[test]

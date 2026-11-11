@@ -38,7 +38,7 @@ import {
 } from "./sharing";
 import type * as Wire from "./wire";
 
-const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "shopper", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ...fields });
+const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "shopper", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
 
 /** A received chat's `shared` as the wire carries it; any role or kind it still has is ignored. */
 const shared = { by: "Georgi", state: "linked" } as const;

@@ -643,3 +643,24 @@ fn app_chats_show_kept_and_when_auto_delete_removes_them() {
         "every device hears of it"
     );
 }
+
+#[test]
+fn app_chats_show_a_session_waiting_to_reload_for_new_tools() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["reload_pending"], false);
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["reload_pending"] = json!(true);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["reload_pending"], true);
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["reload_pending"] == true
+        }),
+        "every device hears of it"
+    );
+    harness.lock().agents[0]["reload_pending"] = json!(false);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["reload_pending"], false);
+}

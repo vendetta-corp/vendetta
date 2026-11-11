@@ -49,6 +49,8 @@ pub(super) struct Flags {
     pub shared_key: Option<String>,
     /// Who this person shares it with.
     pub shares: Vec<crate::app_wire::ShareTo>,
+    /// It reloads for the admin's new tools once idle.
+    pub reload_pending: bool,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -201,6 +203,7 @@ impl Router {
                         .iter()
                         .map(crate::app_wire::ShareTo::from_given)
                         .collect(),
+                    reload_pending: agent.reload_pending,
                 },
             );
             let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
@@ -217,6 +220,7 @@ impl Router {
                 shared: listed.shared,
                 shared_key: listed.shared_key,
                 shares: listed.shares,
+                reload_pending: listed.reload_pending,
             });
         }
         for key in settled_mutes {

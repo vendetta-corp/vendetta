@@ -217,7 +217,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert group['name'] == name and group['shared_by'] == 'Georgi', group
         received = request(ana, 'shares', 'list')['value']['received']
         assert [(s['id'], s['by'], s.get('group')) for s in received] == [(share_id, 'Georgi', theirs['group'])], \
-            (received, share_id, theirs['group'])
+            (received, theirs['group'], [f['group'] for f in ana.frames if f['type'] == 'group'])
         topic = theirs['id']
         print('PASS a project share from the app: ana\'s chat in a group of its own, georgi\'s lists her')
 

@@ -925,10 +925,7 @@ fn resume_for_input(client: &Client, entry: &Value, deadline: Duration) -> Resul
             && agent["process_key"] != previous
         {
             ensure!(
-                agent["provider"] == provider
-                    && receipt["server_key"]
-                        .as_str()
-                        .is_none_or(|server| agent["server_key"] == server),
+                agent["provider"] == provider && resumed_by(&receipt, &key, agent),
                 "The resumed process differs from its launch; the message was not sent"
             );
             ensure!(
@@ -958,6 +955,36 @@ fn resume_for_input(client: &Client, entry: &Value, deadline: Duration) -> Resul
              Send it again once `muxscope agent list` shows it ready"
         );
         std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Whether `agent` is the process `resume_agent`'s receipt launched, as the
+/// app's send checks it: a machine's by its machine and the process the
+/// receipt names (its server and pane are the host's attach pane), a host
+/// one by its exact server and pane.
+fn resumed_by(receipt: &Value, key: &str, agent: &Value) -> bool {
+    match muxscope_protocol::machine_identity(key) {
+        Some((machine, _)) => {
+            receipt["machine"]["name"] == machine
+                && agent["machine"]["name"] == machine
+                && receipt["process_key"]
+                    .as_str()
+                    .is_none_or(|process| agent["process_key"] == process)
+        }
+        None => {
+            agent["machine"].is_null()
+                && receipt["server_key"]
+                    .as_str()
+                    .is_some_and(|server| agent["server_key"] == server)
+                && receipt["target"].as_str().is_some_and(|target| {
+                    format!(
+                        "{}:{}.{}",
+                        agent["tmux_session_id"].as_str().unwrap_or_default(),
+                        agent["window"].as_str().unwrap_or_default(),
+                        agent["pane"].as_str().unwrap_or_default()
+                    ) == target
+                })
+        }
     }
 }
 
@@ -1048,6 +1075,48 @@ fn stdin() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_process_is_matched_as_the_app_matches_it() {
+        // A machine's receipt names the host's attach pane: matched by machine and process.
+        let key = &muxscope_protocol::machine_key(
+            "test",
+            "muxscope:conversation:v1/6:claude/36:4b589e36-0000-4000-8000-000000000000",
+        )
+        .unwrap();
+        let receipt = json!({"machine": {"name": "test"}, "process_key": "P2",
+            "server_key": "/tmp/tmux-1002/default,1,2,3", "target": "$1:@2.%3"});
+        let agent = json!({"machine": {"name": "test"}, "process_key": "P2",
+            "server_key": "machine-server", "tmux_session_id": "$9", "window": "@9", "pane": "%9"});
+        assert!(resumed_by(&receipt, key, &agent));
+        assert!(!resumed_by(
+            &receipt,
+            key,
+            &json!({"machine": {"name": "test"}, "process_key": "P3"})
+        ));
+        assert!(!resumed_by(
+            &receipt,
+            key,
+            &json!({"machine": {"name": "other"}, "process_key": "P2"})
+        ));
+        let lagged = json!({"machine": {"name": "test"}, "process_key": null});
+        assert!(resumed_by(&lagged, key, &agent));
+        // A host one by its exact server and pane.
+        let host = json!({"server_key": "S", "target": "$1:@2.%3"});
+        let agent =
+            json!({"server_key": "S", "tmux_session_id": "$1", "window": "@2", "pane": "%3"});
+        assert!(resumed_by(&host, "muxscope:conversation:v1/x", &agent));
+        let moved =
+            json!({"server_key": "S", "tmux_session_id": "$1", "window": "@2", "pane": "%4"});
+        assert!(!resumed_by(&host, "muxscope:conversation:v1/x", &moved));
+        let in_machine = json!({"machine": {"name": "test"}, "server_key": "S",
+            "tmux_session_id": "$1", "window": "@2", "pane": "%3"});
+        assert!(!resumed_by(
+            &host,
+            "muxscope:conversation:v1/x",
+            &in_machine
+        ));
+    }
 
     #[test]
     fn handles_never_leave_the_connection() {

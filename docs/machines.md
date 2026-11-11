@@ -148,7 +148,8 @@ Git LFS included.
 A machine's Claude loads the plugin of what you pick for your container projects (or
 what the admin picks for the person whose machine it is), from `/run/muxscope-claude/shared`
 ([plugins](plugins.md#skills-and-mcp-servers-you-share)): shared servers run on the
-host, never inside. A machine made before this gets it at `recreate`.
+host, never inside. A machine's own skill or server of the same name wins: the shared one
+is left out of that machine. A machine made before this gets it at `recreate`.
 
 What agents add themselves stays when the machine is recreated: `claude mcp add`
 (user and local scope), `~/.claude/skills`, and installed plugins live in the Claude

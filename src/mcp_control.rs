@@ -1618,6 +1618,12 @@ impl Control {
     /// A manager's team as `muxscope agent team` shows it.
     fn team(&mut self, manager: &str) -> Result<Value> {
         let teams = crate::teams::current();
+        // A process key its team moved on from, once the provider named the
+        // conversation, still names the same manager.
+        let current = (!teams.is_manager(manager))
+            .then(|| self.conversation_of_process(manager, |key| teams.is_manager(key)))
+            .flatten();
+        let manager = current.as_deref().unwrap_or(manager);
         ensure!(teams.is_manager(manager), "That agent manages no team");
         let members = teams.members(manager).to_vec();
         let live = self.call("list_agents", json!({}))?;
@@ -2784,6 +2790,16 @@ impl Control {
     }
 
     /// An agent's conversation and process keys, from its identity.
+    /// A conversation key the agent whose process key is `key` has had, as
+    /// `wanted` takes it: an identity listed before its provider named the
+    /// conversation stays beside the one listed after.
+    fn conversation_of_process(&self, key: &str, wanted: impl Fn(&str) -> bool) -> Option<String> {
+        self.agents.keys().find_map(|id| {
+            let (conversation, process) = self.identity_keys(id).ok()?;
+            (process == key && wanted(&conversation)).then_some(conversation)
+        })
+    }
+
     fn identity_keys(&self, id: &str) -> Result<(String, String)> {
         let identity = self.agents.get(id).context("Agent identity unavailable")?;
         let provider = identity.provider.as_str();

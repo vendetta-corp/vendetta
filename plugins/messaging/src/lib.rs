@@ -654,6 +654,8 @@ pub(crate) struct Chat {
     pub shared_key: Option<String>,
     /// Who this person shares it with.
     pub shares: Vec<crate::app_wire::ShareTo>,
+    /// Its session reloads for the admin's new tools once idle.
+    pub reload_pending: bool,
 }
 
 pub(crate) trait Transport: Send {

@@ -17,7 +17,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu, ChatMark, StateGlyph, TintedStatus, UnreadDot, age, ManagerMark, ProjectBar, ProjectTile, ProviderIcon, colored, colorStyle, useManagerColor } from "./common";
+import { Avatar, Button, type Confirmation, ConfirmDialog, DeclaredMark, Dialog, Empty, Logo, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, ReloadMark, MutedMark, Segmented, TeamTags, SkeletonRows, Spinner, StateDot, UnreadBadge, cx, mod, separator, useMenu, ChatMark, StateGlyph, TintedStatus, UnreadDot, age, ManagerMark, ProjectBar, ProjectTile, ProviderIcon, colored, colorStyle, useManagerColor } from "./common";
 import { finePointer, usePhone } from "./viewport";
 import { ChatPictureDialog } from "./ChatPicture";
 import { QuickVoiceNote } from "./Composer";
@@ -432,6 +432,7 @@ export const TopicRow = memo(function TopicRow({
           <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}
           {topic.kept && !simple && <KeptMark className="row__kept" />}
+          {topic.reloadPending && !simple && <ReloadMark className="row__reload" />}
           {!simple && <DeclaredMark declared={topic.declared} />}
           {busy && <Spinner size={12} label={busy} className="row__busy" />}
           {pinned && !simple && <Pin size={12} className="row__pin" aria-label="Pinned" />}
@@ -458,6 +459,8 @@ export const TopicRow = memo(function TopicRow({
           )}
           {folded && team !== undefined && <FoldedTeam team={team} urgent={urgent} attention={attention} />}
           <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
+          {/* Simple says it in words, where the countdown would be. */}
+          {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
         {asking && <span className={cx("row__ask", "q-inset", topic.state === "approval" && "is-call")}>{asking}</span>}

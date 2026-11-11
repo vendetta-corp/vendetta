@@ -17,7 +17,10 @@ use std::{
     collections::BTreeMap,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -70,12 +73,46 @@ pub struct Picked {
     pub mcp: Vec<String>,
 }
 
+/// One server's bridge on one target: its definition's hash, its socket,
+/// and how many connections (one per Claude session using it) are open.
+struct Bridged {
+    hash: String,
+    listener: Listener,
+    open: Arc<AtomicUsize>,
+}
+
 /// One target's share as served now.
 #[derive(Default)]
 pub struct Served {
     delivered: Option<(Vec<String>, String, String)>,
-    servers: BTreeMap<String, (String, Listener)>,
+    servers: BTreeMap<String, Bridged>,
     pub error: Option<String>,
+}
+
+impl Served {
+    /// Each bridged server's open connections: the sessions using it now.
+    pub fn in_use(&self) -> BTreeMap<String, usize> {
+        self.servers
+            .iter()
+            .map(|(name, bridged)| (name.clone(), bridged.open.load(Ordering::Relaxed)))
+            .collect()
+    }
+}
+
+/// Counts one connection while it lasts.
+struct Open(Arc<AtomicUsize>);
+
+impl Open {
+    fn new(open: &Arc<AtomicUsize>) -> Self {
+        open.fetch_add(1, Ordering::Relaxed);
+        Self(open.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub struct Sharing {
@@ -163,12 +200,12 @@ impl Sharing {
         let stale: Vec<String> = served
             .servers
             .iter()
-            .filter(|(name, (hash, _))| wanted.get(name.as_str()) != Some(hash))
+            .filter(|(name, bridged)| wanted.get(name.as_str()) != Some(&bridged.hash))
             .map(|(name, _)| name.clone())
             .collect();
         for name in stale {
-            if let Some((_, listener)) = served.servers.remove(&name) {
-                stop_listener(listener);
+            if let Some(bridged) = served.servers.remove(&name) {
+                stop_listener(bridged.listener);
             }
             remove_stale(&spot.dir, &deliver::socket(&name));
         }
@@ -177,9 +214,17 @@ impl Sharing {
             if served.servers.contains_key(&name) {
                 continue;
             }
-            match self.bridge(spot, &name) {
+            let open = Arc::new(AtomicUsize::new(0));
+            match self.bridge(spot, &name, &open) {
                 Ok(listener) => {
-                    served.servers.insert(name, (hash, listener));
+                    served.servers.insert(
+                        name,
+                        Bridged {
+                            hash,
+                            listener,
+                            open,
+                        },
+                    );
                 }
                 Err(error) => {
                     eprintln!("muxscope-claude-proxy: {}: {name}: {error:#}", spot.id);
@@ -189,7 +234,7 @@ impl Sharing {
         }
     }
 
-    fn bridge(&self, spot: &Spot, name: &str) -> Result<Listener> {
+    fn bridge(&self, spot: &Spot, name: &str, open: &Arc<AtomicUsize>) -> Result<Listener> {
         let cwd = self.cwd.join(name);
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -198,7 +243,9 @@ impl Sharing {
         std::fs::set_permissions(&cwd, std::fs::Permissions::from_mode(0o700))?;
         let inventory = self.inventory.clone();
         let (server_name, id) = (name.to_owned(), spot.id.clone());
+        let open = open.clone();
         let handler: Handler = Arc::new(move |stream| {
+            let _open = Open::new(&open);
             // The definition as it is now, read at each connection.
             let server = inventory.read().unwrap().servers.get(&server_name).cloned();
             let Some(server) = server.filter(|server| server.state == State::Ok) else {
@@ -213,8 +260,8 @@ impl Sharing {
 
     /// The target is gone or its plugin ends: its bridges stop.
     pub fn stop(served: Served) {
-        for (_, (_, listener)) in served.servers {
-            stop_listener(listener);
+        for (_, bridged) in served.servers {
+            stop_listener(bridged.listener);
         }
     }
 
