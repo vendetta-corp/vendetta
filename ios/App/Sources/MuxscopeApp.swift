@@ -13,8 +13,8 @@ struct MuxscopeApp: App {
 
     init() {
         let model: AppModel
-        if let scenario = UITestScenario.current {
-            model = scenario.makeModel()
+        if let testing = Self.testModel() {
+            model = testing
         } else {
             model = AppModel(
                 factory: URLSessionSocketFactory(), keychain: KeychainStore(),
@@ -22,6 +22,24 @@ struct MuxscopeApp: App {
         }
         _model = State(initialValue: model)
         AppDelegate.model = model
+    }
+
+    /// The in-process mock server's model under `-UITestScenario`; debug builds only.
+    static func testModel() -> AppModel? {
+        #if DEBUG
+            UITestScenario.current?.makeModel()
+        #else
+            nil
+        #endif
+    }
+
+    /// Whether this launch runs against the mock server.
+    static var testing: Bool {
+        #if DEBUG
+            UITestScenario.current != nil
+        #else
+            false
+        #endif
     }
 
     var body: some Scene {
@@ -61,7 +79,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "QUESTION", actions: [open], intentIdentifiers: [])
         ])
-        if UITestScenario.current == nil {
+        if !MuxscopeApp.testing {
             Task { @MainActor in await Self.requestNotifications() }
         }
         return true

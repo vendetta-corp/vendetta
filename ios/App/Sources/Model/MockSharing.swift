@@ -1,6 +1,8 @@
 import Foundation
 import MuxscopeKit
 
+#if DEBUG
+
 /// The mock's sharing world, as web/mock/sharing.ts has it: this device's person
 /// is the admin, Georgi; Ana shares her container project recipes and Boris
 /// his trip, his Muxscope out of reach; Georgi shares groceries with Ana and
@@ -835,3 +837,5 @@ final class MockSharing: @unchecked Sendable {
         ]
     }
 }
+
+#endif
