@@ -700,6 +700,8 @@ const delays: Record<string, number> = {};
 const failures: Record<string, { message: string; after: number; reason?: string }> = {};
 /** Voice notes sent to the mock, in order: their format and a hash of their audio, for tests. */
 const voices: { mime: string; size: number; head: string; hash: string; duration?: number }[] = [];
+/** Photos sent in owner messages, as the server would take them. */
+const sentPhotos: { topic: string | null; mime: string; size: number; type?: string; file_name?: string; text: string }[] = [];
 /** Test hook: frames of these types close their connection instead of arriving, once each, as a connection that drops mid-upload. */
 const drops = new Set<string>();
 /** Conversations deleted from history, by conversation key. */
@@ -798,6 +800,7 @@ function reset() {
   for (const k of Object.keys(delays)) delete delays[k];
   for (const k of Object.keys(failures)) delete failures[k];
   voices.length = 0;
+  sentPhotos.length = 0;
   pushFrames.length = 0;
   for (const k of Object.keys(features)) delete features[k];
   Object.assign(features, INITIAL_FEATURES);
@@ -2016,6 +2019,11 @@ function handle(ws: any, frame: J) {
         // The chat shows the page's title; the agent gets a line naming the page first.
         ...(frame.page ? { page: pageTitleOf(frame.page) } : {}),
       });
+      for (const a of atts) {
+        if (a.kind !== "photo") continue;
+        const bytes = Buffer.from(a.data, "base64");
+        sentPhotos.push({ topic, mime: a.mime, size: bytes.length, type: imageType(bytes), file_name: a.file_name, text: frame.text ?? "" });
+      }
       out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
       emit({ type: "message", message: owner });
       later(() => emit({ type: "delivered", id: owner.id }), 300);
@@ -3086,6 +3094,10 @@ Bun.serve({
       if (admin === "false") delete features.admin;
       else if (admin) features.admin = true;
       return Response.json(features);
+    }
+    if (url.pathname === "/photos") {
+      // The photos sent so far: their declared type, the type their bytes are, and their size.
+      return Response.json(sentPhotos);
     }
     if (url.pathname === "/voices") {
       // The voice notes sent so far, as `voices` records them.
