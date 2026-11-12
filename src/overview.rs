@@ -206,7 +206,7 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
             .take(120)
             .collect();
         let mut summary = json!({"id":schedule.id,"provider":schedule.provider,"project":project,
-            "prompt":prompt,"reminder":schedule.hub.is_some()});
+            "prompt":prompt,"reminder":schedule.master});
         if schedule.source.is_some() {
             summary["file"] = json!(true);
         }
@@ -263,7 +263,7 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
     })
 }
 
-/// Tasks when the hub is off or unreadable: nothing, never a shorter list.
+/// Tasks when the Personal Hub is off or unreadable: nothing, never a shorter list.
 pub(crate) fn no_tasks(reason: Option<String>) -> Value {
     json!({"available":false,"timezone":"UTC","items":[],"pending":0,"message":reason})
 }
@@ -355,6 +355,7 @@ mod tests {
             at_ms: 7,
             occurrence: String::new(),
             status: "failed".into(),
+            finished: true,
         });
         let snapshot = scheduling::Snapshot {
             records: vec![

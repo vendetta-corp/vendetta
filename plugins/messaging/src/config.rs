@@ -1,5 +1,6 @@
 //! The plugin reads the same `config.toml` as the core: the shared `[master]`
-//! table, its own `[plugins.messaging]` table, and two facts it must not guess.
+//! table, its own `[plugins.messaging]` table, whether `[plugins.personal-hub]`
+//! runs, and the default harness.
 use crate::{Settings, validate};
 use anyhow::{Context, Result};
 use muxscope_protocol::{Master, Provider};
@@ -20,7 +21,6 @@ pub struct Loaded {
 struct File {
     master: Master,
     plugins: Plugins,
-    personal_hub: Hub,
     harnesses: Harnesses,
 }
 
@@ -28,14 +28,10 @@ struct File {
 #[serde(default)]
 struct Plugins {
     messaging: Settings,
+    #[serde(rename = "personal-hub")]
+    personal_hub: Option<toml::Table>,
     #[serde(flatten)]
     _others: toml::Table,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Hub {
-    enabled: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -61,7 +57,10 @@ fn parse(raw: &str) -> Result<Loaded> {
     Ok(Loaded {
         master: file.master,
         settings: file.plugins.messaging,
-        personal_hub: file.personal_hub.enabled,
+        personal_hub: file
+            .plugins
+            .personal_hub
+            .is_some_and(|table| table.get("enabled") != Some(&toml::Value::Boolean(false))),
         default_provider: file
             .harnesses
             .default
@@ -94,8 +93,7 @@ owner_id = 42
 token = { env = "TEST_TOKEN" }
 [plugins.hud-kitty]
 command = ["hud-kitty"]
-[personal_hub]
-enabled = true
+[plugins.personal-hub]
 vault = "/tmp/vault"
 [harnesses]
 default = "omp"

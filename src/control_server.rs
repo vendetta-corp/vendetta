@@ -122,8 +122,6 @@ struct Hub {
     next: u64,
     subscribers: HashMap<u64, Subscriber>,
     watchers: Vec<SyncSender<Listing>>,
-    /// The personal hub vault whose task changes are published, when enabled.
-    vault: Option<PathBuf>,
     /// The latest dictation, the connection that reported it, and when.
     dictation: Option<(u64, Dictation, Instant)>,
     /// The newest notifications, newest first, kept in memory only while a
@@ -274,11 +272,6 @@ impl Server {
             prompts,
             scans,
         }
-    }
-
-    /// Publish `tasks` events when this personal hub vault's tasks or inbox change.
-    pub(crate) fn watch_tasks(&self, vault: PathBuf) {
-        self.hub.lock().unwrap().vault = Some(vault);
     }
 
     /// The worker's own actions for desktop-wide keys, listed before any plugin's.
@@ -698,8 +691,10 @@ fn serve(
                         chooser_peer(peer_pid, tmux_socket),
                         &allowed,
                     )
-                    .with_context(|| {
-                        format!("service_refused: {service} {method} is not for this caller")
+                    .map_err(|why| {
+                        anyhow::anyhow!(
+                            "service_refused: {service} {method} is not for this caller{why}"
+                        )
                     })?;
                     let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                     let publish = |event: &Event| hub.lock().unwrap().publish(event);
@@ -1023,36 +1018,42 @@ fn proxy_plugin(plugin: Option<String>, method: &str) -> Result<()> {
 /// boundary, as same-user processes never are.
 /// The first kind of caller a method allows that this peer is: a supervised
 /// plugin, the owner's chooser, the configured Master or one under it, then
-/// anyone. The Master is looked up only when nothing before it matched.
+/// anyone. The Master is looked up only when nothing before it matched; why
+/// it could not be, when nothing matched, follows the refusal.
 fn service_caller(
     control: &mut Control,
     plugin: Option<String>,
     chooser: bool,
     allowed: &[CallerKind],
-) -> Option<Caller> {
+) -> Result<Caller, String> {
     let caller = |kind, plugin| Caller {
         kind,
         plugin,
         on_behalf: None,
     };
     if allowed.contains(&CallerKind::Plugin) && plugin.is_some() {
-        return Some(caller(CallerKind::Plugin, plugin));
+        return Ok(caller(CallerKind::Plugin, plugin));
     }
     if allowed.contains(&CallerKind::Owner) && chooser {
-        return Some(caller(CallerKind::Owner, None));
+        return Ok(caller(CallerKind::Owner, None));
     }
-    if allowed.contains(&CallerKind::Master)
-        && crate::personal_hub::load_config()
-            .ok()
+    let mut why = String::new();
+    if allowed.contains(&CallerKind::Master) {
+        let project = crate::config::load_current()
             .map(|config| config.master.project)
-            .filter(|project| !project.is_empty())
-            .is_some_and(|project| control.caller_is_master(&project).unwrap_or(false))
-    {
-        return Some(caller(CallerKind::Master, None));
+            .unwrap_or_default();
+        match control.caller_is_master(&project) {
+            Ok(true) => return Ok(caller(CallerKind::Master, None)),
+            Ok(false) => {
+                why = ": only the configured Master or a process it runs; same-user processes are not a security boundary".into();
+            }
+            Err(error) => why = format!(": {error:#}"),
+        }
     }
-    allowed
-        .contains(&CallerKind::Any)
-        .then(|| caller(CallerKind::Any, None))
+    if allowed.contains(&CallerKind::Any) {
+        return Ok(caller(CallerKind::Any, None));
+    }
+    Err(why)
 }
 
 fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
@@ -1520,7 +1521,6 @@ struct Observed {
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
     deletions: Option<u64>,
-    tasks: Option<u64>,
     statuses: Option<u64>,
     names: Option<u64>,
     teams: Option<u64>,
@@ -1573,9 +1573,8 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
                     .map(|host| (Control::new(host.clone()).publishing_scans(scans), host));
             }
             if let Some((control, host)) = control.as_mut() {
-                let vault = hub.lock().unwrap().vault.clone();
                 let events = if full {
-                    scan(control, host.as_ref(), vault.as_deref(), &mut observed)
+                    scan(control, host.as_ref(), &mut observed)
                 } else {
                     transcript_events(&mut observed)
                 };
@@ -1683,12 +1682,7 @@ fn transcript_events(observed: &mut Observed) -> Vec<Event> {
     events
 }
 
-fn scan(
-    control: &mut Control,
-    host: &Hosts,
-    vault: Option<&Path>,
-    observed: &mut Observed,
-) -> Vec<Event> {
+fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Event> {
     let mut events = Vec::new();
     let statuses = changed(
         &mut observed.statuses,
@@ -1748,18 +1742,6 @@ fn scan(
         directory_stamp(&crate::lifecycle::directory().join("lifecycle")),
     ) {
         events.push(Event::Deletions);
-    }
-    // Tasks are files in the vault; the inbox holds captures awaiting Master.
-    if let Some(vault) = vault {
-        let inbox = fs::metadata(vault.join("Inbox.md"))
-            .ok()
-            .map(|meta| (meta.len(), meta.mtime(), meta.mtime_nsec()));
-        if changed(
-            &mut observed.tasks,
-            fingerprint(&(directory_stamp(&vault.join("Tasks")), inbox)),
-        ) {
-            events.push(Event::Tasks);
-        }
     }
     events
 }

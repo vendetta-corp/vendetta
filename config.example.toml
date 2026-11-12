@@ -303,25 +303,22 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Whole final <=32 KiB UTF-8; audio <=5 minutes. No truncation or automatic retry.
 # One async request at a time; uncertain uploads never replay or block normal input.
 
-# Optional local Obsidian task/project vault. Uses the existing schedule worker;
-# no extra daemon. Both this switch and vault Hub.yaml reminders_enabled must
-# be deliberately enabled before reminders dispatch. No external task actions.
-[personal_hub]
-enabled = false
-executable = "personal-hub" # Or absolute /path/to/personal-hub/bin/personal-hub
-vault = "" # Required absolute vault directory when enabled
-poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule run`
+# Optional local Obsidian task/project vault, served by the muxscope-personal-hub
+# plugin. Both this table and vault Hub.yaml reminders_enabled must be deliberately
+# enabled before reminders dispatch. No external task actions.
+# [plugins.personal-hub]
+# executable = "personal-hub" # Or absolute /path/to/personal-hub/bin/personal-hub
+# vault = "/home/YOU/vault" # Required absolute vault directory
+# poll_seconds = 3 # 1–3600, how often reminders and captures are reconciled
 # Requires an exact, unique master.project.
-# Existing master conversation is bound durably; ambiguity never starts a new one.
-# Resuming requires master.start.command (master profile is preserved).
-# Hub-owned schedules cannot be edited with generic schedule management commands.
-# After owner reconciliation, local `schedule enable --id ID --acknowledge-uncertain`
-# can clear a dispatch block; consumed one-time intents still never replay.
-# Manual captures/pending edits are durably claimed once for master interpretation.
-# Submission is not Telegram delivery or completion. Uncertain intents never replay.
-# `muxscope hub` task operations require configured master process ancestry. Same-user
-# processes are not an OS security boundary; context/change tools expose project knowledge only.
-# Adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.
+# Reminders and captures are the plugin's schedules: they prompt the Master's exact
+# conversation; ambiguity never starts a new one, and resuming needs master.start.command.
+# They cannot be edited; pausing, running now, and deleting work. A run whose outcome
+# is uncertain is never replayed; consumed one-time intents never return.
+# Submission is not delivery. `muxscope hub` task operations require configured master
+# process ancestry. Same-user processes are not an OS security boundary; context/change
+# tools expose project knowledge only.
+# The adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.
 
 # Optional speech plugin: speech to text for the other plugins (messaging voice
 # notes and dictation), and the voice the app reads replies in. provider picks the
@@ -447,7 +444,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # type = "agents"
 # max = 8
 # [[plugins.hud.sections]]
-# type = "todo" # Personal Hub tasks; needs [personal_hub].
+# type = "todo" # Personal Hub tasks; needs [plugins.personal-hub].
 # max = 10
 # [[plugins.hud.sections]]
 # type = "notifications" # The worker's alerts; hover or keep open for the history.

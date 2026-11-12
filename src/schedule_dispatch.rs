@@ -19,6 +19,8 @@ use std::{
 };
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a guard's answer may take: its method's own deadline is shorter.
+const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Persist this context with a failed occurrence. It is not proof of delivery.
 #[derive(Debug)]
@@ -102,84 +104,119 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("Agent discovery lacks {key}"))
 }
 
-pub(crate) fn hub_target(
-    host: &Arc<crate::host::Hosts>,
-    config: &crate::config::Config,
-) -> Result<Option<Schedule>> {
-    crate::personal_hub::ensure_socket(config, host.socket())?;
-    let listed = agents(&mut Control::new(host.clone()))?;
-    let Some(master) = crate::personal_hub::unique_master(&listed, &config.master.project)? else {
-        return Ok(None);
-    };
-    hub_schedule(master, &config.master.project).map(Some)
+/// The configured Master's live agent in `agents`: one process and pane,
+/// with its durable conversation, or none; never a guess among several.
+pub(crate) fn unique_master<'a>(agents: &'a [Value], project: &str) -> Result<Option<&'a Value>> {
+    ensure!(!project.is_empty(), "No configured master project");
+    let mut found: Option<&Value> = None;
+    for agent in agents
+        .iter()
+        .filter(|agent| agent["project"].as_str() == Some(project))
+    {
+        ensure!(
+            ["process_key", "pane"]
+                .iter()
+                .all(|key| agent[*key].as_str().is_some_and(|s| !s.is_empty())),
+            "Master lacks exact process/pane identity"
+        );
+        if let Some(previous) = found {
+            if previous["process_key"] == agent["process_key"]
+                && previous["pane"] == agent["pane"]
+                && previous["session_id"] == agent["session_id"]
+                && previous["provider"] == agent["provider"]
+            {
+                continue;
+            }
+            bail!("Multiple configured master agents; refusing an ambiguous Master schedule");
+        }
+        ensure!(
+            agent["session_id"].as_str().is_some_and(|s| !s.is_empty()),
+            "Master lacks durable conversation identity"
+        );
+        found = Some(agent);
+    }
+    Ok(found)
 }
 
-fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
-    let provider = field(master, "provider")?;
-    let session_id = field(master, "session_id")?;
-    let transcript =
-        Provider::parse(provider).filter(|p| crate::providers::supports_transcripts(*p));
-    let session_file = if let Some(kind) = transcript {
-        Some(
-            crate::providers::resolve_session_file(
-                kind,
-                session_id,
-                master["session_file"].as_str().map(Path::new),
-            )?
-            .context(
-                "Exact master transcript is not yet available; refusing an unresumable binding",
-            )?
-            .to_str()
+/// A Master schedule as its resume needs it: the conversation's exact
+/// transcript, and the cwd its header records.
+fn master_resume(schedule: &Schedule) -> Result<Schedule> {
+    let session_id = schedule
+        .session_id
+        .as_deref()
+        .context("A Master schedule names the Master's conversation")?;
+    let Some(kind) =
+        Provider::parse(&schedule.provider).filter(|p| crate::providers::supports_transcripts(*p))
+    else {
+        return Ok(schedule.clone());
+    };
+    let path = crate::providers::resolve_session_file(
+        kind,
+        session_id,
+        schedule.session_file.as_deref().map(Path::new),
+    )?
+    .context("Exact master transcript is not available; refusing an unresumable Master schedule")?;
+    let mut file = std::fs::File::open(&path).context("Open exact master transcript")?;
+    let (_, cwd) = crate::providers::session_metadata_file(&mut file, kind, session_id)
+        .context("Master transcript header changed before resume")?;
+    let mut resolved = schedule.clone();
+    resolved.session_file = Some(
+        path.to_str()
             .context("Non-UTF8 master transcript")?
             .to_owned(),
-        )
-    } else {
-        None
-    };
-    let cwd = if let (Some(kind), Some(path)) = (transcript, &session_file) {
-        let mut file = std::fs::File::open(path).context("Open exact master transcript")?;
-        crate::providers::session_metadata_file(&mut file, kind, session_id)
-            .context("Master transcript header changed before binding")?
-            .1
-    } else {
-        field(master, "cwd")?.to_owned()
-    };
-    Ok(Schedule {
-        id: String::new(),
-        cron: None,
-        at: None,
-        timezone: None,
-        enabled: true,
-        provider: provider.into(),
-        session_id: Some(session_id.into()),
-        session_file,
-        reuse: false,
-        cwd,
-        tmux_session: project.into(),
-        prompt: String::new(),
-        hub: None,
-        source: None,
-        plugin: None,
-    })
+    );
+    resolved.cwd = cwd;
+    Ok(resolved)
 }
 
-fn hub_guard(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<bool> {
-    if schedule.hub.is_none() {
-        return Ok(true);
+/// Whether a plugin's schedule may run now: a Master schedule only for the
+/// configured Master's project, and a guard's answer from the schedule's own
+/// plugin, asked through the worker.
+fn guard(schedule: &Schedule) -> Result<bool> {
+    if schedule.master {
+        let config = crate::config::load_current()?;
+        if schedule.tmux_session != config.master.project {
+            return Ok(false);
+        }
     }
-    let config = crate::personal_hub::load_config()?;
-    crate::personal_hub::ensure_socket(&config, host.socket())?;
-    crate::scheduling::hub_eligible(&config, schedule)
+    let Some(guard) = &schedule.guard else {
+        return Ok(true);
+    };
+    let plugin = schedule
+        .plugin
+        .as_deref()
+        .context("Only a plugin's schedule has a guard")?;
+    let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "schedule")
+        .context("A guarded schedule asks its plugin through the worker, which is not running")?;
+    let served = client.call("services", json!({}))?;
+    ensure!(
+        served["services"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|service| service["name"] == guard.service.as_str() && service["plugin"] == plugin),
+        "The {plugin} plugin does not serve {}; refusing an unguarded run",
+        guard.service
+    );
+    let answer = client.call_timeout(
+        "service_call",
+        json!({"service": guard.service, "method": guard.method,
+            "args": if guard.args.is_null() { json!({}) } else { guard.args.clone() }}),
+        GUARD_TIMEOUT,
+    )?;
+    answer["eligible"]
+        .as_bool()
+        .context("A schedule's guard answers {eligible}")
 }
 
-fn launch_hub_master(
+fn launch_master(
     host: &Arc<crate::host::Hosts>,
     schedule: &Schedule,
     saved: &Path,
 ) -> Result<LaunchReceipt> {
-    let config = crate::personal_hub::load_config()?;
+    let config = crate::config::load_current()?;
     let settings = config.master.start.as_ref()
-        .context("Managed hub resume requires configured master.start.command to preserve the master profile")?;
+        .context("A Master schedule's resume requires configured master.start.command to preserve the master profile")?;
     ensure!(
         matches!(
             Provider::parse(&schedule.provider),
@@ -215,20 +252,20 @@ fn launch_hub_master(
     host.launch_command(&schedule.cwd, destination, &command)
 }
 fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
-    if schedule.hub.is_some() {
-        let config = crate::personal_hub::load_config()?;
+    if schedule.master {
+        let config = crate::config::load_current()?;
         let current = agents(control)?;
-        let master = crate::personal_hub::unique_master(&current, &config.master.project)?
-            .context("Configured master disappeared before hub submission")?;
+        let master = unique_master(&current, &config.master.project)?
+            .context("Configured master disappeared before submission")?;
         ensure!(
             master["process_key"] == agent["process_key"]
                 && master["pane"] == agent["pane"]
                 && master["session_id"].as_str() == schedule.session_id.as_deref(),
-            "Configured master changed before hub submission"
+            "Configured master changed before submission"
         );
-        if !crate::scheduling::hub_eligible(&config, schedule)? {
-            return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
-        }
+    }
+    if !guard(schedule)? {
+        return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
     let id = field(agent, "id")?;
     let mut result = receipt(schedule, agent, mode)?;
@@ -468,7 +505,10 @@ fn machine_project(schedule: &Schedule) -> Option<String> {
 fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
     validate_prompt(&schedule.prompt)?;
     ensure!(
-        schedule.session_id.is_none() && !schedule.reuse && schedule.hub.is_none(),
+        schedule.session_id.is_none()
+            && !schedule.reuse
+            && !schedule.master
+            && schedule.guard.is_none(),
         "machine_unsupported: a machine project's schedules start a new agent each run"
     );
     let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "schedule")
@@ -551,7 +591,7 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
 }
 
 fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
-    if !hub_guard(host, schedule)? {
+    if !guard(schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
     validate_prompt(&schedule.prompt)?;
@@ -571,18 +611,18 @@ fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Resul
     }
     let mut control = Control::new(host.clone());
     let before = agents(&mut control)?;
-    if schedule.hub.is_some() {
-        let config = crate::personal_hub::load_config()?;
-        if let Some(master) = crate::personal_hub::unique_master(&before, &config.master.project)? {
+    if schedule.master {
+        let config = crate::config::load_current()?;
+        if let Some(master) = unique_master(&before, &config.master.project)? {
             ensure!(
                 master["provider"].as_str() == Some(schedule.provider.as_str())
                     && master["session_id"].as_str() == schedule.session_id.as_deref(),
-                "Configured master identity changed; refusing stale hub target"
+                "Configured master identity changed; refusing a stale Master schedule"
             );
         }
         ensure!(
             schedule.session_id.is_some(),
-            "Managed hub dispatch cannot create a fresh conversation"
+            "A Master schedule cannot create a fresh conversation"
         );
     }
     if let Some(id) = &schedule.session_id
@@ -590,6 +630,14 @@ fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Resul
     {
         return submit(&mut control, schedule, agent, "live");
     }
+    // A Master resumes its exact transcript, in the cwd its header records.
+    let resolved;
+    let schedule = if schedule.master {
+        resolved = master_resume(schedule)?;
+        &resolved
+    } else {
+        schedule
+    };
     ensure!(
         !may_already_run(schedule, &before),
         "A live {} process has no durable session identity yet; refusing a potentially duplicate resume",
@@ -636,8 +684,8 @@ fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Resul
         "requested_tmux_session": schedule.tmux_session,
         "action": if schedule.session_id.is_some() { "resumed" } else { "new" },
     });
-    let launch = if schedule.hub.is_some() {
-        launch_hub_master(
+    let launch = if schedule.master {
+        launch_master(
             host,
             schedule,
             saved.as_deref().context("No exact master session file")?,
@@ -792,6 +840,49 @@ fn await_startup(
 mod tests {
     use super::*;
 
+    /// A plugin's Master schedule for the agent `master` lists, resolved for
+    /// its resume.
+    fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
+        master_resume(&Schedule {
+            id: "hub-reminder".into(),
+            cron: None,
+            at: None,
+            timezone: None,
+            enabled: true,
+            provider: master["provider"].as_str().unwrap().into(),
+            session_id: master["session_id"].as_str().map(str::to_owned),
+            session_file: master["session_file"].as_str().map(str::to_owned),
+            reuse: false,
+            cwd: master["cwd"].as_str().unwrap_or("/").into(),
+            tmux_session: project.into(),
+            prompt: "Remind".into(),
+            master: true,
+            guard: None,
+            source: None,
+            plugin: Some("hub".into()),
+        })
+    }
+
+    #[test]
+    fn exact_master_selection_rejects_ambiguity_and_missing_session_identity() {
+        let first = json!({"project":"master","process_key":"p1","pane":"%1","session_id":"one"});
+        let second = json!({"project":"master","process_key":"p2","pane":"%2","session_id":"two"});
+        assert!(unique_master(&[first.clone(), second], "master").is_err());
+        assert!(
+            unique_master(&[json!({"project":"worker"})], "master")
+                .unwrap()
+                .is_none()
+        );
+        assert!(unique_master(&[json!({"project":"master","session_id":null})], "master").is_err());
+        let duplicate_observation = [first.clone(), first];
+        assert_eq!(
+            unique_master(&duplicate_observation, "master")
+                .unwrap()
+                .unwrap()["session_id"],
+            "one"
+        );
+    }
+
     #[test]
     fn claude_existing_schedule_validates_identity_and_metadata_cwd() {
         let dir = crate::test_support::tempdir().unwrap();
@@ -839,7 +930,8 @@ mod tests {
             cwd: "/".into(),
             tmux_session: "dot".into(),
             prompt: "check".into(),
-            hub: None,
+            master: false,
+            guard: None,
             source: None,
             plugin: None,
         };
@@ -859,7 +951,7 @@ mod tests {
     }
 
     #[test]
-    fn hub_resume_binding_uses_exact_header_cwd_not_live_pane_cwd() {
+    fn master_resume_uses_exact_header_cwd_not_live_pane_cwd() {
         let directory = crate::test_support::tempdir().unwrap();
         let launch_cwd = directory.path().join("original");
         let pane_cwd = directory.path().join("later-pane-cwd");
@@ -895,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn hub_binding_rejects_mismatched_saved_conversation() {
+    fn master_resume_rejects_mismatched_saved_conversation() {
         let directory = crate::test_support::tempdir().unwrap();
         let saved = directory.path().join("wrong.jsonl");
         std::fs::write(

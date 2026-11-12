@@ -856,12 +856,18 @@ impl Screen {
             request["id"] = json!(task.id);
             request["expected_hash"] = json!(task.hash);
         }
-        // The worker checks the change with the same validator as the app's.
+        // The Personal Hub plugin checks the change with the same validator as the app's.
         let socket = self.socket.clone();
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             let result = crate::server::shared(&socket)
-                .and_then(|server| server.call("hub_task_mutate", request))
+                .and_then(|server| {
+                    server.call(
+                        "service_call",
+                        json!({"service": muxscope_protocol::services::PERSONAL_HUB,
+                            "method": "task_mutate", "args": request}),
+                    )
+                })
                 .map_err(|error| format!("{error:#}"));
             let _ = sender.send(result);
         });
@@ -2001,7 +2007,7 @@ impl Screen {
                 Hub::Loading => ("Reading personal tasks…".to_owned(), dialog::Tone::Info),
                 Hub::Failed(error) => (format!("Personal tasks are unavailable: {error}"), dialog::Tone::Bad),
                 _ => (
-                    "Personal tasks need [personal_hub] enabled and the chooser on the Master's tmux socket.".to_owned(),
+                    "Personal tasks need [plugins.personal-hub] and the chooser on the worker's tmux server.".to_owned(),
                     dialog::Tone::Info,
                 ),
             };
@@ -2238,10 +2244,6 @@ mod tests {
             patch["deadline"],
             json!({"date": "2026-11-03", "zone": "Europe/Athens"})
         );
-        // The hub's own validator accepts what the editor builds.
-        let request =
-            json!({"id": "call", "expected_hash": "h2", "mutation_id": "tui-test", "patch": patch});
-        assert!(crate::personal_hub::plugin_mutation(&request).is_ok());
         editor.title = "  ".into();
         assert!(editor.patch(list.zone).is_err());
         let fresh = Editor::new(None);

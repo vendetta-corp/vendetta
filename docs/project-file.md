@@ -232,7 +232,7 @@ declares something.
 `Schedule` gains `source: {kind: "file", folder, id, agent?}`. The record's id is
 `file-` + the first 12 hex digits of SHA-256(folder) + `-` + the file's id.
 `tmux_session` is the file's project; `cwd` the resolved folder. The worker syncs
-them under the scheduler's `state.lock`, like personal hub schedules: new ones are
+them under the scheduler's `state.lock`, like plugins' schedules: new ones are
 added enabled, changed ones replace configuration only (claims, pause, recovery,
 history, and a reusing schedule's conversation stay, as `update` keeps them), and
 ones no longer in a trusted, valid file are removed. `add` refuses the `file-`

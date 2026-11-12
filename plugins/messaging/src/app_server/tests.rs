@@ -572,15 +572,19 @@ fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
     let socket_path = directory.path().join("control.sock");
     let complete = Arc::new(AtomicBool::new(true));
     let vault_complete = complete.clone();
-    let calls = fake_control(socket_path.clone(), move |method, _| match method {
-        "hub_projection" => Some(Ok(json!({
+    let calls = fake_control(socket_path.clone(), move |method, params| {
+        match (method, params["method"].as_str()) {
+            ("service_call", Some("projection")) => Some(Ok(json!({
             "complete": vault_complete.load(Ordering::Acquire), "timezone":"Europe/Athens", "as_of":"2026-10-24T20:00:00Z",
             "pending":[{"id":"c"}], "project_names":{},
             "tasks":[{"id":"task_a","hash":"h1","title":"Renew passport","status":"open","priority":"high",
                       "deadline":{"date":"2026-10-30","zone":"Europe/Athens"},"raw_text":"private capture",
                       "capture_source":{"chat":"x"},"mutation_id":"m0"}]}))),
-        "hub_task_mutate" => Some(Err("expected_hash does not match current task".into())),
-        _ => Some(Err("unexpected".into())),
+            ("service_call", Some("task_mutate")) => {
+                Some(Err("expected_hash does not match current task".into()))
+            }
+            _ => Some(Err("unexpected".into())),
+        }
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()), true);
     let (mut socket, _, _) = pair(&fixture);
@@ -611,7 +615,10 @@ fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
     );
     assert_eq!(
         calls.lock().unwrap().last().unwrap(),
-        &("hub_task_mutate".to_owned(), change)
+        &(
+            "service_call".to_owned(),
+            json!({"service": "personal-hub", "method": "task_mutate", "args": change})
+        )
     );
 
     complete.store(false, Ordering::Release);

@@ -1,0 +1,409 @@
+//! `muxscope-personal-hub`: the Personal Hub as a Muxscope plugin. It serves
+//! the hub's operations as the `personal-hub` service (the Master's through
+//! `muxscope hub`, the owner's tasks to the chooser and apps, reminder
+//! receipts to messaging), keeps the hub's reminders and captures as its own
+//! schedules that prompt the Master, and raises `tasks` when the vault's tasks
+//! or inbox change.
+
+mod adapter;
+mod hub;
+mod mutation;
+
+use adapter::Adapter;
+use anyhow::{Context, Result, ensure};
+use muxscope_protocol::{
+    Client, Event, Heartbeat, Master, ServiceCall, Topic, services::PERSONAL_HUB,
+};
+use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// How often the vault's tasks and inbox are looked at for a change.
+const VAULT_TICK: Duration = Duration::from_millis(500);
+/// An adapter call may take 15 s; a method allows for it.
+const ADAPTER_DEADLINE_MS: u64 = 20_000;
+const MAX_ADAPTER: usize = adapter::MAX_BYTES + 64 * 1024;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct File {
+    master: Master,
+    plugins: Plugins,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    #[serde(rename = "personal-hub")]
+    hub: Settings,
+    #[serde(flatten)]
+    _others: toml::Table,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct Settings {
+    executable: PathBuf,
+    vault: PathBuf,
+    poll_seconds: u64,
+    // The worker's own keys for every plugin.
+    #[serde(rename = "command")]
+    _command: Option<Vec<String>>,
+    #[serde(rename = "enabled")]
+    _enabled: Option<bool>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            executable: "personal-hub".into(),
+            vault: PathBuf::new(),
+            poll_seconds: 3,
+            _command: None,
+            _enabled: None,
+        }
+    }
+}
+
+fn validate(settings: &Settings, master: &Master) -> Result<()> {
+    ensure!(
+        (1..=3600).contains(&settings.poll_seconds),
+        "plugins.personal-hub.poll_seconds must be 1..3600"
+    );
+    ensure!(
+        settings.vault.is_absolute(),
+        "plugins.personal-hub.vault must be absolute"
+    );
+    ensure!(
+        !settings.executable.as_os_str().is_empty(),
+        "plugins.personal-hub.executable is empty"
+    );
+    ensure!(
+        !master.project.trim().is_empty(),
+        "The Personal Hub needs [master] project"
+    );
+    Ok(())
+}
+
+/// The service: what each method is for and who may call it. The worker
+/// checks every caller; the Master is the configured one or runs under it.
+fn declaration() -> Value {
+    let adapter = |name: &str, callers: &[&str]| {
+        json!({"name": name, "callers": callers, "deadline_ms": ADAPTER_DEADLINE_MS,
+            "max_args": MAX_ADAPTER, "max_result": MAX_ADAPTER})
+    };
+    json!([{
+        "name": PERSONAL_HUB,
+        "events": ["tasks"],
+        "methods": [
+            adapter("snapshot", &["master"]),
+            adapter("mutate", &["master"]),
+            adapter("resolve", &["master"]),
+            adapter("validate_reminder", &["master"]),
+            adapter("context", &["any"]),
+            adapter("record_change", &["any"]),
+            adapter("projection", &["owner", "plugin"]),
+            adapter("task_mutate", &["owner", "plugin"]),
+            {"name": "reminder_status", "callers": ["plugin"]},
+            adapter("validate_reminder_eligibility", &["plugin"]),
+            {"name": "mark_reminders", "callers": ["plugin"], "deadline_ms": 60_000},
+            // The scheduler asks it right before prompting the Master.
+            {"name": "guard", "callers": ["any"], "deadline_ms": 30_000},
+        ],
+    }])
+}
+
+struct Plugin {
+    adapter: Adapter,
+    project: String,
+    path: PathBuf,
+    state: Mutex<hub::State>,
+}
+
+impl Plugin {
+    fn answer(&self, call: &ServiceCall) -> Result<Value> {
+        let args = &call.args;
+        let operation = |name| self.adapter.call(name, args);
+        match call.method.as_str() {
+            "snapshot" | "projection" => self.adapter.call("snapshot", &json!({})),
+            "mutate" => operation("mutate"),
+            "resolve" => operation("resolve"),
+            "context" => operation("context"),
+            "record_change" => operation("record-change"),
+            "validate_reminder" => operation("validate-reminder"),
+            "task_mutate" => self.adapter.call("mutate", &mutation::task_mutation(args)?),
+            "validate_reminder_eligibility" => {
+                let key = args["key"].as_str().context("key is required")?;
+                self.adapter.call("validate-reminder", &json!({"key": key}))
+            }
+            "reminder_status" => {
+                let text = |name: &str| {
+                    args[name]
+                        .as_str()
+                        .with_context(|| format!("{name} is required"))
+                };
+                let state = self.state.lock().unwrap();
+                Ok(json!({"status": hub::reminder_status(
+                    &state, text("provider")?, text("session_id")?, text("key")?)}))
+            }
+            "mark_reminders" => {
+                let keys: Vec<String> = serde_json::from_value(args["keys"].clone())
+                    .context("keys is a list of keys")?;
+                let status = args["status"].as_str().context("status is required")?;
+                let mut state = self.state.lock().unwrap();
+                hub::mark(&mut state, &keys, status)?;
+                hub::save(&self.path, &state)?;
+                let acknowledged = hub::acknowledge(&mut state, &self.adapter);
+                hub::save(&self.path, &state)?;
+                acknowledged?;
+                Ok(json!({}))
+            }
+            "guard" => Ok(json!({"eligible": self.eligible(args)?})),
+            other => anyhow::bail!("No method {other}"),
+        }
+    }
+
+    /// Whether a reminder or capture may prompt the Master now.
+    fn eligible(&self, args: &Value) -> Result<bool> {
+        let key = args["key"].as_str().context("key is required")?;
+        match args["kind"].as_str() {
+            Some("reminder") => {
+                let result = self
+                    .adapter
+                    .call("validate-reminder", &json!({"key": key}))?;
+                result["eligible"]
+                    .as_bool()
+                    .context("Invalid hub eligibility response")
+            }
+            Some("capture") => {
+                let scanned = self.adapter.call("scan", &json!({}))?;
+                hub::complete(&scanned)?;
+                Ok(hub::captures(&scanned)?
+                    .iter()
+                    .any(|(capture, _)| capture == key))
+            }
+            _ => anyhow::bail!("kind is reminder or capture"),
+        }
+    }
+
+    /// One pass: the hub's reminders and captures, the Master, and the
+    /// plugin's schedules brought in line, and the hub told what became of
+    /// each reminder. An unreadable hub or Master changes nothing.
+    fn poll(&self, control: &Client) -> Result<()> {
+        let scanned = self.adapter.call("scan", &json!({}))?;
+        let reminders = self.adapter.call("reminders", &json!({}))?;
+        let listed = control.call("list_agents", json!({}))?;
+        let agents = listed["agents"].as_array().cloned().unwrap_or_default();
+        let master = hub::unique_master(&agents, &self.project)?;
+        let mut state = self.state.lock().unwrap();
+        let binding = match master {
+            Some(master) => hub::Binding {
+                vault: self.adapter.vault.clone(),
+                project: self.project.clone(),
+                provider: hub::field(master, "provider")?.into(),
+                session_id: hub::field(master, "session_id")?.into(),
+                cwd: hub::field(master, "cwd")?.into(),
+            },
+            None => state
+                .binding
+                .clone()
+                .filter(|binding| {
+                    binding.vault == self.adapter.vault && binding.project == self.project
+                })
+                .context("No configured unique master has been bound; refusing a fresh fallback")?,
+        };
+        let wanted = hub::wanted(&scanned, &reminders, &binding)?;
+        let records = own_records(control)?;
+        hub::settle(&mut state, &records);
+        hub::save(&self.path, &state)?;
+        if let Err(error) = hub::acknowledge(&mut state, &self.adapter) {
+            eprintln!("muxscope-personal-hub: reminder acknowledgement: {error:#}");
+        }
+        let changes = hub::reconcile(&mut state, &records, wanted, &binding);
+        hub::save(&self.path, &state)?;
+        let known: Vec<&str> = records
+            .iter()
+            .filter_map(|record| record["schedule"]["id"].as_str())
+            .collect();
+        for change in changes {
+            let result = match &change {
+                hub::Change::Upsert(schedule) => {
+                    control.call("schedule_upsert", json!({"schedule": schedule}))
+                }
+                hub::Change::Remove(id) => control.call("schedule_remove", json!({"id": id})),
+            };
+            if let Err(error) = result {
+                eprintln!("muxscope-personal-hub: {change:?}: {error:#}");
+                // A schedule never added is not one someone deleted.
+                if let hub::Change::Upsert(schedule) = &change
+                    && let Some(id) = schedule["id"].as_str()
+                    && !known.contains(&id)
+                {
+                    state.intents.remove(id);
+                }
+            }
+        }
+        hub::save(&self.path, &state)
+    }
+}
+
+/// The plugin's schedules as the scheduler records them.
+fn own_records(control: &Client) -> Result<Vec<Value>> {
+    let snapshot = control.call("schedule_snapshot", json!({}))?;
+    Ok(snapshot["records"]
+        .as_array()
+        .context("schedule_snapshot lists records")?
+        .iter()
+        .filter(|record| record["schedule"]["plugin"] == PERSONAL_HUB)
+        .cloned()
+        .collect())
+}
+
+fn fingerprint(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The vault's tasks folder and inbox, as names, sizes, and times.
+fn vault_stamp(vault: &Path) -> u64 {
+    let mut entries: Vec<_> = std::fs::read_dir(vault.join("Tasks"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            Some((
+                entry.file_name(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+            ))
+        })
+        .collect();
+    entries.sort();
+    let inbox = std::fs::metadata(vault.join("Inbox.md"))
+        .ok()
+        .map(|meta| (meta.len(), meta.mtime(), meta.mtime_nsec()));
+    fingerprint(&(entries, inbox))
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("muxscope-personal-hub: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    muxscope_protocol::exit_on_panic();
+    watch_termination()?;
+    let file: File = load_config(None)?;
+    let settings = file.plugins.hub;
+    validate(&settings, &file.master)?;
+    let directory = muxscope_protocol::state_directory().join(PERSONAL_HUB);
+    muxscope_protocol::private_state_directory(&directory)?;
+    let path = directory.join("state.json");
+    let plugin = Arc::new(Plugin {
+        adapter: Adapter {
+            executable: settings.executable,
+            vault: settings.vault,
+        },
+        project: file.master.project,
+        state: Mutex::new(hub::load(&path)?),
+        path,
+    });
+    // Calls are read and answered here; the passes use their own connection,
+    // so a slow one never holds a call back.
+    let service = Arc::new(Client::from_env("personal-hub")?);
+    service.call("set_services", json!({"services": declaration()}))?;
+    service.subscribe(&[Topic::ServiceCalls])?;
+    let control = Client::from_env("personal-hub-passes")?;
+    service.call("report_health", json!({"state": "running"}))?;
+    let heartbeat = Heartbeat::new("Personal Hub", Duration::from_secs(120));
+    let poll = Duration::from_secs(settings.poll_seconds);
+    let mut last_poll: Option<Instant> = None;
+    let mut stamp = None;
+    while !terminating() {
+        heartbeat.beat();
+        ensure!(
+            !service.closed() && !control.closed(),
+            "Control connection closed"
+        );
+        while let Some(event) = service.next_event(VAULT_TICK)? {
+            if let Event::ServiceCall { call, .. } = event {
+                let (service, plugin) = (service.clone(), plugin.clone());
+                thread::Builder::new()
+                    .name("hub-call".into())
+                    .spawn(move || answer(&service, &plugin, call))?;
+            }
+        }
+        let current = vault_stamp(&plugin.adapter.vault);
+        if stamp
+            .replace(current)
+            .is_some_and(|before| before != current)
+        {
+            service.call("raise_event", json!({"kind": "tasks"}))?;
+        }
+        if last_poll.is_none_or(|at| at.elapsed() >= poll) {
+            last_poll = Some(Instant::now());
+            // A vault or sync error must not end the plugin or reconcile from
+            // a partial view.
+            if let Err(error) = plugin.poll(&control) {
+                eprintln!("muxscope-personal-hub: reconciliation: {error:#}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads one call, answers it, and never answers twice.
+fn answer(service: &Client, plugin: &Plugin, call: u64) {
+    let taken = service
+        .call("service_take", json!({"call": call}))
+        .and_then(|taken| Ok(serde_json::from_value::<ServiceCall>(taken)?));
+    let Ok(taken) = taken else {
+        return;
+    };
+    let reply = match plugin.answer(&taken) {
+        Ok(result) => json!({"call": call, "result": result}),
+        Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+    };
+    if let Err(error) = service.call("service_reply", reply) {
+        eprintln!(
+            "muxscope-personal-hub: reply to {}: {error:#}",
+            taken.method
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_need_a_vault_and_the_master() {
+        let file: File = toml::from_str(
+            "[master]\nproject = \"master\"\n[plugins.personal-hub]\nvault = \"/vault\"\n[plugins.other]\nx = 1\n",
+        )
+        .unwrap();
+        validate(&file.plugins.hub, &file.master).unwrap();
+        let mut settings = file.plugins.hub;
+        settings.poll_seconds = 0;
+        assert!(validate(&settings, &file.master).is_err());
+        let file: File = toml::from_str("[plugins.personal-hub]\nvault = \"/vault\"\n").unwrap();
+        assert!(validate(&file.plugins.hub, &file.master).is_err());
+        let declared: Vec<muxscope_protocol::ServiceDeclaration> =
+            serde_json::from_value(declaration()).unwrap();
+        assert_eq!(declared[0].name, PERSONAL_HUB);
+    }
+}

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
+/// The Personal Hub plugin's service: tasks, captures, and reminders.
+pub const PERSONAL_HUB: &str = "personal-hub";
 /// A call's deadline when its method names none.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
 /// The longest deadline a method may declare: a half-hour recording's

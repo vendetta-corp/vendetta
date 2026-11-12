@@ -377,7 +377,8 @@ pub(crate) fn check(
             cwd,
             tmux_session: project.clone(),
             prompt: schedule.prompt.clone(),
-            hub: None,
+            master: false,
+            guard: None,
             source: Some(crate::scheduling::Source {
                 kind: "file".into(),
                 folder: folder_text.to_owned(),

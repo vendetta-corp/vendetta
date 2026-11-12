@@ -39,7 +39,7 @@ const SHORTCUTS: &str = "shortcuts";
 const WEBHOOKS: &str = "webhooks";
 /// Transcription and narration, served to plugins as the `speech` service.
 pub(crate) const SPEECH: &str = "speech";
-const BUILTIN: [&str; 13] = [
+const BUILTIN: [&str; 14] = [
     MESSAGING,
     HUD_KITTY,
     DICTATION,
@@ -53,6 +53,7 @@ const BUILTIN: [&str; 13] = [
     "github",
     "ntfy",
     SPEECH,
+    muxscope_protocol::services::PERSONAL_HUB,
 ];
 
 #[derive(Clone, Deserialize)]
@@ -154,6 +155,7 @@ pub fn validate(config: &Config) -> Result<()> {
             WEBHOOKS,
             crate::claude_proxy::PLUGIN,
             crate::tailnet::PLUGIN,
+            muxscope_protocol::services::PERSONAL_HUB,
         ] {
             ensure!(
                 config

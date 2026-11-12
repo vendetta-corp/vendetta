@@ -20,7 +20,7 @@ use std::{
 
 pub const TITLE: &str = "To-do";
 pub const ICON: Icon = Icon::Task;
-const HUB: Duration = Duration::from_secs(10);
+const HUB: Duration = Duration::from_secs(25);
 /// Without a change, the tasks are reread this often, and sooner after an error.
 const REFRESH: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(10);
@@ -44,7 +44,12 @@ pub fn feed() -> Result<Receiver<Result<Snapshot, String>>> {
                 loop {
                     heartbeat.beat();
                     let snapshot = client
-                        .call_timeout("hub_projection", json!({}), HUB)
+                        .call_timeout(
+                            "service_call",
+                            json!({"service": muxscope_protocol::services::PERSONAL_HUB,
+                                "method": "projection"}),
+                            HUB,
+                        )
                         .map_err(|error| format!("{error:#}"));
                     let wait = if snapshot.is_ok() { REFRESH } else { RETRY };
                     if sender.send(Ok(snapshot)).is_err() {

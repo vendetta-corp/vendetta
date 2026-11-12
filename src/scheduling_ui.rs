@@ -748,14 +748,15 @@ impl Manager {
         use dialog::Item;
         let mut items = Vec::new();
         if let Some(record) = record {
-            let hub = record.schedule.hub.is_some();
+            // A plugin keeps its own schedules up to date.
+            let plugin = record.schedule.plugin.is_some();
             // A project file's schedule changes only with its file.
             let file = record.schedule.source.is_some();
             if record.recovery_needed {
                 items.push(Item::new('a', "Acknowledge and enable", Act::Acknowledge));
             }
-            if !hub {
-                if !file {
+            {
+                if !file && !plugin {
                     items.push(Item::new('e', "Edit", Act::Edit));
                 }
                 if !record.recovery_needed {
@@ -1070,9 +1071,9 @@ impl Manager {
                 Group::Finished => Span::styled("finished", Style::default().fg(MUTED)),
             },
         ])];
-        if schedule.hub.is_some() {
+        if let Some(plugin) = &schedule.plugin {
             lines.push(Line::styled(
-                "A personal hub reminder; the hub keeps it up to date.",
+                format!("The {plugin} plugin keeps this schedule up to date."),
                 Style::default().fg(MUTED),
             ));
         }
@@ -1575,7 +1576,8 @@ impl Manager {
             cwd: self.fields[6].clone(),
             tmux_session: self.fields[7].clone(),
             prompt: self.fields[8].clone(),
-            hub: None,
+            master: false,
+            guard: None,
             source: None,
             plugin: None,
         }
@@ -1732,7 +1734,8 @@ mod tests {
                 cwd: "/tmp".into(),
                 tmux_session: "project".into(),
                 prompt: "Original prompt".into(),
-                hub: None,
+                master: false,
+                guard: None,
                 source: None,
                 plugin: None,
             },
@@ -1792,7 +1795,8 @@ mod tests {
                 cwd: "/tmp".into(),
                 tmux_session: "project".into(),
                 prompt: "p".into(),
-                hub: None,
+                master: false,
+                guard: None,
                 source: None,
                 plugin: None,
             },
@@ -1850,7 +1854,7 @@ mod tests {
     }
 
     #[test]
-    fn actions_offer_only_what_applies_and_hub_reminders_only_acknowledge() {
+    fn actions_offer_only_what_applies_and_plugin_schedules_are_never_edited() {
         let manager = Manager::new(record("a").schedule, true, Path::new("/unused"));
         let keys = |record: &Record, running| -> String {
             manager
@@ -1871,18 +1875,12 @@ mod tests {
         let mut recovering = paused.clone();
         recovering.recovery_needed = true;
         assert_eq!(keys(&recovering, true), "aednw");
-        let mut hub = recovering.clone();
-        hub.schedule.hub = Some(scheduling::HubSchedule {
-            vault: "/vault".into(),
-            key: "k".into(),
-            generation: "g".into(),
-            kind: "reminder".into(),
-            delivery: None,
-            acknowledged: false,
-        });
-        assert_eq!(keys(&hub, false), "anw");
-        hub.recovery_needed = false;
-        assert_eq!(keys(&hub, false), "nw");
+        let mut kept = recovering.clone();
+        kept.schedule.id = "hub-a".into();
+        kept.schedule.plugin = Some("hub".into());
+        assert_eq!(keys(&kept, false), "adnw");
+        kept.recovery_needed = false;
+        assert_eq!(keys(&kept, false), "rpdnw");
         // A project file's schedule: pause and run now, never edit or delete.
         let mut file = record("a");
         file.schedule.source = Some(scheduling::Source {
