@@ -325,8 +325,8 @@ the turn, and a refused message is never replayed later.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for the source map, the behavior to preserve, and which tests
-each kind of change needs.
+See [AGENTS.md](AGENTS.md) for the map and the rules every change keeps; it points to each
+area's rules and tests.
 
 ```sh
 cargo fmt --all --check

@@ -1,0 +1,103 @@
+# People, sharing, machines, and providers
+
+Rules for people under the admin's account (`src/person.rs`, `src/instances/`), sharing (`src/peers/`), what the admin gives people (`src/capabilities.rs`, `src/voice_share.rs`), container machines (`src/machines/`), and providers (`src/connections.rs`, `plugins/github`).
+
+## Files
+
+- `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
+- `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
+- `src/peers/`: people and shares on this computer: `identity.rs`
+  (who is who: the admin's registry, a person's `[person]`), `shares.rs`
+  (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
+  only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
+  (shared entries merged into listings, calls forwarded, `people` and share methods),
+  and `cli.rs` (`muxscope share`).
+- `src/voice_share.rs`: voice for people: the admin's worker serves its speech plugin over the
+  instance link to people who take it, checking and bounding each call and forwarding it on their
+  behalf (`services::call_as_worker`); a person's worker routes its plugins' `speech` calls there
+  for what its own speech plugin lacks (`route`).
+  `src/capabilities.rs`: what the admin has configured to share.
+- `src/person.rs`: a person's Muxscope under the admin's account: `[person]`, `[people]` limits,
+  the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `muxscope
+  person NAME …`, which the `muxscope-person-{schedule,notify}@NAME` units run.
+- `src/instances/`: `muxscope instance`, people: checked steps with no root (`system.rs` runs
+  `systemctl --user`, `tailscale`, and `muxscope person`), `instances.json`, and `setup.rs`, their
+  folder and config as the admin writes them. `docs/instances.md` is its guide.
+
+## Behavior to preserve
+
+These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+
+- A person is a Muxscope under the admin's account: their workers are the admin's user units
+  (`muxscope-person-{schedule,notify}@NAME`) in `people/NAME`, their config the admin's (`[person]`;
+  `update` writes its tables again and keeps the rest), and nothing needs root. Their agents run
+  only in their container projects, in the admin's rootless Podman as the image's user,
+  `muxscope.NAME.PROJECT`, labelled theirs, within `[people]` limits; every host launch, session,
+  project-file team, and host plugin of theirs is refused (`contained`). Workers link over one
+  socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or
+  what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
+  control socket or another person's. Their Master is an agent in their `master` container
+  project. Removal plans list each machine and goes only as planned; `--keep-state` exports
+  volumes first.
+- A person (instance) has the admin's capabilities through the admin by default: Claude, git,
+  voice (transcription and narration), and any added later, each on unless the admin turns it
+  off (`instance add/update --claude-login|--git|--voice own`, or the People screen's switch per
+  person, the same update as a job). The admin's credentials never leave the admin: the person's
+  side gets a socket, a link method, or a marker, never a token or key. A person's own setting,
+  where they have one, wins. `instance list` and the People screen show each person's. These are
+  providers with `origin: "admin"`; the apps render every provider from data alone and name none.
+- A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
+  what the admin shares: each person connects their own account, its credential stays in their
+  folder (0600, in memory, never logged; the admin's own agents could read it, which the owner
+  accepts), and never reaches their worker's other callers, the link, the admin's worker, or
+  another's container; there is no `instance` flag for it. The admin sees only its status and
+  account name. A provider call is never resent, and the CLI (`muxscope providers`) drives every
+  flow, agents included.
+- Voice for people: the admin's worker transcribes and narrates only for people its registry gives
+  voice, named by the socket their link arrives on, within bounds per person (one transcription, 16 MiB, two readings
+  idle-closed after two minutes, 4,500-character pieces, 40,000 a reading); only a rewrite preset
+  crosses, never a command. Neither side keeps or logs audio or text, and nothing is retried.
+  A person's voice follows the link: their messaging plugin asks again every 10 s and tells
+  connected devices with a `features` event, so it comes whichever worker started first and goes
+  when the admin stops giving it, with no restart. The core keeps these bounds; the speech
+  plugin, which holds the credentials, serves the calls.
+
+## Validation
+
+Sharing changes also run `python3 tests/sharing.py`, which has the admin's owned worker and two
+people added by `muxscope instance add` (`tests/people.py`) with an owned machine: shares, roles, the sender
+line, revocation, a link's raw caller, and the sharer's worker going away.
+Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the chooser on an
+owned worker against a scripted sharer on its link socket: the received project's row, a
+viewer's and a collaborator's actions, sender labels, and an unreachable sharer.
+Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
+command with people's real workers under the test's account, against stand-in `systemctl` and
+`tailscale` (`tests/stand_in_instances.py`; the units are the test's own XDG_CONFIG_HOME's),
+failing at several steps and rerunning; never sudo, the owner's units, or the tailnet.
+People's machines also run `python3 tests/machines.py --runtime podman --people`: two people
+(`test-*`) each with a Master and a machine of the same name, their names, labels, and limits,
+neither acting on the other's container, nothing inside reaching another's or any link or
+control socket, Claude counted against its own target, and removal, one kept.
+Machine changes also run `python3 tests/machines.py`, which has an owned worker on an owned tmux
+server link an owned machine (`muxscope-test-*` container, volumes, and image) whose Claude talks
+to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
+screen, focus, stop, resume, deletion, fetch and update, and the boundary; it needs Docker or Podman.
+Chooser changes for machines also run `python3 tests/tmux_machines.py`, the chooser in an owned
+client against such a machine: the badge, the read-only preview, Enter to the attach pane, stop,
+restore and delete from the history, an unreachable and a stopped machine, and refusals' sentences.
+
+Providers layer changes also run `python3 tests/providers.py`, which has an owned worker supervise a
+scripted provider plugin: listing with only known fields, routing a call to its owner, a timeout never
+resent, one call per action at a time, the CLI driving a secret flow from stdin, and the plugin's end
+taking its providers. GitHub provider changes also run `python3 tests/github.py`, which has an owned
+worker supervise the real plugin against a loopback stand-in GitHub (device flow, API, `git http-backend`):
+connect by device code through `muxscope providers`, clone and push github.com through the person's own
+token, repositories with a search, a refused token, disconnect, and no token in any log;
+`tests/machines.py` pushes to it from inside a machine, and `tests/sharing.py` checks the admin sees a
+person's providers' state.
+
+Voice for people, instance capability, or narration changes also run `python3 tests/voice_people.py`,
+which has the admin's owned worker and a person added through `tests/people.py`: an admin whose speech plugin has a stand-in transcription command
+and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice
+from it. A recording is transcribed and pieces are read through the admin, the person's app device
+gets the voice features and a reading, limits refuse, and either side turning voice off gives none.

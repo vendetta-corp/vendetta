@@ -1,0 +1,84 @@
+# Claude
+
+Rules for the Claude Mod (`integrations/claude/`), `src/claude_bridge.rs`, and `src/claude_install.rs`.
+
+## Files
+
+- `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
+
+## Behavior to preserve
+
+These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+
+- Claude uses the official native Mod API, not a replacement headless client.
+  The helper must be a verified direct child of the exact native root process.
+  Root rendering cannot overwrite active turns/tools; stale state never grants
+  input or shutdown. Acknowledgments require native effects, not helper dispatch.
+  An open permission dialog, the root's or any subagent's, background ones
+  included, reads as an approval from Claude's PermissionRequest until the call
+  it asks about ends or its loop's turn does; it is observed, never answered.
+  While subagents Claude lists as working run, background ones after the turn
+  that started them ended included, the session reads running and still takes
+  prompts as its idle main loop does; their calls in flight join its tool
+  calls, as a shown line only. Claude's own forks never count.
+  After Escape in its terminal Claude drops the Mod's prompts until someone
+  types there; Muxscope refuses with that reason and never works around it.
+  A live session's cost and its account's limits come from its Mod's reading
+  of what Claude's status line shows, figures only.
+  Mid-turn prompts are held in native session state (`$.state`), join the next root
+  tool result exactly once, and fall back to Claude's own queue at turn end or reload;
+  until then a band above Claude's prompt shows them, marked sent from Muxscope.
+  The Mod reports each accepted prompt read once it joins or enters Claude's input, and
+  dropped when Claude refuses it (after Escape), by its command id; never sent again.
+  Commands expire without replay; reloads, session changes, and process replacement
+  invalidate pending work. Question cancellation requires confirmed native abort
+  and tool settlement. Persist only lifetime/ownership metadata, never question,
+  task, or prompt contents. Task snapshots require successful complete native
+  results; unknown is not empty. Installation never changes authentication,
+  permission policy, trust, or unrelated plugins. Managed Claude launches pre-accept
+  workspace trust for the launch's git root (or directory) through Claude's
+  documented `hasTrustDialogAccepted` entry, under Claude's config lock; on any
+  failure Claude asks as usual. Never answer trust dialogs. The owner, alone, may
+  answer the main loop's permission dialog from an app device the messaging plugin
+  serves (`answer_agent_approval`, supervised plugins only): the Mod ends that exact
+  call, refused, or unrun with a one-time approval of exactly the same call made again
+  within two minutes, allowed only where Claude would ask. A subagent's dialog, a tool
+  that needs the person, and one under a ceiling stay the terminal's. Agents, the
+  Master, schedules, Telegram, and Discord never answer one.
+  Claude conversation reset stays local: reject remote /new and /clear before
+  input or durable reset intent; never forward them as model text. Preserve
+  normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
+  exact launch flags and binding identity across restore without moving credentials.
+
+## Validation
+
+Claude launch changes also run `python3 tests/claude_trust.py`, which launches real
+Claude Code into fresh folders with an isolated config and synthetic loopback model.
+Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, which
+has real Claude Code with the installed Mod continue a turn its synthetic model cut off,
+and `python3 tests/claude_subagent.py`, which checks a turn that ran a background
+subagent reads idle and takes the next prompt once it ends.
+Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
+session started by hand is renamed before its first Muxscope prompt's turn ends.
+Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
+session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
+Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
+which checks Claude lists the `muxscope` skill and its system prompt points at it once.
+Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
+prompt sent while the model answers or a tool runs shows above Claude's prompt within a
+second, and is read once.
+Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
+supervised stand-in for the app decline and approve a real Claude permission dialog.
+Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
+which checks an open permission dialog, the session's or a background subagent's,
+reads as an approval that refuses Muxscope input, and idle once declined in the terminal,
+and `python3 tests/claude_background.py`, which checks a session waiting on a background
+subagent reads running with the subagent's command among its calls, runs a prompt sent
+meanwhile, and reads idle once the subagent's report has run.
+Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
+session's agent_info shows its cost mid-turn and the limits its synthetic
+subscription's responses reported.
+Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
+turn is interrupted while its model answers and while its tool runs (the command
+stops, as with Escape), and the session takes its next prompt; and after Escape in
+its terminal, a prompt is refused as Claude holds it, then runs once one is typed there.

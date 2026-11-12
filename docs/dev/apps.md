@@ -1,0 +1,46 @@
+# Apps
+
+The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, and the iOS app. Their rules are in `plugins/messaging/AGENTS.md`. Generated `web/src/kit/wire.ts` and `Wire.swift` come from `plugins/messaging/src/app_wire.rs`: read and edit that.
+
+## Files
+
+- `plugins/messaging/src/app*.rs` and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
+- `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests.
+- `ios/`: the SwiftUI iOS app (`App/`) and `Packages/MuxscopeKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
+- `crates/media` and `plugins/messaging/src/photo_cache.rs`: validated image bytes and private bounded input files;
+  `crates/media/src/video.rs`, video and audio links and the MP4/QuickTime probe;
+  `audio.rs`, the M4A, MP3, WAV, and FLAC probe.
+- `plugins/messaging/src/media_store.rs`, `app_media.rs`, and `marks.rs`: the app's kept photos, videos, and audio by
+  content hash, their byte-range URLs, and the owner's marks: checks, the prompt block, and reading it back.
+
+## Validation
+
+App transport changes also run `python3 tests/app_transport.py`, which pairs with and
+talks to the real plugin's loopback endpoint on owned state.
+Web Push changes also run `python3 tests/web_push.py`, which pairs with the real plugin
+against a stand-in worker and a stand-in push service on loopback, and decrypts and checks
+each push with WebCrypto in Bun (`tests/web_push_browser.ts`).
+App media or marks changes also run `python3 tests/app_media.py`, which has real OMP on
+synthetic loopback model traffic link a photo, a video, audio files, and a video's subtitle
+tracks, streams their ranges, sends marks and cue suggestions and checks the exact prompt, and
+checks the history copies after a restart;
+then spoken marks through a stand-in `[plugins.speech.transcription] command`, a failing and a slow clip.
+Job changes in messaging also run `python3 tests/app_jobs.py`, which has the real plugin carry a
+stand-in worker's just-started `instance_add` to a device, listed and through its events.
+Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
+the real plugin against a stand-in worker listing a machine agent. With Docker, also run
+`python3 tests/app_machine_live.py`, which pairs a device with an owned worker linking an owned
+machine (as `tests/machines.py` builds it) and checks a chat, reply, image, `/photo`, page, and a
+refused and a resuming prompt.
+Changes to how a message resumes an exited conversation also run `python3 tests/app_resume.py`,
+which stops real OMP through the app and sends its chat a message: the exact conversation
+resumes in the same chat, the model gets it once, and the reply arrives, on synthetic loopback
+model traffic.
+Mute or reference changes in messaging also run `python3 tests/app_mute_references.py`,
+which mutes real OMP through the CLI, the app, and `/mute`, and checks a long reply's
+anchor live and in history, with an isolated model configuration and loopback model.
+
+Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
+the end-to-end tests drive the dev server against the mock endpoint with system Chrome.
+iOS changes run `swift test --package-path ios/Packages/MuxscopeKit`; CI runs the
+app's tests and builds an unsigned IPA.

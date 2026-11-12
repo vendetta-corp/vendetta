@@ -1,0 +1,41 @@
+# Worker, plugins, and services
+
+The worker's control socket, plugin supervision, services, alerts, and the plugins with no rules of their own (ntfy, Personal Hub).
+
+## Files
+
+- `src/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status.
+- `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
+- `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
+- `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, process identity, state directory).
+- `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
+- `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
+- `crates/credentials`: command/env token sources.
+- `src/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
+  and the worker, plugins, the chooser, and agents call (`service_call` → `service_take`/`service_reply`), who may
+  call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
+  `src/scheduling.rs`'s `plugin_upsert`/`plugin_remove`.
+- `plugins/ntfy`: the `muxscope-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `muxscope-credentials`, and reports each delivery (`notification_delivered`) so `muxscope notify test` fails with it.
+- `plugins/personal-hub`: the `muxscope-personal-hub` plugin: the Personal Hub as the `personal-hub` service
+  (`adapter.rs` runs the hub's executable; `mutation.rs` checks an owner's task edit), its reminders and
+  captures as Master schedules with a `guard` (`hub.rs`: binding, reconciliation, delivery, acknowledgement),
+  and `tasks` raised when the vault changes. The core's part is `src/schedule_dispatch.rs`'s `master`/`guard`.
+- `install.sh`: local binary, initial config, and integration installation.
+
+## Validation
+
+Services, `raise_event`, or plugin schedule changes also run `python3 tests/services.py`, which has an
+owned worker supervise two scripted plugins: one serving a service and keeping schedules, one calling it,
+checking callers, a 16 MiB payload, timeouts and cancellation never resent, the raised event, and the
+plugin's end.
+
+ntfy or alert delivery changes also run `python3 tests/ntfy.py`, which has an owned worker supervise
+the real plugin against a loopback stand-in ntfy server: a post arrives with its token, a failing
+server fails `muxscope notify test`, and no token in any log.
+Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned worker supervise the real
+plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
+service, and `cargo test -p muxscope-personal-hub` for its reminders' reconciliation.
+
+Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
+supervises the real `muxscope-messaging` binary and the example in `docs/plugins.md` on
+owned state without credentials.
