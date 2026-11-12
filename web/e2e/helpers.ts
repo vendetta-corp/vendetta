@@ -77,7 +77,7 @@ export async function watchAlerts(page: Page) {
 export async function refresh(page: Page) {
   await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Refresh" }).click();
-  await expect(page.locator(".toast")).toHaveText("Up to date");
+  await expect(page.locator(".pull-up--pill")).toHaveText("Up to date");
 }
 
 /** An agent's alert falls due: live now, `age` ms after it was raised, or only in the next snapshot. */

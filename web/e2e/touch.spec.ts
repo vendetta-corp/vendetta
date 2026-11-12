@@ -326,3 +326,23 @@ test("pulling a project's page down rereads its history", async ({ page }) => {
   await expect(body.getByRole("status", { name: "Refreshing" })).toBeVisible();
   await expect.poll(reads).toBe(before + 1);
 });
+
+test("pulling a chat up past its newest message refreshes it, as on iOS; a short pull does not", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const scroll = page.locator(".chat__scroll");
+  await expect(page.getByRole("main", { name: "Checkout copy" }).locator(".message").first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await fetch(`${MOCK}/missed?topic=t4&text=${encodeURIComponent("The reply that got lost")}`);
+  const box = (await scroll.boundingBox())!;
+  const from = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height - 40) };
+  // Short of the ring's full turn: nothing happens.
+  await swipe(page, from, 0, -120);
+  await page.waitForTimeout(700);
+  await expect(page.locator(".pull-up--pill")).toHaveCount(0);
+  await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toHaveCount(0);
+  await swipe(page, from, 0, -260);
+  await expect(page.locator(".pull-up--pill")).toHaveText(/Refreshing|Up to date/);
+  await expect(page.locator(".pull-up--pill")).toHaveText("Up to date");
+  await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toBeVisible();
+  await expect(page.locator(".pull-up--pill")).toHaveCount(0);
+});

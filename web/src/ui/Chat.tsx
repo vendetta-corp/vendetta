@@ -22,6 +22,7 @@ import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
 import { type ChatAction as ShareAction, allows, canShare as shareableChat, inputBlocked, sharedWith } from "../kit/sharing";
 import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, leaveConfirmation, useLeave, useReceived } from "./Sharing";
+import { usePullUpToRefresh } from "./touch";
 
 const PAGE = 60;
 
@@ -175,6 +176,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const pinsRef = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  // Pulled up past the newest message, or Refresh in the menu: the chat rereads, as on iOS.
+  const refreshPull = usePullUpToRefresh(() => store.refreshAll(), scroller);
   const bottom = useRef(true);
   // Until then, a size change is a row the reader opened or closed.
   const held = useRef(0);
@@ -373,7 +376,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
     ...(voiceOn && can("send") ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding(""), hint: "/" },
     { label: "Photos and Videos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
-    { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => void store.refreshAll().then((ok) => store.showToast(ok ? "Up to date" : "Couldn’t reach Muxscope", !ok)) },
+    { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => refreshPull.trigger() },
     { label: "Collapse in-between responses", icon: <FoldVertical size={15} />, checked: foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
     ...(topic
       ? [
@@ -596,7 +599,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           if (near !== atBottom) setAtBottom(near);
         }}
       >
-        <div className="chat__column" ref={column}>
+        <div className={cx("chat__column", !refreshPull.pulling && "is-pulled")} ref={column} style={refreshPull.shift ? { translate: `0 ${-refreshPull.shift}px` } : undefined}>
           {start > 0 && (
             <button type="button" className="btn btn--secondary btn--sm earlier" onClick={() => setShown((n) => n + PAGE)}>
               Show earlier messages
@@ -680,6 +683,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         </button>
       )}
       <div className="chat__bottom">
+        {refreshPull.indicator}
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && <QueueBar topic={topic} />}

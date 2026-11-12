@@ -45,7 +45,7 @@ test("refreshes a chat to bring back a reply it missed", async ({ page }) => {
   await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Refresh" }).click();
   await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toBeVisible();
-  await expect(page.locator(".toast")).toHaveText("Up to date");
+  await expect(page.locator(".pull-up--pill")).toHaveText("Up to date");
 });
 
 test("takes long frames deflated and shows what they carry", async ({ page }) => {
@@ -86,7 +86,7 @@ test("refreshes with what it holds, so a snapshot leaves out history it has", as
   await expect(chat.getByText("What needs my attention today?")).toBeVisible();
   await chat.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Refresh" }).click();
-  await expect(page.locator(".toast")).toHaveText("Up to date");
+  await expect(page.locator(".pull-up--pill")).toHaveText("Up to date");
   const hello = await page.evaluate(() => (window as unknown as { hellos: { epoch: string; known?: string[] }[] }).hellos.at(-1));
   expect(hello?.epoch).toBe("");
   expect(hello?.known?.length).toBeGreaterThan(0);
