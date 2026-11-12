@@ -1,3 +1,5 @@
+//! Codex: session roots and headers, resume arguments, transcript records, and progress.
+
 use super::info::{self, ContextUse, Credits, Info, Limit, Model, Records, Tokens};
 use super::{
     ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity, safe_session_id,

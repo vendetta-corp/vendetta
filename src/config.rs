@@ -1,3 +1,5 @@
+//! Configuration: `config.toml`, its defaults, and validation (`config.example.toml` shows every key).
+
 use anyhow::{Context, Result, ensure};
 use muxscope_protocol::Provider;
 use serde::Deserialize;

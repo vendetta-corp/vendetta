@@ -1,3 +1,5 @@
+//! The chooser: tree, selection, search, jump hints, commands, help, and rendering.
+
 use crate::{
     chooser_layout::Panel,
     codex::{Discovered, State},

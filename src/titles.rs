@@ -1,3 +1,5 @@
+//! Terminal titles and Codex conversation names.
+
 use muxscope_protocol::Provider;
 use serde::Deserialize;
 use std::{

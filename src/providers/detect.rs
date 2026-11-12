@@ -1,3 +1,5 @@
+//! Which provider a process is, from its name and command line.
+
 use muxscope_protocol::Provider;
 use std::path::Path;
 

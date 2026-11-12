@@ -1,3 +1,5 @@
+//! The `muxscope` binary: the CLI, and the worker, scheduler, and chooser it starts.
+
 mod admin;
 mod agent_cli;
 mod alerts;
