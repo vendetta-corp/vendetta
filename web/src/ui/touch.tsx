@@ -2,7 +2,7 @@
 // on rows, swipe right to reply, pull to refresh, swipe the calendar's day, and
 // drag to reorder. Each answers touch only; a mouse and the keyboard keep the
 // menus, buttons, and keys every row already has.
-import { ArrowDown, CornerUpLeft } from "lucide-react";
+import { ArrowDown, CircleAlert, CircleCheck, CornerUpLeft, RotateCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { slop } from "../kit/press";
 import {
@@ -11,10 +11,12 @@ import {
   PULL_MIN_MS,
   PULL_REST,
   PULL_TRIGGER,
+  PULL_UP_TRIGGER,
   armed,
   daySwipe,
   moved,
   pullDistance,
+  pullUpDistance,
   replies,
   replyOffset,
   settle,
@@ -361,6 +363,123 @@ export function usePullToRefresh(refresh: () => unknown, { scroller, label = "Re
     </div>
   );
   return { ref: setEl, indicator };
+}
+
+// MARK: Pull up to refresh
+
+type PullUpPhase = { kind: "idle" } | { kind: "refreshing" } | { kind: "done"; ok: boolean };
+
+/**
+ * Pulling a chat up past its newest message refreshes it, as iOS's chat does:
+ * a ring fills under the last message, and once full it refreshes while the
+ * finger is still down; a pill says "Refreshing", then "Up to date" or
+ * "Couldn't reach Muxscope" for 1.4 s. `trigger` refreshes as if pulled, for
+ * the menu's Refresh. `shift` is how far the chat's content shows lifted.
+ */
+export function usePullUpToRefresh(refresh: () => Promise<boolean>, scroller: React.RefObject<HTMLElement | null>) {
+  const [pull, setPull] = useState(0);
+  const [pulling, setPulling] = useState(false);
+  const [phase, setPhase] = useState<PullUpPhase>({ kind: "idle" });
+  const latest = useRef(refresh);
+  latest.current = refresh;
+  const busy = useRef(false);
+  const trigger = useCallback(() => {
+    if (busy.current) return;
+    busy.current = true;
+    setPhase({ kind: "refreshing" });
+    void latest
+      .current()
+      .catch(() => false)
+      .then((ok) => {
+        setPhase({ kind: "done", ok });
+        setTimeout(() => {
+          busy.current = false;
+          setPhase({ kind: "idle" });
+        }, 1400);
+      });
+  }, []);
+  // The scroller may mount after this hook first runs (a chat still loading): follow it.
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (scroller.current !== el) setEl(scroller.current);
+  });
+  useLayoutEffect(() => {
+    if (!el) return;
+    let from: { x: number; y: number } | undefined;
+    let up: boolean | undefined;
+    let fired = false;
+    const atEnd = () => el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+    const reset = () => {
+      from = undefined;
+      up = undefined;
+      setPull(0);
+      setPulling(false);
+    };
+    const start = (event: TouchEvent) => {
+      from = undefined;
+      up = undefined;
+      fired = false;
+      if (event.touches.length !== 1 || !atEnd()) return;
+      from = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    };
+    const move = (event: TouchEvent) => {
+      if (!from || event.touches.length !== 1) return;
+      const dx = event.touches[0].clientX - from.x;
+      const dy = from.y - event.touches[0].clientY;
+      if (up === undefined) {
+        if (Math.hypot(dx, dy) < slop("touch")) return;
+        up = dy > 0 && dy > Math.abs(dx) && atEnd();
+        if (!up) return void (from = undefined);
+        setPulling(true);
+      }
+      if (!up) return;
+      if (dy <= 0) return reset();
+      if (event.cancelable) event.preventDefault();
+      const shown = pullUpDistance(dy);
+      setPull(shown);
+      // Full, it refreshes at once, as iOS starts while the finger is still down.
+      if (!fired && shown >= PULL_UP_TRIGGER) {
+        fired = true;
+        trigger();
+      }
+    };
+    const end = () => {
+      if (up) reset();
+      from = undefined;
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+    };
+  }, [el, trigger]);
+  const progress = Math.min(pull / PULL_UP_TRIGGER, 1);
+  const ring = 2 * Math.PI * 12;
+  const indicator =
+    phase.kind === "refreshing" ? (
+      <div className="pull-up pull-up--pill" role="status">
+        <RotateCw size={15} className="pull-up__spin" aria-hidden /> Refreshing
+      </div>
+    ) : phase.kind === "done" ? (
+      <div className={cx("pull-up pull-up--pill", phase.ok ? "is-ok" : "is-failed")} role="status">
+        {phase.ok ? <CircleCheck size={15} aria-hidden /> : <CircleAlert size={15} aria-hidden />}
+        {phase.ok ? "Up to date" : "Couldn’t reach Muxscope"}
+      </div>
+    ) : pull > 6 ? (
+      <div className={cx("pull-up pull-up--ring", progress >= 1 && "is-full")} style={{ opacity: progress, bottom: `calc(100% + ${Math.max(6, (pull - 30) / 2)}px)`, scale: String(0.6 + 0.4 * progress) }} aria-hidden>
+        <svg width="30" height="30" viewBox="0 0 30 30">
+          <circle cx="15" cy="15" r="12" className="pull-up__track" />
+          <circle cx="15" cy="15" r="12" className="pull-up__fill" strokeDasharray={ring} strokeDashoffset={ring * (1 - progress)} />
+        </svg>
+        <RotateCw size={12} className="pull-up__arrow" style={{ rotate: `${progress * 270}deg` }} />
+      </div>
+    ) : null;
+  return { indicator, trigger, shift: pull, pulling };
 }
 
 // MARK: Calendar day swipe

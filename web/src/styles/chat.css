@@ -87,10 +87,19 @@
   flex-direction: column;
 }
 .chat__bottom {
+  position: relative;
   display: flex;
   flex-direction: column;
   border-top: var(--rule-hair) solid var(--q-rule);
   background: var(--q-paper);
+}
+/* Pull up to refresh sits just above the composer, under the last message. */
+.chat__bottom > .pull-up {
+  width: auto;
+  margin: 0;
+}
+.chat__bottom > .pull-up--pill {
+  bottom: calc(100% + 10px);
 }
 .chat__bottom > * {
   width: 100%;

@@ -274,3 +274,65 @@
   top: 8px;
   right: 8px;
 }
+
+/* Pull up to refresh a chat: a ring under the last message, then a pill. */
+.pull-up {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.pull-up--ring {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--color-muted);
+}
+.pull-up--ring > * {
+  grid-area: 1 / 1;
+}
+.pull-up--ring svg {
+  rotate: -90deg;
+}
+.pull-up__track,
+.pull-up__fill {
+  fill: none;
+  stroke-width: 3;
+}
+.pull-up__track {
+  stroke: var(--q-rule);
+}
+.pull-up__fill {
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+.pull-up--ring.is-full {
+  color: var(--color-accent);
+}
+.pull-up--pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--color-paper-2);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+.pull-up--pill.is-ok svg {
+  color: var(--color-live);
+}
+.pull-up--pill.is-failed svg {
+  color: var(--tone-ask);
+}
+.pull-up__spin {
+  animation: spin 1s linear infinite;
+}
+.chat__column.is-pulled {
+  transition: translate var(--dur-short) var(--ease-out);
+}

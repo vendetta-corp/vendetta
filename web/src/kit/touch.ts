@@ -90,6 +90,16 @@ export function pullDistance(dy: number): number {
   return half <= PULL_TRIGGER ? half : PULL_TRIGGER + rubber(half - PULL_TRIGGER, 48);
 }
 
+/** How far past a chat's end a pull up refreshes it, as iOS's 100 pt. */
+export const PULL_UP_TRIGGER = 100;
+
+/** How far a chat shows pulled up past its end for a finger this far up: half, resisting past the trigger. */
+export function pullUpDistance(dy: number): number {
+  if (dy <= 0) return 0;
+  const half = dy / 2;
+  return half <= PULL_UP_TRIGGER ? half : PULL_UP_TRIGGER + rubber(half - PULL_UP_TRIGGER, 40);
+}
+
 /** A calendar swipe goes at least this far (iOS's 40 pt). */
 export const DAY_SWIPE = 40;
 
