@@ -5,7 +5,7 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
 ## Files
 
 - `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
-- `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
+- `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (its `git` and `listen` modules, `plugins/claude-proxy/src/git.rs` and `listen.rs`).
 - `src/peers/`: people and shares on this computer: `identity.rs`
   (who is who: the admin's registry, a person's `[person]`), `shares.rs`
   (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
