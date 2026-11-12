@@ -122,7 +122,7 @@ fn speech_upload_is_durable_and_uncertainty_does_not_block_input_or_replay() {
     router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     drop(router);
-    let mut router = open(directory.path().join("state.json"), harness.clone(), "", Arc::new(AtomicBool::new(false)));
+    let mut router = reopen(&directory, &harness);
     assert_eq!(router.state.topics[0].final_reference.as_ref(), Some(&reference));
     router.configure_speech(Some(Box::new(TestSynthesizer { inputs, release: Arc::new(AtomicBool::new(true)) })));
     router.queue_speech(0, &destination).unwrap();
@@ -204,7 +204,7 @@ fn delivered_final_reference_waits_for_every_chunk_and_survives_restart() {
         let expected = if fail { &previous } else { &reference };
         assert_eq!(router.state.topics[0].final_reference.as_ref(), Some(expected));
         drop(router);
-        let mut router = open(directory.path().join("state.json"), harness.clone(), "", Arc::new(AtomicBool::new(false)));
+        let mut router = reopen(&directory, &harness);
         assert_eq!(router.state.topics[0].final_reference.as_ref(), Some(expected));
         let attempts = harness.lock().send_attempts;
         harness.lock().fail_send_at = None;
