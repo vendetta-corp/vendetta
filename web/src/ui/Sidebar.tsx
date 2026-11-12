@@ -805,6 +805,19 @@ export function Sidebar() {
                     },
                   ]
                 : []),
+              // A phone has no sidebar nav: Calendar is in this menu, as on iOS.
+              ...(phone && personalHub && !simple
+                ? [
+                    {
+                      label: "Calendar",
+                      icon: <CalendarDays size={15} />,
+                      onSelect: () => {
+                        writeLocal("tasksCalendar", true);
+                        store.show({ kind: "tasks" });
+                      },
+                    },
+                  ]
+                : []),
               // Simple mode: a new project and Settings; ended chats always show, greyed, and there are no pins.
               ...(simple
                 ? []
