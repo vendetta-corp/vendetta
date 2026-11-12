@@ -1,0 +1,140 @@
+//! Services a plugin serves (docs/protocol.md, "Services"): named methods the
+//! worker, other plugins, the chooser, and agents call through the worker,
+//! which checks who may call each and carries the call to the plugin.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+
+/// A call's deadline when its method names none.
+pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
+/// The longest deadline a method may declare.
+pub const MAX_DEADLINE: Duration = Duration::from_secs(300);
+/// A call's arguments when its method names no bound: 64 KiB of JSON.
+pub const DEFAULT_ARGS: usize = 64 * 1024;
+/// A result when its method names no bound: 1 MiB of JSON.
+pub const DEFAULT_RESULT: usize = 1024 * 1024;
+/// The largest arguments or result a method may declare: 16 MiB of bytes
+/// as base64, with room for the JSON around them.
+pub const MAX_PAYLOAD: usize = 24 * 1024 * 1024;
+/// Calls of one method in flight at once when it names no bound.
+pub const DEFAULT_CALLS: usize = 4;
+pub const MAX_CALLS: usize = 16;
+pub const MAX_SERVICES: usize = 8;
+pub const MAX_METHODS: usize = 32;
+/// The change events a plugin may raise for a service it serves, by kind.
+pub const RAISABLE_EVENTS: [&str; 1] = ["tasks"];
+
+/// Who may call a method. The worker itself may always call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallerKind {
+    /// The worker, in its own process: voice for people, its own features.
+    Worker,
+    /// Plugins the worker supervises.
+    Plugin,
+    /// The owner's chooser.
+    Owner,
+    /// The configured Master's process or one of its descendants.
+    Master,
+    /// Any process of this user's, agents and the CLI included.
+    Any,
+}
+
+/// One method of a service, as its plugin declares it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MethodDeclaration {
+    pub name: String,
+    /// Who may call it, besides the worker; none means only the worker.
+    #[serde(default)]
+    pub callers: Vec<CallerKind>,
+    /// How long a call waits for the plugin's answer, at most `MAX_DEADLINE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
+    /// The largest `args` it takes, as JSON bytes, at most `MAX_PAYLOAD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_args: Option<usize>,
+    /// The largest `result` it answers, as JSON bytes, at most `MAX_PAYLOAD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_result: Option<usize>,
+    /// Calls of it in flight at once, at most `MAX_CALLS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_calls: Option<usize>,
+}
+
+/// A service, as its plugin declares it with `set_services`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceDeclaration {
+    pub name: String,
+    pub methods: Vec<MethodDeclaration>,
+    /// Change events it raises with `raise_event`, from `RAISABLE_EVENTS`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
+}
+
+/// Who a call came from, as the worker found it: the plugin reads it with
+/// the call and may scope its own state, such as open readings, by it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Caller {
+    pub kind: CallerKind,
+    /// The calling plugin's name, for `plugin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+    /// For `worker`: whom it calls for, such as a person over their link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_behalf: Option<String>,
+}
+
+/// A call as its plugin reads it with `service_take`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceCall {
+    pub call: u64,
+    pub service: String,
+    pub method: String,
+    pub args: Value,
+    pub caller: Caller,
+    /// When the caller stops waiting, in milliseconds since the epoch.
+    pub deadline_ms: u64,
+}
+
+/// A service or method name: a lowercase letter, then lowercase letters,
+/// digits, `-`, or `_`, at most 32 bytes.
+pub fn valid_service_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
+        && name.len() <= 32
+        && bytes.all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declarations_read_with_defaults_and_refuse_unknown_fields() {
+        let declared: ServiceDeclaration = serde_json::from_value(serde_json::json!({
+            "name": "hub", "events": ["tasks"],
+            "methods": [{"name": "snapshot", "callers": ["master", "owner"], "deadline_ms": 20000}]
+        }))
+        .unwrap();
+        assert_eq!(
+            declared.methods[0].callers,
+            [CallerKind::Master, CallerKind::Owner]
+        );
+        assert_eq!(declared.methods[0].max_args, None);
+        assert!(
+            serde_json::from_value::<ServiceDeclaration>(
+                serde_json::json!({"name": "x", "methods": [], "extra": 1})
+            )
+            .is_err()
+        );
+        assert!(valid_service_name("personal-hub") && valid_service_name("transcribe_2"));
+        assert!(!valid_service_name("Hub") && !valid_service_name("9x") && !valid_service_name(""));
+    }
+}

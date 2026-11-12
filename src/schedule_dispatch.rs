@@ -159,6 +159,7 @@ fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
         prompt: String::new(),
         hub: None,
         source: None,
+        plugin: None,
     })
 }
 
@@ -840,6 +841,7 @@ mod tests {
             prompt: "check".into(),
             hub: None,
             source: None,
+            plugin: None,
         };
         let unidentified = [
             agent("claude", "", "p1", "%1"),

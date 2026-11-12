@@ -76,6 +76,9 @@ connections always scan afresh.
 | `tailscale` | The [Tailscale](#tailscale) plugin's targets changed; it rereads `tailscale_targets`. |
 | `tailnet` | The Tailscale plugin reported; reread `tailnet`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
+| `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
+| `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
+| `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -729,6 +732,69 @@ any exists), and the same in each machine's folder, which the machine sees at
 Over a link, the admin asks a person's worker `provider_summaries {}`: their own
 providers' `id`, `name`, `icon`, and `state` (`status`, `account`), never a flow, an offer,
 or a credential. `providers` events on the link make the admin read them again.
+
+## Services
+
+Methods a supervised plugin serves for the rest of Muxscope: the worker itself, other
+plugins, the owner's chooser, and agents call them through the worker. The worker checks
+who may call each method from the kernel's peer, never a request field, and carries the
+call to the plugin. Types are `muxscope-protocol`'s `services` module.
+
+| Method | Caller | Result |
+|---|---|---|
+| `set_services {services}` | supervised plugins | Replaces this plugin's services (at most 8); they end with its connection. Publishes `services`. |
+| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls}]}]}`, by name. |
+| `service_call {service, method, args?, deadline_ms?}` | whoever the method's `callers` name | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. |
+| `service_take {call}` | the serving plugin | `{call, service, method, args, caller, deadline_ms}`, once; `deadline_ms` is when the caller stops waiting, in ms since the epoch. |
+| `service_reply {call, result?, error?}` | the serving plugin | Answers a call it took. `error` reaches the caller, cut to 400 characters. |
+| `raise_event {kind}` | the plugin whose service declares `kind` in `events` | Publishes that event. Only `tasks` may be raised. |
+
+A service: `{name, methods, events?}`. A method: `{name, callers?, deadline_ms?, max_args?,
+max_result?, max_calls?}`. Names are a lowercase letter, then lowercase letters, digits,
+`-`, or `_`, at most 32 bytes; a service's name, and each event it raises, are one
+plugin's (`service_taken`). Bounds:
+
+| Field | Default | At most |
+|---|---|---|
+| `deadline_ms` | 10 000 | 300 000 |
+| `max_args`, `max_result` (bytes of JSON) | 64 KiB, 1 MiB | 24 MiB |
+| `max_calls` (in flight at once) | 4 | 16 |
+| methods per service | | 32 |
+
+`callers` lists who besides the worker may call, which always may: `plugin` (plugins
+the worker supervises), `owner` (the owner's chooser), `master` (the configured Master's
+process or one under it), and `any` (any process of this user's, agents and the CLI
+included). An empty list is the worker's alone. A call's `caller` is the first of
+those, in that order, the peer is and the method allows: `{kind, plugin?}`, with
+`plugin` the calling plugin's name; the worker's own calls are `{kind: "worker",
+on_behalf?}`, `on_behalf` whom it calls for, such as a person over their link.
+
+Bytes, such as a recording, travel as base64 in `args` or `result`; 16 MiB of audio
+fits `max_args` of 23 MiB. Work in pieces, such as a reading aloud, is several calls:
+one that opens it and answers an id, one per piece, one that closes it. The plugin
+keeps that state and may scope it by `caller`.
+
+A call is never resent. The worker publishes `service_call {call, service}` and waits;
+past the deadline the caller gets `service_timeout`, and when the caller's connection
+ends, the call is cancelled; either way the worker publishes `service_cancelled
+{call}`, and a late `service_reply` gets `service_call_unknown`. A result over
+`max_result` fails the call with `service_too_large`, which the plugin's reply also
+gets. When the plugin's connection ends, its calls fail with `service_gone` and its
+services go. Other errors: `service_unknown`, `service_refused` (not a caller the
+method names), `service_too_large` (args), and `service_busy` (`max_calls` under way).
+
+### Plugin schedules
+
+A supervised plugin keeps schedules of its own, each id its plugin name, `-`, and more:
+
+| Method | Result |
+|---|---|
+| `schedule_upsert {schedule}` | Adds or replaces it, the schedule as `schedule_snapshot` records it (`id`, `cron` or `at`, `timezone?`, `enabled`, `provider`, `session_id`, `session_file`, `reuse?`, `cwd`, `tmux_session`, `prompt`); the worker sets `plugin`. `{id, schedule, last_claimed_at, recovery_needed, last_outcome}`, or `{id, retired: true}` for a one-off already run and pruned, which is not added. A one-off whose time has passed is added already spent; one already claimed at its `at`, or awaiting recovery, stays off. At most 256 per plugin. |
+| `schedule_remove {id}` | Removes it, and forgets a retired id: `{removed}`. |
+
+Another plugin's id, or one not under the plugin's prefix, is refused (`schedule_taken`).
+The schedule tools list them with `plugin`; `update_schedule` refuses them (`read_only`),
+and pausing, running, and deleting them work as for any schedule.
 
 ## Claude proxy
 

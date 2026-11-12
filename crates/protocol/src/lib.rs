@@ -13,6 +13,7 @@ pub mod process;
 mod provider;
 mod questions;
 pub mod reference;
+pub mod services;
 mod session;
 pub mod sharing;
 mod shortcuts;
@@ -51,6 +52,9 @@ pub use provider::Provider;
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
     QuestionOption, SizeLimit, valid_nonce,
+};
+pub use services::{
+    Caller, CallerKind, MethodDeclaration, ServiceCall, ServiceDeclaration, valid_service_name,
 };
 pub use session::{Profile, SessionProvider, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};

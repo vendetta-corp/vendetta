@@ -73,6 +73,10 @@ messaging is explicitly configured.
   plugin (`deliver.rs`), and runs shared servers as the admin for `muxscope mcp-bridge` (`bridge.rs`,
   and `src/mcp_bridge.rs` on the target's side). `src/shared_reload.rs` is a person's (or machine's) side:
   plugin reloads, the admin's reload request, own names that win, and `agent_notes`.
+- `src/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
+  and the worker, plugins, the chooser, and agents call (`service_call` → `service_take`/`service_reply`), who may
+  call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
+  `src/scheduling.rs`'s `plugin_upsert`/`plugin_remove`.
 - `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
 - `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
 - `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` writes a person's config).
@@ -691,6 +695,10 @@ connect by device code through `muxscope providers`, clone and push github.com t
 token, repositories with a search, a refused token, disconnect, and no token in any log;
 `tests/machines.py` pushes to it from inside a machine, and `tests/sharing.py` checks the admin sees a
 person's providers' state.
+Services, `raise_event`, or plugin schedule changes also run `python3 tests/services.py`, which has an
+owned worker supervise two scripted plugins: one serving a service and keeping schedules, one calling it,
+checking callers, a 16 MiB payload, timeouts and cancellation never resent, the raised event, and the
+plugin's end.
 Voice for people, instance capability, or narration changes also run `python3 tests/voice_people.py`,
 which has the admin's owned worker and a person added through `tests/people.py`: an admin with a stand-in `[transcription] command`
 and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice

@@ -1577,6 +1577,7 @@ impl Manager {
             prompt: self.fields[8].clone(),
             hub: None,
             source: None,
+            plugin: None,
         }
     }
 
@@ -1733,6 +1734,7 @@ mod tests {
                 prompt: "Original prompt".into(),
                 hub: None,
                 source: None,
+                plugin: None,
             },
             created_minute: 0,
             last_claimed_minute: None,
@@ -1792,6 +1794,7 @@ mod tests {
                 prompt: "p".into(),
                 hub: None,
                 source: None,
+                plugin: None,
             },
             created_minute: 0,
             last_claimed_minute: None,
