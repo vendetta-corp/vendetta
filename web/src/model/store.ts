@@ -69,7 +69,8 @@ export type Route =
   | { kind: "overview" }
   | { kind: "history" }
   | { kind: "settings" }
-  | { kind: "people" };
+  | { kind: "people" }
+  | { kind: "sharing" };
 
 /** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
 export function applyAccent(choice: string, custom: string) {
@@ -125,6 +126,7 @@ export function parseRoute(hash: string): Route {
     case "history":
     case "settings":
     case "people":
+    case "sharing":
       return { kind: head };
     case "schedule":
       return tail ? { kind: "schedule", id: tail } : { kind: "schedules" };

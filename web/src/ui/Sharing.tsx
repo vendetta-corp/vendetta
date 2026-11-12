@@ -14,6 +14,8 @@ import {
   type RemovalPlan,
   type SharedFrom,
   type ShareTo,
+  type Share,
+  type ReceivedShare,
   ONLY_CONTAINERS,
   cloneName,
   inputBlocked,
@@ -36,7 +38,7 @@ import {
 import { relative } from "../kit/time";
 import { type Provider, type ProviderEntry, type ProviderItem, isSwitch, needsReload, ownLine, projectSources, reloadSummary, statusLine, statusTone } from "../kit/providers";
 import { type RequestOutcome, store, useApp } from "../model/store";
-import { Button, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
 import { ProviderEntries, ProviderGlyph, SourcePicker } from "./Connections";
 
@@ -1265,6 +1267,7 @@ export function ShareSheet({ project, shareable: can, onClose }: { project: stri
   useEffect(() => {
     if (person && !choices.some((p) => p.name === person)) setPerson("");
   }, [choices.length]);
+  const [confirm, setConfirm] = useState<Confirmation>();
   const share = async () => {
     const name = people.find((p) => p.name === person)?.display_name ?? person;
     await store.changeShare("share", { project, person }, `Shared ${project} with ${name}`);
@@ -1311,15 +1314,38 @@ export function ShareSheet({ project, shareable: can, onClose }: { project: stri
                   <UserRound size={15} aria-hidden />
                   <span className="share-sheet__name">{s.name}</span>
                   <span className="screen__spacer" />
-                  <Button size="sm" variant="ghost" label={`Stop sharing with ${s.name}`} icon={<X size={14} />} busy={busy.has(`share:unshare:${s.id}`)} onClick={() => void store.changeShare("unshare", { id: s.id }, `No longer shared with ${s.name}`)} />
+                  <Button size="sm" variant="ghost" label={`Stop sharing with ${s.name}`} icon={<X size={14} />} busy={busy.has(`share:unshare:${s.id}`)} onClick={() => setConfirm(unshareConfirmation(s))} />
                 </li>
               ))}
             </ul>
           )}
         </>
       )}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </Dialog>
   );
+}
+
+/** Asks before a share ends, as iOS does. */
+export function unshareConfirmation(share: Share): Confirmation {
+  return {
+    title: `Stop sharing ${share.project} with ${share.name}?`,
+    message: "Its chats go from their devices at once. A turn they started runs on.",
+    confirm: "Remove",
+    danger: true,
+    onConfirm: () => void store.changeShare("unshare", { id: share.id }, `${share.project} is no longer shared with ${share.name}`),
+  };
+}
+
+/** Asks before leaving a project another person shares, as iOS does. */
+export function leaveConfirmation(share: Pick<ReceivedShare, "id" | "project" | "by">, leave: (id: string, by: string) => Promise<void>): Confirmation {
+  return {
+    title: `Leave ${share.project}?`,
+    message: `Its chats go from your devices. ${share.by} can share it again.`,
+    confirm: "Leave",
+    danger: true,
+    onConfirm: () => void leave(share.id, share.by),
+  };
 }
 
 /** Leaves a project someone shares with this person: its chats go from their apps. */
@@ -1336,13 +1362,115 @@ export function useReceived(group?: string) {
   return useApp((s) => (group ? s.state.shares?.received.find((r) => r.group === group) : undefined));
 }
 
-export function LeaveButton({ id, by, compact }: { id: string; by: string; compact?: boolean }) {
+export function LeaveButton({ id, by, project, compact }: { id: string; by: string; project: string; compact?: boolean }) {
   const leave = useLeave();
   const busy = useApp((s) => s.sharingBusy.has(`share:leave:${id}`));
+  const [confirm, setConfirm] = useState<Confirmation>();
   return (
-    <Button size="sm" variant="ghost" icon={<LogOut size={14} />} label={compact ? `Leave ${by}’s project` : undefined} busy={busy} onClick={() => void leave(id, by)}>
-      {compact ? undefined : "Leave"}
-    </Button>
+    <>
+      <Button size="sm" variant="ghost" icon={<LogOut size={14} />} label={compact ? `Leave ${by}’s project` : undefined} busy={busy} onClick={() => setConfirm(leaveConfirmation({ id, by, project }, leave))}>
+        {compact ? undefined : "Leave"}
+      </Button>
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </>
+  );
+}
+
+/** Settings → Sharing: what others share with this person, with Leave, and what this person shares, with Remove. */
+export function Shares() {
+  const shares = useApp((s) => s.state.shares);
+  const groups = useApp((s) => s.state.groups);
+  const online = useApp((s) => s.link.kind === "online");
+  const busy = useApp((s) => s.sharingBusy);
+  const leave = useLeave();
+  const [confirm, setConfirm] = useState<Confirmation>();
+  useEffect(() => {
+    if (online) void store.refreshShares();
+  }, [online]);
+  const received = shares?.received ?? [];
+  const given = [...(shares?.given ?? [])].sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+  return (
+    <main className="screen screen--shares" aria-label="Sharing">
+      <header className="screen__head">
+        <h1>Sharing</h1>
+      </header>
+      <div className="screen__body">
+        {!shares ? (
+          <SkeletonRows count={3} />
+        ) : (
+          <>
+            <section className="panel" aria-label="Shared with me">
+              <h2>Shared with me</h2>
+              {received.length === 0 ? (
+                <p className="small muted">Nobody shares a project with you yet.</p>
+              ) : (
+                <ul className="share-sheet__list">
+                  {received.map((r) => {
+                    const project = r.group ? groups[r.group]?.name : undefined;
+                    return (
+                      <li key={r.id} className="share-sheet__row">
+                        <UserRound size={15} aria-hidden />
+                        <span className="share-sheet__name">
+                          {project ? <a href={`#/project/${encodeURIComponent(project)}`}>{r.project}</a> : r.project}
+                          <span className="small muted">
+                            {" "}
+                            Shared by {r.by}
+                            {r.state === "linked" ? "" : " · not reachable"}
+                          </span>
+                        </span>
+                        <span className="screen__spacer" />
+                        <Button size="sm" variant="ghost" icon={<LogOut size={14} />} busy={busy.has(`share:leave:${r.id}`)} onClick={() => setConfirm(leaveConfirmation(r, leave))}>
+                          Leave
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+            <section className="panel" aria-label="Shared by me">
+              <h2>Shared by me</h2>
+              {given.length === 0 ? (
+                <p className="small muted">Share a container project from its menu.</p>
+              ) : (
+                <ul className="share-sheet__list">
+                  {given.map((g) => (
+                    <li key={g.id} className="share-sheet__row">
+                      <UserRound size={15} aria-hidden />
+                      <span className="share-sheet__name">
+                        {g.name}
+                        <span className="small muted"> {g.project}</span>
+                      </span>
+                      <span className="screen__spacer" />
+                      <Button size="sm" variant="ghost" busy={busy.has(`share:unshare:${g.id}`)} onClick={() => setConfirm(unshareConfirmation(g))}>
+                        Remove
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+    </main>
+  );
+}
+
+/** Settings' Sharing row: the screen of every share. */
+export function SharingRow() {
+  return (
+    <div className="setting">
+      <Share2 size={18} aria-hidden />
+      <div className="setting__text">
+        <strong>Sharing</strong>
+        <span className="small muted">Projects shared with you, and those you share.</span>
+      </div>
+      <Button size="sm" onClick={() => store.show({ kind: "sharing" })}>
+        Open
+      </Button>
+    </div>
   );
 }
 
@@ -1439,7 +1567,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
     return (
       <>
         {received && <SharedMark shared={{ by: received.by, state: received.state }} />}
-        {received && <LeaveButton id={received.id} by={received.by} />}
+        {received && <LeaveButton id={received.id} by={received.by} project={received.project} />}
       </>
     );
   }

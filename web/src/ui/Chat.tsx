@@ -21,7 +21,7 @@ import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";
 import { type ChatAction as ShareAction, allows, canShare as shareableChat, inputBlocked, sharedWith } from "../kit/sharing";
-import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, useReceived } from "./Sharing";
+import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, leaveConfirmation, useLeave, useReceived } from "./Sharing";
 
 const PAGE = 60;
 
@@ -167,6 +167,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [finding, setFinding] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
   const [confirm, setConfirm] = useState<Confirmation>();
+  const leave = useLeave();
   const [pending, setPending] = useState<Outgoing[]>([]);
   const [dropping, setDropping] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -404,7 +405,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
           // Stopping and deleting stay with the sharer; the person may only leave.
           ...(shared
             ? received
-              ? [separator, { label: `Leave ${received.by}’s project`, icon: <ArrowLeftRight size={15} />, danger: true, onSelect: () => void store.changeShare("leave", { id: received.id }, `Left ${received.by}’s ${received.project}`) }]
+              ? [separator, { label: `Leave ${received.by}’s project`, icon: <ArrowLeftRight size={15} />, danger: true, onSelect: () => setConfirm(leaveConfirmation(received, leave)) }]
               : []
             : [
           separator,
@@ -549,7 +550,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
               Start
             </Button>
           )}
-          {received && <LeaveButton id={received.id} by={received.by} compact />}
+          {received && <LeaveButton id={received.id} by={received.by} project={received.project} compact />}
           {/* Simple mode: the title and ⋯, which holds search and sharing. */}
           {!simple && topic && shareableChat(info) && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
           {!simple && voiceOn && can("send") && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
