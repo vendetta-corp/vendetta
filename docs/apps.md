@@ -204,9 +204,9 @@ unsigned IPA, signs it with each signing identity (`ios/scripts/ci-sign.sh`, usi
 https://ipa.gngeorgiev.dev/<prefix>/<version>/<build>/<sha256>.html
 ```
 
-Each identity signs with its own profile's bundle ID, team, and push environment, so each
-phone gets its own link: prefix `adhoc/dev.gngeorgiev.muxscope` is the owner's iPhone and
-`adhoc/dev.gngeorgiev.muxscope-2` a second phone's. The links are in the run's `summary.txt` on
+Each identity signs with its own profile's bundle ID, team, push environment, and optional
+`display_name`, so each gets its own link: prefix `adhoc/dev.gngeorgiev.muxscope.dev` is the
+owner's "Muxscope Dev", a separate app beside the TestFlight one. The links are in the run's `summary.txt` on
 the `ci-logs` branch (`install NAME: URL`). The
 version is `VERSION` plus the build, and the build is the run number plus 34.
 Signing runs whenever an IPA was built, even if a test failed.
@@ -215,7 +215,7 @@ Repository secrets:
 
 | Secret | Holds |
 | --- | --- |
-| `IOS_SIGNING_<NAME>` | One identity: JSON with `p12` and `profile` (base64), `password`, and `prefix`, its R2 folder |
+| `IOS_SIGNING_<NAME>` | One identity: JSON with `p12` and `profile` (base64), `password`, `prefix` (its R2 folder), and optional `display_name` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 key pair of a Cloudflare token with R2 object read and write on `gngeorgiev-ipa` only |
 | `IOS_APPSTORE_SIGNING` | The App Store identity: JSON with `p12` and `profile` (base64) and `password` |
 | `ASC_API_KEY` | App Store Connect API key: JSON with `key_id`, `issuer_id`, and `p8` |
@@ -225,11 +225,11 @@ and uploads it to TestFlight (`ios/scripts/testflight-upload.py`, App Store Conn
 upload API); `summary.txt` says `testflight: uploaded` or `FAILED`. Runs with `test_prefix`
 skip it. Store them with `set-signing-secret.py appstore DIR` and `asc-key DIR`.
 
-To add an identity, put its `adhoc.p12`, `adhoc.password`, and `adhoc.mobileprovision` in a
-folder and store it under its own prefix, with a Forgejo token on stdin:
+To add an identity, put its `adhoc.p12`, `adhoc.password`, `adhoc.mobileprovision`, and
+optionally `display_name` in a folder and store it under its own prefix, with a Forgejo token on stdin:
 
 ```sh
-ios/scripts/set-signing-secret.py second /path/to/folder adhoc/dev.gngeorgiev.muxscope-2 < forgejo-token
+ios/scripts/set-signing-secret.py adhoc /path/to/folder adhoc/dev.gngeorgiev.muxscope.dev < forgejo-token
 ```
 
 The next run signs with it too. Run the workflow by hand with `test_prefix` (for

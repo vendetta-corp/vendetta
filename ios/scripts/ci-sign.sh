@@ -50,6 +50,9 @@ for key in sorted(secrets):
     for file, data in (("adhoc.p12", p12), ("adhoc.mobileprovision", profile), ("adhoc.password", (password + "\n").encode())):
         with open(os.path.join(d, file), "wb") as f:
             f.write(data)
+    if identity.get("display_name"):
+        with open(os.path.join(d, "display_name"), "w") as f:
+            f.write(identity["display_name"])
     with open(os.path.join(d, "prefix"), "w") as f:
         f.write(prefix)
 if not prefixes:
