@@ -1,6 +1,8 @@
 import Foundation
 import MuxscopeKit
 
+#if DEBUG
+
 /// The mock's providers, made up so the app is seen to know none: Lantern
 /// connects with a device code and offers New project its repositories;
 /// Quill takes a secret ("bad" is refused); Orbit connects by a flow this app
@@ -408,3 +410,5 @@ final class MockSharedItems: @unchecked Sendable {
         return fields
     }
 }
+
+#endif

@@ -1,0 +1,491 @@
+import AVFoundation
+import Foundation
+import MuxscopeKit
+import UIKit
+
+#if DEBUG
+
+// MARK: The world the mock server starts from: its chats, media, and pages
+
+extension MockSocket {
+    static let pageStyle = """
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>:root{--bg:#fff;--fg:#1c1c1e;--card:#f2f2f7;--line:#d1d1d6;--accent:#0a84ff;--soft:#6e6e73}
+        @media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f2f2f7;--card:#1c1c1e;--line:#38383a;--soft:#98989f}}
+        body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui}
+        h2{margin:0}.sub{color:var(--soft);margin:4px 0 0}.card{background:var(--card);border-radius:14px;padding:14px;margin-top:14px}
+        label{display:block;font-size:13px;color:var(--soft);margin-bottom:10px}
+        input,select{display:block;width:100%;box-sizing:border-box;margin-top:4px;min-height:44px;font:17px -apple-system,system-ui;
+        border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg);color:var(--fg)}
+        .row{display:flex;gap:10px}.row label{flex:1}
+        button{min-height:44px;border:0;border-radius:12px;padding:0 16px;font:600 16px -apple-system,system-ui;background:var(--card);color:var(--fg)}
+        button.primary{background:var(--accent);color:#fff;width:100%;margin-top:14px}
+        ol{padding-left:20px}li{padding:4px 0}#status{min-height:20px;color:var(--soft);font-size:14px}</style>
+        """
+
+    /// A page that keeps its sets with `muxscope.state` and sends them with `muxscope.send`.
+    static let trainingPage = """
+        <!doctype html><html><head><title>Training log</title>\(pageStyle)</head><body>
+        <h2>Push day</h2><p class="sub">Log each set, then send it to your coach.</p>
+        <div class="card">
+        <label>Exercise<select id="exercise"><option>Bench press</option><option>Overhead press</option><option>Dips</option></select></label>
+        <div class="row"><label>Weight (kg)<input id="kg" type="number" inputmode="decimal" value="60"></label>
+        <label>Reps<input id="reps" type="number" inputmode="numeric" value="8"></label></div>
+        <button id="add">Add set</button></div>
+        <ol id="sets"></ol><p id="status"></p>
+        <button id="send" class="primary">Send to coach</button>
+        <script>
+        const sets = [];
+        const $ = (id) => document.getElementById(id);
+        const say = (text) => { $('status').textContent = text; };
+        function render() {
+          $('sets').innerHTML = '';
+          for (const set of sets) {
+            const item = document.createElement('li');
+            item.textContent = `${set.exercise}: ${set.kg} kg × ${set.reps}`;
+            $('sets').append(item);
+          }
+        }
+        muxscope.state.load().then((saved) => {
+          if (saved && Array.isArray(saved.sets)) { sets.push(...saved.sets); render(); }
+        }, (error) => say(error.message));
+        $('add').onclick = async () => {
+          sets.push({ exercise: $('exercise').value, kg: Number($('kg').value), reps: Number($('reps').value) });
+          render();
+          try { await muxscope.state.save({ sets }); say('Saved'); } catch (error) { say(error.message); }
+        };
+        $('send').onclick = async () => {
+          if (!sets.length) return say('Add a set first');
+          const text = sets.map((set) => `${set.exercise} ${set.kg} kg × ${set.reps}`).join('; ');
+          try { await muxscope.send(text); say('Sent to your coach'); } catch (error) { say(error.message); }
+        };
+        </script></body></html>
+        """
+
+    /// A rest timer that tells the coach when the next set starts, through the older reply handler.
+    static let restPage = """
+        <!doctype html><html><head><title>Rest timer</title>\(pageStyle)
+        <style>.time{font:700 64px -apple-system,system-ui;text-align:center;margin:24px 0;font-variant-numeric:tabular-nums}</style>
+        </head><body><h2>Rest timer</h2><p class="sub">90 seconds between sets.</p>
+        <div class="card"><div class="time" id="time">1:30</div>
+        <button id="start" class="primary">Start rest</button>
+        <button id="done" class="primary" style="background:#30d158">Starting my next set</button></div>
+        <script>
+        let left = 90, timer;
+        const show = () => { document.getElementById('time').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; };
+        document.getElementById('start').onclick = () => {
+          clearInterval(timer); left = 90; show();
+          timer = setInterval(() => { left = Math.max(0, left - 1); show(); }, 1000);
+        };
+        document.getElementById('done').onclick = () => {
+          webkit.messageHandlers.muxscope.postMessage({ reply: 'Starting my next set now' });
+        };
+        </script></body></html>
+        """
+
+    /// The media chat's videos, by blob, as files under MUX_MEDIA.
+    static let videoFiles = [
+        "m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov",
+        "m-aud-soft": "tiny.wav", "m-aud-two": "tiny.mp3", "m-aud-long": "tiny.m4a",
+        "m-sub-narration": "intro.narration.vtt", "m-sub-onscreen": "intro.onscreen.vtt",
+    ]
+    nonisolated(unsafe) static var mediaRequests = 0
+    /// `media` requests by blob, for tests.
+    nonisolated(unsafe) static var mediaAsks: [String: Int] = [:]
+    /// The one video tests serve for every video, in place of MUX_MEDIA.
+    nonisolated(unsafe) static var mediaURL: String?
+    /// Marked sends as they came, and switches tests use to refuse them.
+    nonisolated(unsafe) static var markedSends: [JSON] = []
+    nonisolated(unsafe) static var rejectsMarks = false
+    nonisolated(unsafe) static var failsMarks = false
+    /// Spoken notes by blob: those sent, and a seeded one read from MUX_AUDIO.
+    nonisolated(unsafe) static var voiceData: [String: Data] = {
+        guard let path = ProcessInfo.processInfo.environment["MUX_AUDIO"], let data = FileManager.default.contents(atPath: path) else {
+            return [:]
+        }
+        return ["b-spoken-1": data]
+    }()
+    static let mediaRefs: [String: JSON] = [
+        // The intro comes with its narration and on-screen text tracks.
+        "m-vid-intro": [
+            "id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4",
+            "subtitles": [
+                ["id": "m-sub-narration", "file_name": "intro.narration.srt", "role": "narration", "label": "Narration", "cues": 3],
+                ["id": "m-sub-onscreen", "file_name": "intro.onscreen.vtt", "role": "onscreen", "label": "On-screen text", "language": "en", "cues": 3],
+            ],
+        ],
+        "m-vid-portrait": ["id": "m-vid-portrait", "mime": "video/quicktime", "size": 1_642_491, "width": 720, "height": 1280, "duration_ms": 4000, "file_name": "portrait.mov"],
+        "m-vid-gone": ["id": "m-vid-gone", "mime": "video/mp4", "size": 900_000, "width": 1280, "height": 720, "duration_ms": 9000, "file_name": "draft.mp4"],
+        // An agent's audio files: samples for the cut, one no longer kept.
+        "m-aud-soft": ["id": "m-aud-soft", "mime": "audio/wav", "size": 4044, "duration_ms": 250, "file_name": "whoosh-1.wav"],
+        "m-aud-two": ["id": "m-aud-two", "mime": "audio/mpeg", "size": 864, "duration_ms": 250, "file_name": "whoosh-2.mp3"],
+        "m-aud-long": ["id": "m-aud-long", "mime": "audio/mp4", "size": 1732, "duration_ms": 250, "file_name": "whoosh-3-with-a-long-tail.m4a"],
+        "m-aud-gone": ["id": "m-aud-gone", "mime": "audio/flac", "size": 0, "duration_ms": 900, "file_name": "whoosh-old.flac"],
+        "m-img-hero": ["id": "m-img-hero", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "hero.png"],
+        "m-img-frame": ["id": "m-img-frame", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "frame.png"],
+        "m-img-plot": ["id": "m-img-plot", "mime": "image/png", "size": 100, "width": 1500, "height": 1000, "file_name": "plot.png"],
+    ]
+
+    static func mediaPhoto(_ blob: String) -> Data {
+        let size = CGSize(width: 1500, height: 1000)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            let colors: [String: UIColor] = ["m-img-hero": .systemTeal, "m-img-frame": .systemIndigo, "m-img-plot": .darkGray]
+            (colors[blob] ?? .systemGray).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.white.setFill()
+            switch blob {
+            case "m-img-plot":
+                for index in 0..<10 {
+                    let height = CGFloat(120 + (index * 73) % 600)
+                    context.fill(CGRect(x: 150 + CGFloat(index) * 120, y: 900 - height, width: 80, height: height))
+                }
+            default:
+                context.fill(CGRect(x: 120, y: 120, width: 700, height: 110))
+                context.cgContext.fillEllipse(in: CGRect(x: 850, y: 350, width: 450, height: 450))
+            }
+        }
+    }
+
+    /// Keeps a marked send's pictures where a test can look at them, and says what came.
+    static func keepMarked(_ frame: JSON) {
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("marked", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pictures = frame["attachments"].array ?? []
+        for (index, picture) in pictures.enumerated() {
+            if let data = Data(base64Encoded: picture["data"].string ?? "") {
+                try? data.write(to: folder.appendingPathComponent("\(frame["client_id"].string ?? "c")-\(index).jpg"))
+            }
+        }
+        let numbers = pictures.map { ($0["marks"].array ?? []).compactMap(\.number).map { Int($0) } }
+        FileHandle.standardError.write(Data("MOCK marks: \(frame["marks"].array?.count ?? 0) marks, pictures \(numbers), reply_to \(frame["reply_to"].string ?? "-"), folder \(folder.path)\n".utf8))
+        FileHandle.standardError.write(Data("MOCK marks json: \(frame["marks"])\n".utf8))
+    }
+
+    static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
+        var topic: [String: JSON] = [
+            "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
+            "group": .string(group),
+            "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
+            "muted": .bool(muted.contains(id)), "kept": false, "reload_pending": false,
+        ]
+        if let manager = teams.first(where: { $0.value.contains(id) })?.key { topic["managed_by"] = .string(manager) }
+        if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
+        topic["avatar"] = pictures[id]
+        if running.contains(id) { topic["state"] = "running" }
+        if topic["state"] == "running" { topic["tools"] = tools[id] }
+        // Cart totals and Deploy reload for the admin's new tools once idle.
+        if ["t-thinking", "t-approval"].contains(id), ["running", "question", "approval"].contains(topic["state"]?.string ?? "") {
+            topic["reload_pending"] = true
+        }
+        if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
+        topic["machine"] = machines[id]
+        topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false] }
+        for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
+        return withKeep(.object(topic))
+    }
+
+    /// The anchor of Fix flaky tests' findings, the reply Release lead links.
+    static let findingsAnchor = "f1d1f1d1f1d1f1d1"
+
+    /// A reference link to a conversation, or to one reply in it.
+    static func link(_ conversation: String, reply: String? = nil) -> String {
+        "muxscope://conversation/\(SHA256Hex.of(conversation).prefix(32))" + (reply.map { "/reply/\($0)" } ?? "")
+    }
+
+    /// Fixed for the app's run, so every snapshot names the same messages.
+    static let base = (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
+
+    func snapshot() -> JSON {
+        let base = Self.base
+        func message(_ id: Int, _ topic: String?, _ from: String, _ minutes: Double, _ text: String, _ extra: [String: JSON] = [:]) -> JSON {
+            var value: [String: JSON] = [
+                "id": .string(String(UInt64(base + minutes * 60_000) * 1000 + UInt64(id))),
+                "topic": topic.map(JSON.string) ?? .null, "from": .string(from),
+                "ts": .number(base + minutes * 60_000), "kind": "text", "format": "plain", "text": .string(text),
+            ]
+            for (key, item) in extra { value[key] = item }
+            return .object(value)
+        }
+        let groups: [JSON] = [
+            ["id": "g-mux", "name": "muxscope"], ["id": "g-shop", "name": "shop"],
+            ["id": "g-master", "name": "muxscope-master"], ["id": "g-coach", "name": "peak-coach"],
+            ["id": "g-groceries", "name": "groceries"], ["id": "g-legacy", "name": "legacy"],
+        ] + Self.newGroups.sorted { $0.key < $1.key }.map { ["id": .string($0.value), "name": .string($0.key)] }
+        var topics: [JSON] = []
+        topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
+        topics.append(Self.topic("t-running", "Fix flaky tests", "running", group: "g-mux"))
+        topics.append(Self.topic("t-question", "Refactor", Self.asked.page == nil ? "running" : "question", group: "g-mux"))
+        topics.append(Self.topic("t-starting", "Index rebuild", "starting", group: "g-mux"))
+        topics.append(Self.topic("t-docs", "Docs pass", "exited", group: "g-mux"))
+        topics.append(Self.topic("t-approval", "Deploy", "approval", group: "g-shop"))
+        // Thinking after a call: the call stays, done.
+        topics.append(Self.topic("t-thinking", "Cart totals", "running", group: "g-shop"))
+        topics.append(Self.topic("t-coach", "Training coach", "idle", group: "g-coach"))
+        topics.append(Self.topic("t-media", "Site intro", "idle", group: "g-shop"))
+        topics.append(Self.topic("t-lead", "Release lead", "idle", group: "g-mux"))
+        // A member with a long name, as History shows it.
+        topics.append(Self.topic("t-checklist", "Review the release checklist and notes", "idle", group: "g-mux"))
+        topics.append(Self.topic("t-boss", "Review team agents and await requests", "running", group: "g-mux"))
+        topics.append(Self.topic("t-notes", "Wire the release notes into the docs site", "running", group: "g-mux"))
+        topics.append(Self.topic("t-audit", "Audit the voice limit across every client", "idle", group: "g-mux"))
+        topics.append(Self.topic("t-store", "Storefront lead", "idle", group: "g-shop"))
+        topics.append(Self.topic("t-checkout", "Checkout lead", "running", group: "g-shop"))
+        topics.append(Self.topic("t-banner", "Holiday banner", "idle", group: "g-shop"))
+        topics.append(Self.topic("t-payments", "Payment retries", "running", group: "g-shop"))
+        topics.append(Self.topic("t-tax", "Tax rules", "idle", group: "g-shop"))
+        topics.append(Self.topic("t-grocery", "Grocery list", "idle", group: "g-groceries"))
+        topics.append(Self.topic("t-pantry", "Pantry check", "exited", group: "g-groceries"))
+        // A project whose only conversation ended.
+        topics.append(Self.topic("t-legacy", "Old migration", "exited", group: "g-legacy"))
+        for agent in Self.created {
+            var topic = Self.topic(agent.id, agent.title, "idle", group: agent.group)
+            if case .object(var object) = topic {
+                object["created_ms"] = .number(Double(agent.id.split(separator: "-").last ?? "") ?? 0)
+                topic = .object(object)
+            }
+            topics.append(topic)
+        }
+        let plan: JSON = [
+            "title": "Todo", "done": 1, "total": 3,
+            "phases": [["name": "Fix", "items": [
+                ["text": "Reproduce", "status": "done"], ["text": "Fix race", "status": "active"], ["text": "Verify", "status": "pending"],
+            ]]],
+        ]
+        let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]
+        let findings = "## Findings\nThe `retry` helper races.\n\n```rust\nfn retry() -> Result<()> {\n    Ok(())\n}\n```\n- one\n- two"
+        var messages: [JSON] = []
+        messages.append(message(1, "t-master", "agent", 1, "Good morning. Two agents need you.", ["format": "markdown"]))
+
+        messages.append(message(2, "t-running", "owner", 2, "Run the suite and fix flakes"))
+        messages.append(message(3, "t-running", "agent", 3, findings, ["format": "markdown", "anchor": .string(Self.findingsAnchor)]))
+        let responses: JSON = [
+            "I'll reproduce the flake first by running the scheduler tests in a loop.",
+            "**Tracing the race**\n\nThe retry helper re-arms the lease timer before the previous attempt released it, so a slow run overlaps the next. Holding the timer until the attempt settles should close the window.",
+            "It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.",
+        ]
+        messages.append(message(
+            4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "thinking": [1], "plan": plan]))
+        // A voice note from the owner, then the question it led to.
+        messages.append(message(
+            18, "t-question", "owner", 4.5, "",
+            ["kind": "voice", "transcript": "Wire the cache into the reads, whichever backend keeps it simple",
+             "blobs": [["id": "b-voice-refactor", "mime": "audio/mp4", "size": 24000, "duration": 6]], "outcome": "accepted"]))
+        // Its question, as the router keeps it: the first page, then whatever answering it brought.
+        if Self.asked.messages.isEmpty {
+            Self.asked.messages = [Self.refactorMenu(
+                id: String(UInt64(base + 5 * 60_000) * 1000 + 5), ts: base + 5 * 60_000, page: 0)]
+        }
+        messages += Self.asked.messages
+        // A prompt the worker refused while Deploy waited on its approval, with why.
+        messages.append(message(
+            90, "t-approval", "owner", 5.5, "Push the release tag too",
+            ["outcome": "rejected", "reason": "The agent is waiting on an approval. Nothing was sent; send it again once it is answered."]))
+        messages.append(message(6, "t-approval", "agent", 6, "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."))
+        messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
+        // Videos and photos an agent sent, an album mixing both, and the owner's marks on it.
+        let refs = Self.mediaRefs
+        messages.append(message(
+            39, "t-media", "agent", 0.5, "An earlier cut, from before the restart.",
+            ["format": "markdown", "history": true, "blobs": [refs["m-vid-gone"]!]]))
+        messages.append(message(30, "t-media", "owner", 1, "Make a short intro video and a hero image for the landing page", ["outcome": "accepted"]))
+        messages.append(message(31, "t-media", "agent", 1.5, "Here is the new **intro**.", ["format": "markdown"]))
+        messages.append(message(32, "t-media", "agent", 1.6, "", ["kind": "video", "blobs": [refs["m-vid-intro"]!]]))
+        messages.append(message(33, "t-media", "agent", 2, "And the hero image, a portrait cut, and a still:", ["format": "markdown"]))
+        messages.append(message(
+            34, "t-media", "agent", 2.1, "", ["kind": "album", "blobs": [refs["m-img-hero"]!, refs["m-vid-portrait"]!, refs["m-img-frame"]!]]))
+        let album = String(UInt64(base + 2.1 * 60_000) * 1000 + 34)
+        let marks: [JSON] = [
+            ["number": 1, "blob": "m-img-hero", "note": "The headline is too close to the edge",
+             "rect": ["x": .number(0.06), "y": .number(0.09), "w": .number(0.51), "h": .number(0.17)]],
+            ["number": 2, "blob": "m-vid-portrait", "note": "This logo should fade in, not pop", "at_ms": 1000,
+             "stroke": ["width": .number(0.04), "points": [[.number(0.2), .number(0.3)], [.number(0.5), .number(0.35)], [.number(0.7), .number(0.5)]]]],
+            ["number": 3, "blob": "m-vid-portrait", "note": "Slow this part down", "start_ms": 2000, "end_ms": 3200],
+        ]
+        messages.append(message(
+            35, "t-media", "owner", 3, "Close. Fix these and send it again.",
+            ["reply_to": .string(album), "marks": .array(marks), "marked": [refs["m-img-hero"]!, refs["m-vid-portrait"]!],
+             "outcome": "accepted", "history": true]))
+        messages.append(message(36, "t-media", "agent", 3.5, "Fixed all three. Here is the plot of the timings:", ["format": "markdown"]))
+        messages.append(message(37, "t-media", "agent", 3.6, "", ["kind": "image", "blobs": [refs["m-img-plot"]!]]))
+        // A live marked reply: a box and a highlight on the plot, and a frame of the intro.
+        let plot = String(UInt64(base + 3.6 * 60_000) * 1000 + 37)
+        let liveMarks: [JSON] = [
+            ["number": 1, "blob": "m-vid-intro", "note": "Hold this frame longer", "at_ms": 2500],
+            ["number": 2, "blob": "m-img-plot", "note": "This bar looks wrong",
+             "rect": ["x": .number(0.38), "y": .number(0.3), "w": .number(0.12), "h": .number(0.62)]],
+            ["number": 3, "blob": "m-img-plot", "note": "Label the axis",
+             "stroke": ["width": .number(0.03), "points": [[.number(0.08), .number(0.95)], [.number(0.5), .number(0.94)], [.number(0.92), .number(0.95)]]]],
+        ]
+        messages.append(message(
+            38, "t-media", "owner", 4, "Nearly there.",
+            ["reply_to": .string(plot), "marks": .array(liveMarks), "marked": [refs["m-vid-intro"]!, refs["m-img-plot"]!],
+             "outcome": "accepted", "client_id": "c-live-marks",
+             "spoken": [["mark": 1, "blob": ["id": "b-spoken-1", "mime": "audio/mp4", "size": 18000, "duration": 3],
+                         "transcript": "Hold it until the logo has settled."]]]))
+        // A reply with audio samples, one each message after its text, then the reply read aloud.
+        messages.append(message(39, "t-media", "agent", 4.5, "Four whooshes for the cut at 0:04:", ["format": "markdown"]))
+        for (index, (blob, label)) in [("m-aud-soft", "soft"), ("m-aud-two", ""), ("m-aud-long", "the long one"), ("m-aud-gone", "")].enumerated() {
+            messages.append(message(40 + index, "t-media", "agent", 4.51 + Double(index) / 100, label, ["kind": "audio", "blobs": [refs[blob]!]]))
+        }
+        messages.append(message(
+            44, "t-media", "agent", 4.6, "",
+            ["kind": "speech", "blobs": [["id": "b-spoken-1", "mime": "audio/mp4", "size": 18000, "duration": 3]]]))
+        // The owner's suggestions on the intro's narration and on-screen text.
+        let intro = String(UInt64(base + 1.6 * 60_000) * 1000 + 32)
+        let cueMarks: [JSON] = [
+            ["number": 1, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 1, "cue_edit": "change", "start_ms": 0, "end_ms": 2000,
+             "suggest": "Most of them never drove one.", "note": ""],
+            ["number": 2, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 3, "cue_edit": "remove", "start_ms": 4200, "end_ms": 6000,
+             "note": "too much"],
+            ["number": 3, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 3, "cue_edit": "add", "at_ms": 5200, "suggest": "Link in bio.", "note": ""],
+            ["number": 4, "blob": "m-vid-intro", "track": "m-sub-onscreen", "cue": 1, "cue_edit": "change", "start_ms": 0, "end_ms": 1500,
+             "suggest": "40% OFF", "note": ""],
+            ["number": 5, "blob": "m-vid-intro", "track": "m-sub-narration", "cue": 2, "start_ms": 2000, "end_ms": 4200,
+             "note": "different footage under this line"],
+        ]
+        messages.append(message(
+            45, "t-media", "owner", 4.8, "Tighten the script",
+            ["reply_to": .string(intro), "marks": .array(cueMarks), "marked": [refs["m-vid-intro"]!], "outcome": "accepted"]))
+        // Prompts as the worker tracked them: read, dropped (Escape in its
+        // terminal), and one still waiting behind the running turn.
+        messages.append(message(
+            16, "t-thinking", "owner", 6, "Some cart totals are a cent off. Find out why.",
+            ["outcome": "accepted", "receipt": "read"]))
+        messages.append(message(
+            22, "t-thinking", "owner", 6.2, "Check the tax rounding too",
+            ["outcome": "accepted", "receipt": "dropped"]))
+        messages.append(message(
+            23, "t-thinking", "owner", 6.3, "Then add a test for three items at 3.335",
+            ["outcome": "accepted", "receipt": "waiting"]))
+        messages.append(message(
+            17, "t-thinking", "agent", 6.5, "",
+            ["format": "progress",
+             "responses": [
+                 "Checking how the totals are rounded.",
+                 "**Weighing the rounding**\n\nEach line price is rounded before the lines are summed, so three items at 3.335 come to 10.02 rather than 10.01. Rounding once, at the end, would match the receipts.",
+             ],
+             "thinking": [1]]))
+        // The coach's page, a set sent from it, the reply, and the alert that ended the rest.
+        let training: JSON = ["id": "page-training", "mime": "text/html", "size": 4000, "file_name": "2026-10-31-training-log.html"]
+        messages.append(message(
+            9, "t-coach", "agent", 1,
+            "Today is push day. Log each set on the page and send it to me when you finish an exercise.\n\nOn your desktop: https://desk.tail1234.ts.net:8743/?page=2026-10-31-training-log",
+            ["format": "markdown", "blobs": [training]]))
+        messages.append(message(
+            10, "t-coach", "owner", 3, "Bench press: 60 kg × 8, 8, 7", ["page": "Training log", "outcome": "accepted"]))
+        messages.append(message(
+            11, "t-coach", "agent", 4, "Logged **3 sets**. The last one slowed down, so rest the full 90 seconds before set 4.",
+            ["format": "markdown"]))
+        messages.append(message(12, "t-coach", "agent", 5.5, "Rest is over: start set 4 of bench press.", ["alert": "alarm"]))
+        // Timers: one cancelled, one that rang, and one counting down.
+        messages.append(message(
+            13, "t-coach", "agent", 6, "Plank, 60 seconds",
+            ["timer": ["id": "timer-plank", "ends_ms": .number(base + 7 * 60_000), "state": "cancelled"]]))
+        messages.append(message(
+            14, "t-coach", "agent", 7, "Rest before set 5",
+            ["timer": ["id": "timer-set5", "ends_ms": .number(base + 8.5 * 60_000), "state": "done"], "alert": "chime"]))
+        if Self.timerEnds == nil { Self.timerEnds = ((Date().timeIntervalSince1970 + Self.timerSeconds) * 1000).rounded() }
+        messages.append(Self.restTimer())
+        // The manager's relay links the reply it sums up, a chat only history
+        // names, and a reply this device no longer holds.
+        let findingsLink = Self.link("conv-running", reply: Self.findingsAnchor)
+        let docsLink = Self.link("conv-docs")
+        let goneLink = Self.link("conv-running", reply: "00000000000000aa")
+        // Prompts the owner did not send: the relay's team update to the manager,
+        // the manager's brief to its member, a schedule's run, and a dictation.
+        let update = [
+            "**Fix flaky tests** finished a turn: the retry helper re-arms the lease timer before the last attempt released it; see [its findings](\(findingsLink)).",
+            "**Deploy** asks for approval to push the release.",
+            "**Docs pass** ended after starting the refactor ([its chat](\(docsLink))).",
+            "Nothing else changed since the last update. Reply here to tell either of them what to do next, or leave them be.",
+        ].joined(separator: "\n\n")
+        messages.append(message(
+            22, "t-lead", "owner", 2.2, update,
+            ["format": "markdown", "origin": ["kind": "worker", "name": "Team update"],
+             "refs": [["link": .string(findingsLink), "topic": "t-running", "anchor": .string(Self.findingsAnchor)], ["link": .string(docsLink)]]]))
+        messages.append(message(
+            23, "t-running", "owner", 1.5, "Find why the scheduler tests flake and fix it. Report back to me when it's green.",
+            ["format": "markdown", "origin": ["kind": "agent", "name": "Release lead", "topic": "t-lead"]]))
+        messages.append(message(
+            24, "t-coach", "owner", -1, "Plan today's session from the log.",
+            ["format": "markdown", "origin": ["kind": "schedule", "name": "morning-training"]]))
+        messages.append(message(
+            25, nil, "owner", 7.5, "What needs me this morning?",
+            ["format": "markdown", "origin": ["kind": "dictation"]]))
+        messages.append(message(
+            21, "t-lead", "agent", 2.5,
+            "**Fix flaky tests** is on the retry race: [its findings](\(findingsLink)). **Deploy** waits for your approval to push the release.\n\n[Docs pass](\(docsLink)) started the refactor; [the first try](\(goneLink)) is gone.",
+            ["format": "markdown", "anchor": "1ead1ead1ead1ead",
+             "refs": [
+                ["link": .string(findingsLink), "topic": "t-running", "anchor": .string(Self.findingsAnchor)],
+                ["link": .string(docsLink)],
+                ["link": .string(goneLink), "topic": "t-running", "anchor": "00000000000000aa"],
+             ]]))
+        messages.append(message(8, nil, "agent", 8, "Muxscope is connected."))
+        // Docs pass ended after starting Refactor.
+        messages.append(message(19, "t-docs", "owner", -2_880, "Go through the docs and fix anything out of date."))
+        messages.append(message(25, "t-grocery", "owner", 7.5, "Add oat milk and eggs to the list."))
+        messages.append(message(26, "t-grocery", "agent", 8, "Added **oat milk** and **eggs**. The list has 12 items.", ["format": "markdown"]))
+        messages.append(message(27, "t-pantry", "owner", -600, "What is running low in the pantry?"))
+        messages.append(message(28, "t-pantry", "agent", -598, "Rice, olive oil, and coffee are running low."))
+        messages.append(message(
+            20, "t-docs", "agent", -2_870,
+            "The docs are current except the cache section, which needs code first, so I started **Refactor** to wire the cache.",
+            ["format": "markdown"]))
+        messages.append(message(95, "t-boss", "agent", 4, "The Video manager pushed its fixes; two members are still working."))
+        for (index, text) in ["Linked the notes page.", "Built the docs.", "Fixed two anchors.", "Waiting on the changelog."].enumerated() {
+            messages.append(message(96 + index, "t-notes", "agent", 3.5 + Double(index) * 0.1, text))
+        }
+        // A muted member's unread messages: its row counts them, its project's total does not.
+        for (index, text) in ["Checked the changelog.", "Release notes drafted.", "Two links in the notes are dead."].enumerated() {
+            messages.append(message(90 + index, "t-checklist", "agent", 3 + Double(index) * 0.2, text))
+        }
+        var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
+        snapshot["features"] = [
+            "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
+            "narration_rewrite": false,
+            // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
+            "voice_max_seconds": .number(Double(UITestScenario.argument("-UITestVoiceLimit").flatMap(Int.init) ?? 900)),
+            // MUX_NO_TRANSCRIPTION or `-UITestNoTranscription`: Muxscope transcribes nothing, so the app offers no voice.
+            "transcription": .bool(
+                ProcessInfo.processInfo.environment["MUX_NO_TRANSCRIPTION"] == nil
+                    && !ProcessInfo.processInfo.arguments.contains("-UITestNoTranscription")),
+        ]
+        snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
+            ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
+        })
+        snapshot["seq"] = .number(Double(seq))
+        if MockProviders.on, case .object(var features) = snapshot["features"] {
+            features["providers"] = 1
+            snapshot["features"] = .object(features)
+        }
+        if MockSharing.on, case .object(var features) = snapshot["features"] {
+            features["admin"] = .bool(MockSharing.shared.admin)
+            snapshot["features"] = .object(features)
+        }
+        let sharing = MockSharing.shared
+        snapshot["groups"] = .array(groups.map { group in
+            guard case .object(var object) = group, let machine = sharing.groupMachine(group["id"].string ?? "") else { return group }
+            object["machine"] = machine
+            return .object(object)
+        } + sharing.groups)
+        snapshot["topics"] = .array(topics + sharing.topics { Self.topic($0, $1, $2, group: $3) })
+        var all = messages + sharing.messages(message)
+        // As the plugin: an interrupted turn's chat keeps the mark on its newest message.
+        for topic in Self.interrupted {
+            let newest = all.indices.filter { all[$0]["topic"].string == topic }
+                .max { (all[$0]["ts"].number ?? 0) < (all[$1]["ts"].number ?? 0) }
+            if let index = newest, case .object(var marked) = all[index] {
+                marked["interrupted"] = true
+                all[index] = .object(marked)
+            }
+        }
+        snapshot["messages"] = .array(all)
+        snapshot["root_read"] = "0"
+        return .object(snapshot)
+    }
+}
+
+#endif
