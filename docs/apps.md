@@ -217,6 +217,13 @@ Repository secrets:
 | --- | --- |
 | `IOS_SIGNING_<NAME>` | One identity: JSON with `p12` and `profile` (base64), `password`, and `prefix`, its R2 folder |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 key pair of a Cloudflare token with R2 object read and write on `gngeorgiev-ipa` only |
+| `IOS_APPSTORE_SIGNING` | The App Store identity: JSON with `p12` and `profile` (base64) and `password` |
+| `ASC_API_KEY` | App Store Connect API key: JSON with `key_id`, `issuer_id`, and `p8` |
+
+With both App Store secrets set, every run also signs the build with the App Store profile
+and uploads it to TestFlight (`ios/scripts/testflight-upload.py`, App Store Connect's build
+upload API); `summary.txt` says `testflight: uploaded` or `FAILED`. Runs with `test_prefix`
+skip it. Store them with `set-signing-secret.py appstore DIR` and `asc-key DIR`.
 
 To add an identity, put its `adhoc.p12`, `adhoc.password`, and `adhoc.mobileprovision` in a
 folder and store it under its own prefix, with a Forgejo token on stdin:
