@@ -29,13 +29,12 @@ async function expectCentred(button: Locator, name: string) {
 }
 
 test("a chat's header buttons, composer buttons, and placeholder are centred", async ({ page }) => {
-  // An idle chat, which offers Voice and Queue beside the field.
+  // An idle chat: Attach and the mic in the field (Voice is a chip above it).
   await open(page, "#/topic/t2");
   await expectCentred(page.getByRole("link", { name: "Chats" }), "back");
   await expectCentred(page.locator(".chat__head").getByRole("button", { name: "More" }), "more");
   const row = page.locator(".composer__row");
   await expectCentred(row.getByRole("button", { name: "Attach" }), "attach");
-  await expectCentred(row.getByRole("button", { name: /^Voice/ }), "voice mode");
   await expectCentred(row.getByRole("button", { name: "Record a voice message" }), "mic");
   // The one line of the empty field: its line box in the middle of the field, level with the buttons.
   const field = row.locator("textarea");

@@ -173,6 +173,15 @@
 .composer .modes {
   align-self: center;
 }
+.composer__voice {
+  min-height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+.composer__voice:hover {
+  background: var(--q-paper-3);
+  color: var(--q-ink);
+}
 .send-button {
   display: grid;
   place-items: center;
