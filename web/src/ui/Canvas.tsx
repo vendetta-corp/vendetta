@@ -70,7 +70,7 @@ import { Composer } from "./Composer";
 import { DeliveryMark, MessageRow } from "./MessageRow";
 import { OverviewPanel, PROVIDERS, Peek } from "./Overview";
 import { ListsButton, ListsSheet } from "./ListsSheet";
-import { resumeConfirmation, useChatActions } from "./Sidebar";
+import { resumeConfirmation, useChatActions } from "./chatActions";
 import { press } from "./press";
 import { usePinch } from "./touch";
 import { Meter, UsageDialog } from "./Usage";

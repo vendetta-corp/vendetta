@@ -1,0 +1,254 @@
+// What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Hand, ImageIcon, Gauge, Info, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
+import * as chat from "../kit/chatState";
+import { resumeNote } from "../kit/launch";
+import { type Topic, startable } from "../kit/models";
+import { groupingQuestions } from "../kit/question";
+import { type DeletionPlan, type HistoryEntry, deletionTargets } from "../kit/support";
+import { count, inTeams, teamSize } from "../kit/teams";
+import { store, useApp } from "../model/store";
+import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMenu } from "./common";
+import { ChatPictureDialog } from "./ChatPicture";
+import { QuickVoiceNote } from "./Composer";
+import { MessageRow } from "./MessageRow";
+import { TeamChoicesDialog } from "./TeamChoices";
+import { type SwipeAction } from "./touch";
+import { UsageDialog } from "./Usage";
+import { allows } from "../kit/sharing";
+
+/** The end of a conversation, shown beside a row's menu. */
+function ChatPreview({ topic }: { topic: string }) {
+  const messages = useApp((s) => s.state.messages[topic]);
+  const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
+  const shown = groupingQuestions((messages ?? []).slice(-12));
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, []);
+  return (
+    <div className="preview" aria-label={`Preview of ${name}`}>
+      <div className="preview__title">
+        <span className="preview__name">{name}</span>
+        <TeamTags topic={topic} />
+      </div>
+      <div className="preview__body" ref={ref}>
+        {shown.length ? (
+          shown.map((m, i) => (
+            <MessageRow key={m.id} message={m} latest={false} running={false} firstInRun={i === 0 || shown[i - 1].from !== m.from} lastInRun={i === shown.length - 1 || shown[i + 1].from !== m.from} gallery={[]} preview />
+          ))
+        ) : (
+          <p className="muted">No messages yet.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export const stopConfirmation = (topic: Topic): Confirmation =>
+  topic.declared
+    ? {
+        // Its file keeps it running: the owner's stop pauses it until Start.
+        title: `Pause ${chat.displayName(store.state, topic.id)}?`,
+        message: "Its project’s muxscope.toml keeps it running, so stopping it pauses it: the process exits, its conversation is kept, and it stays stopped until you start it again.",
+        confirm: "Pause agent",
+        danger: true,
+        onConfirm: () => void store.stopAgent(topic.id),
+      }
+    : {
+        title: `Stop ${chat.displayName(store.state, topic.id)}?`,
+        message: "The agent process exits; its conversation is kept and can be resumed from History.",
+        confirm: "Stop agent",
+        danger: true,
+        onConfirm: () => void store.stopAgent(topic.id),
+      };
+
+export const deleteConfirmation = (topic: Topic): Confirmation => ({
+  title: `Delete ${chat.displayName(store.state, topic.id)}?`,
+  message: "Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.",
+  confirm: "Ask to delete",
+  danger: true,
+  onConfirm: () => {
+    store.send("/delete", topic.id);
+    // Muxscope's own Yes/No arrives in the chat.
+    store.show({ kind: "topic", topic: topic.id });
+  },
+});
+
+export const renameConfirmation = (topic: string): Confirmation => ({
+  title: "Rename agent",
+  message: "Every app shows this name. Leave it empty for the agent's own title.",
+  confirm: "Save",
+  field: { label: "Name", value: chat.displayName(store.state, topic) },
+  onConfirm: (name) => store.renameAgent(topic, name),
+});
+
+/** Ends a manager's team; its members keep running on their own. */
+export const stopManagingConfirmation = (topic: Topic): Confirmation => {
+  const name = chat.displayName(store.state, topic.id);
+  const size = teamSize(store.state, topic.id);
+  return {
+    title: `Dissolve ${name}’s team?`,
+    message: `${size ? `${count(size, "agent")} leave the team and keep running on their own.` : "Its team is empty."} ${name} is told.`,
+    confirm: "Stop Managing",
+    onConfirm: () => void store.releaseAgents([topic.id]),
+  };
+};
+
+/** Takes the chosen members out of their teams, and dissolves the teams of the chosen managers once confirmed. */
+export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation) => void) {
+  const { members, managers } = inTeams(store.state, chosen);
+  const topics = [...new Set([...members, ...managers].map((t) => t.id))];
+  const release = async () => {
+    if ((await store.releaseAgents(topics)).kind === "done") store.endSelecting();
+  };
+  if (!managers.length) return void release();
+  const name = (id: string) => chat.displayName(store.state, id);
+  onConfirm({
+    title: managers.length === 1 ? `Dissolve ${name(managers[0].id)}’s team?` : `Dissolve ${managers.length} teams?`,
+    items: [
+      ...managers.map((m) => `${name(m.id)}: ${count(teamSize(store.state, m.id), "agent")}`),
+      ...members.filter((m) => !managers.some((x) => x.id === m.managedBy)).map((m) => `${name(m.id)} leaves ${name(m.managedBy ?? "")}${m.manager ? " and keeps its own team" : ""}`),
+    ],
+    message: "Their agents keep running on their own. Each manager is told.",
+    confirm: "Remove from Manager",
+    onConfirm: () => void release(),
+  });
+}
+
+export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
+  title: `Resume ${entry.title}?`,
+  message: resumeNote(store.launchPlace(entry.project), entry.project),
+  confirm: "Resume",
+  onConfirm: () => store.resumeAgent(entry),
+});
+
+export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionPlan): Confirmation => ({
+  title: `Delete ${plan.title || entry.title}?`,
+  items: deletionTargets(plan),
+  message: "The conversation’s files stay on the computer.",
+  confirm: "Delete",
+  danger: true,
+  onConfirm: () => store.deleteConversation(entry, plan),
+});
+
+/**
+ * A chat's actions wherever it is listed: a voice note button, the actions
+ * menu (also on a right-click or a held press), and the note being recorded,
+ * all as its row in the chat list offers them.
+ */
+/**
+ * A chat's actions menu and what it opens. With `open`, it is its window's on
+ * the board: Open chat and a voice note first, then Interrupt and the rest.
+ */
+export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confirmation) => void, { interrupt = false, open }: { interrupt?: boolean; open?: () => void } = {}) {
+  const pinned = useApp((s) => s.pins.chats.includes(topic.id));
+  const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
+  const stopping = useApp((s) => s.stopping.has(topic.id));
+  const interrupting = useApp((s) => s.interrupting.has(topic.id));
+  const muting = useApp((s) => s.muting.has(topic.id));
+  const keeping = useApp((s) => s.keeping.has(topic.id));
+  const starting = useApp((s) => !!topic.declared && s.fileBusy.has(`${topic.declared.folder} agent:${topic.declared.id}`));
+  const menu = useMenu();
+  const simple = useApp((s) => s.simple);
+  /** Recording a voice note for this chat, without opening it. */
+  const [recording, setRecording] = useState(false);
+  const voiceOn = useApp((s) => s.state.transcription);
+  const closeRecording = useCallback(() => setRecording(false), []);
+  /** Choosing the chat's picture. */
+  const [picture, setPicture] = useState(false);
+  const closePicture = useCallback(() => setPicture(false), []);
+  /** Reading the agent's usage and context. */
+  const [usage, setUsage] = useState(false);
+  const closeUsage = useCallback(() => setUsage(false), []);
+  /** Changing what a manager's agents run on. */
+  const [teamChoices, setTeamChoices] = useState(false);
+  const closeTeamChoices = useCallback(() => setTeamChoices(false), []);
+  const item = (action: ChatAction): MenuItem => {
+    switch (action) {
+      case "open":
+        return { label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open };
+      case "voice":
+        return { label: open ? "Voice note" : "Send voice note", icon: <Mic size={15} />, onSelect: () => setRecording(true) };
+      // Where the agent's terminal shows; it works only mid-turn.
+      case "interrupt":
+        return { label: "Interrupt", icon: <Hand size={15} />, disabled: topic.state !== "running" || interrupting, onSelect: () => void store.interruptAgent(topic.id) };
+      case "pin":
+        return { label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinChat(topic.id, !pinned) };
+      case "mute":
+        return { label: topic.muted ? "Unmute" : "Mute", icon: topic.muted ? <Bell size={15} /> : <BellOff size={15} />, disabled: muting, onSelect: () => void store.muteAgent(topic.id, !topic.muted) };
+      case "keep":
+        return { label: topic.kept ? "Don’t keep" : "Keep", icon: topic.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping, onSelect: () => void store.keepAgent({ topic: topic.id }, !topic.kept) };
+      case "read":
+        return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) };
+      case "status":
+        return { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic.id) };
+      case "usage":
+        return { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) };
+      case "terminal":
+        return { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic.id) };
+      case "voiceMode":
+        return { label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic.id) };
+      case "rename":
+        return { label: "Rename", icon: <Pencil size={15} />, onSelect: () => onConfirm(renameConfirmation(topic.id)) };
+      case "picture":
+        return { label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) };
+      case "removeFromManager":
+        return { label: "Remove from Manager", icon: <UserRoundMinus size={15} />, onSelect: () => void store.releaseAgents([topic.id]) };
+      case "teamChoices":
+        return { label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) };
+      case "stopManaging":
+        return { label: "Stop Managing", icon: <UsersRound size={15} />, onSelect: () => onConfirm(stopManagingConfirmation(topic)) };
+      case "start":
+        return { label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => topic.declared && void store.startDeclared(topic.declared.folder, topic.declared.id, title) };
+      case "stop":
+        return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
+      case "delete":
+        return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
+    }
+  };
+  // Simple offers Stop only while the agent works, as the composer does.
+  const working = topic.state === "running" || topic.state === "starting";
+  // A finger's swipe on its row, as the iOS chat list: Read to the right; Delete, Stop, Pin, and Voice Note to the left.
+  const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
+    leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
+    trailing: [
+      ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => onConfirm(deleteConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" && !topic.shared && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
+      ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
+    ],
+  };
+  const items = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0, master: topic.master, live: topic.state !== "exited", member: !!topic.managedBy, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
+  return {
+    swipes,
+    onContextMenu: menu.fromContext,
+    /** Opens the menu on a press held on the row. */
+    onPointerDown: menu.fromHold,
+    /** Opens the menu at a point on screen. */
+    openAt: menu.openAt,
+    voice: (className: string) =>
+      voiceOn && (
+      <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
+        <Mic size={16} />
+      </button>
+      ),
+    more: (className: string) => (
+      <button type="button" className={cx(className, "icon-button")} onClick={menu.fromButton} aria-label={`Actions for ${title}`} aria-haspopup="menu">
+        <MoreHorizontal size={16} />
+      </button>
+    ),
+    layers: (
+      <>
+        {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
+        {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
+        {picture && <ChatPictureDialog topic={topic.id} onClose={closePicture} />}
+        {usage && <UsageDialog topic={topic.id} onClose={closeUsage} />}
+        {teamChoices && <TeamChoicesDialog topic={topic.id} onClose={closeTeamChoices} />}
+      </>
+    ),
+  };
+}
+
+export type ChatActions = ReturnType<typeof useChatActions>;

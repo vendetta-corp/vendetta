@@ -16,7 +16,7 @@ import { chatMedia } from "../model/viewer";
 import { MessageRow } from "./MessageRow";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
-import { renameConfirmation, stopConfirmation } from "./Sidebar";
+import { renameConfirmation, stopConfirmation } from "./chatActions";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { VoicePanel, VoicePill } from "./Voice";

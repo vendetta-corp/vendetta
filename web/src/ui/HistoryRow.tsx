@@ -1,0 +1,155 @@
+// An exited or live conversation in History, and the History list.
+import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Trash2 } from "lucide-react";
+import { useEffect } from "react";
+import { machineDown, stateLabel } from "../kit/models";
+import { type HistoryEntry, historyMatches, resumeKey, shownEntry } from "../kit/support";
+import { isManager } from "../kit/teams";
+import { store, useApp } from "../model/store";
+import { type Confirmation, Empty, Menu, type MenuItem, DeletesIn, KeptMark, MachineMark, MutedMark, TeamTags, SkeletonRows, Spinner, StateDot, cx, separator, useMenu, ChatMark, age, ManagerMark, ProjectBar, ProviderIcon } from "./common";
+import { useSwipeActions } from "./touch";
+import { SharedMark } from "./Sharing";
+import { groupTitle } from "../kit/sharing";
+import { highlight } from "./TopicRow";
+import { historyDeletionConfirmation } from "./chatActions";
+
+export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
+  const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
+  const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
+  const muted = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.muted);
+  const manager = useApp((s) => isManager(entry.topic ? s.state.topics[entry.topic] : undefined));
+  // The Master's conversation is never the owner's to keep.
+  const master = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.master);
+  const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
+  // A chat keeps by its chat; an entry without one by its conversation key.
+  const chat = live ? entry.topic : undefined;
+  const keeping = useApp((s) => s.keeping.has(chat ?? entry.conversationKey));
+  const menu = useMenu();
+  const open = () => {
+    if (entry.exited) onResume(entry);
+    else if (entry.topic && live) store.show({ kind: "topic", topic: entry.topic });
+  };
+  /** The server first says what the deletion removes, for the owner to confirm. */
+  const remove = async () => {
+    const plan = await store.planDeletion(entry);
+    if (plan) onConfirm(historyDeletionConfirmation(entry, plan));
+  };
+  const keep = () => void store.keepAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.kept);
+  const items: MenuItem[] = [
+    ...(entry.exited ? [{ label: "Resume", icon: <Play size={15} />, disabled: !!deleting, onSelect: open }] : live ? [{ label: "Open chat", icon: <MessageSquareText size={15} />, onSelect: open }] : []),
+    // Without a key there is no conversation to keep.
+    ...((entry.conversationKey || chat) && !master
+      ? [{ label: entry.kept ? "Don’t keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep }]
+      : []),
+    ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: () => void remove() }] : []),
+  ];
+  // A finger's swipe to the left, as the iOS history: Resume and Delete for an ended conversation, and Keep.
+  const swipe = useSwipeActions({
+    trailing: deleting
+      ? []
+      : [
+          ...(entry.exited
+            ? [
+                { label: "Resume", icon: <Play size={18} />, tone: "live" as const, onSelect: open },
+                { label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => void remove() },
+              ]
+            : []),
+          ...((entry.conversationKey || chat) && !master ? [{ label: entry.kept ? "Don’t Keep" : "Keep", icon: entry.kept ? <BookmarkOff size={18} /> : <Bookmark size={18} />, onSelect: () => !keeping && keep() }] : []),
+        ],
+  });
+  return (
+    <div
+      className={cx("row", "row--history", entry.exited && "is-exited", deleting && "is-deleting", swipe.className)}
+      aria-busy={deleting ? true : undefined}
+      ref={swipe.ref}
+      style={swipe.style}
+      onContextMenu={menu.fromContext}
+      onPointerDown={(event) => {
+        swipe.onPointerDown(event);
+        menu.fromHold(event);
+      }}
+    >
+      {swipe.layer}
+      <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
+        {manager && live && entry.topic && !avatar ? (
+          <ManagerMark topic={entry.topic} state={entry.state} dim={entry.exited || machineDown(entry.machine)} />
+        ) : (
+          <ChatMark state={entry.state} avatar={avatar} dim={entry.exited || machineDown(entry.machine)} />
+        )}
+        <span className="row__body">
+          <span className="row__top">
+            <span className="row__title">{highlight(entry.title, query)}</span>
+            <SharedMark shared={entry.shared} className="row__shared" />
+            {muted && <MutedMark className="row__muted" />}
+            {entry.kept && <KeptMark className="row__kept" />}
+            {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
+            {entry.state === "starting" && <span className="row__state">{stateLabel.starting}</span>}
+          </span>
+          <span className="row__bottom">
+            <span className="row__subtitle row__meta">
+              <TeamTags topic={live ? entry.topic : undefined} part="manager" className="line-tag" />
+              {/* A machine is named after its project: its badge stands where the project would. */}
+              <ProjectBar project={entry.shared ? groupTitle({ name: entry.project, sharedBy: entry.shared.by }) : entry.project} small className="row__bar" />
+              {entry.machine ? <MachineMark machine={entry.machine} /> : <span className="row__project">{highlight(entry.project, query)}</span>}
+              {entry.provider && (
+                <span className="row__provider">
+                  <ProviderIcon provider={entry.provider} />
+                </span>
+              )}
+              {/* Its manager on this line, so the name keeps the first. */}
+              <TeamTags topic={live ? entry.topic : undefined} part="member" className="row__lead" />
+            </span>
+            {entry.exited && <DeletesIn deletesMs={entry.deletesMs} className="row__deletes" />}
+            {entry.exited ? <Play size={14} className="row__resume" aria-label="Resume" /> : <StateDot state={entry.state} size={8} />}
+            {entry.state !== "starting" && entry.updatedMs > 0 && <span className="row__time num">{age(entry.updatedMs)}</span>}
+          </span>
+        </span>
+      </button>
+      {deleting ? (
+        <span className="row__delete">
+          <Spinner size={15} label={deleting === "planning" ? `Preparing to delete ${entry.title}` : `Deleting ${entry.title}`} />
+        </span>
+      ) : (
+        entry.exited && (
+          <button type="button" className="row__delete icon-button icon-button--danger" onClick={remove} aria-label={`Delete ${entry.title}`} title="Delete this conversation">
+            <Trash2 size={15} />
+          </button>
+        )
+      )}
+      {items.length > 0 && (
+        <button type="button" className="row__more icon-button" onClick={menu.fromButton} aria-label={`Actions for ${entry.title}`} aria-haspopup="menu">
+          <MoreHorizontal size={16} />
+        </button>
+      )}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} />}
+    </div>
+  );
+}
+
+export function HistoryList({ query, onResume, onConfirm }: { query: string; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
+  const history = useApp((s) => s.history);
+  const error = useApp((s) => s.historyError);
+  const loading = useApp((s) => s.historyLoading);
+  const resuming = useApp((s) => s.resuming);
+  const topics = useApp((s) => s.state.topics);
+  const online = useApp((s) => s.link.kind === "online");
+  useEffect(() => {
+    if (online) store.refreshHistory();
+  }, [online]);
+  const entries = (history ?? []).filter((e) => historyMatches(e, query)).map((e) => shownEntry(e, resuming, topics));
+  const live = entries.filter((e) => !e.exited);
+  const exited = entries.filter((e) => e.exited);
+  if (!history) return error ? <Empty title="History unavailable">{error}</Empty> : <SkeletonRows count={6} label="Loading history" />;
+  return (
+    <div className="list" aria-busy={loading}>
+      {!entries.length && <Empty title={query ? "No matches" : "No history yet"}>{query ? `Nothing in history matches "${query}".` : "Conversations appear here once Muxscope sees them."}</Empty>}
+      {live.length > 0 && <div className="list__label">Live</div>}
+      {live.map((e) => (
+        <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
+      ))}
+      {exited.length > 0 && <div className="list__label">Exited</div>}
+      {exited.map((e) => (
+        <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
+      ))}
+    </div>
+  );
+}
