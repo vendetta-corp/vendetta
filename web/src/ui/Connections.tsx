@@ -50,26 +50,54 @@ export function ProviderGlyph({ provider, size = 18 }: { provider: Provider; siz
 const ACTION_LABEL: Record<ButtonAction, string> = { connect: "Connect", disconnect: "Disconnect", cancel: "Cancel" };
 const TONE_CLASS = { live: "tone-live-text", alarm: "tone-alarm-text", muted: "muted" } as const;
 
-/** Settings → Connections: every provider, its status, and what can be done with it now. */
+/** Settings → Connections: every provider, its status, and what can be done with it now; yours, then the admin's. */
 export function ConnectionsPanel() {
   const version = useApp((s) => s.state.providersVersion);
   const providers = useApp((s) => s.state.providers);
+  const error = useApp((s) => s.providersError);
   const online = useApp((s) => s.link.kind === "online");
   useEffect(() => {
     if (online && version && !providers) void store.refreshProviders();
   }, [online, version]);
   if (!version) return null;
+  const own = providers?.filter((p) => p.origin === "own") ?? [];
+  const given = providers?.filter((p) => p.origin !== "own") ?? [];
   return (
     <section className="panel" aria-label="Connections">
       <SectionLabel title="Connections" />
-      {!providers ? (
-        <p className="small muted">
-          <Spinner size={12} /> Reading…
-        </p>
-      ) : providers.length === 0 ? (
-        <p className="small muted">Nothing to connect here yet.</p>
+      {providers ? (
+        providers.length === 0 ? (
+          <p className="small muted">Nothing to connect here yet. Plugins that offer a connection list it here.</p>
+        ) : (
+          <>
+            {!!own.length && !!given.length && <h3 className="provider-section">Yours</h3>}
+            {own.map((p) => (
+              <ProviderRow key={p.id} provider={p} />
+            ))}
+            {!!given.length && (
+              <>
+                <h3 className="provider-section">From the admin</h3>
+                {given.map((p) => (
+                  <ProviderRow key={p.id} provider={p} />
+                ))}
+                <p className="small muted">The admin gives these; they turn them on or off for you.</p>
+              </>
+            )}
+          </>
+        )
+      ) : error ? (
+        <div className="provider__error">
+          <p className="small tone-alarm-text" role="alert">
+            {error}
+          </p>
+          <Button size="sm" variant="secondary" disabled={!online} onClick={() => void store.refreshProviders()}>
+            Try again
+          </Button>
+        </div>
       ) : (
-        providers.map((p) => <ProviderRow key={p.id} provider={p} />)
+        <p className="small muted">
+          <Spinner size={12} /> Loading…
+        </p>
       )}
     </section>
   );

@@ -389,6 +389,8 @@ export class AppStore {
   providerBusy: ReadonlySet<string> = new Set();
   /** This connection asked for the providers list since the layer was offered. */
   private providersAsked = false;
+  /** Why the providers could not be read, while none are known. */
+  providersError: string | undefined;
 
   /** Each chat's slash commands for the composer's suggestions, by topic; a new connection drops them. */
   commands: ReadonlyMap<string, ChatCommands> = new Map();
@@ -2018,11 +2020,22 @@ export class AppStore {
   async refreshProviders(): Promise<void> {
     this.providersAsked = true;
     const before = this.state.providers;
+    this.providersError = undefined;
+    this.changed();
     const outcome = await this.call("providers", "list", undefined, 20);
+    if (outcome.kind !== "done") {
+      if (!this.state.providers) this.providersError = outcome.message;
+      this.changed();
+      return;
+    }
     // An event since it was asked for is newer than this reply.
-    if (outcome.kind !== "done" || this.state.providers !== before) return;
+    if (this.state.providers !== before) return;
     const parsed = parseProviders(outcome.value);
-    if (!parsed) return;
+    if (!parsed) {
+      if (!this.state.providers) this.providersError = "Muxscope sent a list this app cannot read.";
+      this.changed();
+      return;
+    }
     this.state = { ...this.state, providers: parsed.providers };
     this.changed();
   }

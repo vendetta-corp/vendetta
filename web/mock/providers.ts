@@ -99,6 +99,8 @@ function initial(): J[] {
 
 export function createProviders(d: ProvidersDeps) {
   let providers = initial();
+  /** `/providers/failList?on`: the list is refused until turned off. */
+  let failList = false;
   const of = (id: string) => providers.find((p) => p.id === id);
   const announce = () => d.emit({ type: "providers", version: 1, providers: structuredClone(providers) });
   const set = (p: J, state: J, actions: string[]) => {
@@ -113,6 +115,7 @@ export function createProviders(d: ProvidersDeps) {
     const reply = (body: J) => setTimeout(() => d.out(ws, JSON.stringify({ type: "providers_result", request: frame.request, action: frame.action, ...body })), 200);
     const ok = (value: J = {}) => reply({ ok: true, value });
     const fail = (reason: string, message: string) => reply({ ok: false, uncertain: false, reason, message });
+    if (frame.action === "list" && failList) return fail("unavailable", "Muxscope could not list the connections."), true;
     if (frame.action === "list") return ok({ version: 1, providers: structuredClone(providers) }), true;
     if (frame.action !== "call") return fail("invalid", "Unsupported providers action"), true;
     const { provider: id, action, args = {} } = frame.args ?? {};
@@ -151,8 +154,13 @@ export function createProviders(d: ProvidersDeps) {
   }
 
   function route(url: URL): Response | undefined {
+    if (url.pathname === "/providers/failList") {
+      failList = url.searchParams.has("on");
+      return new Response(failList ? "failing" : "listing");
+    }
     if (url.pathname === "/providers/reset") {
       providers = initial();
+      failList = false;
       announce();
       return new Response("reset");
     }

@@ -101,6 +101,23 @@ test.describe("connections", () => {
     await expect(vault.getByLabel("Access token")).toHaveCount(0);
   });
 
+  test("yours, then From the admin with its note; a failed list says why, and Try again reads it", async ({ page }) => {
+    await open(page);
+    const panel = connections(page);
+    await expect(panel.getByRole("heading", { name: "Yours" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "From the admin" })).toBeVisible();
+    await expect(panel.getByText("The admin gives these; they turn them on or off for you.")).toBeVisible();
+    const headings = await panel.locator(".provider-section, .provider strong").allTextContents();
+    expect(headings.indexOf("From the admin")).toBeLessThan(headings.indexOf("Shared models"));
+    expect(headings.indexOf("Acme Code")).toBeLessThan(headings.indexOf("From the admin"));
+    await fetch(`${MOCK}/providers/failList?on`);
+    await page.reload();
+    await expect(connections(page).getByRole("alert")).toHaveText("Muxscope could not list the connections.");
+    await fetch(`${MOCK}/providers/failList`);
+    await connections(page).getByRole("button", { name: "Try again" }).click();
+    await expect(provider(page, "Acme Code")).toBeVisible();
+  });
+
   test("Simple shows Connections too, without descriptions", async ({ page }) => {
     await open(page, "#/settings", [], true);
     await expect(provider(page, "Acme Code").getByRole("button", { name: "Connect" })).toBeVisible();
