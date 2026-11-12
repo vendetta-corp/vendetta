@@ -245,19 +245,6 @@ pub struct Control {
     without_peers: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Send {
-    id: String,
-    text: String,
-    #[serde(default)]
-    require_idle: bool,
-    /// A schedule or dictation sending for the owner; an agent's own sends
-    /// are always the agent's.
-    #[serde(default)]
-    origin: Option<crate::prompts::Origin>,
-}
-
 /// How one prompt names the conversation it goes to.
 struct Named {
     conversation: String,
@@ -410,10 +397,6 @@ enum Placement {
     #[default]
     Tmux,
     Terminal,
-}
-
-fn default_history_limit() -> usize {
-    mcp_messages::MAX_HISTORY_ENTRIES
 }
 
 impl Control {

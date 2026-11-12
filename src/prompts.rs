@@ -30,74 +30,7 @@ pub(crate) enum Delivery {
     Dropped,
 }
 
-/// Who sent a prompt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Origin {
-    pub kind: OriginKind,
-    /// The sending agent's conversation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_key: Option<String>,
-    /// What to call the sender: the sending agent's title, the schedule's ID,
-    /// what Muxscope sent ("Team update"), or a person's display name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// For a `person`: what of theirs sent it, as their worker says; shown,
-    /// never trusted for rights.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via: Option<Via>,
-}
-
-/// What of a person's sent a prompt across a share.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Via {
-    pub kind: ViaKind,
-    /// The agent's title, for `agent`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ViaKind {
-    App,
-    Chooser,
-    Agent,
-    Dictation,
-    Schedule,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum OriginKind {
-    /// The chooser, a supervised plugin for an owner message, an owner shell.
-    Owner,
-    /// Another agent's `muxscope agent send`.
-    Agent,
-    /// Muxscope itself: a manager's brief, team changes, the relay's updates.
-    Worker,
-    Schedule,
-    Dictation,
-    /// Another person, across a share: `name` is their display name, from
-    /// the uid of the link it came over.
-    Person,
-}
-
-impl Origin {
-    pub(crate) fn owner() -> Self {
-        Self::of(OriginKind::Owner, None)
-    }
-
-    pub(crate) fn of(kind: OriginKind, name: Option<String>) -> Self {
-        Self {
-            kind,
-            conversation_key: None,
-            name,
-            via: None,
-        }
-    }
-}
+pub(crate) use muxscope_protocol::rpc::conversation::{Origin, OriginKind, Via};
 
 /// This worker's prompts, for the in-process controls that send them (the
 /// relay, briefs, schedules run from the worker) as its connections do.
@@ -122,10 +55,12 @@ pub(crate) fn record_elsewhere(conversation_key: &str, text: &str, origin: &Orig
             &muxscope_protocol::socket_path()?,
             "muxscope-prompts",
         )?;
-        client.call_timeout(
-            "record_prompt",
-            json!({"conversation_key": conversation_key,
-                "text_hash": muxscope_protocol::reference::prompt_hash(text), "origin": origin}),
+        client.request_timeout(
+            &muxscope_protocol::rpc::conversation::RecordPrompt {
+                conversation_key: conversation_key.to_owned(),
+                text_hash: muxscope_protocol::reference::prompt_hash(text),
+                origin: origin.clone(),
+            },
             std::time::Duration::from_secs(5),
         )?;
         Ok(())

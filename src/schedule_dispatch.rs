@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::Provider;
+use muxscope_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -265,13 +266,12 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     let id = field(agent, "id")?;
     let mut result = receipt(schedule, agent, mode)?;
     let submitted = control
-        .call(
-            "send_message",
-            json!({
-                "id": id, "text": schedule.prompt, "require_idle": false,
-                "origin": {"kind": "schedule", "name": schedule.id},
-            }),
-        )
+        .request(&SendMessage {
+            id: id.to_owned(),
+            text: schedule.prompt.clone(),
+            require_idle: false,
+            origin: Some(Origin::of(OriginKind::Schedule, Some(schedule.id.clone()))),
+        })
         .map_err(|error| uncertain(error, result.clone()))?;
     if submitted["submitted"] != true {
         return Err(uncertain(

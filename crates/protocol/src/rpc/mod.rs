@@ -4,6 +4,7 @@
 //! cannot read, from a worker of another build, is left out.
 
 pub mod agents;
+pub mod conversation;
 pub mod teams;
 
 use anyhow::Result;
