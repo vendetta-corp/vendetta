@@ -2310,25 +2310,6 @@ struct PendingAgentRow: View {
     }
 }
 
-struct UnreadBadge: View {
-    var count: Int
-    /// A muted chat's count is gray: it notifies no one.
-    var muted = false
-
-    var body: some View {
-        if count > 0 {
-            Text(count > 99 ? "99+" : "\(count)")
-                .font(.caption2.bold().monospacedDigit())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(muted ? Color(uiColor: .systemGray2) : Color.app, in: Capsule())
-                .contentTransition(.numericText())
-                .accessibilityLabel("\(count) unread")
-        }
-    }
-}
-
 struct StateBadge: View {
     var state: AgentState
     var icon: String?

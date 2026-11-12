@@ -352,15 +352,6 @@ struct HistoryRow: View {
     }
 }
 
-/// A small state symbol for rows that have room for one.
-struct StateIcon: View {
-    let state: AgentState
-
-    var body: some View {
-        StateGlyph(state: state, size: 9)
-    }
-}
-
 /// Starts an agent in any project, including ones without agents right now,
 /// or a manager: an agent with a team of others and the owner's request.
 /// What it runs with comes first, then the projects, most recently used

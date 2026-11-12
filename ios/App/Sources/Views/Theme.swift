@@ -169,41 +169,6 @@ extension AgentState {
     }
 }
 
-/// A capsule naming a state that needs the owner.
-struct StateChip: View {
-    var state: AgentState
-
-    var body: some View {
-        // Primary text keeps contrast on the tint; the colored icon carries the state.
-        // Not a Label: its icon column is as wide as the widest symbol, which leaves
-        // a narrow one like the question mark far from its text.
-        HStack(spacing: 4) {
-            Image(systemName: state.symbol).foregroundStyle(state.color)
-            Text(state.label).foregroundStyle(.primary)
-        }
-        .font(.caption.weight(.semibold))
-        .accessibilityElement(children: .combine)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(state.color.opacity(0.15), in: Capsule())
-    }
-}
-
-/// Chat bubbles: round, with a smaller corner pointing at the sender on the last of a run.
-struct BubbleShape: Shape {
-    var owner: Bool
-    var tail: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let big: CGFloat = 20
-        let small: CGFloat = tail ? 6 : big
-        return UnevenRoundedRectangle(
-            topLeadingRadius: big, bottomLeadingRadius: owner ? big : small,
-            bottomTrailingRadius: owner ? small : big, topTrailingRadius: big, style: .continuous
-        ).path(in: rect)
-    }
-}
-
 /// A native checklist with progress for the agent's todo list.
 struct PlanView: View {
     var plan: WirePlan
