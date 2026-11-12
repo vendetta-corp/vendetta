@@ -160,31 +160,16 @@ mod tests {
         Incoming {
             sequence: 123,
             message_id: Some("456".into()),
-            destination: Destination {
-                channel: "-100123".into(),
-                thread: Some("789".into()),
-                group: Some("PRIVATE_GROUP".into()),
-            },
-            history: None,
             authorized: true,
             text: Some("PRIVATE_PROMPT".into()),
             reply_to: Some("PRIVATE_REPLY".into()),
-            photo: None,
-            document: None,
-            voice: None,
-            reply_voice: None,
-            reply_photo: None,
-            reply_document: None,
-            reply_text: None,
-            callback: None,
             media_group_id: Some("PRIVATE_MEDIA".into()),
-            album_invalid: false,
-            album: Vec::new(),
             album_target: Some(("PRIVATE_CONVERSATION".into(), "PRIVATE_PROCESS".into())),
-            marks: None,
-            heard_voice: None,
-            expected_agent: None,
-            album_size: None,
+            ..Incoming::new(Destination {
+                channel: "-100123".into(),
+                thread: Some("789".into()),
+                group: Some("PRIVATE_GROUP".into()),
+            })
         }
     }
 

@@ -5007,29 +5007,8 @@ impl Hub {
 
 fn incoming(destination: Destination) -> crate::Incoming {
     crate::Incoming {
-        sequence: 0,
-        message_id: None,
-        destination,
-        history: None,
         authorized: true,
-        text: None,
-        reply_to: None,
-        photo: None,
-        document: None,
-        voice: None,
-        reply_voice: None,
-        reply_photo: None,
-        reply_document: None,
-        reply_text: None,
-        callback: None,
-        media_group_id: None,
-        album_invalid: false,
-        album: Vec::new(),
-        album_target: None,
-        marks: None,
-        heard_voice: None,
-        expected_agent: None,
-        album_size: None,
+        ..crate::Incoming::new(destination)
     }
 }
 
