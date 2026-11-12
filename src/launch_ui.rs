@@ -500,7 +500,7 @@ impl Dialog {
 
     /// The launch outcome once known; `Ok(None)` started in a terminal window.
     /// A manager that started without its brief keeps the dialog open to say so.
-    pub fn poll(&mut self) -> Option<Result<Option<LaunchReceipt>, String>> {
+    pub fn outcome(&mut self) -> Option<Result<Option<LaunchReceipt>, String>> {
         let result = match self.receiver.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return None,
@@ -1038,7 +1038,7 @@ impl TeamDialog {
 
     /// A finished save's notice for the footer, which closes the dialog;
     /// the team read in, or a refusal, keeps it open.
-    pub fn poll(&mut self) -> Option<String> {
+    pub fn outcome(&mut self) -> Option<String> {
         let received =
             |receiver: &Option<mpsc::Receiver<Reply>>| match receiver.as_ref()?.try_recv() {
                 Ok(reply) => Some(reply),
@@ -1230,6 +1230,60 @@ impl TeamDialog {
             ])
         };
         frame.render_widget(Paragraph::new(hints), areas[4]);
+    }
+}
+
+impl crate::ui::Screen for Dialog {
+    fn busy(&self) -> bool {
+        Dialog::busy(self)
+    }
+
+    fn key(
+        &mut self,
+        key: KeyEvent,
+        context: &crate::ui::ScreenContext,
+        hosts: &Hosts,
+    ) -> crate::ui::Keyed {
+        if !Dialog::key(self, key, context.keys, hosts) {
+            crate::ui::Keyed::Stay
+        } else {
+            crate::ui::Keyed::Close
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        Dialog::paste(self, text);
+    }
+
+    fn draw(&self, frame: &mut Frame, context: &crate::ui::ScreenContext) {
+        Dialog::draw(self, frame, context.keys);
+    }
+}
+
+impl crate::ui::Screen for TeamDialog {
+    fn busy(&self) -> bool {
+        TeamDialog::busy(self)
+    }
+
+    fn key(
+        &mut self,
+        key: KeyEvent,
+        context: &crate::ui::ScreenContext,
+        hosts: &Hosts,
+    ) -> crate::ui::Keyed {
+        if !TeamDialog::key(self, key, context.keys, hosts) {
+            crate::ui::Keyed::Stay
+        } else {
+            crate::ui::Keyed::Close
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        TeamDialog::paste(self, text);
+    }
+
+    fn draw(&self, frame: &mut Frame, context: &crate::ui::ScreenContext) {
+        TeamDialog::draw(self, frame, context.keys);
     }
 }
 

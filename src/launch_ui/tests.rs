@@ -398,7 +398,7 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
     sender
         .send(Err("claude's effort is one of low".into()))
         .unwrap();
-    assert_eq!(dialog.poll(), None);
+    assert_eq!(dialog.outcome(), None);
     assert!(!dialog.busy());
     assert_eq!(dialog.error, "Not saved: claude's effort is one of low");
     assert_eq!(dialog.model, "opux-y");
@@ -413,7 +413,7 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
         ))
         .unwrap();
     assert_eq!(
-        dialog.poll().as_deref(),
+        dialog.outcome().as_deref(),
         Some("Lead's new Claude Code agents run on model opux-y, effort default.")
     );
     // A model that is no word is refused before anything is sent.
@@ -546,7 +546,7 @@ fn a_manager_without_its_brief_says_so_and_never_launches_again() {
             ),
         }))
         .unwrap();
-    assert!(matches!(dialog.poll(), Some(Ok(Some(_)))));
+    assert!(matches!(dialog.outcome(), Some(Ok(Some(_)))));
     assert!(dialog.warned());
     assert!(dialog.warning.contains("The manager is not running"));
     assert!(!press(&mut dialog, KeyCode::Enter));

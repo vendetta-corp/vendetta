@@ -2080,6 +2080,40 @@ const TIME_GUTTER: u16 = 8;
 /// Dark text on a highlighted tab.
 const BG_TEXT: Color = dialog::BG;
 
+impl crate::ui::Screen for Screen {
+    fn poll(&mut self) {
+        Screen::poll(self);
+    }
+
+    fn busy(&self) -> bool {
+        Screen::busy(self)
+    }
+
+    /// Abort leaves the chooser unless a change is still out.
+    fn key(
+        &mut self,
+        key: KeyEvent,
+        context: &crate::ui::ScreenContext,
+        _hosts: &crate::host::Hosts,
+    ) -> crate::ui::Keyed {
+        if context.keys.action(key) == Some(Action::Abort) && !Screen::busy(self) {
+            crate::ui::Keyed::Quit
+        } else if Screen::key(self, key, context.keys, context.hub) {
+            crate::ui::Keyed::Close
+        } else {
+            crate::ui::Keyed::Stay
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        Screen::paste(self, text);
+    }
+
+    fn draw(&self, frame: &mut Frame, context: &crate::ui::ScreenContext) {
+        Screen::draw(self, frame, context.keys, context.hub);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

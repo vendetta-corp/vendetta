@@ -1112,7 +1112,7 @@ fn focus_master_preserves_pending_mutations_and_their_receipts() {
                     .as_mut()
                     .expect("pending session was dismissed");
                 sender.send(Err("receipt-kept".into())).unwrap();
-                assert_eq!(dialog.poll().unwrap().unwrap_err(), "receipt-kept");
+                assert_eq!(dialog.outcome().unwrap().unwrap_err(), "receipt-kept");
                 assert!(!dialog.key(
                     crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
                     &app.config.keys,
@@ -1132,7 +1132,7 @@ fn focus_master_preserves_pending_mutations_and_their_receipts() {
                     .as_mut()
                     .expect("pending launch was dismissed");
                 sender.send(Err("receipt-kept".into())).unwrap();
-                assert!(matches!(dialog.poll(), Some(Err(error)) if error == "receipt-kept"));
+                assert!(matches!(dialog.outcome(), Some(Err(error)) if error == "receipt-kept"));
                 assert!(!dialog.key(
                     crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
                     &app.config.keys,

@@ -46,7 +46,7 @@ impl Dialog {
         self.receiver = Some(receiver);
     }
 
-    pub fn poll(&mut self) -> Option<Result<TerminalRef, String>> {
+    pub fn outcome(&mut self) -> Option<Result<TerminalRef, String>> {
         let result = match self.receiver.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return None,
@@ -259,6 +259,35 @@ impl Dialog {
     }
 }
 
+impl crate::ui::Screen for Dialog {
+    fn busy(&self) -> bool {
+        Dialog::busy(self)
+    }
+
+    fn key(
+        &mut self,
+        key: KeyEvent,
+        context: &crate::ui::ScreenContext,
+        hosts: &Hosts,
+    ) -> crate::ui::Keyed {
+        if !Dialog::key(self, key, context.keys, hosts) {
+            crate::ui::Keyed::Stay
+        } else if context.keys.action(key) == Some(Action::Abort) {
+            crate::ui::Keyed::Quit
+        } else {
+            crate::ui::Keyed::Close
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        Dialog::paste(self, text);
+    }
+
+    fn draw(&self, frame: &mut Frame, context: &crate::ui::ScreenContext) {
+        Dialog::draw(self, frame, context.keys);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,9 +388,9 @@ mod tests {
         dialog.dispatched = true;
         dialog.receiver = Some(receiver);
         assert!(!dialog.key(key(KeyCode::Esc), &keys, hosts));
-        assert!(dialog.poll().is_none());
+        assert!(dialog.outcome().is_none());
         drop(sender);
-        assert!(dialog.poll().unwrap().is_err());
+        assert!(dialog.outcome().unwrap().is_err());
         assert!(!dialog.key(key(KeyCode::Enter), &keys, hosts));
         dialog.paste("ignored");
         assert!(dialog.name.is_empty());
