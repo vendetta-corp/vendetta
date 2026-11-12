@@ -56,12 +56,18 @@ test("a chat's header buttons, composer buttons, and placeholder are centred", a
   await expectCentred(row.getByRole("button", { name: "Send", exact: true }), "send");
 });
 
-test("a running chat's Stop and one-shot Queue buttons are centred", async ({ page }) => {
+test("a running chat's Stop and mic, then Send in the mic's place, are centred", async ({ page }) => {
   await open(page, "#/topic/t1");
   const row = page.locator(".composer__row");
   await expectCentred(row.getByRole("button", { name: "Stop" }), "stop");
+  const mic = row.getByRole("button", { name: "Record a voice message" });
+  await expectCentred(mic, "mic");
+  // Send takes the place of the mic's wrapper, the slot the mic is centred in.
+  const before = (await row.locator(".voice-button").boundingBox())!;
   await row.locator("textarea").fill("after this");
-  await expectCentred(row.getByRole("button", { name: "Queue for after this turn" }), "queue");
+  const send = row.getByRole("button", { name: "Send", exact: true });
+  await expectCentred(send, "send");
+  expect(await send.boundingBox(), "Send takes the mic's place exactly").toEqual(before);
 });
 
 test("the dock's buttons are centred", async ({ page }) => {

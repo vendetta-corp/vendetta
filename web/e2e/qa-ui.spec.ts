@@ -1,5 +1,5 @@
 // QA 2026-11-10's interface findings, at iPhone size in Chrome and WebKit (as QA ran them), and on a desktop where it differs.
-import { type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect, test } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
@@ -18,6 +18,24 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
 }
 
 const sheet = (page: Page) => page.locator("dialog[open]").last();
+
+/** Holds a finger on an element for most of a second, then lifts it (a mouse press where touch can't be driven). */
+async function hold(page: Page, target: Locator) {
+  const box = (await target.boundingBox())!;
+  const at = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  if (page.context().browser()?.browserType().name() === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+    await page.waitForTimeout(700);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.waitForTimeout(700);
+    await page.mouse.up();
+  }
+}
 
 test("#4 an existing folder the worker refuses says why in the dialog", async ({ page }) => {
   await open(page, "#/", ["/sharing?on"]);
@@ -82,7 +100,10 @@ test("#14 #15 a running chat: Send sends, Queue keeps one message for after the 
   await expect(page.getByRole("button", { name: /Queue on/ })).toHaveCount(0);
   const field = row.locator("textarea");
   await field.fill("later, please");
-  await row.getByRole("button", { name: "Queue for after this turn" }).tap();
+  // One button: Send, held for Queue and Stop.
+  await expect(row.getByRole("button", { name: "Stop" })).toHaveCount(0);
+  await hold(page, row.getByRole("button", { name: "Send" }));
+  await page.getByRole("menuitem", { name: "Queue for after this turn" }).tap();
   await expect(field).toHaveValue("");
   await expect(page.locator(".queue-bar")).toContainText("1 queued");
   // Send while it runs sends at once, as before.
