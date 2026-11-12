@@ -12,6 +12,7 @@ import { type Outgoing, store, useApp } from "../model/store";
 import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { ReplyQuote } from "./MessageRow";
+import { press } from "./press";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
 const MAX_DOCUMENT = 20 * 1024 * 1024;
@@ -536,6 +537,7 @@ export function Composer({
   const simple = useApp((s) => s.simple);
   const queues = running && !simple && !!topic && !attachments.length && !!text.trim();
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
+  const stops = running && !!topic && !recording && !canSend;
 
   const send = () => {
     if (!canSend) return;
@@ -554,6 +556,21 @@ export function Composer({
     setMentioned([]);
     if (!(await store.queue("add", topic, { text: typed, mentions }))) setText(typed);
   };
+
+  // While the turn runs, Send's menu queues the text for after it or stops it; otherwise it sends now or queues, as before.
+  const sendMenuItems = !topic
+    ? []
+    : running
+      ? [
+          ...(queues ? [{ label: "Queue for after this turn", icon: <ListPlus size={15} />, onSelect: () => void enqueue() }] : []),
+          { label: "Stop", icon: <Square size={15} />, onSelect: () => void store.interruptAgent(topic), disabled: interrupting },
+        ]
+      : !attachments.length && !simple
+        ? [
+            { label: "Send now", icon: <ArrowUp size={15} />, onSelect: send },
+            { label: "Queue for after this turn", icon: <ListPlus size={15} />, onSelect: () => void enqueue() },
+          ]
+        : [];
 
   const placeholder = replyTo?.replyPrompt ? "Your answer" : topic ? "Message" : "Message Muxscope";
 
@@ -649,24 +666,24 @@ export function Composer({
               }}
             />
             {!running && !simple && <ComposerModes topic={topic} />}
-            {queues && (
-              <Button variant="ghost" className="composer__queue" icon={<ListPlus size={18} />} label="Queue for after this turn" title={`Queue for after this turn (${mod}+Enter)`} onClick={() => void enqueue()} />
-            )}
-            {running && topic && !recording && (
-              <button type="button" className="stop-button" onClick={() => void store.interruptAgent(topic)} disabled={interrupting} aria-label="Stop" title="Stop: end the agent’s turn">
-                <Square size={14} fill="currentColor" />
-              </button>
-            )}
           </>
         )}
-        {canSend && !recording ? (
+        {/* While the turn runs with nothing typed: Stop beside the mic. Once something is typed or attached: Send alone, whose menu queues or stops. */}
+        {stops && (
+          <button type="button" className="stop-button" onClick={() => void store.interruptAgent(topic!)} disabled={interrupting} aria-label="Stop" title="Stop: end the agent’s turn">
+            <Square size={14} fill="currentColor" />
+          </button>
+        )}
+        {stops && !voiceOn ? null : canSend && !recording ? (
           <button
             type="button"
             className="send-button"
             onClick={send}
-            onContextMenu={topic && !attachments.length && !simple ? sendMenu.fromContext : undefined}
+            onContextMenu={sendMenuItems.length ? sendMenu.fromContext : undefined}
+            onPointerDown={sendMenuItems.length ? (event) => event.button === 0 && press(event, { hold: sendMenu.openAt }) : undefined}
             aria-label="Send"
-            title={`Send (Enter). ${topic ? `Queue for after the turn with ${mod}+Enter` : ""}`}
+            aria-haspopup={sendMenuItems.length ? "menu" : undefined}
+            title={running && topic ? `Send (Enter). Hold for Queue (${mod}+Enter) or Stop` : `Send (Enter). ${topic ? `Queue for after the turn with ${mod}+Enter` : ""}`}
           >
             <ArrowUp size={18} />
           </button>
@@ -712,16 +729,7 @@ export function Composer({
           ]}
         />
       )}
-      {sendMenu.at && (
-        <Menu
-          at={sendMenu.at}
-          onClose={sendMenu.close}
-          items={[
-            { label: "Send now", icon: <ArrowUp size={15} />, onSelect: send },
-            { label: "Queue for after this turn", icon: <ListPlus size={15} />, onSelect: enqueue },
-          ]}
-        />
-      )}
+      {sendMenu.at && sendMenuItems.length > 0 && <Menu at={sendMenu.at} onClose={sendMenu.close} items={sendMenuItems} />}
     </div>
   );
 }

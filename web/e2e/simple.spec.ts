@@ -172,9 +172,14 @@ for (const size of sizes) {
       // The working line says how long the turn has run.
       await expect(chat.locator(".working__elapsed")).toHaveText(/^(\d+s|\d+m \d+s|\d+h \d+m)$/);
       await expect(chat.locator(".message--thinking, .is-thinking")).toHaveCount(0);
+      await expect(chat.locator(".composer").getByRole("button", { name: "Stop" })).toBeVisible();
       await chat.getByRole("textbox").first().fill("And the footer");
-      await expect(chat.getByRole("button", { name: "Stop" })).toBeVisible();
+      // Typed, the one button is Send; Stop stays in its held menu, with no Queue in Simple.
+      await expect(chat.locator(".composer").getByRole("button", { name: "Stop" })).toHaveCount(0);
       await expect(chat.getByRole("button", { name: "Queue for after this turn" })).toHaveCount(0);
+      await chat.getByRole("button", { name: "Send", exact: true }).click({ button: "right" });
+      expect((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.trim())).toEqual(["Stop"]);
+      await page.keyboard.press("Escape");
       await shot(page, "chat-running");
       await press(chat.getByRole("button", { name: "More" }).first());
       const items = await page.getByRole("menuitem").allInnerTexts();
