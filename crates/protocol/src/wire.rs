@@ -94,6 +94,14 @@ pub enum Event {
     /// A call waits for the plugin that owns `provider`, which reads it with
     /// `provider_take` and answers with `provider_reply`.
     ProviderCall { call: u64, provider: String },
+    /// The services plugins serve changed; reread `services`.
+    Services,
+    /// A call waits for the plugin that serves `service`, which reads it with
+    /// `service_take` and answers with `service_reply`.
+    ServiceCall { call: u64, service: String },
+    /// A call's caller stopped waiting: past its deadline, or gone. Its
+    /// plugin may stop the work; a reply is refused.
+    ServiceCancelled { call: u64 },
     /// A one-line note for an agent's chat, such as a reload to pick up new
     /// tools; read them through `agent_notes`.
     Notes,
@@ -127,6 +135,8 @@ impl Event {
             Self::Tailnet => Topic::Tailnet,
             Self::Providers => Topic::Providers,
             Self::ProviderCall { .. } => Topic::ProviderCalls,
+            Self::Services => Topic::Services,
+            Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
             Self::Resync => Topic::Resync,
         }
@@ -159,6 +169,8 @@ pub enum Topic {
     Tailnet,
     Providers,
     ProviderCalls,
+    Services,
+    ServiceCalls,
     Notes,
     Resync,
 }

@@ -9,7 +9,9 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::{Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
+use muxscope_protocol::{
+    Caller, CallerKind, Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome,
+};
 use muxscope_transcription::{Audio, Transcriber};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -202,6 +204,8 @@ impl Server {
         let server = Self::bind(muxscope_protocol::socket_path()?, tmux_socket, supervision)?;
         // The relay and schedules run here record their prompts with the rest.
         crate::prompts::install(server.hub.lock().unwrap().prompts.clone());
+        // The worker's own service calls announce themselves here.
+        crate::services::install(server.publisher());
         Ok(server)
     }
 
@@ -576,6 +580,7 @@ fn serve(
     let mut proxy_reported = false;
     let mut shares_reported = false;
     let mut declared_providers = false;
+    let mut declared_services = false;
     let mut tailnet_reported = false;
     let result = (|| -> Result<()> {
         while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
@@ -646,6 +651,98 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "providers" => Ok(crate::connections::list()),
+                "set_services" => (|| -> Result<Value> {
+                    let plugin = supervision
+                        .plugin(peer_pid)
+                        .context("set_services is only available to supervised plugins")?;
+                    crate::services::set(connection, &plugin, &params["services"])?;
+                    declared_services = true;
+                    hub.lock().unwrap().publish(&Event::Services);
+                    Ok(json!({}))
+                })(),
+                "services" => Ok(crate::services::list()),
+                // Whoever the method names: checked here, from the kernel's peer.
+                "service_call" => (|| -> Result<Value> {
+                    let service = params["service"].as_str().unwrap_or_default();
+                    let method = params["method"].as_str().unwrap_or_default();
+                    let allowed = crate::services::callers(service, method)?;
+                    let caller = service_caller(
+                        &mut control,
+                        supervision.plugin(peer_pid),
+                        chooser_peer(peer_pid, tmux_socket),
+                        &allowed,
+                    )
+                    .with_context(|| {
+                        format!("service_refused: {service} {method} is not for this caller")
+                    })?;
+                    let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
+                    let publish = |event: &Event| hub.lock().unwrap().publish(event);
+                    let peer = writer.lock().unwrap().try_clone()?;
+                    while_connected(&peer, stop, |stop| {
+                        crate::services::call(
+                            &publish,
+                            service,
+                            method,
+                            params["args"].clone(),
+                            caller,
+                            deadline,
+                            stop,
+                        )
+                    })
+                })(),
+                "service_take" => (|| -> Result<Value> {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("service_take is only available to supervised plugins")?;
+                    crate::services::take(connection, params["call"].as_u64().unwrap_or(0))
+                })(),
+                "service_reply" => (|| -> Result<Value> {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("service_reply is only available to supervised plugins")?;
+                    let result = match params["error"].as_str() {
+                        Some(error) => Err(error.chars().take(400).collect()),
+                        None => Ok(params["result"].clone()),
+                    };
+                    crate::services::reply(
+                        connection,
+                        params["call"].as_u64().unwrap_or(0),
+                        result,
+                    )?;
+                    Ok(json!({}))
+                })(),
+                // A change in what a plugin's service serves, for the events
+                // its declaration names.
+                "raise_event" => (|| -> Result<Value> {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("raise_event is only available to supervised plugins")?;
+                    let kind = params["kind"].as_str().unwrap_or_default();
+                    ensure!(
+                        crate::services::raises(connection, kind),
+                        "raise_event: no service of this plugin's raises {kind:?}"
+                    );
+                    let event = match kind {
+                        "tasks" => Event::Tasks,
+                        _ => bail!("raise_event: {kind:?} is not a plugin's to raise"),
+                    };
+                    hub.lock().unwrap().publish(&event);
+                    Ok(json!({}))
+                })(),
+                // A plugin's own schedules, by its name as the id's prefix.
+                "schedule_upsert" | "schedule_remove" => (|| -> Result<Value> {
+                    let plugin = supervision.plugin(peer_pid).with_context(|| {
+                        format!("{method} is only available to supervised plugins")
+                    })?;
+                    if method == "schedule_upsert" {
+                        crate::scheduling::plugin_upsert(&plugin, params["schedule"].clone())
+                    } else {
+                        let id = params["id"]
+                            .as_str()
+                            .context("schedule_remove names an id")?;
+                        Ok(json!({"removed": crate::scheduling::plugin_remove(&plugin, id)?}))
+                    }
+                })(),
                 // Any caller of this user's, agents included: the CLI and apps connect
                 // and disconnect through it.
                 "provider_call" => (|| -> Result<Value> {
@@ -852,6 +949,9 @@ fn serve(
         hub.publish(&Event::Tailnet);
     }
     hub.shown.holders.remove(&connection);
+    if declared_services && crate::services::forget(connection) {
+        hub.publish(&Event::Services);
+    }
     if declared_providers && crate::connections::forget(connection) {
         crate::connections::plumb(
             &muxscope_protocol::state_directory(),
@@ -895,6 +995,40 @@ fn proxy_plugin(plugin: Option<String>, method: &str) -> Result<()> {
 /// and start time, with no agent among its ancestors. Agents share the user,
 /// so this keeps them from owner methods by accident; it is not a security
 /// boundary, as same-user processes never are.
+/// The first kind of caller a method allows that this peer is: a supervised
+/// plugin, the owner's chooser, the configured Master or one under it, then
+/// anyone. The Master is looked up only when nothing before it matched.
+fn service_caller(
+    control: &mut Control,
+    plugin: Option<String>,
+    chooser: bool,
+    allowed: &[CallerKind],
+) -> Option<Caller> {
+    let caller = |kind, plugin| Caller {
+        kind,
+        plugin,
+        on_behalf: None,
+    };
+    if allowed.contains(&CallerKind::Plugin) && plugin.is_some() {
+        return Some(caller(CallerKind::Plugin, plugin));
+    }
+    if allowed.contains(&CallerKind::Owner) && chooser {
+        return Some(caller(CallerKind::Owner, None));
+    }
+    if allowed.contains(&CallerKind::Master)
+        && crate::personal_hub::load_config()
+            .ok()
+            .map(|config| config.master.project)
+            .filter(|project| !project.is_empty())
+            .is_some_and(|project| control.caller_is_master(&project).unwrap_or(false))
+    {
+        return Some(caller(CallerKind::Master, None));
+    }
+    allowed
+        .contains(&CallerKind::Any)
+        .then(|| caller(CallerKind::Any, None))
+}
+
 fn chooser_peer(pid: u32, tmux_socket: &Path) -> bool {
     let start = crate::codex::process_start(pid);
     if start.is_empty() {

@@ -62,6 +62,7 @@ mod scheduling;
 mod scheduling_ui;
 mod screen;
 mod server;
+mod services;
 mod session_profiles;
 mod session_ui;
 mod shared_reload;

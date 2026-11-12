@@ -210,6 +210,9 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
         if schedule.source.is_some() {
             summary["file"] = json!(true);
         }
+        if let Some(plugin) = &schedule.plugin {
+            summary["plugin"] = json!(plugin);
+        }
         summary
     };
     let mut next: Vec<(DateTime<Utc>, &Record)> = snapshot

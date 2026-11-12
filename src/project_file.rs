@@ -384,6 +384,7 @@ pub(crate) fn check(
                 id: id.clone(),
                 agent: schedule.agent.clone(),
             }),
+            plugin: None,
         };
         crate::scheduling::validate(&record).with_context(|| what.clone())?;
         schedules.push(record);

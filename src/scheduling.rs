@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{Datelike, Local, SecondsFormat, TimeZone, Timelike, Utc};
 use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
@@ -203,6 +204,10 @@ pub struct Schedule {
     /// Declared in a project's `muxscope.toml`, which it is kept in step with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
+    /// Kept by this supervised plugin (`schedule_upsert`); its id begins
+    /// with the plugin's name and `-`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
 }
 
 /// Where a schedule comes from, when not from the owner: a project file.
@@ -669,6 +674,19 @@ fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i6
 
 pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     validate_id(&schedule.id)?;
+    if let Some(plugin) = &schedule.plugin {
+        ensure!(
+            schedule.source.is_none()
+                && schedule.hub.is_none()
+                && !plugin.is_empty()
+                && schedule
+                    .id
+                    .strip_prefix(plugin.as_str())
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .is_some_and(|rest| !rest.is_empty()),
+            "Invalid plugin schedule"
+        );
+    }
     match &schedule.source {
         Some(source) => ensure!(
             source.kind == "file"
@@ -846,6 +864,18 @@ fn request_at(
             !file || !matches!(&command, Command::Update { .. } | Command::Remove { .. }),
             "read_only: this schedule comes from its project's muxscope.toml; edit the file to change or remove it (pausing and running it now still work)"
         );
+        let plugin = paths
+            .state()?
+            .records
+            .into_iter()
+            .find(|record| record.schedule.id == *id)
+            .and_then(|record| record.schedule.plugin);
+        if let Some(plugin) = plugin {
+            ensure!(
+                !matches!(&command, Command::Update { .. }),
+                "read_only: the {plugin} plugin keeps this schedule; pausing, running it now, and deleting it still work"
+            );
+        }
     }
     if let Some(expected) = expected {
         let id = match &command {
@@ -1034,6 +1064,7 @@ fn request_at(
                         prompt,
                         hub: None,
                         source: None,
+                        plugin: None,
                     };
                     validate(&schedule)?;
                     validate_changed_at(
@@ -1365,7 +1396,7 @@ fn reconcile_hub(state: &mut State, desired: Vec<Schedule>, now: i64) -> Result<
     }
     state
         .retired
-        .retain(|id| wanted.contains(id) || id.starts_with(crate::project_file::SCHEDULE_PREFIX));
+        .retain(|id| wanted.contains(id) || !id.starts_with("personal-hub-"));
     let desired: Vec<_> = desired
         .into_iter()
         .filter(|schedule| !state.retired.contains(&schedule.id))
@@ -1534,6 +1565,155 @@ fn sync_file_in(
     Ok(changed)
 }
 
+/// Schedules one plugin keeps at once.
+pub(crate) const MAX_PLUGIN_SCHEDULES: usize = 256;
+
+/// A supervised plugin adds or replaces one of its schedules
+/// (`schedule_upsert`): its record afterwards, or `retired` for a one-off
+/// already run and pruned, which never comes back.
+pub(crate) fn plugin_upsert(plugin: &str, schedule: Value) -> Result<Value> {
+    let paths = Paths::new()?;
+    let _lock = paths.lock("state.lock")?;
+    let mut state = paths.state()?;
+    let (changed, result) = plugin_upsert_in(&mut state, plugin, schedule, Utc::now().timestamp())?;
+    if changed {
+        paths.save("state.json", &state)?;
+    }
+    Ok(result)
+}
+
+fn plugin_upsert_in(
+    state: &mut State,
+    plugin: &str,
+    schedule: Value,
+    now: i64,
+) -> Result<(bool, Value)> {
+    let mut schedule: Schedule = serde_json::from_value(schedule).context("Read the schedule")?;
+    ensure!(
+        schedule.hub.is_none() && schedule.source.is_none(),
+        "A plugin's schedule has no hub or source"
+    );
+    ensure!(
+        schedule
+            .plugin
+            .as_deref()
+            .is_none_or(|named| named == plugin),
+        "A plugin keeps only its own schedules"
+    );
+    schedule.plugin = Some(plugin.to_owned());
+    validate(&schedule).with_context(|| {
+        format!("A plugin's schedule id begins with {plugin}- and checks as any schedule")
+    })?;
+    if state.retired.contains(&schedule.id) {
+        return Ok((false, json!({"id": schedule.id, "retired": true})));
+    }
+    let view = |record: &Record| {
+        json!({"id": record.schedule.id, "schedule": record.schedule,
+            "last_claimed_at": record.last_claimed_at, "recovery_needed": record.recovery_needed,
+            "last_outcome": record.last_outcome.as_ref().map(|outcome| json!({
+                "at_ms": outcome.at_ms, "occurrence": outcome.occurrence, "status": outcome.status}))})
+    };
+    if let Some(record) = state
+        .records
+        .iter_mut()
+        .find(|record| record.schedule.id == schedule.id)
+    {
+        ensure!(
+            record.schedule.plugin.as_deref() == Some(plugin),
+            "schedule_taken: {} is another's schedule",
+            schedule.id
+        );
+        let mut next = schedule;
+        // A one-off already claimed at this time never runs again, and one
+        // blocked for recovery waits for the owner.
+        if (next.at.is_some() && next.at == record.last_claimed_at) || record.recovery_needed {
+            next.enabled = record.schedule.enabled && next.enabled;
+        }
+        let changed = next != record.schedule;
+        if changed {
+            let keep = next.reuse
+                && record.schedule.reuse
+                && next.provider == record.schedule.provider
+                && next.cwd == record.schedule.cwd;
+            if !keep {
+                record.conversation = None;
+            }
+            record.schedule = next;
+        }
+        return Ok((changed, view(record)));
+    }
+    ensure!(
+        state
+            .records
+            .iter()
+            .filter(|record| record.schedule.plugin.as_deref() == Some(plugin))
+            .count()
+            < MAX_PLUGIN_SCHEDULES,
+        "A plugin keeps at most {MAX_PLUGIN_SCHEDULES} schedules"
+    );
+    ensure!(
+        state
+            .records
+            .iter()
+            .filter(|r| r.schedule.hub.is_none())
+            .count()
+            < MAX_SCHEDULES,
+        "Schedule limit reached"
+    );
+    // A one-off whose time passed before it was added never runs.
+    let past = schedule
+        .at
+        .as_deref()
+        .map(parse_at)
+        .transpose()?
+        .is_some_and(|at| at.timestamp() <= now);
+    if past {
+        schedule.enabled = false;
+    }
+    state.records.push(Record {
+        last_claimed_at: if past { schedule.at.clone() } else { None },
+        schedule,
+        created_minute: now.div_euclid(60),
+        last_claimed_minute: None,
+        last_outcome: None,
+        recovery_needed: false,
+        conversation: None,
+    });
+    Ok((true, view(state.records.last().expect("pushed"))))
+}
+
+/// A supervised plugin removes one of its schedules (`schedule_remove`), and
+/// forgets the id if it was retired: whether either was there.
+pub(crate) fn plugin_remove(plugin: &str, id: &str) -> Result<bool> {
+    let paths = Paths::new()?;
+    let _lock = paths.lock("state.lock")?;
+    let mut state = paths.state()?;
+    let removed = plugin_remove_in(&mut state, plugin, id)?;
+    if removed {
+        paths.save("state.json", &state)?;
+    }
+    Ok(removed)
+}
+
+fn plugin_remove_in(state: &mut State, plugin: &str, id: &str) -> Result<bool> {
+    ensure!(
+        id.strip_prefix(plugin)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|rest| !rest.is_empty()),
+        "A plugin's schedule id begins with {plugin}-"
+    );
+    if let Some(record) = state.records.iter().find(|r| r.schedule.id == id) {
+        ensure!(
+            record.schedule.plugin.as_deref() == Some(plugin),
+            "schedule_taken: {id} is another's schedule"
+        );
+    }
+    let before = (state.records.len(), state.retired.len());
+    state.records.retain(|record| record.schedule.id != id);
+    state.retired.retain(|retired| retired != id);
+    Ok(before != (state.records.len(), state.retired.len()))
+}
+
 /// Whether a one-time schedule is consumed and has nothing left to reconcile.
 fn prunable(record: &Record) -> bool {
     record.schedule.at.is_some()
@@ -1567,7 +1747,9 @@ fn prune_finished(state: &mut State, keep: usize) -> bool {
         .map(|(_, id)| id)
         .collect();
     for record in &state.records {
-        if (record.schedule.hub.is_some() || record.schedule.source.is_some())
+        if (record.schedule.hub.is_some()
+            || record.schedule.source.is_some()
+            || record.schedule.plugin.is_some())
             && removed.contains(&record.schedule.id)
         {
             state.retired.push(record.schedule.id.clone());
@@ -2571,6 +2753,7 @@ mod tests {
                 prompt: "p".into(),
                 hub: None,
                 source: None,
+                plugin: None,
             },
             created_minute: 0,
             last_claimed_minute: None,
@@ -2833,6 +3016,7 @@ mod tests {
                 id: id.into(),
                 agent: None,
             }),
+            plugin: None,
         }
     }
 
@@ -2905,6 +3089,97 @@ mod tests {
     }
 
     #[test]
+    fn plugin_schedules_are_their_plugins_alone() {
+        let (_root, paths) = setup();
+        let socket = paths.dir.join("tmux.sock");
+        let mut state = paths.state().unwrap();
+        let schedule = |id: &str, at: &str| {
+            serde_json::json!({"id": id, "at": at, "enabled": true, "provider": "omp",
+                "session_id": null, "session_file": null, "cwd": "/tmp", "tmux_session": "p",
+                "prompt": "Remind"})
+        };
+        let now = 2_000_000_000;
+        let later = "2033-05-18T05:00:00Z";
+        let (changed, added) =
+            plugin_upsert_in(&mut state, "hub", schedule("hub-a", later), now).unwrap();
+        assert!(changed && added["schedule"]["plugin"] == "hub", "{added}");
+        // Its own prefix only, and never another's id.
+        assert!(plugin_upsert_in(&mut state, "hub", schedule("other-a", later), now).is_err());
+        assert!(plugin_upsert_in(&mut state, "hub", schedule("hub-", later), now).is_err());
+        let mut forged = schedule("hub-b", later);
+        forged["plugin"] = serde_json::json!("else");
+        assert!(plugin_upsert_in(&mut state, "hub", forged, now).is_err());
+        let (_, taken) =
+            plugin_upsert_in(&mut state, "hub-a", schedule("hub-a-x", later), now).unwrap();
+        assert!(taken["schedule"]["plugin"] == "hub-a");
+        assert!(plugin_remove_in(&mut state, "hub-a", "hub-a").is_err());
+        // The same again changes nothing; a past one-off is added spent.
+        let (changed, _) =
+            plugin_upsert_in(&mut state, "hub", schedule("hub-a", later), now).unwrap();
+        assert!(!changed);
+        let (_, past) = plugin_upsert_in(
+            &mut state,
+            "hub",
+            schedule("hub-old", "2020-01-01T00:00:00Z"),
+            now,
+        )
+        .unwrap();
+        assert_eq!(past["schedule"]["enabled"], false);
+        // A claimed one-off stays off at that time.
+        let (_, again) = plugin_upsert_in(
+            &mut state,
+            "hub",
+            schedule("hub-old", "2020-01-01T00:00:00Z"),
+            now,
+        )
+        .unwrap();
+        assert_eq!(again["schedule"]["enabled"], false);
+        // Retired ids never come back until the plugin forgets them.
+        state.retired.push("hub-gone".into());
+        let (_, retired) =
+            plugin_upsert_in(&mut state, "hub", schedule("hub-gone", later), now).unwrap();
+        assert_eq!(retired["retired"], true);
+        assert!(plugin_remove_in(&mut state, "hub", "hub-gone").unwrap());
+        paths.save("state.json", &state).unwrap();
+        // Others may pause, run, and delete it, never change it.
+        let update = Command::Update {
+            id: "hub-a".into(),
+            cron: None,
+            at: Some(later.into()),
+            on_demand: false,
+            timezone: None,
+            provider: None,
+            session_id: None,
+            new: false,
+            reuse: false,
+            reuse_from: None,
+            session_file: None,
+            cwd: "/tmp".into(),
+            tmux_session: "p".into(),
+            prompt: "Changed".into(),
+        };
+        let error = request_at(&paths, &socket, update, None).err();
+        assert!(
+            error.is_some_and(|error| format!("{error:#}").contains("read_only")),
+            "an update went through"
+        );
+        request_at(
+            &paths,
+            &socket,
+            Command::Disable { id: "hub-a".into() },
+            None,
+        )
+        .unwrap();
+        request_at(
+            &paths,
+            &socket,
+            Command::Remove { id: "hub-a".into() },
+            None,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn file_schedules_are_read_only_but_pause_and_run() {
         let (_root, paths) = setup();
         let socket = paths.dir.join("tmux.sock");
@@ -2973,6 +3248,7 @@ mod tests {
             prompt: "private prompt".into(),
             hub: None,
             source: None,
+            plugin: None,
         };
         paths
             .save(
@@ -4164,6 +4440,7 @@ mod tests {
             prompt: "check".into(),
             hub: None,
             source: None,
+            plugin: None,
         };
         assert!(validate(&schedule("Europe/Athens")).is_ok());
         assert!(validate(&schedule("Mars/Olympus")).is_err());

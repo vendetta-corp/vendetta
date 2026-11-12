@@ -160,7 +160,10 @@ impl Router {
                 | Event::TailscaleTargets
                 | Event::Tailnet
                 | Event::Providers
-                | Event::ProviderCall { .. } => {}
+                | Event::ProviderCall { .. }
+                | Event::Services
+                | Event::ServiceCall { .. }
+                | Event::ServiceCancelled { .. } => {}
             }
         }
     }

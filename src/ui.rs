@@ -2166,6 +2166,7 @@ impl App {
         let mut seed = crate::scheduling::Schedule {
             hub: None,
             source: None,
+            plugin: None,
             id: String::new(),
             cron: Some("0 9 * * *".into()),
             at: None,
@@ -12119,6 +12120,7 @@ mod tests {
                     prompt: "prompt".into(),
                     hub: None,
                     source: None,
+                    plugin: None,
                 },
                 created_minute: 0,
                 last_claimed_minute: None,

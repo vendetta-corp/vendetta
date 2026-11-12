@@ -3391,6 +3391,35 @@ impl Control {
         Ok(Some(self.handle(identity)))
     }
 
+    /// Whether the caller is the exact Master of `project` or runs under it.
+    /// Terminal-control guards reject a Master ancestor and so do not apply
+    /// here; this authorizes the exact Master, not every pane's descendants.
+    pub(crate) fn caller_is_master(&mut self, project: &str) -> Result<bool> {
+        let id = self
+            .master_handle(project)?
+            .context("No exact configured master is running")?;
+        let (_, master) = self.resolve(&id)?;
+        ensure!(
+            !master.session_id.is_empty(),
+            "Master lacks durable conversation identity"
+        );
+        let processes = codex::processes();
+        let mut pid = self.caller();
+        for _ in 0..128 {
+            if pid == master.pid {
+                return Ok(true);
+            }
+            let Some((parent, _)) = processes.get(&pid) else {
+                break;
+            };
+            if *parent == pid {
+                break;
+            }
+            pid = *parent;
+        }
+        Ok(false)
+    }
+
     fn master_candidate(&mut self, project: &str) -> Result<Option<(String, Pane)>> {
         let Some(id) = self.master_handle(project)? else {
             return Ok(None);
@@ -3459,36 +3488,8 @@ impl Control {
                 );
                 if !matches!(name, "hub_context" | "hub_record_change") {
                     crate::personal_hub::ensure_socket(&config, self.host.socket())?;
-                    // Authorize the exact Master, not every transient descendant
-                    // of every pane. Terminal-control guards reject our own
-                    // Master ancestor and therefore do not apply to Hub access.
-                    let id = self
-                        .master_handle(&config.master.project)?
-                        .context("No exact configured master is running")?;
-                    let (_, master) = self.resolve(&id)?;
                     ensure!(
-                        !master.session_id.is_empty(),
-                        "Master lacks durable conversation identity"
-                    );
-                    let master_pid = master.pid;
-                    let processes = codex::processes();
-                    let mut pid = self.caller();
-                    let mut authorized = false;
-                    for _ in 0..128 {
-                        if pid == master_pid {
-                            authorized = true;
-                            break;
-                        }
-                        let Some((parent, _)) = processes.get(&pid) else {
-                            break;
-                        };
-                        if *parent == pid {
-                            break;
-                        }
-                        pid = *parent;
-                    }
-                    ensure!(
-                        authorized,
+                        self.caller_is_master(&config.master.project)?,
                         "Personal task tools require the configured master process ancestry; same-user processes are not a security boundary"
                     );
                 }
