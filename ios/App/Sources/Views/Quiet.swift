@@ -15,12 +15,16 @@ enum Quiet {
     static let paper3 = dynamic(0xe2e2e5, 0x363638)
     /// An unread row's title, headings, values.
     static let ink = dynamic(0x151619, 0xeeeeef)
+    /// `ink` for UIKit text, such as the composer's.
+    static let inkUI = dynamicUI(0x151619, 0xeeeeef)
     /// An unread row's second line.
     static let ink2 = Color(uiColor: ink2UI)
     /// `ink2` for UIKit text, such as a message's runs.
     static let ink2UI = dynamicUI(0x4a4c51, 0xa4a4a6)
     /// A read row's title, meta, times, section labels.
     static let muted = dynamic(0x6e7076, 0x848486)
+    /// `muted` for UIKit, such as the composer's placeholder.
+    static let mutedUI = dynamicUI(0x6e7076, 0x848486)
     /// A read row's second line.
     static let faint = dynamic(0x8e9096, 0x666668)
     /// Hairlines.

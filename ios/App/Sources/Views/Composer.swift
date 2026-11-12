@@ -27,8 +27,6 @@ struct Composer: View {
     var running = false
     /// The modes row shows above the field unless the working line carries it.
     var showsModes = true
-    /// Icons stop growing before they crowd out the text.
-    @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 28
 
     private var canSend: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
@@ -48,7 +46,7 @@ struct Composer: View {
                     }
                     .accessibilityLabel("Cancel reply")
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -75,10 +73,11 @@ struct Composer: View {
                 ComposerModes(topic: topic)
             }
             // The voice button keeps its place while recording, so its gesture
-            // survives the bar replacing the text field.
-            HStack(alignment: .bottom, spacing: 8) {
+            // survives the bar replacing the text field. Every button sits inside
+            // the field's box, as in the web client.
+            HStack(alignment: .bottom, spacing: 4) {
                 if recorder.active {
-                    RecordingBar(recorder: recorder, cancelling: cancelRecording, slide: recordingSlide) {
+                    RecordingBar(recorder: recorder, cancelling: cancelRecording, slide: recordingSlide, boxed: true) {
                         _ = recorder.finish(cancel: true)
                         Haptics.select()
                     }
@@ -92,25 +91,32 @@ struct Composer: View {
                         Button { showFiles = true } label: { Label("File", systemImage: "doc") }
 
                     } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: min(iconSize, 40)))
-                            .symbolRenderingMode(.hierarchical)
-                            .frame(minWidth: 44, minHeight: 44)
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Quiet.ink2)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Attach")
                     .accessibilityIdentifier("attach")
                     ComposerField(text: $text, focused: $focused, placeholder: placeholder, pastedImages: attach)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: 44)
                         .accessibilityIdentifier("composer")
                 }
                 actionButtons
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(4)
+            .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius)
+                    .strokeBorder(focused ? Quiet.muted : Quiet.rule2, lineWidth: Quiet.Metrics.hairline)
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
         }
         .background(Quiet.paper)
         .animation(.quietMotion, value: canSend)
@@ -158,12 +164,18 @@ struct Composer: View {
         // Once something is, Send alone, whose menu queues or stops.
         if !recorder.active, running, let topic, !canSend {
             Button { Task { await model.interrupt(topic: topic) } } label: {
-                Image(systemName: "stop.circle.fill")
-                    .font(.system(size: min(iconSize * 1.25, 50)))
-                    .symbolRenderingMode(.hierarchical)
-                    .frame(minWidth: 44, minHeight: 44)
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Quiet.ink)
+                    .frame(width: 44, height: 44)
+                    .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius)
+                            .strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .opacity(model.interrupting.contains(topic) ? 0.5 : 1)
             .disabled(model.interrupting.contains(topic))
             .accessibilityLabel("Stop")
             .accessibilityHint("Ends the agent's turn; it keeps running")
@@ -174,11 +186,14 @@ struct Composer: View {
         if !recorder.active && (canSend || (!model.listing.transcription && !(running && topic != nil))) {
             // Where Muxscope transcribes nothing, Send stands in for the voice button.
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: min(iconSize * 1.25, 50)))
-                    .frame(minWidth: 44, minHeight: 44)
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(canSend ? Color.white : Quiet.muted)
+                    .frame(width: 44, height: 44)
+                    .background(canSend ? Color.app : Quiet.paper3, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(!canSend)
             .accessibilityLabel("Send")
             .accessibilityIdentifier("send")
@@ -202,7 +217,7 @@ struct Composer: View {
     }
 
     private var voiceButton: some View {
-        VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide) { note in
+        VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
             model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
             replyTo = nil
         }
@@ -425,23 +440,28 @@ struct AttachmentTray: View {
                                 .padding(6)
                             }
                         }
-                        .frame(width: 72, height: 72)
-                        .background(Color(uiColor: .secondarySystemBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(width: 64, height: 64)
+                        .background(Quiet.paper3)
+                        .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
                         Button {
                             attachments.remove(at: index)
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, .black.opacity(0.6))
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 20, height: 20)
+                                .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                                .padding(4)
+                                // Drawn small, hit as large as a finger.
+                                .contentShape(Rectangle().inset(by: -10))
                         }
-                        .padding(4)
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Remove attachment")
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 4)
         }
     }
 }
@@ -456,6 +476,8 @@ struct VoiceButton: View {
     @Binding var slide: CGFloat
     /// The seconds this recording may take; nil for Muxscope's whole limit.
     var limit: Int? = nil
+    /// At rest, a 32-point rounded square inside the composer's box, as the web client's.
+    var boxed = false
     /// Called with the recording when it ends, by hand or at its limit.
     var send: (OutgoingAttachment) -> Void
     @State private var press: Press?
@@ -508,6 +530,15 @@ struct VoiceButton: View {
                 }
                 .offset(offset)
                 .transition(.scale(scale: base / big).combined(with: .opacity))
+            } else if boxed {
+                // Locked, it sends: filled as Send is.
+                RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius)
+                    .fill(recorder.locked ? Color.app : Quiet.paper3)
+                    .frame(width: 32, height: 32)
+                Image(systemName: recorder.locked ? "arrow.up" : "mic")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(recorder.locked ? Color.white : Quiet.ink)
+                    .contentTransition(.symbolEffect(.replace))
             } else {
                 Circle()
                     .fill(Color.app)
@@ -518,7 +549,7 @@ struct VoiceButton: View {
                     .contentTransition(.symbolEffect(.replace))
             }
         }
-        .frame(width: max(44, base), height: max(44, base))
+        .frame(width: boxed ? 44 : max(44, base), height: boxed ? 44 : max(44, base))
         .animation(.spring(response: 0.32, dampingFraction: 0.72), value: holding)
         .animation(.easeOut(duration: 0.15), value: cancelling)
         .animation(.snappy, value: recorder.locked)
@@ -679,6 +710,8 @@ struct RecordingBar: View {
     var cancelling: Bool
     /// How far the held button has slid left.
     var slide: CGFloat = 0
+    /// Inside the composer's box, which is its background.
+    var boxed = false
     var discard: () -> Void
 
     var body: some View {
@@ -710,9 +743,9 @@ struct RecordingBar: View {
                     .opacity(1 + slide / VoiceButton.cancelDistance * 0.7)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, boxed ? 6 : 12)
         .frame(minHeight: 44)
-        .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+        .background(boxed ? Color.clear : Color(uiColor: .secondarySystemBackground), in: Capsule())
         .animation(.snappy, value: recorder.locked)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Recording")
@@ -913,7 +946,7 @@ struct ComposerModes: View {
                 buttons
                 Spacer()
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .padding(.top, 8)
         }
     }
@@ -973,9 +1006,9 @@ struct ComposerField: UIViewRepresentable {
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
         view.delegate = context.coordinator
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = .preferredFont(forTextStyle: .callout)
         view.adjustsFontForContentSizeCategory = true
-        view.textColor = .label
+        view.textColor = Quiet.inkUI
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "composer"
         view.textContainerInset = .zero
@@ -1006,7 +1039,7 @@ struct ComposerField: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PastingTextView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? UIScreen.main.bounds.width
-        let line = (view.font ?? .preferredFont(forTextStyle: .body)).lineHeight
+        let line = (view.font ?? .preferredFont(forTextStyle: .callout)).lineHeight
         let fitted = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let limit = ceil(line * CGFloat(maxLines))
         let scrolls = fitted > limit
@@ -1047,9 +1080,9 @@ final class PastingTextView: UITextView {
 
     init() {
         super.init(frame: .zero, textContainer: nil)
-        placeholderLabel.font = .preferredFont(forTextStyle: .body)
+        placeholderLabel.font = .preferredFont(forTextStyle: .callout)
         placeholderLabel.adjustsFontForContentSizeCategory = true
-        placeholderLabel.textColor = .placeholderText
+        placeholderLabel.textColor = Quiet.mutedUI
         placeholderLabel.isAccessibilityElement = false
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(placeholderLabel)
