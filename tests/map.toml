@@ -1,0 +1,563 @@
+# Which checks a change needs. `python3 tests/run.py --changed` reads it.
+#
+# [[test]]: `run` is a command from the repository root; `paths` are globs (`*` within a
+# folder, `**` across folders, `{a,b}` either) of the files whose change needs it; `before`
+# names [before] commands it needs first; `needs` is what the machine must have; `note`
+# is how to run it. A test with no paths is run by hand. Each Validation paragraph in the
+# area files says the same in prose.
+#
+# [helpers] are modules tests import: a change to one needs every test that imports it.
+
+[before]
+release = "cargo build --release --locked"
+hud = "cargo build --release --locked -p muxscope-hud"
+debug = "cargo build --locked"
+test-binary = "cargo test --workspace --locked --no-run"
+bun = "bun install --frozen-lockfile --ignore-scripts"
+web = "cd web && bun install --frozen-lockfile"
+
+[helpers]
+files = [
+  "tests/owned_worker.py",
+  "tests/tmux_control.py",
+  "tests/plugin_smoke.py",
+  "tests/people.py",
+  "tests/stand_in_hyprland.py",
+  "tests/stand_in_instances.py",
+  "tests/stand_in_mcp.py",
+  "tests/machine_model.py",
+  "tests/kitty_key.py",
+  "tests/web_push_browser.ts",
+]
+
+# Core checks
+
+[[test]]
+run = "cargo fmt --all --check"
+paths = ["**/*.rs"]
+
+[[test]]
+run = "cargo test --workspace --locked"
+paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", "tests/map.toml", "**/AGENTS.md", "docs/dev/*.md"]
+
+[[test]]
+run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
+
+[[test]]
+run = "bun test tests/omp.test.ts tests/opencode.test.ts"
+paths = ["integrations/omp.ts", "integrations/opencode.ts", "integrations/.muxscope/**", "tests/*.test.ts", "package.json", "bun.lock"]
+before = ["bun"]
+
+[[test]]
+run = "node --test integrations/claude/tests/"
+paths = ["integrations/claude/**"]
+
+[[test]]
+run = "python3 tests/aider_launcher.py"
+paths = ["integrations/muxscope-aider"]
+note = "Also an owned real `aider-chat==0.86.2` smoke run, with model traffic on a synthetic loopback fixture."
+
+# Chooser (docs/dev/chooser.md)
+
+[[test]]
+run = "python3 tests/tmux_smoke.py"
+paths = ["src/ui.rs", "src/*_ui.rs", "src/navigation.rs", "src/keys.rs", "src/preview.rs", "src/history.rs", "src/chooser_layout.rs", "src/dialog.rs", "src/graphics.rs", "src/titles.rs", "src/visibility.rs", "src/server.rs", "src/host.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_history.py"
+paths = ["src/ui.rs", "src/navigation.rs", "src/keys.rs", "src/history.rs", "src/lifecycle.rs", "src/deletion.rs", "src/launch.rs", "src/chooser_layout.rs", "src/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_preview.py"
+paths = ["src/preview.rs", "src/ui.rs", "crates/tmux/src/backend.rs"]
+before = ["release"]
+note = "Add `--socket` for an owned-session animation check on the live server and `--fps` to check overrides."
+
+[[test]]
+run = "python3 tests/tmux_input.py"
+paths = ["src/preview.rs", "src/ui.rs", "src/keys.rs", "crates/tmux/src/input.rs"]
+before = ["release"]
+note = "Also with `--socket` on the live server after installing its documented extended-key settings. Never type into user panes."
+
+[[test]]
+run = "python3 tests/tmux_canvas.py"
+paths = ["src/canvas.rs", "src/canvas_ui.rs", "src/overview.rs", "src/overview_ui.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_session_ui.py"
+paths = ["src/session_ui.rs", "src/dialog.rs", "src/host.rs", "crates/tmux/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_master_focus.py"
+paths = ["src/navigation.rs", "src/visibility.rs", "src/master_start.rs", "crates/ui-common/src/visibility*.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_live.py"
+paths = []
+note = "Live integration check: install the current binary first; add `--kitty` for graphics checks. Uses only owned sessions."
+
+# Agents, launches, teams (docs/dev/agents.md)
+
+[[test]]
+run = "python3 tests/tmux_omp_submit.py"
+paths = ["src/mcp_control.rs", "src/interactive.rs", "src/prompts.rs", "integrations/omp.ts", "integrations/.muxscope/**", "crates/tmux/src/input.rs"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/hostless_control.py"
+paths = ["src/codex.rs", "src/providers/**", "src/mcp_control.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "src/terminal.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_control.py"
+paths = ["src/codex.rs", "src/providers/**", "src/mcp_control.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "crates/tmux/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_providers.py"
+paths = ["src/codex.rs", "src/providers/**", "src/hooks.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_native.py"
+paths = ["src/launch.rs", "crates/tmux/src/managed.rs", "src/session_profiles.rs"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/tmux_native_capacity.py"
+paths = ["src/launch.rs", "crates/tmux/src/managed.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_managed_ui.py"
+paths = ["src/launch_ui.rs", "src/launch.rs", "crates/tmux/src/managed.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/auto_delete.py"
+paths = ["src/auto_delete.rs", "src/kept.rs", "src/deletion.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/teams.py"
+paths = ["src/teams.rs", "integrations/manager-prompt.md"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_teams.py"
+paths = ["src/teams.rs", "src/ui.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/team_relay.py"
+paths = ["src/mutes.rs", "src/relay.rs", "src/teams.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/project_file.py"
+paths = ["src/project_file.rs", "src/project_reconcile.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_project_file.py"
+paths = ["src/project_file.rs", "src/project_file_ui.rs"]
+before = ["release"]
+note = "`--screens` prints the views."
+
+[[test]]
+run = "python3 tests/agent_cli.py"
+paths = ["src/agent_cli.rs"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/tmux_schedule.py"
+paths = ["src/scheduling.rs", "src/schedule_dispatch.rs"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/tmux_schedule_control.py"
+paths = ["src/scheduling.rs", "src/schedule_dispatch.rs", "src/agent_cli.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_schedule_ui.py"
+paths = ["src/scheduling_ui.rs", "src/scheduling.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/webhooks.py"
+paths = ["plugins/webhooks/**"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/claude_master.py"
+paths = ["src/master_start.rs", "integrations/claude-master"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/master_launcher.py"
+paths = ["src/master_start.rs", "integrations/omp-master", "integrations/omp-master-start"]
+before = ["release"]
+
+# Messaging and apps (plugins/messaging/AGENTS.md, docs/dev/apps.md)
+
+[[test]]
+run = "python3 tests/tmux_telegram_lifecycle.py"
+paths = ["plugins/messaging/**", "plugins/speech/**", "src/deletion.rs", "src/lifecycle.rs", "src/notifications.rs"]
+before = ["release", "test-binary"]
+needs = "omp, magick"
+
+[[test]]
+run = "python3 tests/tmux_idle_timeout.py"
+paths = ["plugins/messaging/src/idle_timeout.rs", "plugins/messaging/src/router.rs"]
+before = ["release", "test-binary"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/tmux_message_resume.py"
+paths = ["plugins/messaging/src/router.rs", "src/launch.rs", "src/master_start.rs"]
+before = ["release", "test-binary"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/notification_recovery.py"
+paths = ["plugins/messaging/src/recovery.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/page_template.py"
+paths = ["integrations/skills/muxscope-pages/**", "src/pages.rs"]
+before = ["release"]
+needs = "Chrome"
+
+[[test]]
+run = "python3 tests/app_transport.py"
+paths = ["plugins/messaging/src/app*.rs", "plugins/messaging/src/app/**", "plugins/messaging/src/app_server/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/web_push.py"
+paths = ["plugins/messaging/src/web_push.rs", "web/public/sw.js"]
+before = ["release"]
+needs = "bun"
+
+[[test]]
+run = "python3 tests/app_media.py"
+paths = ["plugins/messaging/src/media_store.rs", "plugins/messaging/src/app_media.rs", "plugins/messaging/src/marks.rs", "crates/media/**", "plugins/speech/**"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/app_jobs.py"
+paths = ["plugins/messaging/src/app_server.rs", "plugins/messaging/src/app_wire.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/app_machine.py"
+paths = ["plugins/messaging/src/machines.rs", "plugins/messaging/src/app_server.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/app_machine_live.py"
+paths = ["plugins/messaging/src/machines.rs", "src/machines/**"]
+before = ["release"]
+needs = "Docker"
+
+[[test]]
+run = "python3 tests/app_resume.py"
+paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/app_server.rs", "src/launch.rs"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/app_mute_references.py"
+paths = ["src/mutes.rs", "plugins/messaging/src/references.rs", "plugins/messaging/src/app_server.rs"]
+before = ["release"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/sharing_app.py"
+paths = ["plugins/messaging/src/app_server/sharing.rs", "src/peers/**"]
+before = ["release"]
+needs = "Docker or Podman"
+
+[[test]]
+run = "cd web && bun run check"
+paths = ["web/**"]
+before = ["web"]
+
+[[test]]
+run = "cd web && bun run test"
+paths = ["web/**", "fixtures/app/**"]
+before = ["web"]
+
+[[test]]
+run = "cd web && bun run e2e"
+paths = ["web/**"]
+before = ["web"]
+needs = "Chrome"
+note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it too."
+
+[[test]]
+run = "swift test --package-path ios/Packages/MuxscopeKit"
+paths = ["ios/Packages/**", "fixtures/app/**"]
+needs = "Swift"
+note = "CI runs the app's tests and builds an unsigned IPA."
+
+# Claude (integrations/claude/AGENTS.md)
+
+[[test]]
+run = "python3 tests/claude_trust.py"
+paths = ["src/launch.rs", "src/claude_install.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_continue.py"
+paths = ["integrations/claude/hooks/continuation.js", "integrations/claude/hooks/bridge.js"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_subagent.py"
+paths = ["integrations/claude/hooks/bridge.js", "src/claude_bridge.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_rename.py"
+paths = ["integrations/claude/hooks/titles.js"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_reload.py"
+paths = ["integrations/claude/hooks/register.js", "integrations/claude/hooks/host.js", "src/claude_bridge.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_owner_note.py"
+paths = ["src/claude_install.rs", "integrations/claude/**", "integrations/skills/muxscope/**"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_held.py"
+paths = ["integrations/claude/hooks/bridge.js"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_approval.py"
+paths = ["integrations/claude/hooks/bridge.js", "src/claude_bridge.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_permission.py"
+paths = ["integrations/claude/hooks/bridge.js", "src/claude_bridge.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_background.py"
+paths = ["integrations/claude/hooks/bridge.js", "src/claude_bridge.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_usage.py"
+paths = ["integrations/claude/hooks/bridge.js", "src/claude_bridge.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_interrupt.py"
+paths = ["integrations/claude/hooks/bridge.js", "src/claude_bridge.rs"]
+before = ["release"]
+needs = "claude"
+
+# Hosts and keys (crates/host/AGENTS.md)
+
+[[test]]
+run = "python3 tests/no_tmux.py"
+paths = ["src/host.rs", "crates/host/**", "crates/tmux/**", "plugins/host-tmux/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/shortcuts.py"
+paths = ["plugins/shortcuts/**", "src/shortcut.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_keys.py"
+paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/shortcut.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/kitty_host.py"
+paths = ["crates/host/**", "src/host.rs", "src/shortcut.rs", "plugins/host-kitty/**", "plugins/host-tmux/**", "src/ui.rs"]
+before = ["release"]
+needs = "a Wayland or X11 display, not a lit monitor"
+
+[[test]]
+run = "python3 tests/kitty_input.py --to unix:/path/to/kitty.sock"
+paths = ["integrations/kitty.conf", "integrations/tmux-master.conf", "src/keys.rs", "src/preview.rs"]
+before = ["release"]
+needs = "an owned hidden Kitty loading only `integrations/kitty.conf`, launched with `TMUX` and `KITTY_*` unset"
+note = "Add `--socket` for the live tmux server."
+
+[[test]]
+run = "python3 tests/tmux_tabs.py"
+paths = ["plugins/host-tmux/src/labels.rs", "integrations/tmux-tabs.conf", "crates/ui-common/**"]
+before = ["release"]
+
+# HUDs and dictation
+
+[[test]]
+run = "python3 tests/tmux_hud_kitty.py"
+paths = ["plugins/hud-kitty/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/hyprland_panels.py"
+paths = ["plugins/hud/**", "crates/hyprland-ui/**"]
+before = ["release", "hud"]
+needs = "a Hyprland session"
+note = "`--snapshots DIR` keeps a picture of each card."
+
+[[test]]
+run = "python3 tests/dictation.py"
+paths = ["plugins/dictation/**", "plugins/dictation-hyprland/**", "crates/dictation/**", "crates/transcription/**", "plugins/speech/**"]
+before = ["release"]
+needs = "PipeWire"
+
+[[test]]
+run = "swift test --package-path plugins/dictation-macos"
+paths = ["plugins/dictation-macos/**"]
+needs = "Swift"
+note = "Its Core tests also run on Linux; the AppKit app builds only on a Mac."
+
+# People, sharing, machines, providers (docs/dev/people.md)
+
+[[test]]
+run = "python3 tests/sharing.py"
+paths = ["src/peers/**", "src/capabilities.rs", "src/connections.rs"]
+before = ["release"]
+needs = "Docker or Podman"
+
+[[test]]
+run = "python3 tests/tmux_sharing.py"
+paths = ["src/peers/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/instances.py"
+paths = ["src/instances/**", "src/person.rs", "src/tailnet.rs"]
+before = ["debug"]
+
+[[test]]
+run = "python3 tests/machines.py --runtime podman --people"
+paths = ["src/person.rs", "src/machines/**", "src/instances/**"]
+before = ["release"]
+needs = "Podman"
+
+[[test]]
+run = "python3 tests/machines.py"
+paths = ["src/machines/**", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/shared_tools.rs", "plugins/github/**"]
+before = ["release"]
+needs = "Docker or Podman"
+
+[[test]]
+run = "python3 tests/container_projects.py"
+paths = ["src/machines/**"]
+before = ["release"]
+needs = "Docker or Podman"
+
+[[test]]
+run = "python3 tests/tmux_machines.py"
+paths = ["src/machines/**", "src/machines_ui.rs"]
+before = ["release"]
+needs = "Docker or Podman"
+
+[[test]]
+run = "python3 tests/providers.py"
+paths = ["src/connections.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/github.py"
+paths = ["plugins/github/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/voice_people.py"
+paths = ["src/voice_share.rs", "src/capabilities.rs", "src/instances/**", "plugins/speech/**", "crates/voice/**"]
+before = ["release"]
+
+# Proxy and tailscale
+
+[[test]]
+run = "python3 tests/claude_proxy.py"
+paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/git_proxy.py"
+paths = ["plugins/claude-proxy/src/git*.rs", "plugins/claude-proxy/src/listen*.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/shared_tools.py"
+paths = ["src/shared_tools.rs", "src/shared_reload.rs", "src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/claude_shared.py"
+paths = ["src/shared_tools.rs", "src/shared_reload.rs", "src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "integrations/claude/hooks/bridge.js"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/tailscale.py"
+paths = ["plugins/tailscale/**", "src/tailnet.rs"]
+before = ["debug"]
+
+# Worker and plugins (docs/dev/worker.md)
+
+[[test]]
+run = "python3 tests/plugin_supervision.py"
+paths = ["src/plugins.rs", "src/control_server.rs", "crates/protocol/**", "docs/plugins.md"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/services.py"
+paths = ["src/services.rs", "src/scheduling.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/ntfy.py"
+paths = ["plugins/ntfy/**", "src/alerts.rs", "src/notifications.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/tmux_hub.py"
+paths = ["plugins/personal-hub/**", "src/schedule_dispatch.rs"]
+before = ["release"]
+
+[[test]]
+run = "python3 tests/install_binary.py"
+paths = ["install.sh"]

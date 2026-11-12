@@ -326,7 +326,7 @@ the turn, and a refused message is never replayed later.
 ## Development
 
 See [AGENTS.md](AGENTS.md) for the map and the rules every change keeps; it points to each
-area's rules and tests.
+area's rules and tests. `python3 tests/run.py --changed` lists the checks a change needs.
 
 ```sh
 cargo fmt --all --check
