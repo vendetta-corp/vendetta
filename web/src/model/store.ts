@@ -727,7 +727,14 @@ export class AppStore {
     else this.session.nudge();
   }
 
+  /** What modules outside the store keep of this pairing, forgotten as it ends. */
+  private unpairHooks: (() => void)[] = [];
+  onUnpair(forget: () => void) {
+    this.unpairHooks.push(forget);
+  }
+
   async unpair() {
+    for (const forget of this.unpairHooks) forget();
     if (this.pushEnabled) void webPush.unsubscribe().catch(() => {});
     this.pushEnabled = false;
     writeLocal("webPush", false);
