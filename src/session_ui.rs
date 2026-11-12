@@ -1,3 +1,5 @@
+//! The chooser's new-session dialog.
+
 use crate::host::{Hosts, validate_session};
 use crate::{
     dialog,

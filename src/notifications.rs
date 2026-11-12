@@ -1,3 +1,5 @@
+//! The resident worker: desktop alerts, what each alert pushes, and plugin lifetime and status.
+
 use crate::{
     config::Config,
     control_server::{Server, Supervision},

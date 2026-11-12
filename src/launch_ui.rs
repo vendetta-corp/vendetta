@@ -1,3 +1,5 @@
+//! The chooser's new-agent dialog: provider, model, effort, and team members.
+
 use crate::host::{Host, Hosts};
 use crate::{
     dialog,

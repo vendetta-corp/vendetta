@@ -1,3 +1,5 @@
+//! Exact agent control: the worker's agent, history, schedule, team, and canvas methods.
+
 use crate::{
     codex::{self, Agent, Discovered, Monitor, State},
     history,

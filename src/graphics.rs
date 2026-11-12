@@ -1,3 +1,5 @@
+//! Optional Kitty graphics; glyph fallbacks live in `crates/ui-common`.
+
 use ab_glyph::{Font, FontVec};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};

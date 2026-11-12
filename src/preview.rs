@@ -1,3 +1,5 @@
+//! The preview's terminal emulator and viewport scrolling.
+
 use ratatui::{layout::Rect, style::Style};
 use tui_term::{vt100, widget::Screen};
 

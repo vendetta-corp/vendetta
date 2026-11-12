@@ -1,3 +1,5 @@
+//! Keyboard shortcuts: every chooser action is routed through here, and help and footer keys come from it.
+
 use anyhow::{Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Deserializer, de::Error};

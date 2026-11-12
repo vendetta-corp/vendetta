@@ -1,3 +1,5 @@
+//! Exact-process native question and image IPC (with `integrations/.muxscope/interactive.ts`).
+
 use crate::prompts::Delivery;
 use crate::{codex::Agent, mcp_messages::ToolCall, media::Image, providers::commands::Reported};
 use anyhow::{Context, Result, anyhow, bail, ensure};

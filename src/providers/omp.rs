@@ -1,3 +1,5 @@
+//! omp: session roots and headers, resume arguments, transcript records, and progress.
+
 use super::info::{self, ContextUse, Info, Model, Records, Tokens};
 use super::{
     ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity, resume_session_file,

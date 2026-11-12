@@ -1,3 +1,5 @@
+//! Claude Code: session roots and headers, resume arguments, transcript records, and progress.
+
 use super::info::{self, ContextUse, Info, Limit, Model, Records, Tokens};
 use super::{ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity};
 use crate::mcp_messages::{

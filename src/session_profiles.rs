@@ -1,3 +1,5 @@
+//! Launch profiles: provider-tagged launch flags kept for a process across restore.
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{

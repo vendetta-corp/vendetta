@@ -1,3 +1,5 @@
+//! Bounded lifecycle journals, deduplication, server identity, and observed fallback.
+
 use crate::{
     codex::{Discovered, State, ranked_agents},
     hooks::HookState,

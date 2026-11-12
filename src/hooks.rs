@@ -1,3 +1,5 @@
+//! Observer integrations and status records (with `integrations/omp.ts`).
+
 use crate::codex::{State, ancestor, process_start, processes};
 use crate::history::Activity;
 use crate::providers::detect::{process_provider, python_entrypoint};

@@ -1,3 +1,5 @@
+//! Chooser registration and Master-key forwarding over the shared visibility records.
+
 use crate::{
     codex::process_start,
     host::{Host, Hosts, KeyPress, Viewport},

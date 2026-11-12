@@ -1,3 +1,5 @@
+//! Installing the native Claude Mod and its exact-root helper into Claude's folder.
+
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
