@@ -208,3 +208,11 @@ test("in a chat your messages sit on the right, and a long press on a message op
   await cdp.detach();
   await expect(page.getByRole("menuitem", { name: "Copy" })).toBeVisible();
 });
+
+test("a phone opens the calendar from the More menu, as on iOS", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "More" }).tap();
+  await page.getByRole("menuitem", { name: "Calendar" }).tap();
+  await expect(page).toHaveURL(/#\/tasks$/);
+  await expect(page.locator(".calendar")).toBeVisible();
+});
