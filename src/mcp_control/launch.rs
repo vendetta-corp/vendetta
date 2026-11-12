@@ -1,6 +1,7 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
+use muxscope_protocol::rpc::launch::{CreateAgent, Placement};
 
 pub(super) const METHODS: &[Method] = &[
     ("start_master", start_master),
@@ -76,7 +77,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
 }
 
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let mut args: Create = serde_json::from_value(arguments)?;
+    let mut args: CreateAgent = serde_json::from_value(arguments)?;
     crate::person::refuse_host("an agent")?;
     crate::machines::refuse_clone(&args.cwd)?;
     let provider = args.provider.take().unwrap_or_else(|| {
@@ -418,40 +419,6 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         json!({"target":receipt.target,"server_key":receipt.server_key,
             "launch_token":receipt.launch_token,"next":"Call list_agents after startup"}),
     )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Create {
-    provider: Option<String>,
-    cwd: String,
-    #[serde(default)]
-    project: String,
-    session_profile: Option<crate::session_profiles::Profile>,
-    #[serde(default)]
-    placement: Placement,
-    /// The terminal host, when not `[launch] host`.
-    host: Option<String>,
-    name: Option<String>,
-    /// The provider's model; its default when absent, or for an agent a
-    /// manager creates, `[harnesses.PROVIDER] team`'s.
-    model: Option<String>,
-    /// The provider's effort, as `model`.
-    effort: Option<String>,
-    /// Start a manager, briefed with its team and `task` once it takes input.
-    #[serde(default)]
-    manager: bool,
-    /// The conversations the new manager manages.
-    #[serde(default)]
-    members: Vec<String>,
-    /// The owner's request for the new manager.
-    task: Option<String>,
-    /// What the new manager's agents run with, by provider.
-    #[serde(default)]
-    team: BTreeMap<String, crate::harnesses::Choice>,
-    /// A first prompt for a new agent (not a manager, whose is `task`): sent
-    /// once it takes input, through `send_message`'s guards, never replayed.
-    prompt: Option<String>,
 }
 
 /// The longest request a new manager's brief carries.

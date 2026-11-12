@@ -112,13 +112,7 @@ impl Rect {
 /// The heights a client draws windows at, by key; the rest are `WINDOW_H`.
 pub(crate) type Heights = HashMap<String, i32>;
 
-/// A window's height in rows, as a client draws it.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Size {
-    pub key: String,
-    pub h: i32,
-}
+pub(crate) use muxscope_protocol::rpc::canvas::{Move, Size};
 
 /// The heights clients ask for, each kept to `MIN_H`–`MAX_H`.
 pub(crate) fn heights(sizes: &[Size]) -> Result<Heights> {
@@ -899,14 +893,6 @@ fn set_color(saved: &mut Saved, project: &str, color: u32, now_ms: i64) -> bool 
             true
         }
     }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Move {
-    pub key: String,
-    pub x: i32,
-    pub y: i32,
 }
 
 /// Reads the saved offsets and colors under their lock, lets `change` edit

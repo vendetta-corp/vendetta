@@ -16,6 +16,11 @@ use crossterm::{
     execute,
 };
 use muxscope_protocol::Provider;
+use muxscope_protocol::rpc::{
+    Request,
+    deletions::{DeleteHistory, DeleteSelection},
+    launch::ResumeAgent,
+};
 use muxscope_ui_common::team;
 use ratatui::{
     prelude::*,
@@ -2741,7 +2746,7 @@ fn deletion_request(
     machine_plan: Option<&serde_json::Value>,
 ) -> Result<(&'static str, serde_json::Value)> {
     match machine_plan {
-        Some(plan) => Ok(("delete_history", serde_json::json!({ "plan": plan }))),
+        Some(plan) => Ok((<DeleteHistory>::METHOD, DeleteHistory { plan }.params()?)),
         None => {
             anyhow::ensure!(
                 !deletion
@@ -2750,7 +2755,10 @@ fn deletion_request(
                     .any(|(entry, _)| crate::machines_ui::is_handle(entry.pid)),
                 "A machine's conversation is deleted on its own, inside its machine; select it alone."
             );
-            Ok(("delete_selection", serde_json::json!({ "plan": deletion })))
+            Ok((
+                <DeleteSelection>::METHOD,
+                DeleteSelection { plan: deletion }.params()?,
+            ))
         }
     }
 }
@@ -2762,7 +2770,7 @@ fn restore(
 ) -> Result<TerminalRef> {
     let server = crate::server::shared(socket)?;
     let id = history_id(&server, entry)?;
-    let receipt = server.call("resume_agent", serde_json::json!({"id": id}))?;
+    let receipt = server.request(&ResumeAgent { id })?;
     restored(&receipt, |key| {
         crate::machines_ui::focus(socket, server_key, key)
     })
@@ -2774,7 +2782,7 @@ fn restore(
 fn resume_shared(socket: &std::path::Path, entry: &crate::history::Entry) -> Result<()> {
     let server = crate::server::shared(socket)?;
     let id = history_id(&server, entry)?;
-    server.call("resume_agent", serde_json::json!({"id": id}))?;
+    server.request(&ResumeAgent { id })?;
     Ok(())
 }
 

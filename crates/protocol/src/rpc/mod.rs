@@ -4,7 +4,10 @@
 //! cannot read, from a worker of another build, is left out.
 
 pub mod agents;
+pub mod canvas;
 pub mod conversation;
+pub mod deletions;
+pub mod launch;
 pub mod schedules;
 pub mod teams;
 

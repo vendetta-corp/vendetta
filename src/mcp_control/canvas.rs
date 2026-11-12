@@ -1,6 +1,7 @@
 //! The owner's dashboard and the canvas.
 
 use super::*;
+use muxscope_protocol::rpc::canvas::{Canvas, CanvasColor, CanvasMove, CanvasTidy};
 
 pub(super) const METHODS: &[Method] = &[
     ("overview", overview),
@@ -63,7 +64,7 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
 /// window in its project's frame, where the owner left it.
 fn canvas(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: CanvasArgs = serde_json::from_value(arguments)?;
+    let args: Canvas = serde_json::from_value(arguments)?;
     let heights = crate::canvas::heights(&args.sizes)?;
     let mut parts = control.canvas_windows(args.exited)?;
     control.peek([&mut parts.windows]);
@@ -82,7 +83,7 @@ fn canvas(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
 
 fn canvas_move(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: CanvasMoves = serde_json::from_value(arguments)?;
+    let args: CanvasMove = serde_json::from_value(arguments)?;
     let heights = crate::canvas::heights(&args.sizes)?;
     let parts = control.canvas_windows(args.exited)?;
     crate::canvas::r#move(
@@ -128,39 +129,3 @@ fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<V
 
 /// How long the overview waits for the Personal Hub's tasks.
 const OVERVIEW_TASKS: std::time::Duration = std::time::Duration::from_secs(20);
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CanvasMoves {
-    moves: Vec<crate::canvas::Move>,
-    #[serde(default)]
-    sizes: Vec<crate::canvas::Size>,
-    #[serde(default)]
-    exited: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CanvasArgs {
-    #[serde(default)]
-    sizes: Vec<crate::canvas::Size>,
-    #[serde(default)]
-    exited: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CanvasTidy {
-    #[serde(default)]
-    exited: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CanvasColor {
-    project: String,
-    color: u32,
-    /// Whose shared project, for a frame another person's project draws.
-    #[serde(default)]
-    person: Option<String>,
-}

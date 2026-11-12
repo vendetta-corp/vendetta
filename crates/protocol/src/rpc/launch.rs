@@ -1,0 +1,85 @@
+//! Creating and resuming agents.
+
+use super::{Request, off, requests};
+use crate::Profile;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+requests! {
+    /// Resumes a history entry's conversation.
+    ResumeAgent = "resume_agent" {id};
+}
+
+/// Where a new agent starts: a tmux Agents window, or a new terminal window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Placement {
+    #[default]
+    Tmux,
+    Terminal,
+}
+
+/// A launch's model and effort; `None` leaves the provider's own default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Choice {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+impl Choice {
+    pub fn is_empty(&self) -> bool {
+        self.model.is_none() && self.effort.is_none()
+    }
+}
+
+/// Starts an agent on this worker's host or one of its machines.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAgent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_profile: Option<Profile>,
+    #[serde(default)]
+    pub placement: Placement,
+    /// The terminal host, when not `[launch] host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The provider's model; its default when absent, or for an agent a
+    /// manager creates, `[harnesses.PROVIDER] team`'s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The provider's effort, as `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Start a manager, briefed with its team and `task` once it takes input.
+    #[serde(default, skip_serializing_if = "off")]
+    pub manager: bool,
+    /// The conversations the new manager manages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// The owner's request for the new manager.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// What the new manager's agents run with, by provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub team: BTreeMap<String, Choice>,
+    /// A first prompt for a new agent (not a manager, whose is `task`): sent
+    /// once it takes input, through `send_message`'s guards, never replayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
+impl Request for CreateAgent {
+    const METHOD: &'static str = "create_agent";
+    type Reply = Value;
+}

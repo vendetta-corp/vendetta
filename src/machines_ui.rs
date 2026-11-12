@@ -309,7 +309,7 @@ pub(crate) fn plan_deletion(tmux_socket: &std::path::Path, process_key: &str) ->
         .and_then(|value| value["id"].as_str())
         .context("This conversation is no longer in the worker's history")?
         .to_owned();
-    server.call("plan_history_deletion", json!({ "id": id }))
+    server.request(&muxscope_protocol::rpc::deletions::PlanHistoryDeletion { id })
 }
 
 /// A machine agent's visible screen, from the worker's `screen`, for the
