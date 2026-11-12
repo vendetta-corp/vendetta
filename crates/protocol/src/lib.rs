@@ -24,7 +24,7 @@ mod watchdog;
 mod wire;
 
 pub use agent::{
-    AgentInfo, Machine, MachineState, Placement, ShareGiven, Shared, SharedState, State,
+    AgentInfo, Declared, Machine, MachineState, Placement, ShareGiven, Shared, SharedState, State,
 };
 
 /// Marks a provider process Muxscope itself runs for a utility task, such as

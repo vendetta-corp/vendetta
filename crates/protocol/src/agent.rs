@@ -45,11 +45,18 @@ pub struct Placement {
     pub window_name: String,
 }
 
-/// The fields of a `list_agents` entry that presentation plugins read. Other
-/// fields are ignored; fields added later default when an older core omits them.
+/// A `list_agents` entry, as every client reads it. Other fields are ignored;
+/// fields added later default when an older core omits them, and an optional
+/// part a client cannot read, from a worker of another build, is left out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentInfo {
+    /// Its handle, valid only on the connection that listed it.
+    #[serde(default)]
+    pub id: String,
     pub provider: Provider,
+    /// The provider's session; empty until the provider names one.
+    #[serde(default)]
+    pub session_id: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -67,7 +74,9 @@ pub struct AgentInfo {
     pub updated_ms: i64,
     #[serde(default)]
     pub tmux_session_id: String,
-    #[serde(default)]
+    /// Shown in a pane Muxscope launched; unknown counts as managed, for the
+    /// worker to decide.
+    #[serde(default = "unknown_is_managed")]
     pub managed: bool,
     #[serde(default)]
     pub pane_index: u32,
@@ -94,11 +103,75 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Machine>,
     /// Another person shares it with this one; absent for one's own agents.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub shared: Option<Shared>,
     /// Who this person shares it with; empty for an unshared or received one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub shares: Vec<ShareGiven>,
+    #[serde(default)]
+    pub cwd: std::path::PathBuf,
+    /// It asks a question the owner has not answered.
+    #[serde(default)]
+    pub question_pending: bool,
+    /// Its provider has reported nothing since it started.
+    #[serde(default)]
+    pub starting: bool,
+    /// The launch that started it, while its pane is Muxscope's.
+    #[serde(default)]
+    pub launch_token: Option<String>,
+    /// The terminal host that shows it.
+    #[serde(default)]
+    pub server_key: Option<String>,
+    /// The owner keeps its conversation from auto-delete.
+    #[serde(default)]
+    pub kept: bool,
+    /// It reloads for the admin's new tools once idle.
+    #[serde(default)]
+    pub reload_pending: bool,
+    /// When auto-delete will remove its stopped conversation.
+    #[serde(default)]
+    pub deletes_ms: Option<i64>,
+    /// Its turn, running or the one that ended last, is quiet: its final
+    /// reply and progress notify no one.
+    #[serde(default)]
+    pub quiet: bool,
+    /// The project file that declares it.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub declared: Option<Declared>,
+}
+
+fn unknown_is_managed() -> bool {
+    true
+}
+
+/// The `muxscope.toml` that declares an agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Declared {
+    /// The project folder.
+    pub folder: String,
+    /// Its id in the file.
+    pub id: String,
+    #[serde(default, deserialize_with = "crate::rpc::lenient")]
+    pub paused: bool,
+    /// Why it failed: `crash_loop` or `start_uncertain`.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub failed: Option<String>,
 }
 
 /// Whether the sharer's worker answers.
@@ -160,12 +233,21 @@ pub enum MachineState {
 #[serde(default)]
 pub struct Machine {
     pub name: String,
+    /// One this client does not know reads unreachable.
+    #[serde(deserialize_with = "unknown_unreachable")]
     pub state: MachineState,
     pub pid: u32,
     pub pane: String,
     pub window: String,
     pub session: String,
     pub host_pane: Option<String>,
+}
+
+fn unknown_unreachable<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<MachineState, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or(MachineState::Unreachable))
 }
 
 impl AgentInfo {

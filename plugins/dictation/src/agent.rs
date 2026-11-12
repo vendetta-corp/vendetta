@@ -5,12 +5,13 @@
 //! agent, found by its conversation, or to Master.
 use anyhow::{Result, bail};
 use muxscope_dictation::{Recipient, Taken, kept::Destination};
-use muxscope_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
+use muxscope_protocol::rpc::{
+    agents::ListAgents,
+    conversation::{Origin, OriginKind, SendMessage},
+};
 use muxscope_protocol::{Client, InputBlockReason, State};
 use muxscope_ui_common::plugin::control_socket;
 use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
-use serde::Deserialize;
-use serde_json::json;
 use std::{
     collections::BTreeSet,
     sync::{
@@ -28,29 +29,13 @@ const SUBMIT: Duration = Duration::from_secs(15);
 /// How often the agents' states are read again while the text is transcribed.
 const WATCH: Duration = Duration::from_secs(1);
 
-#[derive(Clone, Deserialize)]
-struct Agent {
-    /// Valid only on the connection that listed it.
-    id: String,
-    pid: u32,
-    #[serde(default)]
-    pane: String,
-    #[serde(default)]
-    project: String,
-    #[serde(default)]
-    title: String,
-    #[serde(default)]
-    provider: String,
-    #[serde(default)]
-    state: State,
-    #[serde(default)]
-    conversation_key: String,
-    #[serde(default)]
-    process_key: String,
-}
+/// A listed agent; its `id` is valid only on the connection that listed it.
+type Agent = muxscope_protocol::AgentInfo;
 
 type Pick = Result<Option<(Agent, String)>, String>;
 
+// One per recording: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 enum Choice {
     /// No focus was reported yet.
     Unfocused,
@@ -328,15 +313,10 @@ impl Recipient for Target {
 }
 
 fn list(client: &Client) -> Result<Vec<Agent>, String> {
-    let reply = client
-        .call_timeout("list_agents", json!({}), PICK)
-        .map_err(|error| format!("Could not list the agents: {error:#}"))?;
-    Ok(reply["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|agent| serde_json::from_value(agent.clone()).ok())
-        .collect())
+    client
+        .request_timeout(&ListAgents {}, PICK)
+        .map(|listed| listed.agents)
+        .map_err(|error| format!("Could not list the agents: {error:#}"))
 }
 
 /// The one agent shown in the window of `pid`: in the active pane of the
@@ -399,11 +379,15 @@ fn last_used<'a>(agents: &'a [Agent], clients: &[(u32, &str, u64)]) -> Vec<&'a A
 /// Short enough for the overlay.
 fn name(agent: &Agent) -> String {
     const MAX: usize = 48;
-    let name = [&agent.title, &agent.project, &agent.provider]
-        .into_iter()
-        .map(|name| name.trim())
-        .find(|name| !name.is_empty())
-        .unwrap_or("the agent");
+    let name = [
+        agent.title.as_str(),
+        agent.project.as_str(),
+        agent.provider.as_str(),
+    ]
+    .into_iter()
+    .map(|name| name.trim())
+    .find(|name| !name.is_empty())
+    .unwrap_or("the agent");
     if name.chars().count() <= MAX {
         return name.into();
     }
@@ -429,6 +413,7 @@ fn prompt(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn prompts_keep_only_newlines_and_tabs() {
@@ -440,16 +425,10 @@ mod tests {
 
     #[test]
     fn with_no_terminal_focused_the_last_used_clients_agent_is_picked() {
-        let agent = |id: &str, pane: &str| Agent {
-            id: id.into(),
-            pid: 1,
-            pane: pane.into(),
-            project: "p".into(),
-            title: String::new(),
-            provider: "codex".into(),
-            state: State::Idle,
-            conversation_key: String::new(),
-            process_key: String::new(),
+        let agent = |id: &str, pane: &str| -> Agent {
+            serde_json::from_value(json!({"id": id, "pid": 1, "pane": pane, "project": "p",
+                "provider": "codex", "state": "idle"}))
+            .unwrap()
         };
         let agents = [agent("a1", "%1"), agent("a2", "%2")];
         let clients = [(10, "%1", 100), (11, "%2", 300), (12, "%3", 200)];
@@ -465,17 +444,9 @@ mod tests {
 
     #[test]
     fn agents_are_named_by_title_then_project() {
-        let mut agent = Agent {
-            id: "a1".into(),
-            pid: 1,
-            pane: "%1".into(),
-            project: "muxscope".into(),
-            title: " ".into(),
-            provider: "codex".into(),
-            state: State::Running,
-            conversation_key: String::new(),
-            process_key: String::new(),
-        };
+        let mut agent: Agent = serde_json::from_value(json!({"id": "a1", "pid": 1, "pane": "%1",
+            "project": "muxscope", "title": " ", "provider": "codex", "state": "running"}))
+        .unwrap();
         assert_eq!(name(&agent), "muxscope");
         agent.title = "Fix the overlay".into();
         assert_eq!(name(&agent), "Fix the overlay");

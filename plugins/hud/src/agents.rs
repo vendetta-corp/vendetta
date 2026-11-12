@@ -209,6 +209,18 @@ mod tests {
             machine: None,
             shared: None,
             shares: Vec::new(),
+            id: String::new(),
+            session_id: String::new(),
+            cwd: Default::default(),
+            question_pending: false,
+            starting: false,
+            launch_token: None,
+            server_key: None,
+            kept: false,
+            reload_pending: false,
+            deletes_ms: None,
+            quiet: false,
+            declared: None,
         }
     }
 
