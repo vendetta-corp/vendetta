@@ -3,10 +3,11 @@
 //! field it does not know; a client reads an answer leniently, so a field it
 //! cannot read, from a worker of another build, is left out.
 
+pub mod agents;
 pub mod teams;
 
 use anyhow::Result;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 /// One worker method's arguments.
@@ -31,3 +32,29 @@ where
     let value = <Value as serde::Deserialize>::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
+
+/// The arguments of every method that takes only an agent's or an entry's
+/// handle, as the worker reads them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Id {
+    pub id: String,
+}
+
+/// Request types for methods that take no arguments, or only a handle.
+macro_rules! requests {
+    ($($(#[$doc:meta])* $name:ident = $method:literal {$($field:ident)?};)*) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name {
+            $(pub $field: String,)?
+        }
+
+        impl $crate::rpc::Request for $name {
+            const METHOD: &'static str = $method;
+            type Reply = serde_json::Value;
+        }
+    )*};
+}
+pub(crate) use requests;
