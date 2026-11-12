@@ -7,7 +7,8 @@ import {
   type ButtonAction,
   type Provider,
   type ProviderEntry,
-  type ProviderFlow,
+  type ConnectFlow,
+  UPDATE_NOTE,
   type ProviderItem,
   type ProviderSymbol,
   SEARCH_AFTER,
@@ -19,12 +20,12 @@ import {
   flowOf,
   iconSymbol,
   parseProviderItems,
-  remaining,
+  expiry,
   statusLine,
   statusTone,
 } from "../kit/providers";
 import { relative } from "../kit/time";
-import { store, useApp } from "../model/store";
+import { type RequestOutcome, store, useApp } from "../model/store";
 import { Button, SectionLabel, Spinner, Switch, cx } from "./common";
 
 const SYMBOLS: Record<ProviderSymbol, ComponentType<{ size?: number; "aria-hidden"?: boolean }>> = {
@@ -103,7 +104,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
           </Button>
         ))}
       </div>
-      {flow && <Flow provider={provider} kind={flow.kind} flow={flow.flow} call={call} />}
+      {flow && <Flow provider={provider} flow={flow} call={call} />}
       {!!provider.items?.length && <ProviderEntries entries={provider.items} label={provider.name} />}
       {refusal && (
         <p className="small tone-alarm-text provider__refusal" role="alert">
@@ -211,52 +212,55 @@ function useNow(on: boolean): number {
   return now;
 }
 
-function Flow({ provider, kind, flow, call }: { provider: Provider; kind: string; flow: ProviderFlow; call: (action: string, args?: Record<string, unknown>) => Promise<unknown> }) {
+function Flow({ provider, flow, call }: { provider: Provider; flow: ConnectFlow; call: (action: string, args?: Record<string, unknown>) => Promise<RequestOutcome> }) {
   const busy = useApp((s) => s.providerBusy);
   const [secret, setSecret] = useState("");
-  const now = useNow(flow.expires_ms !== undefined);
-  const cancel = provider.actions.includes("cancel") && (
+  const timed = (flow.kind === "device_code" || flow.kind === "open_url") && flow.expiresMs !== undefined;
+  const now = useNow(timed);
+  // Cancel always shows, as on iOS: a flow is never a dead end.
+  const cancel = (
     <Button size="sm" variant="ghost" busy={busy.has(`${provider.id}:cancel`)} onClick={() => void call("cancel")}>
       Cancel
     </Button>
   );
-  const open = flow.url && (
-    <a className="btn btn--secondary btn--sm" href={flow.url} target="_blank" rel="noopener noreferrer">
-      <ExternalLink size={14} aria-hidden /> Open {new URL(flow.url, location.href).host}
+  const open = (url: URL) => (
+    <a className="btn btn--primary btn--sm" href={url.href} target="_blank" rel="noopener noreferrer">
+      <ExternalLink size={14} aria-hidden /> Open {url.host || "the page"}
     </a>
   );
-  const expiry = flow.expires_ms !== undefined && (
+  const left = expiry(flow, now);
+  const expiryText = left && (
     <span className="small muted mono" aria-label="Time left">
-      {remaining(flow.expires_ms, now)}
+      {left}
     </span>
   );
-  if (kind === "device_code")
+  if (flow.kind === "device_code")
     return (
       <div className="provider-flow" aria-label={`Connect ${provider.name}`}>
-        <span className="small muted">Enter this code on the page that opens:</span>
+        <span className="small muted">Enter this code at {flow.url.host}:</span>
         <div className="provider-flow__code">
           <code className="mono">{flow.code}</code>
-          <Button size="sm" variant="ghost" label="Copy code" icon={<Copy size={14} />} onClick={() => void navigator.clipboard?.writeText(flow.code ?? "").then(() => store.showToast("Code copied"))} />
-          {expiry}
+          <Button size="sm" variant="ghost" label="Copy code" icon={<Copy size={14} />} onClick={() => void navigator.clipboard?.writeText(flow.code).then(() => store.showToast("Copied the code"))} />
         </div>
         <div className="provider-flow__actions">
-          {open}
+          {open(flow.url)}
           {cancel}
         </div>
+        {expiryText}
       </div>
     );
-  if (kind === "open_url")
+  if (flow.kind === "open_url")
     return (
       <div className="provider-flow" aria-label={`Connect ${provider.name}`}>
-        <span className="small muted">Finish connecting on the page that opens. This updates by itself.</span>
+        <span className="small muted">Finish connecting at {flow.url.host}, then come back.</span>
         <div className="provider-flow__actions">
-          {open}
-          {expiry}
+          {open(flow.url)}
           {cancel}
         </div>
+        {expiryText}
       </div>
     );
-  if (kind === "secret")
+  if (flow.kind === "secret")
     return (
       <form
         className="provider-flow"
@@ -264,16 +268,16 @@ function Flow({ provider, kind, flow, call }: { provider: Provider; kind: string
         onSubmit={async (e) => {
           e.preventDefault();
           if (!secret) return;
-          await call("submit", { secret });
-          // Never kept here once sent.
-          setSecret("");
+          // The field forgets the secret once the provider takes it; a refusal leaves it to fix.
+          const outcome = await call("submit", { secret });
+          if (outcome.kind === "done") setSecret("");
         }}
       >
         <label className="field">
-          <span className="field__label">{flow.label ?? "Secret"}</span>
-          <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={flow.placeholder} autoComplete="off" spellCheck={false} className="mono" />
-          {flow.help_url && (
-            <a className="field__help" href={flow.help_url} target="_blank" rel="noopener noreferrer">
+          <span className="field__label">{flow.label}</span>
+          <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={flow.placeholder ?? flow.label} autoComplete="off" spellCheck={false} className="mono" />
+          {flow.helpUrl && (
+            <a className="field__help" href={flow.helpUrl.href} target="_blank" rel="noopener noreferrer">
               Where to find it <ExternalLink size={12} aria-hidden />
             </a>
           )}
@@ -288,7 +292,7 @@ function Flow({ provider, kind, flow, call }: { provider: Provider; kind: string
     );
   return (
     <div className="provider-flow" aria-label={`Connect ${provider.name}`}>
-      <span className="small muted">Update the app to connect this.</span>
+      <span className="small muted">{UPDATE_NOTE}</span>
       <div className="provider-flow__actions">{cancel}</div>
     </div>
   );
