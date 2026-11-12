@@ -313,8 +313,8 @@ test("attaches photos by dropping or pasting files", async ({ page }) => {
     canvas.getContext("2d")!.fillRect(0, 0, 40, 30);
     return canvas.toDataURL("image/png").split(",")[1];
   });
-  await page.locator("input[type=file][accept='image/*']").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
-  await page.locator("input[type=file][accept='image/*']").setInputFiles({ name: "b.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await page.locator("input[type=file][accept='image/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await page.locator("input[type=file][accept='image/*']:not([capture])").setInputFiles({ name: "b.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
   await expect(page.locator(".tray__item")).toHaveCount(2);
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.locator(".message--owner .images .tile")).toHaveCount(2);
@@ -390,7 +390,7 @@ test("adds to the queue with Ctrl+Enter", async ({ page }) => {
   await open(page, "#/topic/t1");
   await page.getByLabel("Message", { exact: true }).fill("after this turn");
   await page.keyboard.press("Control+Enter");
-  await expect(page.locator(".queue-bar")).toContainText("1 queued");
+  await expect(page.locator(".working__queue")).toContainText("1 queued");
 });
 
 test("a page's reply from full size sends it, keeps the page open, and leaves the draft", async ({ page }) => {
