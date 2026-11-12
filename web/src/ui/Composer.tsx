@@ -1,6 +1,7 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
 import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
 import { displayName } from "../kit/chatState";
 import { type Mention, insertMention, mentionMatches, mentionRefs, typingMention } from "../kit/mentions";
@@ -493,6 +494,23 @@ export function Composer({
   useEffect(() => {
     if (replyTo) field.current?.focus();
   }, [replyTo]);
+  // Pasted photos and files attach as picked ones do, pasted in the field or anywhere in
+  // the chat outside other inputs and dialogs; text pasted with them still goes in the field.
+  const attachedCount = useRef(0);
+  attachedCount.current = attachments.length;
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const el = field.current;
+      if (!el || event.defaultPrevented || !event.clipboardData || !pasteReaches(event.target, el)) return;
+      const pasted = readPaste(event.clipboardData);
+      if (!pasted.files.length) return;
+      if (!pasted.text || event.target !== el) event.preventDefault();
+      if (event.target !== el) el.focus();
+      void prepareFiles(pasted.files, attachedCount.current).then((prepared) => setAttachments((a) => [...a, ...prepared].slice(0, MAX_ATTACHMENTS)));
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
@@ -628,13 +646,6 @@ export function Composer({
                   else send();
                 }
                 if (event.key === "Escape" && replyTo) setReplyTo(undefined);
-              }}
-              onPaste={async (event) => {
-                const pasted = [...event.clipboardData.files];
-                if (!pasted.length) return;
-                event.preventDefault();
-                const prepared = await prepareFiles(pasted, attachments.length);
-                setAttachments((a) => [...a, ...prepared]);
               }}
             />
             {!running && !simple && <ComposerModes topic={topic} />}
