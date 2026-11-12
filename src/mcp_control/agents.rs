@@ -1,0 +1,580 @@
+//! Listing, reading, naming, waiting on, and closing agents; history listings; project items.
+
+use super::*;
+
+pub(super) const METHODS: &[Method] = &[
+    ("process_replaced", process_replaced),
+    ("process_gone", process_gone),
+    ("screen", screen),
+    ("launch_options", launch_options),
+    ("list_tmux_sessions", list_tmux_sessions),
+    ("list_agents", list_agents),
+    ("read_agent", read_agent),
+    ("rename_agent", rename_agent),
+    ("agent_info", agent_info),
+    ("agent_commands", agent_commands),
+    ("idle_agent_status", idle_agent_status),
+    ("close_idle_agent", close_idle_agent),
+    ("close_agent", close_agent),
+    ("bind_session_profile", bind_session_profile),
+    ("project_files", project_files),
+    ("trust_project", project_item),
+    ("start_declared", project_item),
+    ("approve_project_item", project_item),
+    ("wait_for_agent", wait_for_agent),
+    ("list_history", list_history),
+];
+
+fn process_replaced(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: ProcessReplaced = serde_json::from_value(arguments)?;
+    Ok(json!({"replaced":replaced_process_exited(&args.previous, &args.current)}))
+}
+
+/// Whether an exact process is proven gone, for a chat whose agent
+/// and history are: never inferred from its absence from listings.
+fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let process_key = arguments["process_key"]
+        .as_str()
+        .context("Missing process_key")?;
+    let (gone, project_removed) = super::process_gone(process_key)?;
+    Ok(json!({"gone": gone, "project_removed": project_removed}))
+}
+
+/// Untrusted terminal output, for clients that draw it themselves.
+fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: Id = serde_json::from_value(arguments)?;
+    let (pane, _) = control.resolve_recent(&args.id)?;
+    let pane = pane.context(InputBlockReason::NoTerminal)?;
+    let screen = control.host.screen(&pane)?;
+    control.still(&args.id)?;
+    let mut value = crate::screen::runs(&screen);
+    value["id"] = json!(args.id);
+    Ok(value)
+}
+
+/// What creating an agent offers: providers, models, and efforts.
+fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    Ok(crate::harnesses::options())
+}
+
+fn list_tmux_sessions(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    Ok(json!({"sessions": control.discover_sessions()?}))
+}
+
+fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    let (_, panes) = control.snapshot()?;
+    let mut agents = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // A linked window shows one pane in several sessions.
+    let mut placements = std::collections::HashMap::<_, Vec<Value>>::new();
+    for pane in panes.iter().filter(|pane| !pane.dead) {
+        for agent in &pane.agents {
+            placements
+                .entry((pane.server.as_str(), pane.id.as_str(), agent.pid))
+                .or_default()
+                .push(json!({"tmux_session_id":pane.session,
+                        "project":pane.project(),"window_index":pane.window_index,
+                        "window_name":pane.window_name}));
+        }
+    }
+    for pane in &panes {
+        if pane.dead {
+            continue;
+        }
+        for agent in &pane.agents {
+            if !seen.insert((pane.server.clone(), pane.id.clone(), agent.pid)) {
+                continue;
+            }
+            let identity = Control::identity(Some(pane), agent);
+            if identity.start.is_empty() || identity.pane_start.is_empty() {
+                continue;
+            }
+            let id = control.handle(identity.clone());
+            let mut described = Control::describe(&id, Some(pane), agent, &identity);
+            let mut sessions = placements
+                .remove(&(pane.server.as_str(), pane.id.as_str(), agent.pid))
+                .unwrap_or_default();
+            sessions.sort_by_key(|placement| {
+                placement["tmux_session_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            });
+            described["sessions"] = Value::Array(sessions);
+            agents.push(described);
+        }
+    }
+    for found in std::mem::take(&mut control.unplaced) {
+        let identity = Control::identity(None, &found.agent);
+        if identity.start.is_empty() {
+            continue;
+        }
+        let id = control.handle(identity.clone());
+        let mut described = Control::describe(&id, None, &found.agent, &identity);
+        described["sessions"] = json!([]);
+        agents.push(described);
+    }
+    place_in_teams(&mut agents);
+    crate::project_file::mark(&mut agents);
+    crate::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
+    Ok(json!({"agents":agents}))
+}
+
+fn read_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: Read = serde_json::from_value(arguments)?;
+    let lines = args.lines.unwrap_or(200);
+    ensure!(
+        (1..=2000).contains(&lines),
+        "lines must be between 1 and 2000"
+    );
+    let (pane, _) = control.resolve_recent(&args.id)?;
+    // An agent outside tmux has no terminal to read, but its
+    // readiness is still known from its native state.
+    let text = match pane {
+        Some(pane) => {
+            let text = control.host.capture(&pane, lines)?;
+            control.still(&args.id)?;
+            text
+        }
+        None if args.check_input => String::new(),
+        None => bail!(InputBlockReason::NoTerminal),
+    };
+    // Limit both history lines and unusually wide terminal output.
+    let mut text = text.lines().rev().take(lines as usize).collect::<Vec<_>>();
+    text.reverse();
+    let text = text.join("\n");
+    let mut start = text.len().saturating_sub(256 * 1024);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let mut result =
+        json!({"id":args.id,"text":&text[start..],"truncated":start > 0,"untrusted":true});
+    if args.check_input {
+        let reason = control.prompt_preflight(&args.id, true, false).err();
+        result["input_ready"] = json!(reason.is_none());
+        result["input_blocked_reason"] = json!(reason);
+    }
+    Ok(result)
+}
+
+fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: Rename = serde_json::from_value(arguments)?;
+    let conversation = match (args.id, args.conversation_key) {
+        (Some(id), None) => control.message_target(&id)?.2,
+        (None, Some(key)) => {
+            ensure!(control.known_conversation(&key)?, "Unknown conversation");
+            key
+        }
+        _ => bail!("Give either id or conversation_key"),
+    };
+    ensure!(
+        !control.master_conversation(&conversation)?,
+        "The Master is always called {MASTER}"
+    );
+    ensure!(
+        crate::project_file::declared(&conversation).is_none(),
+        "named_in_file: its project's muxscope.toml names it; rename it there"
+    );
+    let name = crate::names::set(&conversation, &args.name)?;
+    // The owner named it: no prompt of theirs names it after this.
+    if crate::teams::current().is_unnamed(&conversation) {
+        let _ = crate::teams::update(|teams| {
+            teams.set_unnamed(&conversation, false);
+            Ok(())
+        });
+    }
+    Ok(json!({"conversation_key":conversation,"name":name}))
+}
+
+fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: AgentInfo = serde_json::from_value(arguments)?;
+    let (provider, session_id, conversation, hint) = match (&args.id, args.conversation_key) {
+        (Some(id), None) => control.message_target(id)?,
+        (None, Some(key)) => {
+            let (provider, session_id, hint) = control.conversation(&key)?;
+            (provider, session_id, key, hint)
+        }
+        _ => bail!("Give either id or conversation_key"),
+    };
+    let (mut info, path) = crate::providers::info::read(&provider, &session_id, hint.as_deref())?;
+    // A Claude account's limits are as current as its live sessions'
+    // newest reading, however the conversation is named.
+    if Provider::parse(&provider) == Some(Provider::Claude) {
+        match args
+            .id
+            .clone()
+            .or_else(|| control.live_handle(&conversation))
+        {
+            Some(id) => control.live_usage(&id, &mut info),
+            None => {
+                if let Some(config) = path
+                    .as_deref()
+                    .and_then(crate::providers::claude::config_root)
+                {
+                    for reading in control.account_readings(&config, None) {
+                        crate::providers::claude::merge_limits(
+                            &mut info.limits,
+                            crate::providers::claude::live_limits(&reading),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if let (Some(id), Some(path)) = (&args.id, path) {
+        control.transcript_paths.insert(id.clone(), path);
+    }
+    let mut value = serde_json::to_value(info)?;
+    value["id"] = json!(args.id);
+    value["conversation_key"] = json!(conversation);
+    Ok(value)
+}
+
+fn agent_commands(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: AgentInfo = serde_json::from_value(arguments)?;
+    let (conversation, recorded) = match (&args.id, args.conversation_key) {
+        (Some(id), None) => (
+            control.message_target(id)?.2,
+            control.archives.get(id).cloned(),
+        ),
+        (None, Some(key)) => (key, None),
+        _ => bail!("Give either id or conversation_key"),
+    };
+    let mut value = serde_json::to_value(control.commands(&conversation, recorded)?)?;
+    value["id"] = json!(args.id);
+    value["conversation_key"] = json!(conversation);
+    Ok(value)
+}
+
+fn idle_agent_status(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: Id = serde_json::from_value(arguments)?;
+    Ok(control.idle_agent_status(&args.id))
+}
+
+fn close_idle_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: CloseIdle = serde_json::from_value(arguments)?;
+    control.close_idle_agent(args)
+}
+
+fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: Close = serde_json::from_value(arguments)?;
+    control.close_agent(&args.id, args.guard_state)
+}
+
+fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: BindSessionProfile = serde_json::from_value(arguments)?;
+    args.session_profile.validate()?;
+    let (_, agent) = control.resolve(&args.id)?;
+    ensure!(
+        agent.provider == args.session_profile.provider.as_str() && !agent.session_id.is_empty(),
+        "Binding requires an exact known conversation with the profile provider"
+    );
+    let identity = control
+        .agents
+        .get(&args.id)
+        .context("Unknown exact agent handle")?;
+    let token = crate::session_profiles::process_marker(agent.pid, &identity.start)
+        .context("Agent was not launched with a capability profile")?;
+    crate::session_profiles::verify_launch(
+        &identity.server,
+        &token,
+        &args.expected_server_key,
+        &args.expected_launch_token,
+    )?;
+    ensure!(
+        codex::process_start(agent.pid) == identity.start,
+        "Agent process changed during profile binding"
+    );
+    crate::session_profiles::bind(
+        agent.provider.as_str(),
+        &agent.session_id,
+        &token,
+        Some(&args.session_profile),
+    )?;
+    Ok(json!({"id":args.id,"bound":true}))
+}
+
+fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    Ok(crate::project_file::listing())
+}
+
+fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    // Not "no agent among the caller's ancestors": an agent escapes
+    // its ancestry with a detached tmux window, setsid, or a timer.
+    ensure!(
+        control.is_owner(),
+        "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Muxscope app"
+    );
+    let args: ProjectCall = serde_json::from_value(arguments)?;
+    if name == "approve_project_item" {
+        let (Some(kind), Some(id)) = (args.kind.as_deref(), args.id.as_deref()) else {
+            bail!("approve_project_item takes {{folder, kind, id}}");
+        };
+        let shown = args
+            .hash
+            .as_deref()
+            .context("approve_project_item takes the hash of the file you were shown")?;
+        return crate::project_file::approve(
+            &args.folder,
+            kind,
+            id,
+            shown,
+            control.master_project(),
+        );
+    }
+    ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
+    match (name, args.trusted, args.id) {
+        ("trust_project", Some(trusted), None) => crate::project_file::set_trust(
+            &args.folder,
+            trusted,
+            args.hash.as_deref(),
+            control.master_project(),
+        ),
+        ("start_declared", None, Some(id)) => crate::project_file::start(&args.folder, &id),
+        _ => bail!("trust_project takes {{folder, trusted}}; start_declared {{folder, id}}"),
+    }
+}
+
+fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: Wait = serde_json::from_value(arguments)?;
+    let seconds = args.timeout_seconds.unwrap_or(10);
+    ensure!(seconds <= 30, "timeout_seconds must be between 0 and 30");
+    let expected = control
+        .agents
+        .get(&args.id)
+        .context("Unknown agent handle; call list_agents first")?
+        .clone();
+    let (_, initial) = control.resolve(&args.id)?;
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let (pane, agent) = match control.resolve(&args.id) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(
+                    json!({"id":args.id,"unavailable":true,"changed":true,"timed_out":false,"detail":error.to_string()}),
+                );
+            }
+        };
+        let changed = agent.state != initial.state
+            || agent.updated_ms != initial.updated_ms
+            || agent.session_id != initial.session_id;
+        let reached = args.state.map_or(changed, |state| agent.state == state);
+        if reached || Instant::now() >= deadline {
+            return Ok(
+                json!({"agent":Control::describe(&args.id, pane.as_ref(), &agent, &expected),"changed":changed,"timed_out":!reached}),
+            );
+        }
+        thread::sleep(
+            Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rename {
+    id: Option<String>,
+    conversation_key: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentInfo {
+    id: Option<String>,
+    conversation_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Close {
+    id: String,
+    #[serde(default)]
+    guard_state: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectCall {
+    folder: String,
+    trusted: Option<bool>,
+    /// The file's hash as `project_files` showed it, for trusting and approving.
+    hash: Option<String>,
+    /// `agent` or `schedule`, for `approve_project_item`.
+    kind: Option<String>,
+    id: Option<String>,
+}
+
+/// Each listed agent's place in a team: `manager` when it manages one, and
+/// `managed_by`, its manager's conversation; and whether it is `muted`. A
+/// process key in a team or muted follows its process to the conversation its
+/// provider since named, and one whose process ended unnamed leaves.
+fn place_in_teams(agents: &mut [Value]) {
+    let teams = crate::teams::current();
+    let named: Vec<(String, String)> = agents
+        .iter()
+        .filter_map(|agent| {
+            let process = agent["process_key"].as_str()?;
+            let conversation = agent["conversation_key"].as_str()?;
+            (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
+        })
+        .collect();
+    let stored = || {
+        teams
+            .managers
+            .iter()
+            .flat_map(|(manager, team)| std::iter::once(manager).chain(&team.members))
+    };
+    let renamed = named
+        .iter()
+        .any(|(process, _)| stored().any(|key| key == process));
+    let ended = |key: &str| {
+        muxscope_protocol::process_identity(key).is_some_and(|(boot, _, pid, start)| {
+            boot != muxscope_ui_common::process::boot_id() || codex::process_start(pid) != start
+        })
+    };
+    let teams = if renamed || stored().any(|key| ended(key)) {
+        let _ = crate::teams::update(|teams| {
+            teams.rename(&named);
+            teams.forget(ended);
+            Ok(())
+        });
+        crate::teams::current()
+    } else {
+        teams
+    };
+    let mutes = crate::mutes::current();
+    let mutes = if named.iter().any(|(process, _)| mutes.contains(process))
+        || mutes.iter().any(|key| ended(key))
+    {
+        let _ = crate::mutes::update(|mutes| {
+            crate::mutes::rename(mutes, &named);
+            crate::mutes::forget(mutes, ended);
+            Ok(())
+        });
+        crate::mutes::current()
+    } else {
+        mutes
+    };
+    // A kept process key follows its conversation, but an ended one stays:
+    // it still keeps that exited conversation.
+    if named
+        .iter()
+        .any(|(process, _)| crate::kept::current().contains(process))
+    {
+        let _ = crate::kept::update(|kept| Ok(crate::kept::rename(kept, &named)));
+    }
+    let kept = crate::kept::current();
+    if !named.is_empty() {
+        let _ = crate::names::rename(&named);
+    }
+    for agent in agents {
+        place(&teams, &mutes, &kept, agent);
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindSessionProfile {
+    id: String,
+    session_profile: crate::session_profiles::Profile,
+    expected_launch_token: String,
+    expected_server_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wait {
+    id: String,
+    state: Option<State>,
+    timeout_seconds: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProcessReplaced {
+    previous: String,
+    current: String,
+}
+
+fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: ListHistory = serde_json::from_value(arguments)?;
+    let limit = args.limit.unwrap_or(256);
+    ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
+    let (_, panes) = control.snapshot()?;
+    let names = crate::names::owner();
+    let mut entries = Vec::new();
+    let master = control.master_project();
+    let listed = match &args.conversation_key {
+        Some(key) => {
+            ensure!(
+                !key.is_empty() && key.len() <= 8192,
+                "conversation_key must be 1 to 8192 bytes"
+            );
+            let mut listed = history::refresh_conversation(&panes, &control.unplaced, key);
+            listed.truncate(limit);
+            listed
+        }
+        None => history::refresh(&panes, &control.unplaced, limit),
+    };
+    for mut entry in listed {
+        if master == Some(entry.project.as_str()) {
+            entry.title = MASTER.into();
+        }
+        let key = (entry.agent_key(), entry.session_id.clone());
+        let id = if let Some(id) = control.archive_ids.get(&key) {
+            id.clone()
+        } else {
+            control.next += 1;
+            let id = format!("history-{}-{}", control.namespace, control.next);
+            control.archive_ids.insert(key, id.clone());
+            id
+        };
+        let mut value = serde_json::to_value(&entry)?;
+        value["id"] = json!(id);
+        value["exited"] = json!(entry.exited);
+        value["starting"] =
+            json!(!entry.exited && codex::starting(entry.updated_ms, &entry.process_start));
+        value["resumed"] = json!(control.resumed.contains(&id));
+        let conversation = conversation_key(
+            &entry.boot,
+            &entry.provider,
+            entry.pid,
+            &entry.process_start,
+            &entry.session_id,
+        );
+        // The title is a name the owner gave the conversation.
+        value["named"] = json!(names.contains_key(&conversation));
+        value["conversation_key"] = json!(conversation);
+        value["process_key"] = json!(process_key(
+            &entry.boot,
+            &entry.provider,
+            entry.pid,
+            &entry.process_start,
+        ));
+        control.archives.insert(id, entry);
+        entries.push(value);
+    }
+    let teams = crate::teams::current();
+    let mutes = crate::mutes::current();
+    let kept = crate::kept::current();
+    for value in &mut entries {
+        place(&teams, &mutes, &kept, value);
+    }
+    crate::auto_delete::mark(&mut entries, master);
+    crate::project_file::mark(&mut entries);
+    Ok(json!({"entries":entries}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListHistory {
+    limit: Option<usize>,
+    /// Only this conversation, from every journal of the history's seven days.
+    conversation_key: Option<String>,
+}

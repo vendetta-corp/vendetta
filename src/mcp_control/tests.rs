@@ -612,3 +612,12 @@ fn process_keys_distinguish_restarts_and_supply_the_missing_session_fallback() {
         conversation_key("boot-a", "omp", 20, "30", "thread")
     );
 }
+
+#[test]
+fn each_method_has_one_handler() {
+    let mut seen = HashSet::new();
+    for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
+        assert!(seen.insert(*name), "{name} is served twice");
+    }
+    assert_eq!(seen.len(), 74);
+}
