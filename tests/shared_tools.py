@@ -19,7 +19,8 @@ bridged, run as the admin with the admin's environment and headers, which never
 reach her side; a skill holding a secret is never shared; the admin's changes
 reach her without restarts (a new skill listed, an edited one copied again, a
 changed server listed again through `list_changed`, a removed one empty and
-refused, and unpicked once gone past the grace, so adding it back shares nothing,
+refused, and unpicked once gone past the grace; one that cannot start told as such,
+its cause only in the admin's log; so adding it back shares nothing,
 while a config caught half-written unpicks nothing); the host's Claude folders are never taken as hers, and her Connections
 list what she is given; everyone's
 picks reach her and bo but ana's alone never reach bo; a reload asked for her
@@ -192,12 +193,16 @@ def main():
     port = wait(lambda: port_file.exists() and port_file.read_text(), 'the stand-in HTTP server')
     claude_json = admin / 'claude.json'
 
-    def servers(mark=MARK, with_web=True):
+    def servers(mark=MARK, with_web=True, broken=None):
         listed = {
             'stand': {'command': sys.executable, 'args': [str(STAND_IN), 'stdio', str(tools)],
                       'env': {'STAND_MARK': mark}},
             'old': {'type': 'sse', 'url': 'http://127.0.0.1:9/sse'},
         }
+        if broken == 'missing':
+            listed['broken'] = {'command': str(scratch / 'no-such-server-BROKEN-PATH')}
+        elif broken == 'fixed':
+            listed['broken'] = {'command': sys.executable, 'args': [str(STAND_IN), 'stdio', str(tools)]}
         if with_web:
             listed['web'] = {'type': 'http', 'url': f'http://127.0.0.1:{port}/mcp',
                              'headers': {'Authorization': f'Bearer {BEARER}'}}
@@ -313,6 +318,37 @@ def main():
         called = stand.call('tools/call', {'name': 'ping', 'arguments': {}})
         assert called['result']['content'][0]['text'] == 'STAND-RESULT-ping-SECOND-MARK', called
         print('PASS a changed server reaches ana\'s connected bridge, which lists it again with no restart')
+
+        servers(mark='SECOND-MARK', broken='missing')
+        wait(lambda: any(s['name'] == 'broken' for s in georgi.call('share_items')['mcp']),
+             'the server that cannot start never reached the picker', timeout=15)
+        for person in ('ana', '_machines'):
+            georgi.call('instance_share_item', {'name': person, 'item': 'mcp:broken', 'on': True})
+        wait(lambda: 'broken' in (mcp_of(ana_plugin) or {}), 'the server never reached ana\'s plugin', timeout=15)
+        broken = Bridge(mcp_of(ana_plugin)['broken']['args'][1], envs['ana'])
+        bridges.append(broken)
+        assert 'result' in broken.start(), 'the handshake was not answered'
+        assert broken.tools() == []
+        refused = broken.call('tools/call', {'name': 'ping', 'arguments': {}})
+        assert refused['error']['message'] == 'broken couldn\'t start on Georgi\'s side', refused
+        assert 'changed while' not in json.dumps(refused) and 'BROKEN-PATH' not in json.dumps(refused)
+        wait(lambda: 'broken: start the server' in log(), 'the cause is not in the admin\'s log', timeout=15)
+        item = wait(lambda: next((s for s in georgi.call('share_items')['mcp']
+                                  if s['name'] == 'broken' and s['state'] == 'failed'), None),
+                    'the picker never said the server would not start', timeout=15)
+        assert item['reason'].startswith('Couldn\'t start') and 'BROKEN-PATH' not in item['reason'], item
+        row = next(i for i in georgi.call('instances')['machines_shared']['items'] if i['id'] == 'mcp:broken')
+        assert row['status'] == 'unavailable' and row['detail'].startswith('Couldn\'t start'), row
+        assert 'unshare' in row['actions'], 'a server that would not start can no longer be unshared'
+        servers(mark='SECOND-MARK', broken='fixed')
+        wait(lambda: any(s['name'] == 'broken' and s['state'] == 'ok' for s in georgi.call('share_items')['mcp']),
+             'a fixed server still reads as failing', timeout=15)
+        broken.close()
+        bridges.remove(broken)
+        for person in ('ana', '_machines'):
+            georgi.call('instance_share_item', {'name': person, 'item': 'mcp:broken', 'on': False})
+        print('PASS a server that cannot start is told as such on ana\'s side, its cause only in the admin\'s '
+              'log, and the picker shows it unavailable until it can start')
 
         servers(mark='SECOND-MARK', with_web=False)
         wait(lambda: set(mcp_of(ana_plugin)) == {'stand'}, 'a removed server stayed in ana\'s plugin', timeout=15)

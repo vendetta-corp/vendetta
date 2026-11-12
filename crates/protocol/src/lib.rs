@@ -29,6 +29,9 @@ pub use agent::{
 /// rewriting a reply for listening. Agent discovery skips such processes and
 /// their children.
 pub const INTERNAL_ENV: &str = "MUXSCOPE_INTERNAL";
+/// What the admin's proxy tells a target's `muxscope mcp-bridge` when a shared
+/// server would not start: `params: {server}`, never the cause.
+pub const MCP_START_FAILED: &str = "notifications/muxscope/start_failed";
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, config_path};
 pub use dictation::{Dictation, MAX_DICTATION_TEXT};
