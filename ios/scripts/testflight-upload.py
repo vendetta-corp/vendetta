@@ -60,7 +60,7 @@ class Client:
         self.token, self.expires = f"{head}.{body}.{b64url(der_to_raw(sig))}", now + 1200
         return self.token
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, retry_5xx=0):
         req = urllib.request.Request(API + path, method=method,
                                      data=json.dumps(body).encode() if body is not None else None)
         req.add_header("Authorization", "Bearer " + self.bearer())
@@ -71,6 +71,10 @@ class Client:
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:2000]
+            if e.code >= 500 and retry_5xx > 0:
+                print(f"{method} {path}: HTTP {e.code}; trying again in 20 s")
+                time.sleep(20)
+                return self.call(method, path, body, retry_5xx - 1)
             raise SystemExit(f"{method} {path}: HTTP {e.code}: {detail}")
 
 
@@ -121,10 +125,11 @@ def main():
         except urllib.error.HTTPError as e:
             raise SystemExit(f"part at {op['offset']}: HTTP {e.code}: {e.read()[:500]!r}")
 
+    # Marking the file uploaded is idempotent. Right after the last part Apple often
+    # answers HTTP 500 and takes the same request a little later.
     asc.call("PATCH", f"/v1/buildUploadFiles/{file['id']}", {"data": {
         "type": "buildUploadFiles", "id": file["id"],
-        # Apple computes the checksums; sending ours fails with HTTP 500.
-        "attributes": {"uploaded": True}}})
+        "attributes": {"uploaded": True}}}, retry_5xx=6)
 
     deadline = time.time() + WAIT
     state = None
