@@ -427,3 +427,41 @@
 .rate:hover {
   background: var(--color-press);
 }
+
+/* The working line's queue count: tappable, short when the line is narrow. */
+.working__queue {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.working__queue:hover {
+  background: var(--color-paper-2);
+}
+.working__queue.is-warning {
+  color: var(--tone-ask);
+}
+.working__queue-short {
+  display: none;
+  align-items: center;
+  gap: 3px;
+}
+@media (max-width: 520px) {
+  .working__queue-full {
+    display: none;
+  }
+  .working__queue-short {
+    display: inline-flex;
+  }
+}

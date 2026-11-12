@@ -118,7 +118,7 @@ function Elapsed({ since }: { since: number }) {
   return <span className="working__elapsed num">{elapsedText(now - since)}</span>;
 }
 
-export function WorkingBar({ status, tools = [], accessory, since, label = "Working" }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode; since?: number; label?: string }) {
+export function WorkingBar({ status, tools = [], accessory, since, label = "Working", queued }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode; since?: number; label?: string; queued?: string }) {
   const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
   const summary = status?.plan;
   const footer = status?.footer;
@@ -154,6 +154,8 @@ export function WorkingBar({ status, tools = [], accessory, since, label = "Work
           )}
           {plan && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
         </button>
+        {/* While the agent works, the line counts what is queued, as on iOS; the queue bar waits for the turn to end. */}
+        {queued && <QueueCount topic={queued} />}
         {accessory}
       </div>
       {expanded && plan && (
@@ -164,15 +166,44 @@ export function WorkingBar({ status, tools = [], accessory, since, label = "Work
 }
 
 /** Messages waiting for the end of the agent's turn: one line that opens the queue. */
+/** What a chat's queue holds, in one phrase, as iOS's `QueueCount.summary`. */
+export function queueSummary(queue: MessageQueue | undefined, dropped: number): string {
+  const count = queue?.items.length ?? 0;
+  if (dropped && !count) return `${dropped} queued lost in a restart`;
+  if (queue?.paused) return `Queue paused · ${count}`;
+  if (!count) return "Sending the last queued message";
+  return count === 1 ? "1 queued" : `${count} queued`;
+}
+
+/** The working line's queue: "· 2 queued", opening the queue; short on a narrow screen. */
+function QueueCount({ topic }: { topic: string }) {
+  const queue = useApp((s) => s.state.queues[topic]);
+  const dropped = useApp((s) => s.state.droppedQueues[topic]?.length ?? 0);
+  const [open, setOpen] = useState(false);
+  const summary = queueSummary(queue, dropped);
+  const count = queue?.items.length ? queue.items.length : dropped || 1;
+  return (
+    <>
+      <button type="button" className={cx("working__queue", (queue?.paused || dropped > 0) && "is-warning")} aria-label={summary} title={summary} onClick={() => setOpen(true)}>
+        <span aria-hidden>·</span>
+        <span className="working__queue-full" aria-hidden>
+          {summary}
+        </span>
+        <span className="working__queue-short num" aria-hidden>
+          {queue?.paused ? <Pause size={12} /> : <ListOrdered size={12} />}
+          {count}
+        </span>
+      </button>
+      {open && <QueueDialog topic={topic} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function QueueBar({ topic }: { topic: string }) {
   const queue = useApp((s) => s.state.queues[topic]);
   const dropped = useApp((s) => s.state.droppedQueues[topic]?.length ?? 0);
   const [open, setOpen] = useState(false);
-  const count = queue?.items.length ?? 0;
-  let summary = count === 1 ? "1 queued" : `${count} queued`;
-  if (dropped && !count) summary = `${dropped} queued lost in a restart`;
-  else if (queue?.paused) summary = `Queue paused, ${count} waiting`;
-  else if (!count) summary = "Sending the last queued message";
+  const summary = queueSummary(queue, dropped);
   return (
     <>
       <button type="button" className={cx("queue-bar", (queue?.paused || dropped > 0) && "is-warning")} onClick={() => setOpen(true)}>

@@ -57,12 +57,12 @@ for (const size of [
       await shot(page, `running-menu-${size.name}`);
       await page.getByRole("menuitem", { name: "Queue for after this turn" }).click();
       await expect(field).toHaveValue("");
-      await expect(page.locator(".queue-bar")).toContainText("1 queued");
+      await expect(page.locator(".working__queue")).toContainText("1 queued");
 
       // Ctrl+Enter still queues.
       await field.fill("and this");
       await field.press("Control+Enter");
-      await expect(page.locator(".queue-bar")).toContainText("2 queued");
+      await expect(page.locator(".working__queue")).toContainText("2 queued");
 
       // Held, Send's menu stops the turn, and the typed text stays.
       await field.fill("not yet");
@@ -89,7 +89,7 @@ for (const size of [
         canvas.width = canvas.height = 8;
         return canvas.toDataURL("image/png").split(",")[1];
       });
-      await page.locator("input[type=file][accept='image/*']").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+      await page.locator("input[type=file][accept='image/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
       await expect(page.getByLabel("Attachments").locator(".tray__item")).toHaveCount(1);
       await row(page).getByRole("button", { name: "Send", exact: true }).click({ button: "right" });
       expect((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.trim())).toEqual(["Stop"]);

@@ -686,8 +686,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
         {refreshPull.indicator}
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
-        {topic && hasQueue && <QueueBar topic={topic} />}
-        {(simple ? !!simpleLine : running) && <WorkingBar label={simple ? simpleLine : undefined} since={running ? since : undefined} status={status} tools={showCurrentTools ? inFlight(info) : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {topic && hasQueue && !running && <QueueBar topic={topic} />}
+        {(simple ? !!simpleLine : running) && <WorkingBar label={simple ? simpleLine : undefined} since={running ? since : undefined} status={status} tools={showCurrentTools ? inFlight(info) : undefined} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {shared && blocked ? (
           <SharedInputLine shared={shared} />
         ) : voiceHere ? (
