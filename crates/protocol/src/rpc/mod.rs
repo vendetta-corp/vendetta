@@ -5,6 +5,7 @@
 
 pub mod agents;
 pub mod conversation;
+pub mod schedules;
 pub mod teams;
 
 use anyhow::Result;
@@ -59,3 +60,8 @@ macro_rules! requests {
     )*};
 }
 pub(crate) use requests;
+
+/// Whether a flag is off, so a client leaves it out as the worker's default.
+pub(crate) fn off(flag: &bool) -> bool {
+    !*flag
+}

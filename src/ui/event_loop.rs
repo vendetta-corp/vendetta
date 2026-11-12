@@ -759,7 +759,8 @@ fn save_file_open(open: &HashMap<String, bool>) {
 
 /// Schedules, the worker's state, and recent runs, as the worker sees them.
 fn worker_schedules(socket: &std::path::Path) -> Result<crate::scheduling::Snapshot> {
-    let value = crate::server::shared(socket)?.call("schedule_snapshot", serde_json::json!({}))?;
+    let value = crate::server::shared(socket)?
+        .request(&muxscope_protocol::rpc::schedules::ScheduleSnapshot {})?;
     Ok(crate::scheduling::Snapshot {
         records: serde_json::from_value(value["records"].clone())?,
         running: value["running"] == true,

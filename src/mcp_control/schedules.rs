@@ -1,6 +1,9 @@
 //! Schedules and the scheduler: previews, webhook triggers, and the schedule commands.
 
 use super::*;
+use muxscope_protocol::rpc::schedules::{
+    EnableSchedule, ScheduleConfig, ScheduleHistory, TriggerSchedule,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("preview_schedule", preview_schedule),
@@ -183,49 +186,4 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
         "run_schedule" => json!({"outcomes": value}),
         _ => value,
     })
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScheduleConfig {
-    id: String,
-    cron: Option<String>,
-    at: Option<String>,
-    #[serde(default)]
-    on_demand: bool,
-    timezone: Option<String>,
-    provider: Option<String>,
-    session_id: Option<String>,
-    #[serde(default)]
-    new: bool,
-    #[serde(default)]
-    reuse: bool,
-    reuse_from: Option<String>,
-    session_file: Option<String>,
-    cwd: PathBuf,
-    tmux_session: String,
-    prompt: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TriggerSchedule {
-    id: String,
-    hook: String,
-    run: String,
-    data: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EnableSchedule {
-    id: String,
-    #[serde(default)]
-    acknowledge_uncertain: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScheduleHistory {
-    id: Option<String>,
 }

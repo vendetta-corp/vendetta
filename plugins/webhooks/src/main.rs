@@ -10,6 +10,7 @@ mod http;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use muxscope_credentials::TokenSource;
+use muxscope_protocol::rpc::schedules::TriggerSchedule;
 use muxscope_protocol::{Client, Heartbeat};
 use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
@@ -363,12 +364,14 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        let mut params = json!({"id": job.schedule, "hook": job.hook, "run": job.run});
-        if let Some(data) = job.data {
-            params["data"] = json!(data);
-        }
         let prefix = format!("muxscope-webhooks: {} run {}", job.hook, job.run);
-        match client.call_timeout("trigger_schedule", params, RUN_LIMIT) {
+        let trigger = TriggerSchedule {
+            id: job.schedule,
+            hook: job.hook,
+            run: job.run,
+            data: job.data,
+        };
+        match client.request_timeout(&trigger, RUN_LIMIT) {
             Ok(value) => {
                 let status = value["outcomes"][0]["status"].as_str().unwrap_or("unknown");
                 eprintln!("{prefix}: {status}");

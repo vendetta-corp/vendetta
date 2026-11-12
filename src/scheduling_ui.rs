@@ -8,11 +8,12 @@ use crate::{
 use chrono::{DateTime, Local, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
+use muxscope_protocol::rpc::schedules as rpc;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph, Wrap},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::mpsc,
@@ -167,56 +168,51 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
             tmux_session,
             prompt,
         } => {
-            let mut params = json!({"id": id, "new": new, "cwd": cwd,
-                "tmux_session": tmux_session, "prompt": prompt});
-            if reuse {
-                params["reuse"] = json!(true);
+            let config = rpc::ScheduleConfig {
+                id,
+                cron,
+                at,
+                on_demand,
+                timezone,
+                provider,
+                session_id,
+                new,
+                reuse,
+                reuse_from,
+                session_file,
+                cwd,
+                tmux_session,
+                prompt,
+            };
+            if update {
+                typed(rpc::UpdateSchedule(config))?
+            } else {
+                typed(rpc::CreateSchedule(config))?
             }
-            if let Some(key) = reuse_from {
-                params["reuse_from"] = json!(key);
-            }
-            if on_demand {
-                params["on_demand"] = json!(true);
-            }
-            for (key, value) in [
-                ("cron", cron),
-                ("at", at),
-                ("timezone", timezone),
-                ("provider", provider),
-                ("session_id", session_id),
-                ("session_file", session_file),
-            ] {
-                if let Some(value) = value {
-                    params[key] = json!(value);
-                }
-            }
-            (
-                if update {
-                    "update_schedule"
-                } else {
-                    "create_schedule"
-                },
-                params,
-            )
         }
         Command::Enable {
             id,
             acknowledge_uncertain,
-        } => (
-            "enable_schedule",
-            json!({"id": id, "acknowledge_uncertain": acknowledge_uncertain}),
-        ),
-        Command::Disable { id } => ("disable_schedule", json!({"id": id})),
-        Command::Remove { id } => ("delete_schedule", json!({"id": id})),
-        Command::RunNow { id } => ("run_schedule", json!({"id": id})),
-        Command::Start => ("start_scheduler", json!({})),
-        Command::Stop => ("stop_scheduler", json!({})),
+        } => typed(rpc::EnableSchedule {
+            id,
+            acknowledge_uncertain,
+        })?,
+        Command::Disable { id } => typed(rpc::DisableSchedule { id })?,
+        Command::Remove { id } => typed(rpc::DeleteSchedule { id })?,
+        Command::RunNow { id } => typed(rpc::RunSchedule { id })?,
+        Command::Start => typed(rpc::StartScheduler {})?,
+        Command::Stop => typed(rpc::StopScheduler {})?,
         _ => anyhow::bail!("The schedules screen does not send this command"),
     };
     if let Some(expected) = expected {
         params["expected"] = serde_json::to_value(expected)?;
     }
     Ok((method, params))
+}
+
+/// A typed request as its method and arguments.
+fn typed<R: muxscope_protocol::rpc::Request>(request: R) -> anyhow::Result<(&'static str, Value)> {
+    Ok((R::METHOD, request.params()?))
 }
 
 /// A run status in words; a sent prompt is not the agent finishing the work.
