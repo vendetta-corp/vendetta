@@ -1,0 +1,429 @@
+/* Bars */
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  padding: 6px var(--space-md);
+  border: 0;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-muted);
+  font: 400 var(--text-xs) / 1.4 var(--font-body);
+  width: 100%;
+}
+.banner--button {
+  cursor: pointer;
+}
+.banner--button:hover {
+  color: var(--color-ink);
+}
+.banner--error {
+  color: var(--color-error);
+}
+/* An approval: a kicker in the alarm tone, the call it holds in mono, and where to answer it. */
+.approval {
+  display: grid;
+  gap: 4px;
+  padding: 10px var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+  background: var(--q-paper);
+}
+.approval__kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--tone-alarm);
+}
+.approval__kicker strong {
+  font-weight: 600;
+}
+.approval__project::before {
+  content: "·";
+  margin-right: 6px;
+}
+.approval__call {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 var(--text-sm) / 1.5 var(--font-mono);
+  color: var(--tone-alarm);
+}
+.approval p {
+  display: flex;
+  align-items: center;
+  max-width: none;
+  gap: 6px;
+  font-size: var(--q-meta);
+  color: var(--q-muted);
+}
+.find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 6px var(--space-xs) 6px var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-muted);
+}
+.find input {
+  flex: 1;
+  min-height: var(--control-sm) !important;
+  max-width: 420px;
+}
+.find__count {
+  font-size: var(--text-2xs);
+  min-width: 70px;
+  font-family: var(--font-mono);
+}
+
+.working {
+  padding: 0 var(--space-md);
+  container: working / inline-size;
+}
+.working__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: 32px;
+}
+.working__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: transparent;
+  color: var(--q-muted);
+  font: 400 var(--q-meta) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  margin-left: -6px;
+  transition: background-color var(--q-dur) var(--q-ease);
+}
+.working__toggle:hover:not(:disabled) {
+  background: var(--q-paper-2);
+}
+/* One mono line, its parts joined by middots: ● Working · Bash(cargo test) · todo 2/4 · the step. */
+.working__toggle > :is(.working__tool, .working__count, .working__step)::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--q-faint);
+  font-weight: 400;
+}
+.working__tool .tool-line__dot {
+  display: none;
+}
+.working__toggle:disabled {
+  cursor: default;
+}
+.working__label {
+  font-family: var(--font-body);
+  font-weight: 500;
+  color: var(--q-ink-2);
+}
+.working__count {
+  flex: none;
+  color: var(--q-muted);
+}
+.working__step {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-body);
+  color: var(--q-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The tool call in flight keeps the line one line: the plan's step gives way
+   first, down to what the tool leaves it, and on narrower screens goes. */
+.working__toggle.has-tool .working__step {
+  flex: 0 100 auto;
+}
+.working__tool {
+  flex: 0 1 auto;
+  max-width: 65%;
+}
+@container working (max-width: 720px) {
+  .working__toggle.has-tool .working__step {
+    display: none;
+  }
+  .working__tool {
+    max-width: none;
+  }
+}
+/* On a phone the call takes the word and the progress's place; the dots still say it works. */
+@container working (max-width: 480px) {
+  .working__toggle.has-tool :is(.working__label, .working__count) {
+    display: none;
+  }
+  .working__toggle.has-tool > .working__tool::before {
+    content: none;
+  }
+}
+.working__chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--q-faint);
+  transition: transform var(--q-dur) var(--q-ease);
+}
+.working__chevron.is-open {
+  transform: rotate(180deg);
+}
+.working__plan {
+  max-height: 280px;
+  overflow: auto;
+  padding: var(--space-2xs) 0 var(--space-xs);
+  animation: q-open var(--q-dur) var(--q-ease);
+}
+@keyframes q-open {
+  from {
+    opacity: 0;
+  }
+}
+/* At work: the running dot that breathes, the only motion that never stops. */
+.working .dots {
+  gap: 0;
+}
+.working .dots span {
+  width: 7px;
+  height: 7px;
+  animation: q-pulse 1.8s ease-in-out infinite;
+}
+.working .dots span + span {
+  display: none;
+}
+.dots {
+  display: inline-flex;
+  gap: 3px;
+  color: var(--tone-live);
+}
+.dots span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: hop 1.2s var(--ease-in-out) infinite;
+}
+.dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes hop {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-3px);
+  }
+}
+/* A todo list: its title and progress, then its steps as a timeline (quiet.css's `.q-steps`). */
+.plan {
+  display: grid;
+  gap: var(--space-xs);
+}
+.plan__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  font-size: var(--q-section);
+  font-weight: 600;
+  color: var(--q-muted);
+}
+.plan__head .num {
+  font: 600 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-faint);
+}
+.plan__items {
+  display: grid;
+  gap: var(--space-2xs);
+}
+.plan__phase {
+  margin-top: var(--space-3xs);
+  font-size: var(--q-meta);
+  font-weight: 500;
+  color: var(--q-muted);
+}
+
+.modes {
+  display: flex;
+  gap: var(--space-3xs);
+  flex: none;
+}
+.mode-queue.is-on {
+  background: var(--color-selected);
+  color: var(--color-ink);
+}
+.queue-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 30px;
+  padding: 0 var(--space-md);
+  border: 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+  background: transparent;
+  color: var(--q-muted);
+  font: 400 var(--q-meta) / 1 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease);
+}
+.queue-bar:hover {
+  background: var(--q-paper-2);
+}
+.queue-bar.is-warning {
+  color: var(--tone-alarm);
+}
+.queue-bar__summary {
+  color: var(--q-ink-2);
+  white-space: nowrap;
+  font: 500 var(--q-meta) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.queue-bar.is-warning .queue-bar__summary {
+  color: inherit;
+}
+.queue-bar__next {
+  flex: 1;
+  min-width: 0;
+  color: var(--q-faint);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.queue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: 6px 4px 6px var(--space-xs);
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper);
+}
+.queue-item.is-dragging {
+  opacity: 0.5;
+}
+.queue-item__grip {
+  margin-top: 3px;
+  color: var(--color-muted);
+  cursor: grab;
+  flex: none;
+}
+.queue-item__text {
+  flex: 1;
+  white-space: pre-wrap;
+  font-size: var(--text-sm);
+  min-width: 0;
+}
+.queue-item__edit {
+  flex: 1;
+  display: grid;
+  gap: var(--space-xs);
+}
+.dropped {
+  margin: 0;
+  padding-left: var(--space-md);
+  color: var(--color-muted);
+}
+
+.listen {
+  display: grid;
+  gap: var(--space-xs);
+  margin: var(--space-xs) auto;
+  padding: 10px var(--space-sm);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  width: calc(100% - 2 * var(--space-md)) !important;
+}
+.listen__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--color-ink);
+}
+.listen__titles {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  color: var(--color-ink);
+}
+.listen__titles strong {
+  font-size: var(--text-sm);
+}
+.listen__titles span {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listen__scrub {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: var(--space-sm);
+  align-items: center;
+  font-size: var(--text-2xs);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+}
+.listen__progress {
+  height: 2px;
+  border-radius: 0;
+  background: var(--color-paper-3);
+  overflow: hidden;
+}
+.listen__progress span {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+  transform-origin: left;
+}
+.listen__progress span.is-loading {
+  animation: pulse 1.2s var(--ease-in-out) infinite;
+  opacity: 0.4;
+}
+.listen__controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  position: relative;
+}
+.listen__play {
+  width: 36px !important;
+  min-height: 36px;
+}
+.rate {
+  position: absolute;
+  right: 0;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: var(--color-paper-3);
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+  cursor: pointer;
+}
+.rate:hover {
+  background: var(--color-press);
+}

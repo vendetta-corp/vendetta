@@ -1,0 +1,404 @@
+/* Question cards: a kicker in the question's tone, the question as a heading, options as ruled rows. */
+.question {
+  display: grid;
+  gap: var(--space-xs);
+  width: 100%;
+  max-width: 560px;
+  padding: var(--space-sm) var(--space-md) var(--space-xs);
+  border-radius: var(--radius-card);
+  border: var(--rule-hair) solid var(--q-rule-2);
+  background: var(--q-paper);
+}
+.question__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.question__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--tone-ask);
+}
+.question__step {
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-muted);
+}
+.question__prompt {
+  font: 600 var(--q-heading) / 1.4 var(--font-body);
+  color: var(--q-ink);
+  white-space: pre-wrap;
+}
+.question__prompt.is-review {
+  font-weight: 400;
+  font-size: var(--text-body);
+}
+.question__hint,
+.question__extra {
+  font-size: var(--q-meta);
+  color: var(--q-muted);
+}
+.question__options {
+  display: grid;
+  margin: 0 calc(-1 * var(--space-md));
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  width: 100%;
+  padding: 10px var(--space-md);
+  border: 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+  border-radius: 0;
+  background: transparent;
+  color: var(--q-ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease);
+}
+.option:hover:not(:disabled) {
+  background: var(--q-paper-2);
+}
+.option.is-on {
+  background: var(--q-paper-2);
+}
+.option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  color: var(--q-muted);
+}
+.option__mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1.5px solid var(--q-rule-2);
+  background: transparent;
+  transition: border-color var(--q-dur) var(--q-ease), background-color var(--q-dur) var(--q-ease);
+}
+.option__mark.is-round {
+  border-radius: 50%;
+}
+.option__mark.is-box {
+  border-radius: 4px;
+}
+.option.is-on .option__mark {
+  border-color: var(--q-ink);
+  background: radial-gradient(circle, var(--q-ink) 45%, transparent 50%);
+}
+.option.is-on .option__mark.is-box {
+  background: var(--q-ink);
+  box-shadow: inset 0 0 0 3px var(--q-paper);
+}
+.option__text {
+  display: grid;
+  gap: 2px;
+}
+.option__label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs);
+  font-weight: 500;
+  font-size: var(--text-sm);
+}
+.option__recommended {
+  font-size: var(--q-meta);
+  font-weight: 400;
+  color: var(--q-muted);
+}
+.option__detail {
+  font-size: var(--q-meta);
+  color: var(--q-muted);
+  white-space: pre-wrap;
+}
+/* Other and Cancel are words; Done and Submit keep their weight. */
+.question__actions .question__text-button {
+  padding-inline: var(--space-xs);
+  color: var(--q-ink-2);
+}
+.question__actions .question__text-button:hover:not(:disabled) {
+  color: var(--q-ink);
+}
+.question__actions {
+  margin: 0 calc(-1 * var(--space-xs));
+}
+.question__actions,
+.choices__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.choices {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-width: 420px;
+}
+.choices__row .btn {
+  flex: 1;
+}
+
+/* A question that takes no more answers: one quiet line, opened to what it asked. */
+.asked {
+  display: grid;
+  width: 100%;
+  max-width: 560px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-control);
+}
+.asked.is-open {
+  border-color: var(--color-rule-2);
+}
+.asked__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.asked__line:hover {
+  background: var(--color-hover);
+}
+/* The question's diamond, hollow and uncolored: nothing waits on it now. */
+.asked__mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px;
+  border: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.asked__label {
+  flex: none;
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+}
+.asked__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+}
+.asked__count {
+  flex: none;
+  font: 400 var(--text-2xs) / 1.4 var(--font-mono);
+}
+.asked__chevron {
+  flex: none;
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.asked__chevron.is-open {
+  transform: rotate(180deg);
+}
+.asked__pages {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+.asked__page {
+  display: grid;
+  gap: var(--space-2xs);
+  justify-items: start;
+}
+.asked__page + .asked__page {
+  padding-top: var(--space-sm);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+.asked__step {
+  font: 400 var(--text-2xs) / 1.4 var(--font-mono);
+  color: var(--color-muted);
+}
+.asked__prompt {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-ink-2);
+  white-space: pre-wrap;
+}
+.asked__prompt.is-review {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+.asked__options {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.asked__options li {
+  display: flex;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+.asked__number {
+  flex: none;
+  min-width: 1.4em;
+  font: 400 var(--text-xs) / 1.75 var(--font-mono);
+}
+.asked__option {
+  display: grid;
+}
+.asked__recommended,
+.asked__detail,
+.asked__extra {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: pre-wrap;
+}
+/* What the owner typed while it asked, as their prompts read. */
+.asked__reply {
+  position: relative;
+  padding: 2px var(--space-xs) 2px 22px;
+  border-radius: var(--radius-control);
+  background: var(--color-owner);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+.asked__reply::before {
+  content: "\203A";
+  position: absolute;
+  left: 9px;
+  top: 2px;
+  font: 600 var(--text-sm) / var(--line) var(--font-mono);
+  color: var(--color-muted);
+}
+
+/* The answer the agent took: the owner's words, in the band their prompts use. */
+.answered {
+  display: grid;
+  gap: var(--space-xs);
+  width: 100%;
+  max-width: 560px;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-card);
+  background: var(--color-owner);
+  color: var(--color-ink);
+}
+.answered__label {
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+  color: var(--color-muted);
+}
+.answered__items {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.answered__item {
+  display: grid;
+  gap: 2px;
+}
+.answered__item + .answered__item {
+  padding-top: var(--space-sm);
+  border-top: var(--rule-hair) solid var(--color-owner-edge);
+}
+.answered__header {
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+  color: var(--color-muted);
+}
+.answered__question {
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+  white-space: pre-wrap;
+}
+.answered__answer {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+}
+.answered__choice,
+.answered__custom {
+  position: relative;
+  margin: 0;
+  padding-left: 16px;
+  font-weight: 500;
+  color: var(--color-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.answered__choice::before,
+.answered__custom::before {
+  content: "\203A";
+  position: absolute;
+  left: 1px;
+  top: 0;
+  font: 600 var(--text-body) / var(--line) var(--font-mono);
+  line-height: inherit;
+  color: var(--color-muted);
+}
+.answered__custom q {
+  quotes: "\201C" "\201D";
+}
+.answered__note,
+.answered__none {
+  padding-left: 16px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: pre-wrap;
+}
+.answered__note-label {
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+}
+/* What it asked, on one line, when nothing was answered. */
+.answered__asked {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  white-space: pre-wrap;
+}
+/* "Show what was asked": the menus the receipt stands for, read-only. */
+.answered__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-xs) 0 2px;
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-owner-edge);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font: 500 var(--text-xs) / 1.4 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.answered__toggle:hover {
+  color: var(--color-ink);
+}
+.answered.is-cancelled .answered__toggle {
+  border-top-color: var(--color-rule);
+}
+.answered__asked-pages {
+  display: grid;
+  gap: var(--space-sm);
+}
+/* Cancelled: nothing went to the agent, so no band; the questions it asked, quiet. */
+.answered.is-cancelled {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+}
+.answered.is-cancelled .answered__question {
+  color: var(--color-muted);
+}
+.answered.is-cancelled .answered__item + .answered__item {
+  border-top-color: var(--color-rule);
+}

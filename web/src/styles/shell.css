@@ -1,0 +1,41 @@
+/* MARK: Shell */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  height: 100%;
+  background: var(--color-paper);
+}
+.shell.has-inspector {
+  grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--inspector);
+}
+.shell__main {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: var(--rule-hair) solid var(--color-rule);
+}
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-xs) var(--space-md);
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+  text-decoration: none;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.shell.is-narrow {
+  grid-template-columns: minmax(0, 1fr);
+}
+.shell.is-narrow .sidebar {
+  display: none;
+}
+.shell.is-narrow.at-home .sidebar {
+  display: flex;
+}
+.shell.is-narrow.at-home .shell__main {
+  display: none;
+}
