@@ -72,4 +72,34 @@ for dir in "$WORK"/identities/*/; do
     echo "publish $name: FAILED" | tee -a "$OUT/summary.txt"; status=1
   fi
 done
+
+# TestFlight: IOS_APPSTORE_SIGNING (p12, password, App Store profile) and ASC_API_KEY
+# (key_id, issuer_id, p8) sign and upload the same build. Skipped for test runs.
+if [ -z "${TEST_PREFIX:-}" ] && /usr/bin/python3 -I - "$WORK/appstore" <<'EOF'
+import base64, json, os, sys
+secrets = json.loads(os.environ.get("SECRETS", "{}") or "{}")
+if not secrets.get("IOS_APPSTORE_SIGNING") or not secrets.get("ASC_API_KEY"):
+    sys.exit(1)
+identity, key = json.loads(secrets["IOS_APPSTORE_SIGNING"]), json.loads(secrets["ASC_API_KEY"])
+d = sys.argv[1]
+os.mkdir(d)
+for file, data in (("adhoc.p12", base64.b64decode(identity["p12"])),
+                   ("adhoc.mobileprovision", base64.b64decode(identity["profile"])),
+                   ("adhoc.password", (identity["password"] + "\n").encode()),
+                   ("AuthKey.p8", key["p8"].encode())):
+    with open(os.path.join(d, file), "wb") as f:
+        f.write(data)
+with open(os.path.join(d, "env"), "w") as f:
+    f.write(f"ASC_KEY_ID={key['key_id']}\nASC_ISSUER_ID={key['issuer_id']}\n")
+EOF
+then
+  echo "== TestFlight"
+  if SIGNING_DIR="$WORK/appstore" scripts/sign-ipa.sh "$IPA" "$WORK/appstore.ipa" \
+    && env $(cat "$WORK/appstore/env") ASC_KEY_FILE="$WORK/appstore/AuthKey.p8" \
+      /usr/bin/python3 -I scripts/testflight-upload.py "$WORK/appstore.ipa"; then
+    echo "testflight: uploaded" | tee -a "$OUT/summary.txt"
+  else
+    echo "testflight: FAILED" | tee -a "$OUT/summary.txt"; status=1
+  fi
+fi
 exit $status
