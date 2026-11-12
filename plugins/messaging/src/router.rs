@@ -80,15 +80,8 @@ mod session_wizard;
 #[path = "shared.rs"]
 mod shared;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum AgentState {
-    Running,
-    Input,
-    Approval,
-    Idle,
-    Unknown,
-}
+/// What a live agent is doing.
+type AgentState = muxscope_protocol::State;
 
 /// A marked send being transcribed, kept so a restart says it was not sent.
 #[derive(Deserialize, Serialize)]
@@ -158,82 +151,8 @@ struct SpokenSend {
     held: std::collections::VecDeque<Incoming>,
 }
 
-#[derive(Clone, Deserialize, PartialEq)]
-struct Agent {
-    id: String,
-    provider: String,
-    conversation_key: String,
-    process_key: String,
-    session_id: String,
-    project: String,
-    title: String,
-    state: AgentState,
-    #[serde(default)]
-    updated_ms: i64,
-    #[serde(default)]
-    cwd: PathBuf,
-    #[serde(default)]
-    question_pending: bool,
-    /// Its provider has reported nothing since it started.
-    #[serde(default)]
-    starting: bool,
-    #[serde(default)]
-    tmux_session_id: String,
-    #[serde(default)]
-    window: String,
-    #[serde(default)]
-    pane: String,
-    #[serde(default)]
-    launch_token: Option<String>,
-    #[serde(default)]
-    server_key: Option<String>,
-    /// Its messages notify the owner nowhere, but for its alerts.
-    #[serde(default)]
-    muted: bool,
-    /// The owner keeps its conversation from auto-delete.
-    #[serde(default)]
-    kept: bool,
-    /// It reloads for the admin's new tools once idle.
-    #[serde(default)]
-    reload_pending: bool,
-    /// When auto-delete will remove its stopped conversation.
-    #[serde(default)]
-    deletes_ms: Option<i64>,
-    /// Its turn, running or the one that ended last, is quiet: its final
-    /// reply and progress notify no one.
-    #[serde(default)]
-    quiet: bool,
-    /// Shown in a pane Muxscope launched; unknown counts as managed, for the
-    /// worker to decide.
-    #[serde(default = "unknown_is_managed")]
-    managed: bool,
-    /// The project machine it runs in. Its `pid` is 0 and its host tmux
-    /// fields are empty: it is never matched by pane or process.
-    #[serde(default, deserialize_with = "machine")]
-    machine: Option<crate::app_wire::AgentMachine>,
-    /// The project file that declares it.
-    #[serde(default, deserialize_with = "declared")]
-    declared: Option<crate::app_wire::Declared>,
-    /// Another person shares it with this one: its `project` is then the
-    /// router's [`crate::shared_project`], a group of its own.
-    #[serde(default, deserialize_with = "lenient")]
-    shared: Option<muxscope_protocol::Shared>,
-    /// Who this person shares it with.
-    #[serde(default, deserialize_with = "lenient")]
-    shares: Vec<muxscope_protocol::ShareGiven>,
-}
-
-/// A listing's field this plugin cannot read is left out.
-fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(
-    deserializer: D,
-) -> std::result::Result<T, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).unwrap_or_default())
-}
-
-fn unknown_is_managed() -> bool {
-    true
-}
+/// A `list_agents` entry, as every client reads it.
+type Agent = muxscope_protocol::AgentInfo;
 
 /// Where a resume receipt says the conversation came back.
 enum Resumed {
@@ -268,34 +187,6 @@ impl Resumed {
 
 /// A listing's `machine`; one this plugin cannot read is a machine all the
 /// same, shown unreachable, so the agent is never taken for a host one.
-fn machine<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Option<crate::app_wire::AgentMachine>, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    if value.is_null() {
-        return Ok(None);
-    }
-    crate::app_wire::AgentMachine::from_entry(&json!({"machine": value}))
-        .map(Some)
-        .ok_or_else(|| serde::de::Error::custom("invalid machine"))
-}
-
-/// A listing's `declared`; one this plugin cannot read is none.
-fn declared<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Option<crate::app_wire::Declared>, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    Ok(crate::app_wire::Declared::from_entry(
-        &json!({"declared": value}),
-    ))
-}
-
-impl Agent {
-    fn provider(&self) -> Option<Provider> {
-        Provider::parse(&self.provider)
-    }
-}
-
 #[derive(Deserialize)]
 struct Message {
     id: String,
@@ -1958,7 +1849,16 @@ impl Router {
                 continue;
             }
             let mut agent: Agent = serde_json::from_value(value.clone())
-                .map_err(|_| anyhow::anyhow!("Invalid agent discovery metadata"))?;
+                .ok()
+                // A machine it names must be one this plugin can read: it is
+                // never matched by pane or process, as a host agent would be.
+                .filter(|agent: &Agent| {
+                    agent
+                        .machine
+                        .as_ref()
+                        .is_none_or(|machine| muxscope_protocol::valid_machine_name(&machine.name))
+                })
+                .ok_or_else(|| anyhow::anyhow!("Invalid agent discovery metadata"))?;
             // Another person's agent: listed only with its sharer, in a
             // group of their own; one that names no valid person is skipped.
             if let Some(shared) = &agent.shared {
@@ -1979,7 +1879,6 @@ impl Router {
                 bounded(&agent.id, 512)
                     && bounded(&agent.conversation_key, 8192)
                     && bounded(&agent.process_key, 8192)
-                    && muxscope_protocol::Provider::parse(&agent.provider).is_some()
                     && (agent.session_id.is_empty()
                         == (agent.conversation_key == agent.process_key)),
                 "Invalid agent identity"
@@ -2108,8 +2007,7 @@ impl Router {
                     ),
                     "Master needs local intervention; this prompt will not be replayed"
                 );
-                if (!agent.provider().is_some_and(Provider::has_transcripts)
-                    || !agent.session_id.is_empty())
+                if (!agent.provider.has_transcripts() || !agent.session_id.is_empty())
                     && matches!(
                         agent.state,
                         AgentState::Idle | AgentState::Input | AgentState::Running
@@ -2210,7 +2108,7 @@ impl Router {
         topic.process_key.clone_from(&agent.process_key);
         topic.question_id = None;
         topic.question_pending = false;
-        if !agent.provider().is_some_and(Provider::has_transcripts) {
+        if !agent.provider.has_transcripts() {
             topic.state = None;
             topic.observed_ms = None;
         }
@@ -2576,7 +2474,7 @@ impl Router {
     }
 
     fn sync_running(&mut self, index: usize, agent: &Agent, due: bool) -> Result<()> {
-        if !agent.provider().is_some_and(Provider::has_transcripts) || agent.session_id.is_empty() {
+        if !agent.provider.has_transcripts() || agent.session_id.is_empty() {
             return Ok(());
         }
         let key = &agent.conversation_key;
@@ -2980,9 +2878,7 @@ impl Router {
     }
 
     fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
-        if !agent
-            .provider()
-            .is_some_and(Provider::has_native_interaction)
+        if !agent.provider.has_native_interaction()
             || !matches!(
                 agent.state,
                 AgentState::Idle | AgentState::Input | AgentState::Running
@@ -3097,7 +2993,7 @@ impl Router {
                 .is_none_or(|draft| draft.nonce() != question.id)
             {
                 self.questions
-                    .insert(key.clone(), Draft::new(question, &agent.provider)?);
+                    .insert(key.clone(), Draft::new(question, agent.provider.as_str())?);
             }
         } else {
             self.questions.remove(key);
@@ -4624,8 +4520,7 @@ impl Router {
                     && !slash
                     && update.callback.is_none()
                     && update.reply_to.is_none()
-                    && (!master.provider().is_some_and(Provider::has_transcripts)
-                        || !master.session_id.is_empty())
+                    && (!master.provider.has_transcripts() || !master.session_id.is_empty())
                     && !master.question_pending
                     && matches!(
                         master.state,
@@ -4856,7 +4751,7 @@ impl Router {
                 "Initial prompt agent was replaced"
             );
         }
-        if queue && !Provider::parse(&agent.provider).is_some_and(Provider::queues_prompts) {
+        if queue && !agent.provider.queues_prompts() {
             return self.rejected_input(
                 update,
                 "/queue is an OMP command. Use it inside a live OMP agent topic; nothing was sent.",
@@ -5012,9 +4907,7 @@ impl Router {
         }
         let baseline = (|| -> Result<()> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
-            if current.provider().is_some_and(Provider::has_transcripts)
-                && self.state.topics[index].cursor.is_none()
-            {
+            if current.provider.has_transcripts() && self.state.topics[index].cursor.is_none() {
                 if root && self.master_start.is_some() {
                     let baseline =
                         self.call("prepare_agent_messages", json!({"id": current.id}))?;
@@ -5318,7 +5211,7 @@ impl Router {
                     );
                 }
                 images.push(image);
-            } else if current.provider().is_some_and(Provider::has_native_images) {
+            } else if current.provider.has_native_images() {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
@@ -5443,7 +5336,7 @@ impl Router {
             receipt["id"] == current.id && receipt["submitted"] == true,
             "Invalid agent input receipt; outcome is uncertain"
         );
-        if current.provider().is_some_and(Provider::has_transcripts) {
+        if current.provider.has_transcripts() {
             match self.live_text.get_mut(&key) {
                 Some(live) if live.process_key == current.process_key => {
                     if live.cursor.is_none() {
@@ -6207,7 +6100,7 @@ impl Router {
                     && !topic.superseded
                     && topic.destination.is_some()
                     && Provider::parse(&topic.provider).is_some_and(Provider::resets_from_chat)
-                    && Provider::parse(&agent.provider).is_some_and(Provider::resets_from_chat)
+                    && agent.provider.resets_from_chat()
                     && topic.process_key == agent.process_key
                     && topic.conversation_key == agent.conversation_key
                     && !agent.session_id.is_empty()
@@ -7211,7 +7104,7 @@ impl Router {
         // Transcript-backed providers need a conversation identity before a topic
         // is useful. Startup/helper processes may never acquire one; a process
         // title alone must not create an orphan beside the real conversation.
-        if agent.provider().is_some_and(Provider::has_transcripts) && agent.session_id.is_empty() {
+        if agent.provider.has_transcripts() && agent.session_id.is_empty() {
             return Ok(());
         }
         ensure!(
@@ -7258,7 +7151,7 @@ impl Router {
         let group = self.project_group(&agent.project)?;
         self.active()?;
         let mut topic = Topic {
-            provider: agent.provider.clone(),
+            provider: agent.provider.to_string(),
             conversation_key: agent.conversation_key.clone(),
             process_key: agent.process_key.clone(),
             session_known: !agent.session_id.is_empty(),
@@ -7472,7 +7365,7 @@ impl Router {
     /// Failures only cost the backfill; routing never depends on it.
     fn show_history(&mut self, destination: &Destination, agent: &Agent) {
         if !self.transport.wants_history()
-            || !agent.provider().is_some_and(Provider::has_transcripts)
+            || !agent.provider.has_transcripts()
             || !self.history_shown.insert(agent.conversation_key.clone())
         {
             return;
@@ -7600,9 +7493,7 @@ impl Router {
     /// join a chat that shows history once their turn is seen; one the chat
     /// sent or already shows stays as it is.
     fn show_prompts(&mut self, destination: &Destination, agent: &Agent) {
-        if !self.transport.wants_history()
-            || !agent.provider().is_some_and(Provider::has_transcripts)
-        {
+        if !self.transport.wants_history() || !agent.provider.has_transcripts() {
             return;
         }
         let result = self
@@ -7693,7 +7584,7 @@ impl Router {
         let event_changed = self.state.topics[index]
             .observed_ms
             .is_some_and(|previous| agent.updated_ms > previous);
-        let terminal_provider = !agent.provider().is_some_and(Provider::has_transcripts);
+        let terminal_provider = !agent.provider.has_transcripts();
         let completed = terminal_provider
             && !question_pending
             && self.state.topics[index]
@@ -7787,7 +7678,7 @@ impl Router {
 
     /// Returns true only when every available final reply page has been drained.
     fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
-        if !agent.provider().is_some_and(Provider::has_transcripts) {
+        if !agent.provider.has_transcripts() {
             if self.state.topics[index].supported != Some(false) {
                 self.state.topics[index].supported = Some(false);
                 self.save()?;
@@ -8492,7 +8383,7 @@ fn stable_topic_name(agent: &Agent, master: bool) -> String {
             crate::project_label(&agent.project)
         },
         if agent.title.is_empty() {
-            &agent.provider
+            agent.provider.as_str()
         } else {
             &agent.title
         }
@@ -8523,7 +8414,7 @@ fn topic_name(agent: &Agent, master: bool) -> String {
             crate::project_label(&agent.project)
         },
         if agent.title.is_empty() {
-            &agent.provider
+            agent.provider.as_str()
         } else {
             &agent.title
         }

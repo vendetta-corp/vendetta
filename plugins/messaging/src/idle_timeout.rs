@@ -374,7 +374,7 @@ impl Router {
             self.state.idle_stops.push(Stop {
                 conversation_key: agent.conversation_key.clone(),
                 process_key: agent.process_key.clone(),
-                provider: agent.provider.clone(),
+                provider: agent.provider.to_string(),
                 destination,
                 phase: StopPhase::Requested,
             });

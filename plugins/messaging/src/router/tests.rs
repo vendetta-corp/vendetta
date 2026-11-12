@@ -6866,7 +6866,7 @@ const REFUSAL: &str = "machine_unreachable: The machine groceries cannot be reac
 
 #[test]
 fn a_machine_agents_chat_carries_its_machine() {
-    let (_directory, harness, router) = machine_fixture("idle", false);
+    let (_directory, harness, mut router) = machine_fixture("idle", false);
     assert_eq!(router.state.topics.len(), 1);
     let chats = harness.lock().chats.clone().unwrap();
     assert_eq!(
@@ -6876,10 +6876,12 @@ fn a_machine_agents_chat_carries_its_machine() {
             state: crate::app_wire::MachineState::Running,
         })
     );
-    // A listing whose machine this plugin cannot read is not a host agent.
+    // A listing whose machine this plugin cannot read is not a host agent:
+    // discovery refuses it.
     let mut odd = machine_agent("idle", 170);
     odd["machine"]["name"] = json!("Not A Name");
-    assert!(serde_json::from_value::<Agent>(odd).is_err());
+    harness.lock().agents = vec![odd];
+    assert!(router.discover().is_err());
 }
 
 #[test]
