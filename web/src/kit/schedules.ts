@@ -21,8 +21,6 @@ export function runLabel(status: RunStatus): string {
   }
 }
 
-export const troubled = (status: RunStatus) => status === "failed" || status === "uncertain";
-
 export interface ScheduleOutcome {
   status: RunStatus;
   at: Date;

@@ -3,7 +3,6 @@ import { Asterisk, BellOff, Bookmark, Braces, CodeXml, Container, Cpu, Crown, Fo
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
-import type { Plan } from "../kit/wire";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
@@ -651,10 +650,6 @@ function useOnline(): boolean {
   return online;
 }
 
-export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="kbd">{children}</kbd>;
-}
-
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
 
@@ -831,20 +826,6 @@ export function RuledRow({ label, children, mono = false, className }: { label: 
   );
 }
 
-/** A usage limit as a thin bar, with when it resets where that is known. */
-export function LimitBar({ fraction, resets }: { fraction: number; resets?: string }) {
-  const used = Math.min(Math.max(fraction, 0), 1);
-  const percent = Math.round(used * 100);
-  return (
-    <span className="q-limit">
-      <span className={cx("q-limit__bar", used >= 0.95 ? "is-high" : used >= 0.8 && "is-mid")} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={`${percent}% used`}>
-        <span style={{ width: `${percent}%` }} />
-      </span>
-      {resets && <span className="q-limit__resets">{resets}</span>}
-    </span>
-  );
-}
-
 /** A state's glyph and words in its tone, with no fill behind them: `◆ Asks: …`. */
 export function TintedStatus({ state, children, glyph = true, className }: { state: AgentState; children: ReactNode; glyph?: boolean; className?: string }) {
   return (
@@ -888,11 +869,6 @@ export interface QuietStep {
 
 const STEP_MARK: Record<StepStatus, string> = { done: "✓", current: "", pending: "", blocked: "!", abandoned: "–" };
 const STEP_SPOKEN: Record<StepStatus, string> = { done: "Done", current: "In progress", pending: "Pending", blocked: "Blocked", abandoned: "Abandoned" };
-
-/** A todo list's items in order across its phases, as timeline steps. */
-export function planSteps(plan: Plan): QuietStep[] {
-  return plan.phases.flatMap((phase) => phase.items.map((item) => ({ text: item.text, status: item.status === "active" ? "current" : item.status })));
-}
 
 /** Steps joined by a hairline: a check disc when done, a turning arc when current, hollow while pending. */
 export function StepTimeline({ steps, className }: { steps: QuietStep[]; className?: string }) {
@@ -938,37 +914,6 @@ export function RowMark({ state, icon, dim, children, className, plain = false, 
         </span>
       )}
     </span>
-  );
-}
-
-/**
- * A list row on Linear's inbox pattern: the mark, a title line with the unread dot,
- * a grey second line (or a tinted status) ending in the time, and an optional mono meta line.
- * Unread rows are bright, read ones dim. Callers keep their own links, menus, and selectors around it.
- */
-export function QuietRow({ title, secondary, status, meta, time, unread = 0, muted = false, mark, after, className }: { title: ReactNode; secondary?: ReactNode; status?: { state: AgentState; text: ReactNode }; meta?: (string | undefined | null | false)[]; time?: ReactNode; unread?: number; muted?: boolean; mark?: ReactNode; after?: ReactNode; className?: string }) {
-  return (
-    <div className={cx("q-row", unread > 0 && "is-unread", className)}>
-      {mark ?? <span />}
-      <span className="q-row__body">
-        <span className="q-row__top">
-          {unread > 0 && <UnreadDot muted={muted} />}
-          <span className="q-row__title">{title}</span>
-          {after}
-          <UnreadCount count={unread} />
-        </span>
-        <span className="q-row__second">
-          {status ? (
-            // The mark's corner already carries the glyph; the words take the colour.
-            <TintedStatus state={status.state} glyph={false}>
-              {status.text}
-            </TintedStatus>
-          ) : secondary && <span className="q-row__text">{secondary}</span>}
-          {time && <span className="q-row__time">{time}</span>}
-        </span>
-        {meta && <MetaLine parts={meta} />}
-      </span>
-    </div>
   );
 }
 

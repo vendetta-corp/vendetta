@@ -25,9 +25,6 @@ export const BUTTON_ACTIONS = ["connect", "disconnect", "cancel"] as const;
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number];
 /** Flow kinds this client can walk through. */
 export const FLOW_KINDS = ["device_code", "open_url", "secret"] as const;
-/** Offer kinds this client knows; others are skipped. */
-export const OFFER_KINDS = ["project_source", "git_host"] as const;
-
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 /** A plugin's icon is at most 16 KiB; base64 makes that about 22,000 characters. */
 const IMAGE_MAX = 22_000;

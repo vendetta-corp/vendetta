@@ -16,9 +16,6 @@ const LINK = /^muxscope:\/\/conversation\/([0-9a-f]{32})(?:\/reply\/([0-9a-f]{16
 const HASH = /^[0-9a-f]{32}$/i;
 const ANCHOR = /^[0-9a-f]{16}$/i;
 
-/** Reference links as text may hold them bare, for plain text to link. */
-export const BARE_REFERENCE = /muxscope:\/\/conversation\/[0-9a-f]{32}(?:\/reply\/[0-9a-f]{16})?/gi;
-
 /** What a `muxscope://conversation/…` link names; nothing for any other link. */
 export function parseReference(link: string): Reference | undefined {
   const match = LINK.exec(link.trim());

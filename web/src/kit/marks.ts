@@ -65,9 +65,6 @@ export const MAX_NOTE = 1000;
 export const MAX_POINTS = 64;
 export const MAX_STROKE_WIDTH = 0.25;
 export const MAX_PICTURES = 10;
-/** Each marked picture, and all of them together. */
-export const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
-export const MAX_PICTURES_BYTES = 16 * 1024 * 1024;
 /** The marked pictures' long side. */
 export const PICTURE_PIXELS = 2048;
 /** Voice one send carries, all clips together, until Muxscope says its own. */
