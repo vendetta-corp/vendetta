@@ -209,27 +209,28 @@ export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: 
   const [error, setError] = useState<string>();
   const [reading, setReading] = useState(0);
   useEffect(() => {
-    if (online && !store.launchOptions) void store.refreshLaunchOptions();
-  }, [online]);
-  useEffect(() => {
     let alive = true;
     setError(undefined);
-    void store.teamChoices(topic).then((result) => {
+    // The choices and the providers are read together; without the providers there is nothing to choose, as iOS says.
+    const listed = store.launchOptions ? Promise.resolve() : store.refreshLaunchOptions();
+    void Promise.all([store.teamChoices(topic), listed]).then(([result]) => {
       if (!alive) return;
-      if ("choices" in result) setChoices(result.choices);
-      else setError(result.error);
+      if ("choices" in result) {
+        setChoices(result.choices);
+        if (!store.launchOptions) setError("Muxscope did not list the providers.");
+      } else setError(result.error);
     });
     return () => {
       alive = false;
     };
-  }, [topic, reading]);
+  }, [topic, reading, online]);
   const loaded = choices && options;
   return (
     <Dialog title="Team model & effort" className="dialog--team" onClose={onClose}>
       <p className="muted small team-choices__intro">
         What agents <strong>{name}</strong> starts run on, unless it names others. Default is the server’s config.
       </p>
-      {error && !choices ? (
+      {error && !loaded ? (
         <Empty title="Team settings unavailable" action={<Button onClick={() => setReading((n) => n + 1)}>Try again</Button>}>
           {error}
         </Empty>

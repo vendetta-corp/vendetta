@@ -680,3 +680,17 @@ test("a machine refusal shows the worker's sentence where it was asked, never as
 });
 
 // MARK: The projects view
+
+test("Team model & effort says so when Muxscope lists no providers, and Try again reads them", async ({ page }) => {
+  await open(page);
+  await fetch(`${MOCK}/fail?request=agents.options&message=Busy`);
+  await row(page, "Fix the HUD resize").click();
+  await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Team model & effort…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Team model & effort" });
+  await expect(dialog.getByText("Muxscope did not list the providers.")).toBeVisible();
+  await expect(dialog.getByText("Loading team settings")).toHaveCount(0);
+  await fetch(`${MOCK}/fail?request=agents.options&clear`);
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("region")).toHaveText([/^Claude/, /^Codex/, /^OMP/, /^OpenCode/]);
+});
