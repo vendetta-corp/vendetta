@@ -114,15 +114,15 @@ env = { OPENCODE_PERMISSION = '"allow"' }
 # The worker: muxscope notify start. The chooser acts through it, and HUD alerts come from it.
 # Native Linux notifications require notify-send and a desktop notification daemon.
 desktop = false
-hud = true # Alerts in the HUD's notifications section; kept in the worker's memory only.
 label = "" # Optional machine alias, shown below the conversation—not in the heading.
 include_title = false # Opt in to sending conversation titles, which may be private, to desktop and ntfy.
 include_reply = false # Opt in to the start of each final reply in desktop and ntfy alerts.
 # The HUD, on this machine only, always shows the title and all of the reply.
-# Optional mobile delivery (requires curl). Use a protected topic, not a public name.
-# [notifications.ntfy]
+
+# Optional phone alerts: the muxscope-ntfy plugin. Use a protected topic, not a public name.
+# [plugins.ntfy]
 # url = "https://ntfy.example.com/my-protected-topic"
-# token_env = "MUXSCOPE_NTFY_TOKEN" # Export this before starting the worker.
+# token = { env = "MUXSCOPE_NTFY_TOKEN" } # Or { command = [...] }; omit for an open topic.
 # app_links = false # Tapping opens the chat in the Muxscope app; sends only a hash.
 
 # Optional agent messaging: the muxscope-messaging plugin, supervised by the existing

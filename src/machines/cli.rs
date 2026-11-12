@@ -1441,6 +1441,5 @@ mod tests {
                 .any(|line| line.trim_start().starts_with("muxscope "))
         );
         assert!(ENTRYPOINT.contains("MUXSCOPE_MACHINE"));
-        assert!(ENTRYPOINT.contains("hud = false"));
     }
 }

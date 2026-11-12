@@ -44,7 +44,7 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
   from 8744 and a `public_url` on your tailnet host (from your own
   `[plugins.messaging.app] public_url`, or `--tailnet-host`), their machines' names
   (`muxscope.ana.PROJECT`), limits, and image. `update` writes these tables again; any
-  other table you add (their `[notifications.ntfy]`, say) stays.
+  other table you add (their `[plugins.ntfy]`, say) stays.
 - Their Master: an agent in their `master` container project.
 - Their tailnet port (`tailscale serve --bg --https=PORT http://127.0.0.1:PORT`), and a
   pairing code. With the Tailscale plugin, their own name (`muxscope-ana.TAILNET`) beside

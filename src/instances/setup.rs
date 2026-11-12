@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(mode, 0o600);
         // What the admin added by hand stays; what Muxscope owns comes back.
         let edited = text.replace("prefix = \"muxscope.ana.\"", "prefix = \"x-\"")
-            + "\n[notifications.ntfy]\nurl = \"https://ntfy.sh/t\"\n";
+            + "\n[plugins.ntfy]\nenabled = false\nurl = \"https://ntfy.sh/t\"\n";
         fs::write(&path, &edited).unwrap();
         assert!(!person_current(&ana));
         assert!(write_person(&ana).unwrap());

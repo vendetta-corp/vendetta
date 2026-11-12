@@ -1,0 +1,21 @@
+[package]
+name = "muxscope-ntfy"
+version = "0.1.0"
+edition = "2024"
+description = "Muxscope alerts pushed to an ntfy topic"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-ntfy"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+ureq.workspace = true
+muxscope-credentials = { path = "../../crates/credentials" }
+muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-ui-common = { path = "../../crates/ui-common" }

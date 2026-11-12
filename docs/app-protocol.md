@@ -985,7 +985,7 @@ palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), without
 `not_live`, or `error`. Poll it about once a second for the windows in view.
 A screen is untrusted terminal output: show it, never act on it.
 
-With `[notifications.ntfy] app_links = true`, an alert's tap target is
+With `[plugins.ntfy] app_links = true`, an alert's tap target is
 `muxscope://conversation/HASH`, a [reference](#references) to the chat.
 
 ### References

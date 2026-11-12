@@ -12,7 +12,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    net::{Ipv4Addr, Ipv6Addr},
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         process::CommandExt,
@@ -30,6 +29,10 @@ use std::{
 
 const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
+/// The plugins Muxscope ships that deliver alerts, which `notify test` expects.
+const DELIVERERS: [&str; 1] = ["ntfy"];
+/// How long `muxscope notify test` waits for each plugin that delivers alerts.
+pub(crate) const TEST_WAIT: Duration = Duration::from_secs(30);
 /// How long an observed transition waits for a hook alert to supersede it.
 const HOLD: Duration = Duration::from_secs(3);
 /// How long a due alert waits for a plugin that shows agents' replies to
@@ -48,42 +51,14 @@ const MAX_STATE_BYTES: u64 = 4096;
 // State files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub desktop: bool,
-    /// Offer each alert to the HUD's notifications section; kept in memory
-    /// only, for any HUD that shows them.
-    pub hud: bool,
     pub label: String,
     pub include_title: bool,
     /// Finished-turn alerts show the start of the agent's final reply.
     pub include_reply: bool,
-    pub ntfy: Option<Ntfy>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            desktop: false,
-            hud: true,
-            label: String::new(),
-            include_title: false,
-            include_reply: false,
-            ntfy: None,
-        }
-    }
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ntfy {
-    pub url: String,
-    #[serde(default)]
-    pub token_env: Option<String>,
-    /// Tapping an alert opens its chat in the Muxscope app.
-    #[serde(default)]
-    pub app_links: bool,
 }
 
 #[derive(clap::Subcommand)]
@@ -99,7 +74,8 @@ pub enum Command {
         #[arg(long, hide = true)]
         startup_id: Option<String>,
     },
-    /// Send an explicit desktop/ntfy test; fail if any notification backend fails.
+    /// Send a test alert to the desktop and every plugin that delivers alerts;
+    /// fail if any of them fails.
     Test,
     /// Inspect or retire exact messaging fences offline (`list`, or `retire
     /// --checkpoint C --revision R --operation O --without-replay`); runs
@@ -123,101 +99,6 @@ pub fn validate(settings: &Settings) -> Result<()> {
             && settings.label.chars().all(visible),
         "notifications.label must be empty or contain at most 64 visible characters, without control characters"
     );
-    if let Some(ntfy) = &settings.ntfy {
-        validate_url(
-            &ntfy.url,
-            std::env::var_os("MUXSCOPE_NOTIFY_ALLOW_LOCAL_HTTP").is_some_and(|value| value == "1"),
-        )?;
-        if let Some(name) = &ntfy.token_env {
-            ensure!(
-                !name.is_empty()
-                    && name.len() <= 128
-                    && name.bytes().enumerate().all(|(index, byte)| byte == b'_'
-                        || byte.is_ascii_alphabetic()
-                        || (index > 0 && byte.is_ascii_digit())),
-                "notifications.ntfy.token_env must be an environment variable name, not a token"
-            );
-            if let Ok(value) = std::env::var(name) {
-                validate_token(&value)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn validate_url(url: &str, local_test: bool) -> Result<()> {
-    let endpoint_error = "notifications.ntfy.url must be a full HTTPS topic URL (https://host/topic), without credentials, query, fragment, or encoded characters";
-    ensure!(url.len() <= 1024 && url.is_ascii(), "{endpoint_error}");
-    let (scheme, rest) = url.split_once("://").context(endpoint_error)?;
-    let (authority, path) = rest.split_once('/').context(endpoint_error)?;
-    ensure!(
-        !path.is_empty()
-            && path.split('/').all(|part| !part.is_empty()
-                && part != "."
-                && part != ".."
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte))),
-        "{endpoint_error}"
-    );
-    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
-        let (host, suffix) = rest.split_once(']').context(endpoint_error)?;
-        ensure!(host.parse::<Ipv6Addr>().is_ok(), "{endpoint_error}");
-        let port = if suffix.is_empty() {
-            None
-        } else {
-            Some(suffix.strip_prefix(':').context(endpoint_error)?)
-        };
-        (host, port)
-    } else {
-        let (host, port) = authority
-            .split_once(':')
-            .map_or((authority, None), |(host, port)| (host, Some(port)));
-        ensure!(
-            !host.is_empty()
-                && host.len() <= 253
-                && host.split('.').all(|part| !part.is_empty()
-                    && part.len() <= 63
-                    && !part.starts_with('-')
-                    && !part.ends_with('-')
-                    && part
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')),
-            "{endpoint_error}"
-        );
-        if host
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
-        {
-            ensure!(host.parse::<Ipv4Addr>().is_ok(), "{endpoint_error}");
-        }
-        (host, port)
-    };
-    ensure!(
-        port.is_none_or(|port| !port.is_empty()
-            && port.bytes().all(|byte| byte.is_ascii_digit())
-            && port.parse::<u16>().is_ok_and(|port| port > 0)),
-        "{endpoint_error}"
-    );
-    ensure!(
-        scheme == "https"
-            || (scheme == "http"
-                && local_test
-                && matches!(host, "localhost" | "127.0.0.1" | "::1")),
-        "notifications.ntfy.url requires HTTPS; isolated loopback HTTP tests require MUXSCOPE_NOTIFY_ALLOW_LOCAL_HTTP=1"
-    );
-    Ok(())
-}
-
-fn validate_token(token: &str) -> Result<()> {
-    ensure!(
-        !token.is_empty()
-            && token.len() <= 1024
-            && token
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-._~+/=".contains(&byte)),
-        "notifications.ntfy.token_env must resolve to a nonempty bearer token of at most 1024 ASCII token characters (no whitespace or controls)"
-    );
     Ok(())
 }
 
@@ -239,24 +120,54 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             run(&paths, settings, crate::config::path(config)?, startup_id)
         }
         Command::Test => {
-            let settings = Config::load(config)?.notifications;
-            ensure_enabled(&settings)?;
-            if settings.desktop || settings.ntfy.is_some() {
-                Dispatcher::new(&settings)?.test(Message {
-                    title: "Muxscope · Test notification".into(),
-                    body: "Notification delivery is working.".into(),
-                    chat: None,
-                })?;
+            let config = Config::load(config)?;
+            let settings = &config.notifications;
+            validate(settings)?;
+            let mut failed = Vec::new();
+            if settings.desktop
+                && Dispatcher::new(settings)?
+                    .test(Message {
+                        title: "Muxscope · Test notification".into(),
+                        body: "Notification delivery is working.".into(),
+                        chat: None,
+                    })
+                    .is_err()
+            {
+                failed.push("desktop".to_owned());
             }
-            // The HUD's alerts come from the running worker.
-            if settings.hud {
-                muxscope_protocol::Client::connect(
-                    &muxscope_protocol::socket_path()?,
-                    "notify-test",
-                )
-                .context("HUD alerts come from the worker; start it with `muxscope notify start`")?
-                .call("test_notification", serde_json::json!({}))?;
+            // The HUD's alerts, and every plugin's that delivers them, come from the worker.
+            let tested = muxscope_protocol::Client::connect(
+                &muxscope_protocol::socket_path()?,
+                "notify-test",
+            )
+            .context("Alerts come from the worker; start it with `muxscope notify start`")?
+            .call_timeout(
+                "test_notification",
+                serde_json::json!({}),
+                TEST_WAIT + Duration::from_secs(5),
+            )?;
+            let deliveries = tested["deliveries"].as_array().cloned().unwrap_or_default();
+            for delivery in &deliveries {
+                let plugin = delivery["plugin"].as_str().unwrap_or("plugin");
+                if delivery["delivered"].as_bool() != Some(true) {
+                    failed.push(plugin.to_owned());
+                }
             }
+            // An enabled plugin that delivers alerts but is not running fails too.
+            for (name, _) in crate::plugins::enabled_plugins(&config) {
+                if DELIVERERS.contains(&name.as_str())
+                    && !deliveries
+                        .iter()
+                        .any(|delivery| delivery["plugin"] == **name)
+                {
+                    failed.push(format!("{name} (not running)"));
+                }
+            }
+            ensure!(
+                failed.is_empty(),
+                "Notification test failed for {}; check its connectivity and credentials (delivery after an uncertain response is not exactly-once)",
+                failed.join(", ")
+            );
             println!("Notification test delivered through all configured backends");
             Ok(())
         }
@@ -268,16 +179,6 @@ fn recovery(arguments: &[String]) -> Result<()> {
     let plugin = crate::plugins::sibling("muxscope-messaging")?;
     let error = Process::new(&plugin).arg("recovery").args(arguments).exec();
     Err(error).with_context(|| format!("Run {}", plugin.display()))
-}
-
-fn ensure_enabled(settings: &Settings) -> Result<()> {
-    validate(settings)?;
-    ensure!(
-        settings.hud || settings.desktop || settings.ntfy.is_some(),
-        "No notification backend enabled; configure notifications.hud, notifications.desktop, \
-         or notifications.ntfy"
-    );
-    Ok(())
 }
 
 /// The worker serves the chooser and plugins even with no alert backend.
@@ -391,7 +292,6 @@ struct WorkerState {
     started_ms: i64,
     ready: bool,
     desktop: bool,
-    ntfy: bool,
     #[serde(default)]
     plugins: BTreeMap<String, String>,
 }
@@ -518,11 +418,10 @@ fn status(paths: &Paths) -> Result<()> {
         println!("Notification worker is stopped");
     } else if let Some(state) = paths.load::<WorkerState>("status.json")? {
         println!(
-            "Notification worker {} (PID {}; desktop: {}; ntfy: {}; plugins: {})",
+            "Notification worker {} (PID {}; desktop: {}; plugins: {})",
             if state.ready { "running" } else { "starting" },
             state.pid,
             state.desktop,
-            state.ntfy,
             if state.plugins.is_empty() {
                 "off".to_owned()
             } else {
@@ -580,7 +479,6 @@ fn run(
         started_ms: chrono::Utc::now().timestamp_millis(),
         ready: false,
         desktop: settings.desktop,
-        ntfy: settings.ntfy.is_some(),
         plugins: BTreeMap::new(),
     };
     paths.save("status.json", &state)?;
@@ -749,7 +647,10 @@ fn run(
                 .as_ref()
                 .and_then(|control| control.shown(key, updated_ms))
         };
-        for (message, deadline) in awaiting.released(Instant::now(), shown) {
+        for (message, deadline, notice) in awaiting.released(Instant::now(), shown) {
+            if let (Some(id), Some(control)) = (notice, &control) {
+                control.push(id, message.push(deadline));
+            }
             dispatcher.enqueue(message, deadline, None);
         }
         let plugins = supervisor
@@ -1013,15 +914,21 @@ struct Held {
     updated_ms: i64,
     message: Arc<Message>,
     deadline: Instant,
+    /// Its entry in the worker's notifications, which plugins push once due.
+    notice: Option<u64>,
 }
+
+/// A due alert: its message, until when it is worth sending, and its entry
+/// in the worker's notifications.
+type Released = (Arc<Message>, Instant, Option<u64>);
 
 impl Awaiting {
     fn hold(
         &mut self,
-        key: String,
-        updated_ms: i64,
+        (key, updated_ms): (String, i64),
         message: Arc<Message>,
         deadline: Instant,
+        notice: Option<u64>,
         now: Instant,
     ) {
         self.held.push(Held {
@@ -1030,6 +937,7 @@ impl Awaiting {
             updated_ms,
             message,
             deadline,
+            notice,
         });
     }
 
@@ -1039,12 +947,12 @@ impl Awaiting {
         &mut self,
         now: Instant,
         shown: impl Fn(&str, i64) -> Option<bool>,
-    ) -> Vec<(Arc<Message>, Instant)> {
+    ) -> Vec<Released> {
         let mut released = Vec::new();
         self.held.retain(|held| {
             let ready = now >= held.until || shown(&held.key, held.updated_ms) != Some(false);
             if ready {
-                released.push((held.message.clone(), held.deadline));
+                released.push((held.message.clone(), held.deadline, held.notice));
             }
             !ready
         });
@@ -1257,6 +1165,22 @@ impl Message {
     }
 }
 
+impl Message {
+    /// What plugins that deliver alerts, such as ntfy, send: private by
+    /// default as `[notifications]` says, and until when it is worth sending.
+    fn push(&self, deadline: Instant) -> serde_json::Value {
+        let expires_ms = chrono::Utc::now().timestamp_millis()
+            + i64::try_from(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis(),
+            )
+            .unwrap_or(i64::MAX / 2);
+        serde_json::json!({"title": self.title, "body": self.body, "chat": self.chat,
+            "expires_ms": expires_ms})
+    }
+}
+
 fn provider_label(provider: &str) -> Option<&'static str> {
     Some(match Provider::parse(provider)? {
         Provider::Codex => "Codex",
@@ -1288,16 +1212,9 @@ fn display_title(title: &str) -> String {
     name.trim().to_owned()
 }
 
-enum Backend {
-    Desktop {
-        executable: PathBuf,
-    },
-    Ntfy {
-        executable: PathBuf,
-        url: String,
-        token: Option<String>,
-        app_links: bool,
-    },
+/// The desktop's notifier; plugins deliver everywhere else.
+struct Desktop {
+    executable: PathBuf,
 }
 
 fn executable(name: &str) -> Result<PathBuf> {
@@ -1314,7 +1231,7 @@ fn executable(name: &str) -> Result<PathBuf> {
         })
 }
 
-/// Characters of a final reply an alert shows; ntfy and lock screens show less.
+/// Characters of a final reply an alert shows; phones and lock screens show less.
 const REPLY_CHARS: usize = 400;
 
 /// A conversation's newest final reply, when its exact transcript ends with
@@ -1440,7 +1357,7 @@ struct Happened<'a> {
 }
 
 /// An alert for the owner: what the HUD shows and what is held for the
-/// desktop and phone.
+/// desktop and the plugins that push it.
 struct Alert {
     key: String,
     updated_ms: i64,
@@ -1497,8 +1414,9 @@ impl Router<'_> {
             return true;
         }
         let master = !self.master.is_empty() && happened.project == self.master;
+        let wanted = self.control.is_some_and(Server::notifications_wanted);
         let reply = (happened.activity == Activity::Completed
-            && (self.settings.include_reply || self.settings.hud || manager.is_some()))
+            && (self.settings.include_reply || wanted || manager.is_some()))
         .then(|| last_final(happened.provider, happened.session, happened.session_file))
         .flatten();
         let (reply, anchor) =
@@ -1523,19 +1441,13 @@ impl Router<'_> {
                     master,
                     self.settings,
                 )?;
-                let hud = self
-                    .settings
-                    .hud
-                    .then(|| {
-                        hud_notice(
-                            happened.provider,
-                            happened.activity,
-                            (happened.title, happened.project, happened.pane),
-                            master,
-                            &text,
-                        )
-                    })
-                    .flatten();
+                let hud = hud_notice(
+                    happened.provider,
+                    happened.activity,
+                    (happened.title, happened.project, happened.pane),
+                    master,
+                    &text,
+                );
                 Some(Alert {
                     key: happened.key.clone(),
                     updated_ms: happened.updated_ms,
@@ -1574,15 +1486,16 @@ impl Router<'_> {
     }
 
     fn alert_owner(&self, alert: Alert, awaiting: &mut Awaiting) {
-        if let (Some(notice), Some(control)) = (alert.hud, self.control) {
-            control.notify(notice);
-        }
+        let notice = alert
+            .hud
+            .zip(self.control)
+            .and_then(|(notice, control)| control.notify(notice));
         let now = Instant::now();
         awaiting.hold(
-            alert.key,
-            alert.updated_ms,
+            (alert.key, alert.updated_ms),
             alert.message,
             now + alert.expiry,
+            notice,
             now,
         );
     }
@@ -1688,137 +1601,31 @@ fn desktop_arguments(process: &mut Process, message: &Message) {
     ]);
 }
 
-fn curl_quote(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-}
-
-impl Backend {
-    fn configured(settings: &Settings) -> Result<Vec<Self>> {
-        let mut backends = Vec::new();
-        if settings.desktop {
-            backends.push(Self::Desktop {
-                executable: executable(DESKTOP)?,
-            });
+impl Desktop {
+    fn configured(settings: &Settings) -> Result<Option<Self>> {
+        if !settings.desktop {
+            return Ok(None);
         }
-        if let Some(ntfy) = &settings.ntfy {
-            let token = ntfy.token_env.as_ref().map(|name| {
-                let value = std::env::var(name).with_context(|| format!("Set the bearer token in environment variable {name} before starting notifications"))?;
-                validate_token(&value)?;
-                Ok::<_, anyhow::Error>(value)
-            }).transpose()?;
-            backends.push(Self::Ntfy {
-                executable: executable("curl")?,
-                url: ntfy.url.clone(),
-                token,
-                app_links: ntfy.app_links,
-            });
-        }
-        Ok(backends)
-    }
-
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Desktop { .. } => "desktop",
-            Self::Ntfy { .. } => "ntfy",
-        }
+        Ok(Some(Self {
+            executable: executable(DESKTOP)?,
+        }))
     }
 
     fn deliver(&self, message: &Message, deadline: Instant, stop: &AtomicBool) -> bool {
-        let (mut process, input, timeout) = match self {
-            Self::Desktop { executable } => {
-                let mut process = Process::new(executable);
-                desktop_arguments(&mut process, message);
-                (process, None, Duration::from_secs(3))
-            }
-            Self::Ntfy {
-                executable,
-                url,
-                token,
-                app_links,
-            } => {
-                let mut process = Process::new(executable);
-                // -q MUST be first: never read ~/.curlrc. No -L or actions; the only
-                // click target is the opt-in app link, a hex hash under muxscope://.
-                process.args([
-                    "-q",
-                    "--config",
-                    "-",
-                    "--silent",
-                    "--fail",
-                    "--output",
-                    "/dev/null",
-                    "--write-out",
-                    "%{http_code}",
-                    "--connect-timeout",
-                    "3",
-                    "--max-time",
-                    "8",
-                    "--max-redirs",
-                    "0",
-                    "--proto",
-                    if url.starts_with("http://") {
-                        "=http,https"
-                    } else {
-                        "=https"
-                    },
-                    "--request",
-                    "POST",
-                ]);
-                let mut input = format!(
-                    "url = \"{}\"\nheader = \"Title: {}\"\nheader = \"Content-Type: text/plain; charset=utf-8\"\ndata = \"{}\"\n",
-                    curl_quote(url),
-                    curl_quote(&message.title),
-                    curl_quote(&message.body)
-                );
-                if let Some(chat) = message.chat.as_ref().filter(|_| *app_links) {
-                    input.push_str(&format!(
-                        "header = \"Click: muxscope://conversation/{chat}\"\n"
-                    ));
-                }
-                if let Some(token) = token {
-                    input.push_str(&format!(
-                        "header = \"Authorization: Bearer {}\"\n",
-                        curl_quote(token)
-                    ));
-                }
-                // A single Linux pipe write fits without waiting for curl to consume stdin.
-                if input.len() > 4096 {
-                    return false;
-                }
-                (process, Some(input), Duration::from_secs(9))
-            }
-        };
-        let deadline = deadline.min(Instant::now() + timeout);
-        run_child(
-            &mut process,
-            input.as_deref(),
-            deadline,
-            stop,
-            matches!(self, Self::Ntfy { .. }),
-        )
+        let mut process = Process::new(&self.executable);
+        desktop_arguments(&mut process, message);
+        let deadline = deadline.min(Instant::now() + Duration::from_secs(3));
+        run_child(&mut process, deadline, stop)
     }
 }
 
-fn run_child(
-    process: &mut Process,
-    input: Option<&str>,
-    deadline: Instant,
-    stop: &AtomicBool,
-    http: bool,
-) -> bool {
+fn run_child(process: &mut Process, deadline: Instant, stop: &AtomicBool) -> bool {
     if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
         return false;
     }
     process
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(if http { Stdio::piped() } else { Stdio::null() })
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
         .stderr(Stdio::null());
     // On Linux, kill only this delivery child if its worker disappears, including
     // SIGTERM from a service manager; macOS has no such signal. The parent check
@@ -1839,30 +1646,9 @@ fn run_child(
     let Ok(mut child) = process.spawn() else {
         return false;
     };
-    if let Some(input) = input {
-        let written = child
-            .stdin
-            .take()
-            .is_some_and(|mut stdin| stdin.write_all(input.as_bytes()).is_ok());
-        if !written {
-            let _ = child.kill();
-            let _ = child.wait();
-            return false;
-        }
-    }
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() || !http {
-                    return status.success();
-                }
-                let mut code = Vec::with_capacity(4);
-                return child
-                    .stdout
-                    .take()
-                    .is_some_and(|stdout| stdout.take(4).read_to_end(&mut code).is_ok())
-                    && accepted_http(&code);
-            }
+            Ok(Some(status)) => return status.success(),
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -1877,10 +1663,6 @@ fn run_child(
         }
         thread::sleep(Duration::from_millis(50));
     }
-}
-
-fn accepted_http(code: &[u8]) -> bool {
-    code.len() == 3 && code[0] == b'2' && code[1..].iter().all(u8::is_ascii_digit)
 }
 
 type Completion = mpsc::Sender<(&'static str, bool)>;
@@ -1961,11 +1743,11 @@ impl Dispatcher {
             lanes: Vec::new(),
             stop: Arc::new(AtomicBool::new(false)),
         };
-        for backend in Backend::configured(settings)? {
+        if let Some(desktop) = Desktop::configured(settings)? {
             dispatcher.lanes.push(spawn_lane(
-                backend.name(),
+                "desktop",
                 dispatcher.stop.clone(),
-                move |message, deadline, stop| backend.deliver(message, deadline, stop),
+                move |message, deadline, stop| desktop.deliver(message, deadline, stop),
             )?);
         }
         Ok(dispatcher)
@@ -2270,15 +2052,15 @@ mod tests {
                 chat: None,
             })
         };
-        let titles = |released: Vec<(Arc<Message>, Instant)>| {
+        let titles = |released: Vec<Released>| {
             released
                 .iter()
-                .map(|(message, _)| message.title.clone())
+                .map(|(message, _, _)| message.title.clone())
                 .collect::<Vec<_>>()
         };
         let mut awaiting = Awaiting::default();
         for key in ["a", "b", "c"] {
-            awaiting.hold(key.into(), 10, message(key), start + EXPIRY, start);
+            awaiting.hold((key.into(), 10), message(key), start + EXPIRY, None, start);
         }
         // a's chat was shown as listed when it fired; b's only as listed before.
         let shown = |key: &str, updated_ms: i64| {
@@ -2291,10 +2073,13 @@ mod tests {
         assert_eq!(titles(awaiting.released(start, shown)), ["a"]);
         assert!(awaiting.released(start + SHOWN_WAIT / 2, shown).is_empty());
         let late = awaiting.released(start + SHOWN_WAIT, shown);
-        assert!(late.iter().all(|(_, deadline)| *deadline == start + EXPIRY));
+        assert!(
+            late.iter()
+                .all(|(_, deadline, _)| *deadline == start + EXPIRY)
+        );
         assert_eq!(titles(late), ["b", "c"]);
         // With no plugin that shows replies, nothing waits.
-        awaiting.hold("d".into(), 10, message("d"), start + EXPIRY, start);
+        awaiting.hold(("d".into(), 10), message("d"), start + EXPIRY, None, start);
         assert_eq!(titles(awaiting.released(start, |_, _| None)), ["d"]);
         assert!(awaiting.held.is_empty());
     }
@@ -2547,46 +2332,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn endpoint_and_token_validation_reject_injection_and_remote_plaintext() {
-        for url in [
-            "https://ntfy.sh/topic",
-            "https://notify.example:8443/prefix/topic",
-            "https://[::1]/topic",
-        ] {
-            assert!(validate_url(url, false).is_ok());
-        }
-        for url in [
-            "http://example.com/topic",
-            "https://user:pass@host/topic",
-            "https://host/topic?actions=x",
-            "https://host/topic#fragment",
-            "https://host/topic\r\nheader=x",
-            "https://host/../topic",
-            "https://host/%0Atopic",
-            "https://host",
-            "https://host:99999/topic",
-            "https://-host/topic",
-            "http://localhost.example/topic",
-        ] {
-            assert!(validate_url(url, true).is_err(), "{url}");
-        }
-        assert!(validate_url("http://127.0.0.1:1234/topic", false).is_err());
-        assert!(validate_url("http://127.0.0.1:1234/topic", true).is_ok());
-        assert!(validate_token("token_value-123=").is_ok());
-        for token in ["", "x\nHeader: value", "x\"", "contains space"] {
-            assert!(validate_token(token).is_err());
-        }
-    }
-
-    #[test]
-    fn redirects_are_not_successful_delivery_acknowledgements() {
-        assert!(accepted_http(b"204"));
-        assert!(!accepted_http(b"302"));
-        assert!(!accepted_http(b"503"));
-        assert!(!accepted_http(b""));
-    }
-
     fn job(deadline: Instant) -> Job {
         Job {
             message: Arc::new(Message {
@@ -2624,7 +2369,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (entered, enter) = mpsc::channel();
         let (release, blocked) = mpsc::channel();
-        let slow = spawn_lane("ntfy-test", stop.clone(), move |_, _, _| {
+        let slow = spawn_lane("slow-test", stop.clone(), move |_, _, _| {
             entered.send(()).unwrap();
             blocked.recv().unwrap();
             true

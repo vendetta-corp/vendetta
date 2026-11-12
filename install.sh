@@ -159,6 +159,7 @@ main() {
     install_binary target/release/muxscope-shortcuts "$HOME/.local/bin/muxscope-shortcuts"
     install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"
     install_binary target/release/muxscope-webhooks "$HOME/.local/bin/muxscope-webhooks"
+    install_binary target/release/muxscope-ntfy "$HOME/.local/bin/muxscope-ntfy"
     install_binary target/release/muxscope-claude-proxy "$HOME/.local/bin/muxscope-claude-proxy"
     install_binary target/release/muxscope-tailscale "$HOME/.local/bin/muxscope-tailscale"
     install_binary target/release/muxscope-github "$HOME/.local/bin/muxscope-github"

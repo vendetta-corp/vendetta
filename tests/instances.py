@@ -288,7 +288,7 @@ def scenario(fixture):
     check('their own: git-proxy, voice' in fixture.run('list').stdout, fixture.run('list').stdout)
     # A table the admin added by hand stays; what Muxscope owns comes back.
     config_path.write_text(config_path.read_text().replace('pids = 1024', 'pids = 9')
-                           + '\n[notifications.ntfy]\nurl = "https://ntfy.sh/t"\n')
+                           + '\n[plugins.ntfy]\nenabled = false\nurl = "https://ntfy.sh/t"\n')
     fixture.run('update', 'ana')
     config = config_path.read_text()
     check('pids = 1024' in config and 'ntfy.sh/t' in config, config)
