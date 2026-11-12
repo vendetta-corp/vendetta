@@ -2083,6 +2083,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "muxscope-http"
+version = "0.1.0"
+dependencies = [
+ "ureq",
+]
+
+[[package]]
 name = "muxscope-hud"
 version = "0.1.0"
 dependencies = [
@@ -2164,6 +2171,7 @@ dependencies = [
  "imagesize",
  "libc",
  "muxscope-credentials",
+ "muxscope-http",
  "muxscope-media",
  "muxscope-protocol",
  "muxscope-transcription",
@@ -2294,6 +2302,7 @@ dependencies = [
  "base64 0.23.1",
  "libc",
  "muxscope-credentials",
+ "muxscope-http",
  "muxscope-protocol",
  "serde",
  "serde_json",

@@ -185,15 +185,7 @@ impl Discord {
             "Discord category and control channel IDs must be distinct"
         );
         ensure!(safe_token(&token), "Invalid Discord bot credential");
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(HTTP_TIMEOUT))
-            .max_response_header_size(16 * 1024)
-            // Never let a stale pooled connection replay a mutation.
-            .max_idle_connections(0)
-            .build();
+        let config = muxscope_http::strict(HTTP_TIMEOUT).https_only(true).build();
         Ok(Self {
             agent: ureq::Agent::new_with_config(config),
             token,

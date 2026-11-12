@@ -111,16 +111,8 @@ impl Telegram {
             "Telegram owner must be a positive numeric user ID"
         );
         let account = token_account(&token)?;
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(HTTP_TIMEOUT))
-            .max_response_header_size(16 * 1024)
-            // No pooled connection replay: mutations are never retried after an
-            // uncertain write. The explicit 429 branch below is the sole retry.
-            .max_idle_connections(0)
-            .build();
+        // The explicit 429 branch below is the sole retry.
+        let config = muxscope_http::strict(HTTP_TIMEOUT).https_only(true).build();
         Ok(Self {
             agent: ureq::Agent::new_with_config(config),
             token,

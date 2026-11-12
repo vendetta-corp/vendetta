@@ -1,0 +1,9 @@
+[package]
+name = "muxscope-http"
+version = "0.1.0"
+edition = "2024"
+description = "The strict HTTP client settings Muxscope's mutating requests share"
+license = "AGPL-3.0-only"
+
+[dependencies]
+ureq.workspace = true

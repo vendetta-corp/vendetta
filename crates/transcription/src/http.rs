@@ -13,15 +13,9 @@ use std::{
 const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
 
 pub(crate) fn agent(timeout_seconds: u64, https_only: bool) -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
+    let config = muxscope_http::strict(Duration::from_secs(timeout_seconds))
         .https_only(https_only)
         .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .max_response_header_size(16 * 1024)
-        // Disable pooled connections so ureq cannot replay an uncertain POST.
-        .max_idle_connections(0)
-        .timeout_global(Some(Duration::from_secs(timeout_seconds)))
         .build();
     ureq::Agent::new_with_config(config)
 }
