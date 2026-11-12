@@ -145,9 +145,7 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
         .session_id
         .as_deref()
         .context("A Master schedule names the Master's conversation")?;
-    let Some(kind) =
-        Provider::parse(&schedule.provider).filter(|p| crate::providers::supports_transcripts(*p))
-    else {
+    let Some(kind) = Provider::parse(&schedule.provider).filter(|p| p.has_transcripts()) else {
         return Ok(schedule.clone());
     };
     let path = crate::providers::resolve_session_file(
@@ -218,10 +216,7 @@ fn launch_master(
     let settings = config.master.start.as_ref()
         .context("A Master schedule's resume requires configured master.start.command to preserve the master profile")?;
     ensure!(
-        matches!(
-            Provider::parse(&schedule.provider),
-            Some(Provider::Omp | Provider::Claude)
-        ),
+        Provider::parse(&schedule.provider).is_some_and(Provider::resumes_from_file),
         "Managed master resume requires an OMP or Claude launcher with exact transcript resume"
     );
     ensure!(
@@ -304,8 +299,7 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
     };
-    let provider =
-        Provider::parse(&schedule.provider).filter(|p| crate::providers::supports_transcripts(*p));
+    let provider = Provider::parse(&schedule.provider).filter(|p| p.has_transcripts());
     let Some(provider) = provider else {
         bail!(
             "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
@@ -341,11 +335,6 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
         })
 }
 
-/// Providers whose conversations a schedule can resume by their exact ID.
-pub(crate) fn resumable(provider: Provider) -> bool {
-    matches!(provider, Provider::Omp | Provider::Claude | Provider::Codex)
-}
-
 /// Why a reusing schedule's conversation is no longer there to resume: the
 /// owner deleted it from the history, or its provider no longer has it, where
 /// it was (`hint`) or anywhere the provider keeps conversations.
@@ -369,7 +358,7 @@ pub(crate) fn reusable(
     hint: Option<&Path>,
 ) -> Result<Option<std::path::PathBuf>> {
     let provider = Provider::parse(&schedule.provider)
-        .filter(|provider| resumable(*provider))
+        .filter(|provider| provider.has_transcripts())
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     if crate::history::conversation_deleted(provider.as_str(), session_id)? {
         return Ok(None);
@@ -403,7 +392,7 @@ pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> R
         return dispatch_target(host, schedule);
     };
     let provider = Provider::parse(&schedule.provider)
-        .filter(|provider| resumable(*provider))
+        .filter(|provider| provider.has_transcripts())
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     // A transcript that moved is looked for where the provider keeps them.
     let mut target = schedule.clone();

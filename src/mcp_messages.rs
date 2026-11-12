@@ -293,8 +293,7 @@ fn history_within(
     content: HistoryContent,
     windows: &[u64],
 ) -> Result<Option<Vec<HistoryEntry>>> {
-    let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
-    else {
+    let Some(provider) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
         return Ok(None);
     };
     ensure!(
@@ -358,8 +357,7 @@ pub(crate) fn peek(
     hint: Option<&Path>,
     cached: Option<&Peek>,
 ) -> Result<Option<Peek>> {
-    let Some(parsed) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
-    else {
+    let Some(parsed) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
         return Ok(None);
     };
     if session_id.is_empty() {
@@ -637,8 +635,7 @@ pub(crate) fn read(
     hint: Option<&Path>,
     supplied_cursor: Option<&str>,
 ) -> Result<ReadResult> {
-    let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
-    else {
+    let Some(provider) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
         return Ok(ReadResult {
             cursor: String::new(),
             messages: Vec::new(),
@@ -897,8 +894,7 @@ pub(crate) fn read_progress(
     from_turn_start: bool,
     content: ProgressContent,
 ) -> Result<ProgressResult> {
-    let Some(provider) = Provider::parse(provider).filter(|p| providers::supports_transcripts(*p))
-    else {
+    let Some(provider) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
         return Ok(ProgressResult {
             cursor: String::new(),
             text: String::new(),

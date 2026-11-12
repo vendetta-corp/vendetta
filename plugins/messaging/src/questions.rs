@@ -51,8 +51,8 @@ pub(crate) struct Draft {
 impl Draft {
     pub(crate) fn new(question: Question, provider: &str) -> Result<Self> {
         question.validate()?;
-        let provider = Provider::parse(provider)
-            .filter(|p| matches!(p, Provider::Omp | Provider::OpenCode | Provider::Claude));
+        let provider =
+            Provider::parse(provider).filter(|provider| provider.has_native_interaction());
         ensure!(provider.is_some(), "Provider has no native question UI");
         let selections = question
             .questions
@@ -65,7 +65,7 @@ impl Draft {
         Ok(Self {
             question,
             selections,
-            notes: provider == Some(Provider::Omp),
+            notes: provider.is_some_and(Provider::has_question_notes),
             page: 0,
             generation: 0,
             reply: None,

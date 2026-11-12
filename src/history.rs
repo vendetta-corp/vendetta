@@ -204,9 +204,7 @@ impl Entry {
         &mut self,
         indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
     ) -> bool {
-        let Some(provider) =
-            Provider::parse(&self.provider).filter(|p| crate::providers::supports_transcripts(*p))
-        else {
+        let Some(provider) = Provider::parse(&self.provider).filter(|p| p.has_transcripts()) else {
             return true;
         };
         if !crate::providers::safe_session_id(&self.session_id) {
@@ -439,7 +437,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
         session_profile_id: Provider::parse(&signal.provider)
-            .is_some_and(crate::providers::supports_session_profiles)
+            .is_some_and(Provider::has_session_profiles)
             .then(|| crate::session_profiles::process_marker(signal.pid, &signal.process_start))
             .flatten(),
         cwd,
@@ -1186,7 +1184,9 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
         if process_start.is_empty() {
             return None;
         }
-        let session_profile_id = crate::providers::supports_session_profiles(agent.provider)
+        let session_profile_id = agent
+            .provider
+            .has_session_profiles()
             .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
             .flatten();
         Some(Entry {

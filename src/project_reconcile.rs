@@ -763,7 +763,7 @@ impl Reconciler {
         if let Some(name) = spec
             .name
             .as_ref()
-            .filter(|_| spec.provider == Provider::Claude)
+            .filter(|_| spec.provider.names_at_launch())
         {
             args["name"] = json!(name);
         }

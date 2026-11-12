@@ -244,14 +244,14 @@ pub(crate) fn rejected(error: &anyhow::Error) -> bool {
 }
 
 pub(crate) fn inspect(agent: &Agent, start: &str) -> Result<Option<Inspection>> {
-    if !crate::providers::supports_native_interaction(agent.provider) {
+    if !agent.provider.has_native_interaction() {
         return Ok(None);
     }
     Client::new(agent, start, directory()?)?.inspect()
 }
 
 pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapshot>)> {
-    if !matches!(agent.provider, Provider::Omp | Provider::Claude) {
+    if !agent.provider.has_native_reports() {
         return Ok((false, None));
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -284,7 +284,7 @@ pub(crate) fn read_usage(
     agent: &Agent,
     start: &str,
 ) -> Result<Option<(crate::claude_bridge::Usage, Option<std::path::PathBuf>)>> {
-    if agent.provider != Provider::Claude {
+    if !agent.provider.has_mod() {
         return Ok(None);
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -303,7 +303,7 @@ pub(crate) fn read_usage(
 }
 
 pub(crate) fn read_tools(agent: &Agent, start: &str) -> Result<Vec<ToolCall>> {
-    if agent.provider != Provider::Claude {
+    if !agent.provider.has_mod() {
         return Ok(Vec::new());
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -333,7 +333,7 @@ pub(crate) fn read_tools(agent: &Agent, start: &str) -> Result<Vec<ToolCall>> {
 /// The slash commands the running agent reports, `None` when its bridge
 /// reports none. Read-only.
 pub(crate) fn read_commands(agent: &Agent, start: &str) -> Result<Option<Vec<Reported>>> {
-    if !matches!(agent.provider, Provider::Omp | Provider::Claude) {
+    if !agent.provider.has_native_reports() {
         return Ok(None);
     }
     Client::new(agent, start, directory()?)?.commands()
@@ -385,7 +385,7 @@ pub(crate) fn send_text(
     preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
     // Claude's bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
-    let operation = if agent.provider == Provider::Claude {
+    let operation = if agent.provider.has_mod() {
         Operation::Submit {
             text,
             require_idle,
@@ -409,10 +409,7 @@ pub(crate) fn send_text(
 
 /// The fates the Claude Mod reported of the prompts it accepted, newest last.
 pub(crate) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
-    ensure!(
-        agent.provider == Provider::Claude,
-        "Only Claude reports prompt fates"
-    );
+    ensure!(agent.provider.has_mod(), "Only Claude reports prompt fates");
     let client = Client::new(agent, start, directory()?)?;
     let response = client
         .exchange(Operation::Inspect)?
@@ -438,7 +435,7 @@ pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
 ) -> Result<Option<crate::claude_bridge::Approval>> {
-    if agent.provider != Provider::Claude {
+    if !agent.provider.has_mod() {
         return Ok(None);
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -489,7 +486,7 @@ struct Client {
 impl Client {
     fn new(agent: &Agent, start: &str, directory: PathBuf) -> Result<Self> {
         ensure!(
-            crate::providers::supports_native_interaction(agent.provider),
+            agent.provider.has_native_interaction(),
             "Provider does not support native interaction"
         );
         ensure!(
@@ -873,9 +870,10 @@ pub(crate) fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
 
 fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<()> {
     let (pid, uid) = muxscope_protocol::process::peer(stream)?;
+    let mod_helper = Provider::parse(&identity.provider).is_some_and(Provider::has_mod);
     ensure!(
-        (pid == identity.pid && identity.provider != Provider::Claude
-            || identity.provider == Provider::Claude
+        (pid == identity.pid && !mod_helper
+            || mod_helper
                 && crate::claude_bridge::verify_helper(pid, identity.pid, &identity.process_start)
                     .is_ok())
             && uid == owner,

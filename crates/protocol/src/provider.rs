@@ -50,6 +50,44 @@ impl Provider {
         matches!(self, Self::Omp | Self::OpenCode | Self::Claude)
     }
 
+    /// The Claude Mod runs inside it: it reports usage, subagent tool calls,
+    /// approvals, and the fates of the prompts it took, verifies its helper as
+    /// the native peer, takes a prompt itself only while idle, and names the
+    /// conversation from the prompt it names.
+    pub const fn has_mod(self) -> bool {
+        matches!(self, Self::Claude)
+    }
+
+    /// The native bridge reports the agent's todos and slash commands.
+    pub const fn has_native_reports(self) -> bool {
+        matches!(self, Self::Omp | Self::Claude)
+    }
+
+    /// Takes a conversation's display name as a launch argument.
+    pub const fn names_at_launch(self) -> bool {
+        matches!(self, Self::Claude)
+    }
+
+    /// Resumes an exact conversation from its transcript file (`--resume FILE`).
+    pub const fn resumes_from_file(self) -> bool {
+        matches!(self, Self::Omp | Self::Claude)
+    }
+
+    /// `/new` from a chat resets its idle conversation in the same process.
+    pub const fn resets_from_chat(self) -> bool {
+        matches!(self, Self::Omp)
+    }
+
+    /// `/queue` from a chat queues a prompt behind the running turn.
+    pub const fn queues_prompts(self) -> bool {
+        matches!(self, Self::Omp)
+    }
+
+    /// Its native questions take a free-text note beside the chosen options.
+    pub const fn has_question_notes(self) -> bool {
+        matches!(self, Self::Omp)
+    }
+
     /// Launches with and resumes under a session capability profile.
     pub const fn has_session_profiles(self) -> bool {
         matches!(self, Self::Omp | Self::Claude)

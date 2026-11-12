@@ -777,8 +777,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     );
     ensure!(
         !schedule.reuse
-            || (schedule.session_id.is_none()
-                && provider.is_some_and(crate::schedule_dispatch::resumable)),
+            || (schedule.session_id.is_none() && provider.is_some_and(Provider::has_transcripts)),
         "Reusing a conversation needs a provider Muxscope resumes (omp, Codex, or Claude Code) and no session ID"
     );
     ensure!(

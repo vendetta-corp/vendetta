@@ -63,7 +63,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
     );
     let (_, agent) = control.resolve(&id)?;
     ensure!(
-        !crate::providers::supports_transcripts(agent.provider) || !agent.session_id.is_empty(),
+        !agent.provider.has_transcripts() || !agent.session_id.is_empty(),
         "Master conversation is unknown"
     );
     control.prompt_preflight(&id, true, false)?;

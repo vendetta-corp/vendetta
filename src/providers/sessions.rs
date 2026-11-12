@@ -44,7 +44,7 @@ pub(crate) fn resolve_session_file(
     hint: Option<&Path>,
 ) -> Result<Option<PathBuf>> {
     ensure!(
-        super::supports_transcripts(provider),
+        provider.has_transcripts(),
         "Unsupported transcript provider: {provider}"
     );
     super::ensure_session_id(provider, id)?;
@@ -71,7 +71,7 @@ pub(crate) fn find_session_metadata(
     id: &str,
 ) -> Result<Option<(PathBuf, String)>> {
     let layout = session_layout(provider, id);
-    let Some(layout) = layout.filter(|_| super::supports_transcripts(provider)) else {
+    let Some(layout) = layout.filter(|_| provider.has_transcripts()) else {
         bail!("Unsupported transcript provider");
     };
     super::ensure_session_id(provider, id)?;
