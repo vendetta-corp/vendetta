@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "plugins/messaging", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/tailscale", "plugins/github"]
+default-members = [".", "plugins/messaging", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/tailscale", "plugins/github", "plugins/speech"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -59,8 +59,6 @@ libc.workspace = true
 muxscope-host = { path = "crates/host" }
 muxscope-media = { path = "crates/media" }
 muxscope-protocol = { path = "crates/protocol", features = ["clap"] }
-muxscope-transcription = { path = "crates/transcription" }
-muxscope-voice = { path = "crates/voice" }
 muxscope-credentials = { path = "crates/credentials" }
 muxscope-ui-common = { path = "crates/ui-common" }
 png.workspace = true

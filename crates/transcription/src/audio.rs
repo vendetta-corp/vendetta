@@ -9,7 +9,7 @@ use std::{
 pub const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
 /// The most of one recording any caller may have transcribed; longer audio
 /// is cut there, never refused.
-pub const MAX_AUDIO_SECONDS: u32 = 1800;
+pub const MAX_AUDIO_SECONDS: u32 = muxscope_protocol::services::SPEECH_MAX_SECONDS;
 /// What ffmpeg decodes other formats to.
 const SAMPLE_RATE: u32 = 24_000;
 const NORMALIZE_TIMEOUT: Duration = Duration::from_secs(60);

@@ -8,7 +8,7 @@ use crate::{
     frontend::Process,
     trigger::{self, Reply, Request},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use muxscope_dictation::{
     Ended, Message, Paste, Phase, Recipient, Session, Source, Status,
     frontend::{Control, Event, Output},
@@ -16,7 +16,7 @@ use muxscope_dictation::{
     recorder::Microphone,
 };
 use muxscope_protocol::{Action, Client};
-use muxscope_transcription::{Audio, Transcriber, Worker};
+use muxscope_transcription::{Transcriber, Worker};
 use muxscope_ui_common::plugin::{control_socket, terminating, watch_termination};
 use std::{
     collections::BTreeMap,
@@ -55,7 +55,6 @@ struct Shared {
     /// connection that listed it.
     client: Arc<Client>,
     transcriber: Arc<dyn Transcriber>,
-    configured: bool,
     /// Recordings kept until their text is delivered, or why there are none.
     store: Result<Store, String>,
     /// Whether a session records or transcribes, when it can be cancelled.
@@ -143,15 +142,6 @@ enum Start {
     Replay(Box<Item>),
 }
 
-/// Sessions fail with this when `[transcription]` is missing.
-struct Unconfigured;
-
-impl Transcriber for Unconfigured {
-    fn transcribe(&self, _audio: Audio, _stop: &AtomicBool) -> Result<String> {
-        bail!("Speech to text is not configured; set [transcription] in the Muxscope config")
-    }
-}
-
 pub fn serve(explicit: Option<&Path>) -> Result<()> {
     muxscope_protocol::exit_on_panic();
     watch_termination()?;
@@ -161,7 +151,8 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
     )?;
     let control = control_socket()?;
     let client = Arc::new(Client::connect(&control, "dictation")?);
-    let worker = Worker::offered(&client, control.clone(), "dictation")?;
+    // The speech plugin may start after this one: asked at each use.
+    let worker = Worker::new(control.clone(), "dictation");
     let store = Store::open_default().map_err(|error| format!("{error:#}"));
     if let Err(error) = &store {
         eprintln!("Dictations that fail cannot be kept: {error}");
@@ -172,11 +163,7 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
         delivery: config.delivery,
         master: config.master,
         client: client.clone(),
-        configured: worker.is_some(),
-        transcriber: match worker {
-            Some(worker) => Arc::new(worker),
-            None => Arc::new(Unconfigured),
-        },
+        transcriber: Arc::new(worker),
         store,
         cancelling: AtomicBool::new(false),
         retrying: AtomicBool::new(false),
@@ -278,7 +265,10 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
                         .map(|current| current.status.lock().unwrap().clone())
                         .unwrap_or_default(),
                 ),
-                transcription: Some(shared.configured),
+                transcription: Some(
+                    muxscope_transcription::offered_provider(&shared.client)
+                        .is_ok_and(|provider| provider.is_some()),
+                ),
                 ..Reply::default()
             };
         }

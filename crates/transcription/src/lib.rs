@@ -19,7 +19,7 @@ use std::{
 
 pub use audio::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
 pub use long::TOTAL_TIME;
-pub use worker::Worker;
+pub use worker::{Worker, provider as offered_provider};
 
 /// The longest transcript any backend may return, in UTF-8 bytes.
 pub const MAX_TEXT_BYTES: usize = 65_536;

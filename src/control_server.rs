@@ -7,12 +7,11 @@ use crate::{
     mcp_control::Control,
     media::Image,
 };
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::{
     Caller, CallerKind, Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome,
 };
-use muxscope_transcription::{Audio, Transcriber};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -125,8 +124,6 @@ struct Hub {
     watchers: Vec<SyncSender<Listing>>,
     /// The personal hub vault whose task changes are published, when enabled.
     vault: Option<PathBuf>,
-    /// The configured speech-to-text service and its provider name.
-    transcription: Option<(Arc<dyn Transcriber>, &'static str)>,
     /// The latest dictation, the connection that reported it, and when.
     dictation: Option<(u64, Dictation, Instant)>,
     /// The newest notifications, newest first, kept in memory only while a
@@ -290,15 +287,6 @@ impl Server {
         hub.actions
             .insert(OWN_ACTIONS, ("muxscope".into(), actions));
         hub.publish(&Event::Actions);
-    }
-
-    /// Offer speech to text to supervised plugins through `transcribe`.
-    pub(crate) fn serve_transcription(
-        &self,
-        transcriber: Box<dyn Transcriber>,
-        provider: &'static str,
-    ) {
-        self.hub.lock().unwrap().transcription = Some((transcriber.into(), provider));
     }
 
     /// Offer a notification to the HUD and the plugins that read them,
@@ -648,31 +636,6 @@ fn serve(
                 }
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
-                "transcription" => transcription(hub, supervision.plugin(peer_pid)),
-                // Narration through the admin, for a person who takes voice from it.
-                "narration" => {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("narration is only available to supervised plugins")?;
-                    Ok(match crate::voice_share::admin_offer() {
-                        Some(offer) if offer["narration"] == true => {
-                            json!({"available": true, "provider": "admin", "rewrite": offer["rewrite"]})
-                        }
-                        _ => json!({"available": false}),
-                    })
-                }
-                "narrate_start" | "narrate_piece" | "narrate_end" => {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("narration is only available to supervised plugins")?;
-                    crate::voice_share::narrate_via_admin(method.as_str(), params)
-                }
-                "transcribe" => {
-                    let peer = writer.lock().unwrap().try_clone()?;
-                    while_connected(&peer, stop, |stop| {
-                        transcribe(hub, supervision.plugin(peer_pid), params, stop)
-                    })
-                }
                 "report_dictation" => {
                     report_dictation(hub, supervision.plugin(peer_pid), connection, params)
                 }
@@ -709,6 +672,25 @@ fn serve(
                 "service_call" => (|| -> Result<Value> {
                     let service = params["service"].as_str().unwrap_or_default();
                     let method = params["method"].as_str().unwrap_or_default();
+                    // Speech is for plugins, and a person's may be the admin's.
+                    if service == muxscope_protocol::services::SPEECH {
+                        let plugin = supervision.plugin(peer_pid).with_context(|| {
+                            format!("service_refused: {service} {method} is for supervised plugins")
+                        })?;
+                        let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
+                        let publish = |event: &Event| hub.lock().unwrap().publish(event);
+                        let peer = writer.lock().unwrap().try_clone()?;
+                        return while_connected(&peer, stop, |stop| {
+                            crate::voice_share::route(
+                                &publish,
+                                method,
+                                params["args"].clone(),
+                                plugin,
+                                deadline,
+                                stop,
+                            )
+                        });
+                    }
                     let allowed = crate::services::callers(service, method)?;
                     let caller = service_caller(
                         &mut control,
@@ -1141,23 +1123,6 @@ struct EncodedImage {
 }
 
 /// Validate the whole batch before anything reaches the agent.
-/// Whether speech to text is configured, and with which provider.
-fn transcription(hub: &Mutex<Hub>, plugin: Option<String>) -> Result<Value> {
-    plugin.context("transcription is only available to supervised plugins")?;
-    let provider = hub
-        .lock()
-        .unwrap()
-        .transcription
-        .as_ref()
-        .map(|(_, provider)| *provider);
-    if provider.is_none()
-        && crate::voice_share::admin_offer().is_some_and(|offer| offer["transcription"] == true)
-    {
-        return Ok(json!({"available": true, "provider": "admin"}));
-    }
-    Ok(json!({"available": provider.is_some(), "provider": provider}))
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DictationReport {
@@ -1424,20 +1389,6 @@ fn dictation_state(hub: &Mutex<Hub>) -> Value {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Transcribe {
-    /// Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A, up to 32 MiB.
-    audio: String,
-    /// How much of it to transcribe; longer audio is cut there.
-    #[serde(default = "most_seconds")]
-    max_seconds: u32,
-}
-
-fn most_seconds() -> u32 {
-    muxscope_transcription::MAX_AUDIO_SECONDS
-}
-
 /// Run `work` with a stop that also fires once the peer hangs up, so a long
 /// call ends with its caller instead of running on for no one.
 pub(crate) fn while_connected<T>(
@@ -1473,37 +1424,6 @@ pub(crate) fn while_connected<T>(
         let _ = watcher.join();
         result
     })
-}
-
-/// Transcribe the first `max_seconds` of one recording with the configured
-/// service, in segments. Nothing is retried, and neither the audio nor the
-/// text is kept.
-fn transcribe(
-    hub: &Mutex<Hub>,
-    plugin: Option<String>,
-    params: Value,
-    stop: &AtomicBool,
-) -> Result<Value> {
-    plugin.context("transcribe is only available to supervised plugins")?;
-    let own = hub.lock().unwrap().transcription.clone();
-    let Some((transcriber, _)) = own else {
-        // A person without their own: the admin's, when they take it.
-        if crate::voice_share::takes_voice(&muxscope_protocol::state_directory()) {
-            return crate::voice_share::transcribe_via_admin(params, stop);
-        }
-        anyhow::bail!("No transcription service is configured; set [transcription]");
-    };
-    let request: Transcribe = serde_json::from_value(params)?;
-    let bytes = STANDARD
-        .decode(request.audio)
-        .map_err(|_| anyhow!("audio must be base64"))?;
-    let transcript =
-        transcriber.transcribe_up_to(Audio::from_bytes(bytes)?, request.max_seconds, stop)?;
-    Ok(json!({
-        "text": transcript.text,
-        "seconds": transcript.seconds,
-        "cut": transcript.cut,
-    }))
 }
 
 fn send_image(control: &mut Control, params: Value) -> Result<Value> {
@@ -2142,26 +2062,8 @@ mod tests {
         assert_eq!(supervision.health("messaging"), None);
     }
 
-    /// A canonical WAV of `seconds` of a quiet tone at `rate`.
-    fn muxscope_wav(rate: u32, seconds: u32) -> Vec<u8> {
-        let samples = rate * seconds;
-        let mut wav = Vec::with_capacity(44 + samples as usize * 2);
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        wav.extend_from_slice(&rate.to_le_bytes());
-        wav.extend_from_slice(&(rate * 2).to_le_bytes());
-        wav.extend_from_slice(b"\x02\0\x10\0data");
-        wav.extend_from_slice(&(samples * 2).to_le_bytes());
-        for index in 0..samples {
-            let value: i16 = if index % 2 == 0 { 100 } else { -100 };
-            wav.extend_from_slice(&value.to_le_bytes());
-        }
-        wav
-    }
-
     #[test]
-    fn supervised_plugins_transcribe_with_the_configured_service() {
+    fn plugins_reach_the_speech_plugin_through_the_worker_and_a_caller_leaving_cancels() {
         let directory = crate::test_support::tempdir().unwrap();
         let supervision = Supervision::default();
         let server = Server::bind(
@@ -2171,156 +2073,70 @@ mod tests {
         )
         .unwrap();
         let connect = || Client::connect(server.path(), "messaging").unwrap();
-        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\xc0\x5d\0\0\x80\xbb\0\0\x02\0\x10\0data\x02\0\0\0\0\0".to_vec();
-        let size = (wav.len() - 8) as u32;
-        wav[4..8].copy_from_slice(&size.to_le_bytes());
-        let audio = json!({"audio": STANDARD.encode(&wav)});
-        assert!(connect().call("transcription", json!({})).is_err());
-        assert!(connect().call("transcribe", audio.clone()).is_err());
+        let call = |client: &Client, method: &str| {
+            client.call(
+                "service_call",
+                json!({"service": "speech", "method": method, "args": {}}),
+            )
+        };
+        let refused = call(&connect(), "offer").unwrap_err();
+        assert!(refused.to_string().contains("service_refused"), "{refused}");
         let pid = std::process::id();
         supervision.trust("messaging", pid, crate::codex::process_start(pid));
-        assert_eq!(
-            connect().call("transcription", json!({})).unwrap(),
-            json!({"available": false, "provider": null})
-        );
-        let missing = connect().call("transcribe", audio.clone()).unwrap_err();
-        assert!(missing.to_string().contains("[transcription]"), "{missing}");
-        let settings: muxscope_transcription::Settings =
-            toml::from_str("provider = 'command'\ncommand = ['sh', '-c', 'wc -c | tr -d \" \"']")
-                .unwrap();
-        server.serve_transcription(
-            muxscope_transcription::create(&settings).unwrap(),
-            settings.provider(),
-        );
-        let client = connect();
-        assert_eq!(
-            client.call("transcription", json!({})).unwrap(),
-            json!({"available": true, "provider": "command"})
-        );
-        assert_eq!(
-            client.call("transcribe", audio.clone()).unwrap(),
-            json!({"text": wav.len().to_string(), "seconds": 0, "cut": false})
-        );
-        // Sixteen minutes at 8 kHz, asked for fifteen: cut, and heard in segments.
-        let long = muxscope_wav(8_000, 960);
-        let reply = client
+        let none = call(&connect(), "offer").unwrap_err();
+        assert!(none.to_string().contains("service_unknown"), "{none}");
+        // A stand-in speech plugin: answers offer, holds transcribe.
+        let plugin = connect();
+        plugin.subscribe(&[Topic::ServiceCalls]).unwrap();
+        plugin
             .call(
-                "transcribe",
-                json!({"audio": STANDARD.encode(&long), "max_seconds": 900}),
+                "set_services",
+                json!({"services": [{"name": "speech", "methods": [
+                    {"name": "offer", "callers": ["plugin"]},
+                    {"name": "transcribe", "callers": ["plugin"], "deadline_ms": 30000},
+                ]}]}),
             )
             .unwrap();
-        assert_eq!(
-            (reply["seconds"].clone(), reply["cut"].clone()),
-            (json!(900), json!(true))
-        );
-        let parts: Vec<usize> = reply["text"]
-            .as_str()
-            .unwrap()
-            .split(' ')
-            .map(|part| part.parse().unwrap())
-            .collect();
-        assert!(parts.len() >= 7, "{parts:?}");
-        assert_eq!(
-            parts.iter().map(|wav| wav - 44).sum::<usize>(),
-            8_000 * 2 * 900
-        );
-        for bad in [
-            json!({"audio": "not base64!"}),
-            json!({"audio": STANDARD.encode(b"private")}),
-            json!({}),
-            json!({"audio": STANDARD.encode(&wav), "max_seconds": 0}),
-            json!({"audio": STANDARD.encode(&wav), "max_seconds": 1801}),
-            json!({"audio": STANDARD.encode(&wav), "other": 1}),
-        ] {
-            assert!(client.call("transcribe", bad).is_err());
-        }
-    }
-
-    #[test]
-    fn a_cancelled_transcription_ends_its_call_and_the_service_promptly() {
-        use std::sync::atomic::AtomicBool;
-        let directory = crate::test_support::tempdir().unwrap();
-        let supervision = Supervision::default();
-        let server = Server::bind(
-            directory.path().join("control/test.sock"),
-            directory.path().join("no-tmux"),
-            supervision.clone(),
-        )
-        .unwrap();
-        let pid = std::process::id();
-        supervision.trust("messaging", pid, crate::codex::process_start(pid));
-        let started = directory.path().join("service.pid");
-        let settings: muxscope_transcription::Settings = toml::from_str(&format!(
-            "provider = 'command'\ncommand = ['sh', '-c', 'echo $$ > {}; exec sleep 600']",
-            started.display()
-        ))
-        .unwrap();
-        server.serve_transcription(
-            muxscope_transcription::create(&settings).unwrap(),
-            settings.provider(),
-        );
-        let client = Client::connect(server.path(), "messaging").unwrap();
-        let worker = muxscope_transcription::Worker::offered(
-            &client,
-            server.path().to_path_buf(),
-            "messaging",
-        )
-        .unwrap()
-        .unwrap();
-        // The call's own threads, where the system lists them by name.
-        #[cfg(target_os = "linux")]
-        let calls = || {
-            std::fs::read_dir("/proc/self/task")
-                .unwrap()
-                .filter(|task| {
-                    std::fs::read_to_string(task.as_ref().unwrap().path().join("comm"))
-                        .is_ok_and(|name| name.trim() == "transcription")
-                })
-                .count()
-        };
-        let stop = AtomicBool::new(false);
-        let wav = muxscope_wav(8_000, 2);
-        let begun = Instant::now();
+        let (seen, events) = std::sync::mpsc::channel();
         thread::scope(|scope| {
-            let call = scope.spawn(|| {
-                worker.transcribe(
-                    muxscope_transcription::Audio::from_bytes(wav).unwrap(),
-                    &stop,
-                )
-            });
-            while !started.exists() {
-                assert!(
-                    begun.elapsed() < Duration::from_secs(10),
-                    "The service never started"
-                );
-                thread::sleep(Duration::from_millis(20));
-            }
-            let service: u32 = std::fs::read_to_string(&started)
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
-            assert!(muxscope_protocol::process::alive(service));
-            #[cfg(target_os = "linux")]
-            assert_eq!(calls(), 1);
-            stop.store(true, Ordering::Release);
-            let cancelled = Instant::now();
-            assert!(call.join().unwrap().is_err());
-            // Without the fix the call waits its reply time (630 s) and the
-            // service runs its 600 s: 10 s tells them apart on any machine.
-            assert!(cancelled.elapsed() < Duration::from_secs(10));
-            // The waiting thread, and the worker's service, end as well.
-            let gone = |check: &dyn Fn() -> bool| {
-                while !check() {
-                    assert!(cancelled.elapsed() < Duration::from_secs(10));
-                    thread::sleep(Duration::from_millis(20));
+            scope.spawn(|| {
+                while let Ok(Some(event)) = plugin.next_event(Duration::from_secs(10)) {
+                    match event {
+                        Event::ServiceCall { call, .. } => {
+                            let taken = plugin.call("service_take", json!({"call": call})).unwrap();
+                            if taken["method"] == "offer" {
+                                plugin
+                                    .call(
+                                        "service_reply",
+                                        json!({"call": call, "result": {"caller": taken["caller"]}}),
+                                    )
+                                    .unwrap();
+                            }
+                        }
+                        Event::ServiceCancelled { call } => {
+                            seen.send(call).unwrap();
+                            return;
+                        }
+                        _ => {}
+                    }
                 }
+            });
+            let offered = call(&connect(), "offer").unwrap();
+            assert_eq!(
+                offered["caller"],
+                json!({"kind": "plugin", "plugin": "messaging"})
+            );
+            let caller = Arc::new(connect());
+            let waiting = {
+                let caller = caller.clone();
+                scope.spawn(move || call(&caller, "transcribe"))
             };
-            #[cfg(target_os = "linux")]
-            gone(&|| calls() == 0);
-            // The worker saw its caller leave: the service is gone on every
-            // system, which the call returning alone would not show.
-            gone(&|| !muxscope_protocol::process::alive(service));
+            thread::sleep(Duration::from_millis(300));
+            caller.close();
+            assert!(waiting.join().unwrap().is_err());
+            events
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the plugin heard its call was cancelled");
         });
     }
 

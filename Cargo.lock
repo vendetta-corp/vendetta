@@ -1932,9 +1932,7 @@ dependencies = [
  "muxscope-media",
  "muxscope-protocol",
  "muxscope-tmux",
- "muxscope-transcription",
  "muxscope-ui-common",
- "muxscope-voice",
  "png",
  "ratatui",
  "regex",
@@ -2169,7 +2167,6 @@ dependencies = [
  "muxscope-media",
  "muxscope-protocol",
  "muxscope-transcription",
- "muxscope-voice",
  "parking_lot",
  "png",
  "pulldown-cmark",
@@ -2225,6 +2222,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "muxscope-speech"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "clap",
+ "muxscope-credentials",
+ "muxscope-protocol",
+ "muxscope-transcription",
+ "muxscope-ui-common",
+ "muxscope-voice",
+ "serde",
+ "serde_json",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -2293,6 +2307,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "muxscope-credentials",
+ "muxscope-protocol",
  "serde",
  "serde_json",
  "ureq",

@@ -1,10 +1,11 @@
-//! The Muxscope worker's configured service, for its supervised plugins. Each
+//! The speech service (`muxscope-speech`), through the Muxscope worker, for its
+//! supervised plugins; for a person, the admin's where theirs has none. Each
 //! recording gets a connection of its own, so a long upload never holds up the
-//! caller's other calls.
+//! caller's other calls, and a stop closes it, which cancels the call.
 use crate::{Audio, MAX_AUDIO_SECONDS, TOTAL_TIME, Transcriber, Transcript};
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::Client;
+use muxscope_protocol::{Client, services::SPEECH};
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -36,15 +37,31 @@ pub struct Worker {
     control: PathBuf,
 }
 
+/// The speech service's provider for speech to text, or none while no
+/// speech plugin serves it. `client` is a plugin's connection to the worker.
+pub fn provider(client: &Client) -> Result<Option<String>> {
+    match client.call(
+        "service_call",
+        json!({"service": SPEECH, "method": "offer", "args": {}}),
+    ) {
+        Ok(offer) => Ok(offer["transcription"].as_str().map(str::to_owned)),
+        Err(error) if error.to_string().starts_with("service_unknown") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 impl Worker {
-    /// The worker's service, when `[transcription]` configures one. `client`
-    /// is the plugin's existing connection to `control`.
-    pub fn offered(client: &Client, control: PathBuf, plugin: &str) -> Result<Option<Self>> {
-        let reply = client.call("transcription", json!({}))?;
-        Ok((reply["available"] == true).then(|| Self {
+    /// The speech service as a [`Transcriber`], whether or not it is up yet.
+    pub fn new(control: PathBuf, plugin: &str) -> Self {
+        Self {
             plugin: plugin.into(),
             control,
-        }))
+        }
+    }
+
+    /// The speech service, when it offers speech to text now.
+    pub fn offered(client: &Client, control: PathBuf, plugin: &str) -> Result<Option<Self>> {
+        Ok(provider(client)?.map(|_| Self::new(control, plugin)))
     }
 }
 
@@ -70,8 +87,9 @@ impl Transcriber for Worker {
             .name("transcription".into())
             .spawn(move || {
                 let result = client.call_timeout(
-                    "transcribe",
-                    json!({"audio": audio, "max_seconds": max_seconds}),
+                    "service_call",
+                    json!({"service": SPEECH, "method": "transcribe",
+                        "args": {"audio": audio, "max_seconds": max_seconds}}),
                     REPLY_TIME,
                 );
                 let _ = sender.send(result);
@@ -79,19 +97,24 @@ impl Transcriber for Worker {
         loop {
             match reply.recv_timeout(STOP_INTERVAL) {
                 Ok(result) => {
-                    let reply = result?;
+                    let reply = result.map_err(|error| {
+                        match error.to_string().starts_with("service_unknown") {
+                            true => anyhow!("Speech to text is not configured; set [plugins.speech.transcription] in the Muxscope config"),
+                            false => error,
+                        }
+                    })?;
                     return Ok(Transcript {
                         text: reply["text"]
                             .as_str()
                             .map(str::to_owned)
-                            .context("The worker returned no transcript")?,
+                            .context("The speech service returned no transcript")?,
                         seconds: reply["seconds"]
                             .as_u64()
                             .and_then(|seconds| u32::try_from(seconds).ok())
-                            .context("The worker returned no length")?,
+                            .context("The speech service returned no length")?,
                         cut: reply["cut"]
                             .as_bool()
-                            .context("The worker returned no cut")?,
+                            .context("The speech service returned no cut")?,
                     });
                 }
                 Err(RecvTimeoutError::Timeout) => {
