@@ -1,0 +1,146 @@
+//! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
+
+use super::*;
+
+pub(super) const METHODS: &[Method] = &[
+    ("deletions_list", deletions_list),
+    ("deletions_transition", deletions_transition),
+    ("deletions_recover_prepared", deletions_recover_prepared),
+    ("delete_selection", delete_selection),
+    ("plan_history_deletion", plan_history_deletion),
+    ("delete_history", delete_history),
+    ("auto_delete_plan", auto_delete_plan),
+];
+
+fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_supervised(name)?;
+    empty(&arguments)?;
+    let requests = crate::lifecycle::list(&crate::lifecycle::directory())?
+        .into_iter()
+        .map(|request| muxscope_protocol::Deletion {
+            process_exited: request.entry.process_exited(),
+            provider: request.entry.provider,
+            id: request.id,
+            conversation_key: request.conversation_key,
+            process_key: request.process_key,
+            topics: request.topics,
+            state: request.state,
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"requests":requests}))
+}
+
+fn deletions_transition(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_supervised(name)?;
+    let args: DeletionTransition = serde_json::from_value(arguments)?;
+    crate::lifecycle::transition(
+        &crate::lifecycle::directory(),
+        &args.id,
+        args.expected,
+        args.next,
+    )?;
+    Ok(json!({}))
+}
+
+/// The request is looked up by ID in the core's own journal, never
+/// taken from the caller.
+fn deletions_recover_prepared(
+    control: &mut Control,
+    name: &str,
+    arguments: Value,
+) -> Result<Value> {
+    control.require_supervised(name)?;
+    let args: Id = serde_json::from_value(arguments)?;
+    let directory = crate::lifecycle::directory();
+    let request = crate::lifecycle::list(&directory)?
+        .into_iter()
+        .find(|request| request.id == args.id)
+        .context("Unknown deletion request")?;
+    Ok(json!({"recovered":crate::lifecycle::recover_prepared(&directory, &request)?}))
+}
+
+/// A deletion the owner confirmed in the chooser: rebuilt from the
+/// current state and carried out only if unchanged. The chooser
+/// and its ancestors are never closed.
+fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: DeleteSelection = serde_json::from_value(arguments)?;
+    crate::deletion::Deletion::carry_out(&args.plan, &control.host, control.caller())?;
+    Ok(json!({}))
+}
+
+/// What deleting one exited history entry deletes, for the owner to
+/// confirm: the conversation and every topic and chat bound to it.
+fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: Id = serde_json::from_value(arguments)?;
+    let listed = control
+        .archives
+        .get(&args.id)
+        .context("Unknown history handle; call list_history first")?
+        .clone();
+    let entry = control.exited_history(&listed)?;
+    let plan = crate::deletion::Deletion::exited(&control.host.server_key()?, entry.clone())?;
+    let topics: Vec<_> = plan.entries[0]
+        .1
+        .iter()
+        .filter_map(|topic| plan.place(topic))
+        .collect();
+    let title = if control.master_project() == Some(entry.project.as_str()) {
+        MASTER.into()
+    } else {
+        entry.shown_title()
+    };
+    Ok(
+        json!({"plan":plan, "title":title, "provider":entry.provider,
+            "project":entry.project, "conversation_key":crate::lifecycle::conversation(&entry),
+            "topics":topics}),
+    )
+}
+
+/// A confirmed history deletion: carried out only while the entry is
+/// still exited and its plan, topics and chats included, is unchanged.
+fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: DeleteHistory = serde_json::from_value(arguments)?;
+    ensure!(
+        args.plan.only_one_conversation(),
+        "A history deletion deletes one exited conversation"
+    );
+    let entry = control.exited_history(&args.plan.entries[0].0)?;
+    let fresh = crate::deletion::Deletion::exited(&control.host.server_key()?, entry)?;
+    ensure!(
+        serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
+        "This conversation or its chats changed; review the deletion again"
+    );
+    crate::deletion::Deletion::carry_out(&fresh, &control.host, control.caller())?;
+    Ok(json!({}))
+}
+
+/// What the next auto-delete pass would delete, and why the rest
+/// stay; deletes nothing.
+fn auto_delete_plan(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    let (entries, master, _) = control.auto_delete_view()?;
+    crate::auto_delete::plan(&entries, master, chrono::Utc::now().timestamp_millis())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeletionTransition {
+    id: String,
+    expected: muxscope_protocol::DeletionState,
+    next: muxscope_protocol::DeletionState,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteSelection {
+    plan: crate::deletion::Deletion,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteHistory {
+    plan: crate::deletion::Deletion,
+}

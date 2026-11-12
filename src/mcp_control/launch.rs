@@ -1,0 +1,458 @@
+//! Creating and resuming agents, and starting the Master.
+
+use super::*;
+
+pub(super) const METHODS: &[Method] = &[
+    ("start_master", start_master),
+    ("confirm_master_start", confirm_master_start),
+    ("create_agent", create_agent),
+    ("resume_agent", resume_agent),
+];
+
+fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let request: crate::master_start::Request = serde_json::from_value(arguments)?;
+    let (project, settings) = request.settings()?;
+    let guard = crate::master_start::Guard::acquire(control.host.socket(), &project)?;
+    if let Some((_, pane)) = control.master_candidate(&project)? {
+        return Ok(Control::master_result(&project, &pane, false));
+    }
+    let sessions = control.discover_sessions()?;
+    let mut matching = sessions
+        .iter()
+        .filter(|session| session.tmux_session_name == project);
+    let selected = matching.next();
+    ensure!(matching.next().is_none(), "Ambiguous Master tmux sessions");
+    // Recheck after discovery, while the shared launch lock is held.
+    if let Some((_, pane)) = control.master_candidate(&project)? {
+        return Ok(Control::master_result(&project, &pane, false));
+    }
+    let destination = match selected {
+        Some(session) => LaunchDestination::Existing {
+            server: &session.server,
+            session_id: &session.tmux_session_id,
+        },
+        None => LaunchDestination::New { name: &project },
+    };
+    let cwd = settings.cwd.to_str().context("Invalid Master cwd")?;
+    let cwd_env = format!("MUXSCOPE_MASTER_CWD={cwd}");
+    let mut command = Vec::with_capacity(settings.command.len() + 1);
+    command.push(cwd_env.as_str());
+    command.extend(settings.command.iter().map(String::as_str));
+    let receipt =
+        control
+            .host
+            .launch_master_command(&guard, &project, cwd, destination, &command)?;
+    let target = receipt.target;
+    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
+    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    Ok(
+        json!({"target":target, "tmux_session_id":session, "window":window,
+            "pane":pane, "server_key":receipt.server_key, "project":project, "created":true}),
+    )
+}
+
+fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: crate::master_start::Confirmation = serde_json::from_value(arguments)?;
+    let guard = crate::master_start::Guard::acquire(control.host.socket(), &args.project)?;
+    let (id, pane) = control
+        .master_candidate(&args.project)?
+        .context("Master disappeared before startup confirmation")?;
+    ensure!(
+        id == args.id && pane.server == args.server_key && pane.location().target == args.target,
+        "Master identity changed before startup confirmation"
+    );
+    let (_, agent) = control.resolve(&id)?;
+    ensure!(
+        !crate::providers::supports_transcripts(agent.provider) || !agent.session_id.is_empty(),
+        "Master conversation is unknown"
+    );
+    control.prompt_preflight(&id, true, false)?;
+    let (current, _) = control
+        .master_candidate(&args.project)?
+        .context("Master disappeared before startup confirmation")?;
+    ensure!(current == id, "Master changed before startup confirmation");
+    guard.confirm(&control.master_receipt(&pane.location())?)?;
+    Ok(json!({"confirmed":true}))
+}
+
+fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let mut args: Create = serde_json::from_value(arguments)?;
+    crate::person::refuse_host("an agent")?;
+    crate::machines::refuse_clone(&args.cwd)?;
+    let provider = args.provider.take().unwrap_or_else(|| {
+        args.session_profile.as_ref().map_or_else(
+            || crate::harnesses::default_provider().to_string(),
+            |profile| profile.provider.as_str().to_owned(),
+        )
+    });
+    let Some(provider) =
+        Provider::parse(&provider).filter(|p| crate::providers::LAUNCHABLE.contains(p))
+    else {
+        bail!("Unsupported provider");
+    };
+    ensure!(
+        args.session_profile
+            .as_ref()
+            .is_none_or(|p| provider == p.provider.as_str()),
+        "Session capability profile provider does not match launch provider"
+    );
+    if let Some(profile) = &args.session_profile {
+        profile.validate()?;
+    }
+    let named = name_arguments(provider, args.name.as_deref())?;
+    if args.manager {
+        ensure!(
+            args.placement != Placement::Terminal,
+            "A manager starts in its project's Agents tab, not a terminal window"
+        );
+        ensure!(
+            args.task.as_ref().is_none_or(|task| task.len() <= MAX_TASK
+                && !task
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')),
+            "A manager's request is at most {MAX_TASK} bytes of text"
+        );
+        control.check_team_call(&args.members)?;
+        control.listed(&args.members)?;
+        // Refuses the members a team cannot take before anything
+        // starts: a manager's new manager joins its team.
+        let mut trial = crate::teams::current().as_ref().clone();
+        if let Some(launcher) = control.creator().filter(|key| trial.is_manager(key)) {
+            trial.assign(&launcher, &["\0new manager".to_owned()])?;
+        }
+        trial.assign("\0new manager", &args.members)?;
+    } else {
+        ensure!(
+            args.members.is_empty() && args.task.is_none() && args.team.is_empty(),
+            "Only a manager takes members, a request, and its team's model and effort"
+        );
+    }
+    ensure!(
+        !args.manager || args.prompt.is_none(),
+        "A manager's first message is its request (task)"
+    );
+    ensure!(
+        args.prompt
+            .as_ref()
+            .is_none_or(|prompt| !prompt.trim().is_empty()
+                && prompt.len() <= MAX_TASK
+                && !prompt
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')),
+        "A first message is 1 to {MAX_TASK} bytes of text"
+    );
+    ensure!(
+        args.prompt.is_none() || args.placement != Placement::Terminal,
+        "A first message needs the project's Agents tab, not a terminal window"
+    );
+    for (name, choice) in &args.team {
+        let team_provider = crate::harnesses::launchable(Some(name))?;
+        crate::harnesses::arguments(team_provider, choice)?;
+    }
+    let cwd = Path::new(&args.cwd);
+    ensure!(
+        cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
+        "cwd must be an existing absolute directory"
+    );
+    let launcher = control.creator();
+    let chosen = crate::harnesses::Choice {
+        model: args.model.take(),
+        effort: args.effort.take(),
+    };
+    // An agent its manager starts runs as the owner configured for
+    // teams, but for what its profile names.
+    let choice = match &launcher {
+        Some(launcher) if crate::teams::current().is_manager(launcher) => {
+            let teams = crate::teams::current();
+            let mut choice = crate::harnesses::team_choice(
+                provider,
+                chosen.clone(),
+                teams.choice(launcher, provider.as_str()),
+            );
+            if args
+                .session_profile
+                .as_ref()
+                .is_some_and(|p| p.model.is_some())
+            {
+                choice.model = chosen.model;
+            }
+            choice
+        }
+        _ => chosen,
+    };
+    crate::harnesses::arguments(provider, &choice)?;
+    if args.placement == Placement::Terminal {
+        // Outside tmux, the project is the directory's git root.
+        ensure!(
+            args.project.is_empty(),
+            "Terminal placement takes its project from cwd; omit project"
+        );
+        let launch_token = crate::terminal::launch(
+            provider,
+            &args.cwd,
+            args.session_profile.as_ref(),
+            &choice,
+            &named,
+        )?;
+        return Ok(json!({
+            "placement":"terminal",
+            "project":codex::project(&args.cwd),
+            "cwd":args.cwd,
+            "provider":provider,
+            "launch_token":launch_token,
+            "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
+        }));
+    }
+    ensure!(
+        !args.project.is_empty() && !args.project.chars().any(char::is_control),
+        "Invalid project label"
+    );
+    let destination = LaunchDestination::New {
+        name: &args.project,
+    };
+    let hosts = control.host.preferring(args.host.clone());
+    let receipt = if let Some(profile) = &args.session_profile {
+        hosts.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)?
+    } else {
+        hosts.launch_agent(provider, &args.cwd, destination, &choice, &named)?
+    };
+    // The canvas's line to its launcher is not worth failing a launch.
+    if let Some(launcher) = &launcher {
+        let origin = crate::launch::Origin {
+            agent: Some(launcher.clone()),
+            schedule: None,
+        };
+        let _ = crate::launch::record_origin(&*control.host, &receipt, &origin);
+    }
+    // The agent is the pane's process until discovery says otherwise.
+    let started = control
+        .host
+        .master_receipt(&receipt.location())
+        .map(|root| {
+            process_key(
+                muxscope_ui_common::process::boot_id(),
+                provider.as_str(),
+                root.pane_pid,
+                &root.pane_start,
+            )
+        });
+    let mut briefing = None;
+    let mut muted = false;
+    if args.manager {
+        let key = started.as_ref().map_err(|error| {
+                anyhow::anyhow!(
+                    "The manager started in {}, but its process is unknown, so it has no team; inspect it before trying again: {error:#}",
+                    receipt.target
+                )
+            })?;
+        // A manager's new manager joins its team, muted, as members do.
+        let above = launcher
+            .as_ref()
+            .filter(|launcher| crate::teams::current().is_manager(launcher));
+        crate::teams::update(|teams| {
+                teams.assign(key, &args.members)?;
+                for (name, choice) in &args.team {
+                    teams.set_choice(key, name, choice.clone())?;
+                }
+                if let Some(above) = above {
+                    teams.assign(above, std::slice::from_ref(key))?;
+                }
+                Ok(())
+            })
+            .map_err(
+                |error| {
+                    anyhow::anyhow!(
+                        "The manager started in {}, but its team was not saved; inspect it before trying again: {error:#}",
+                        receipt.target
+                    )
+                },
+            )?;
+        if above.is_some() {
+            muted = crate::mutes::update(|mutes| {
+                crate::mutes::set(mutes, std::slice::from_ref(key), true)
+            })
+            .is_ok();
+        }
+        briefing = Some(control.brief_manager(
+            &receipt,
+            key,
+            &args.project,
+            &args.members,
+            args.task.as_deref(),
+        ));
+    }
+    let mut prompted = None;
+    if !args.manager
+        && let (Some(launcher), Ok(key)) = (&launcher, &started)
+        && crate::teams::current().is_manager(launcher)
+    {
+        // An agent its manager starts joins the team, muted: the
+        // manager relays what matters. Not worth failing the launch.
+        let key = std::slice::from_ref(key);
+        if crate::teams::update(|teams| teams.assign(launcher, key)).is_ok() {
+            muted = crate::mutes::update(|mutes| crate::mutes::set(mutes, key, true)).is_ok();
+        }
+    }
+    // The caller's first message, once the agent takes input.
+    if let Some(prompt) = args.prompt.as_deref() {
+        prompted = Some(match &started {
+            Ok(key) => control.first_prompt(&receipt, key, prompt),
+            Err(error) => (
+                String::new(),
+                Err(format!(
+                    "The agent's process is unknown, so the first message was not sent: {error:#}"
+                )),
+            ),
+        });
+    }
+    let target = receipt.target.clone();
+    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
+    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    let mut receipt = json!({
+        "target":target,
+        "tmux_session_id":session,
+        "window":window,
+        "pane":pane,
+        "project":args.project,
+        "provider":provider,
+        "launch_token":receipt.launch_token,
+        "server_key":receipt.server_key,
+        "placement":"managed",
+        "muted":muted,
+        "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
+    });
+    if let Some((conversation, sent)) = prompted {
+        if !conversation.is_empty() {
+            receipt["conversation_key"] = json!(conversation);
+        }
+        match sent {
+            Ok(()) => receipt["prompted"] = json!(true),
+            Err(reason) => {
+                receipt["prompted"] = json!(false);
+                receipt["prompt_error"] = json!(reason);
+            }
+        }
+    }
+    if let Some((conversation, briefed)) = briefing {
+        receipt["manager"] = json!(true);
+        receipt["conversation_key"] = json!(conversation);
+        match briefed {
+            Ok(()) => receipt["briefed"] = json!(true),
+            Err(reason) => {
+                receipt["briefed"] = json!(false);
+                receipt["brief_error"] = json!(reason);
+            }
+        }
+    }
+    Ok(receipt)
+}
+
+fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: Id = serde_json::from_value(arguments)?;
+    ensure!(
+        !control.resumed.contains(&args.id),
+        "This history entry has already been resumed by this connection"
+    );
+    let entry = control
+        .archives
+        .get(&args.id)
+        .context("Unknown history handle; call list_history first")?
+        .clone();
+    let (_, panes) = control.snapshot()?;
+    // Every journal of the conversation's seven days, not only the
+    // newest a listing reads, as its handle may have come from a
+    // `conversation_key` listing.
+    let key = crate::lifecycle::conversation(&entry);
+    let current = history::refresh_conversation(&panes, &control.unplaced, &key)
+        .into_iter()
+        .find(|current| {
+            current.agent_key() == entry.agent_key() && current.session_id == entry.session_id
+        })
+        .context("History entry no longer exists")?;
+    ensure!(current.exited, "Conversation is already running");
+    ensure!(
+        !panes
+            .iter()
+            .flat_map(|p| &p.agents)
+            .chain(control.unplaced.iter().map(|found| &found.agent))
+            .any(|agent| agent.provider == current.provider
+                && !current.session_id.is_empty()
+                && agent.session_id == current.session_id),
+        "Conversation is already running"
+    );
+    // A declared conversation is the owner's to start, as start_declared.
+    let conversation = conversation_key(
+        &current.boot,
+        &current.provider,
+        current.pid,
+        &current.process_start,
+        &current.session_id,
+    );
+    let process = process_key(
+        &current.boot,
+        &current.provider,
+        current.pid,
+        &current.process_start,
+    );
+    let declared = if crate::project_file::is_declared(&conversation, &process) {
+        ensure!(
+            control.is_owner(),
+            "declared: its project's muxscope.toml runs it; the owner starts it from the chooser or the app (start_declared)"
+        );
+        crate::project_file::claim_owner_resume(&[&conversation, &process])?
+    } else {
+        None
+    };
+    // Claim before dispatch, including errors whose launch outcome is unknown.
+    control.resumed.insert(args.id);
+    let receipt = control.host.restore(&current);
+    if let Some(claim) = &declared {
+        let failed = receipt
+            .as_ref()
+            .err()
+            .map(|error| format!("the owner's resume may have started it ({error:#})"));
+        let _ = crate::project_file::settle_owner_resume(claim, failed);
+    }
+    let receipt = receipt?;
+    Ok(
+        json!({"target":receipt.target,"server_key":receipt.server_key,
+            "launch_token":receipt.launch_token,"next":"Call list_agents after startup"}),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    provider: Option<String>,
+    cwd: String,
+    #[serde(default)]
+    project: String,
+    session_profile: Option<crate::session_profiles::Profile>,
+    #[serde(default)]
+    placement: Placement,
+    /// The terminal host, when not `[launch] host`.
+    host: Option<String>,
+    name: Option<String>,
+    /// The provider's model; its default when absent, or for an agent a
+    /// manager creates, `[harnesses.PROVIDER] team`'s.
+    model: Option<String>,
+    /// The provider's effort, as `model`.
+    effort: Option<String>,
+    /// Start a manager, briefed with its team and `task` once it takes input.
+    #[serde(default)]
+    manager: bool,
+    /// The conversations the new manager manages.
+    #[serde(default)]
+    members: Vec<String>,
+    /// The owner's request for the new manager.
+    task: Option<String>,
+    /// What the new manager's agents run with, by provider.
+    #[serde(default)]
+    team: BTreeMap<String, crate::harnesses::Choice>,
+    /// A first prompt for a new agent (not a manager, whose is `task`): sent
+    /// once it takes input, through `send_message`'s guards, never replayed.
+    prompt: Option<String>,
+}
+
+/// The longest request a new manager's brief carries.
+const MAX_TASK: usize = 32 * 1024;
