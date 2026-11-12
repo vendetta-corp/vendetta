@@ -505,17 +505,6 @@ fn run(
             }
             // This user's sessions kept in step with what the admin shares.
             crate::shared_reload::start(server.publisher());
-            if let Some(transcription) = &config.transcription {
-                server.serve_transcription(
-                    muxscope_transcription::create(transcription)?,
-                    transcription.provider(),
-                );
-                // People who take voice from the admin use it too.
-                crate::voice_share::offer_transcription(
-                    muxscope_transcription::create(transcription)?.into(),
-                );
-            }
-            crate::voice_share::offer_narration(config.plugins.get("messaging"));
             crate::capabilities::configure(&config);
             Some(server)
         }

@@ -1,12 +1,9 @@
-//! Reading agent replies aloud for the app through a configured voice service,
-//! piece by piece, so playback starts after the first sentences. Each provider
-//! is an adapter behind [`Voice`]; ElevenLabs is the first. Credentials come
-//! from their source on every reading and are never stored.
+//! Reading agent replies aloud for the app with the speech service's voice
+//! (`muxscope-speech`, through the worker; for a person without one, the
+//! admin's), piece by piece, so playback starts after the first sentences.
+//! The listening rewrite the service hands over runs here.
 use anyhow::{Result, anyhow, bail, ensure};
-use muxscope_credentials::TokenSource;
-use muxscope_voice::Reading;
-pub(crate) use muxscope_voice::{Audio, Voice};
-use muxscope_voice::{CHUNK_CHARS, ElevenLabs, ElevenLabsSettings};
+use muxscope_protocol::services::{SPEECH, SPEECH_PIECE_CHARS as CHUNK_CHARS};
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
@@ -35,30 +32,27 @@ const PACE_WEIGHT: f64 = 500.0;
 /// on replies measured.
 const REWRITE_RATIO: f64 = 1.05;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Provider {
-    ElevenLabs,
+/// One piece of a reading: its audio, and how long it plays.
+#[derive(Debug)]
+pub(crate) struct Audio {
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+    pub seconds: f64,
 }
 
-// No Debug: the credential command may name sensitive references.
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Settings {
-    pub provider: Provider,
-    pub token: TokenSource,
-    /// The provider's voice ID.
-    pub voice: String,
-    #[serde(default = "default_model")]
-    pub model: String,
-    #[serde(default = "default_timeout")]
-    pub timeout_seconds: u64,
-    /// A small model that first turns the reply into something made for listening.
-    pub rewrite: Option<RewriteSettings>,
-    /// Tests only: a stand-in voice service at an `http://` loopback address.
-    #[serde(default)]
-    pub endpoint: Option<String>,
+/// A voice that reads aloud.
+pub(crate) trait Voice: Send + Sync {
+    /// Gets ready to read one reply.
+    fn start(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + '_>>;
 }
+
+/// One reply read aloud piece by piece, each continuing from those before it.
+pub(crate) trait Reading {
+    fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio>;
+}
+
+/// The most audio one piece may return.
+const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Extra environment for a rewrite command.
 pub(crate) type Environment = Vec<(&'static str, &'static str)>;
@@ -181,35 +175,6 @@ impl RewriteSettings {
 
 /// Instructions for the rewriting model; the reply follows.
 const REWRITE_PROMPT: &str = "Rewrite the reply below so it sounds natural when read aloud by a text-to-speech voice. Keep every fact, decision, and question the listener needs, and numbers that matter, such as counts, versions, and times. Leave out markdown, tables, code, links, file names and paths, line numbers, commit hashes, and other identifiers; where one matters, describe it briefly in plain words. Never say that something was left out, or why, and never mention the reply itself, reading aloud, or where a link is. Use short spoken sentences. Do not greet, comment, or add anything that is not in the reply. Answer with the rewritten text only.\n\nReply:\n";
-
-fn default_model() -> String {
-    muxscope_voice::default_model()
-}
-
-fn default_timeout() -> u64 {
-    muxscope_voice::default_timeout()
-}
-
-impl Settings {
-    /// What the voice service itself needs.
-    pub(crate) fn voice_settings(&self) -> ElevenLabsSettings {
-        ElevenLabsSettings {
-            token: self.token.clone(),
-            voice: self.voice.clone(),
-            model: self.model.clone(),
-            timeout_seconds: self.timeout_seconds,
-        }
-    }
-}
-
-pub(crate) fn validate(settings: &Settings) -> Result<()> {
-    settings.voice_settings().validate()?;
-    muxscope_voice::endpoint(settings.endpoint.as_deref())?;
-    if let Some(rewrite) = &settings.rewrite {
-        validate_rewrite(rewrite)?;
-    }
-    Ok(())
-}
 
 pub(crate) fn validate_rewrite(rewrite: &RewriteSettings) -> Result<()> {
     let (argv, _) = rewrite.argv()?;
@@ -433,44 +398,37 @@ pub(crate) struct Narrator {
     pace: Mutex<f64>,
 }
 
-pub(crate) fn create(settings: &Settings, directory: &std::path::Path) -> Result<Narrator> {
-    validate(settings)?;
-    let voice = match settings.provider {
-        Provider::ElevenLabs => Box::new(ElevenLabs::new(
-            &settings.voice_settings(),
-            &muxscope_voice::endpoint(settings.endpoint.as_deref())?,
-        )),
-    };
-    let rewrite = settings
-        .rewrite
-        .as_ref()
-        .map(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")))
-        .transpose()?;
-    Ok(Narrator::new(voice, rewrite))
+/// How long the speech service may take to say what it offers: for a
+/// person, the worker waits a little for its link to the admin.
+const OFFER_TIME: Duration = Duration::from_secs(20);
+/// A reading's start and each piece: the voice's own request time and the link's.
+const PIECE_TIME: Duration = Duration::from_secs(330);
+
+/// A service call through the worker.
+fn speech(
+    client: &muxscope_protocol::Client,
+    method: &str,
+    args: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value> {
+    client.call_timeout(
+        "service_call",
+        serde_json::json!({"service": SPEECH, "method": method, "args": args}),
+        timeout,
+    )
 }
 
-/// How long the worker may take to answer whether the admin narrates for
-/// this person: it waits a little for its link to the admin.
-const ADMIN_OFFER: Duration = Duration::from_secs(20);
-/// A piece read by the admin's voice: its own request's time and the link's.
-const ADMIN_PIECE: Duration = Duration::from_secs(330);
-
-/// The admin's narration, for a person who takes voice from the admin and
-/// has none of their own: the admin's voice reads each piece through this
-/// person's worker, and the admin's rewrite preset runs here, with this
-/// person's own provider CLI. The offer, or `None` while the admin offers
-/// none or cannot be reached.
-pub(crate) fn admin_offer(control: &std::path::Path) -> Option<serde_json::Value> {
+/// What the speech service offers to read aloud with, or `None` while it
+/// offers no voice or no speech plugin runs: `{narration, rewrite}`.
+pub(crate) fn offer(control: &std::path::Path) -> Option<serde_json::Value> {
     let client = muxscope_protocol::Client::connect(control, "messaging").ok()?;
-    let offer = client
-        .call_timeout("narration", serde_json::json!({}), ADMIN_OFFER)
-        .ok();
+    let offer = speech(&client, "offer", serde_json::json!({}), OFFER_TIME).ok();
     client.close();
-    offer.filter(|offer| offer["available"] == true)
+    offer.filter(|offer| offer["narration"] == true)
 }
 
-/// A narrator with the admin's voice, as `offer` describes it.
-pub(crate) fn admin(
+/// A narrator with the speech service's voice, and the rewrite `offer` names.
+pub(crate) fn from_offer(
     offer: &serde_json::Value,
     control: &std::path::Path,
     directory: &std::path::Path,
@@ -481,7 +439,7 @@ pub(crate) fn admin(
         .filter(|rewrite| validate_rewrite(rewrite).is_ok())
         .and_then(|rewrite| Rewrite::new(&rewrite, directory.join("narration-rewrite")).ok());
     Narrator::new(
-        Box::new(AdminVoice {
+        Box::new(ServiceVoice {
             control: control.to_owned(),
         }),
         rewrite,
@@ -495,49 +453,51 @@ impl Narrator {
     }
 }
 
-/// The admin's voice, reached through this person's worker.
-struct AdminVoice {
+/// The speech service's voice: each reading on a connection of its own.
+struct ServiceVoice {
     control: PathBuf,
 }
 
-impl Voice for AdminVoice {
+impl Voice for ServiceVoice {
     fn start(&self, _stop: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
         let client = muxscope_protocol::Client::connect(&self.control, "messaging")?;
-        let started = client.call_timeout("narrate_start", serde_json::json!({}), ADMIN_OFFER)?;
+        let started = speech(&client, "narrate_start", serde_json::json!({}), PIECE_TIME)?;
         let id = started["reading"]
-            .as_u64()
-            .ok_or_else(|| anyhow!("The admin started no reading"))?;
-        Ok(Box::new(AdminReading { client, id }))
+            .as_str()
+            .ok_or_else(|| anyhow!("The speech service started no reading"))?
+            .to_owned();
+        Ok(Box::new(ServiceReading { client, id }))
     }
 }
 
-struct AdminReading {
+struct ServiceReading {
     client: muxscope_protocol::Client,
-    id: u64,
+    id: String,
 }
 
-impl Reading for AdminReading {
+impl Reading for ServiceReading {
     fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio> {
         ensure!(!stop.load(Ordering::Acquire), "Reading aloud was cancelled");
-        let read = self.client.call_timeout(
+        let read = speech(
+            &self.client,
             "narrate_piece",
             serde_json::json!({"reading": self.id, "text": piece}),
-            ADMIN_PIECE,
+            PIECE_TIME,
         )?;
         ensure!(
             read["mime"] == "audio/mpeg",
-            "The admin's voice returned audio of another kind"
+            "The voice returned audio of another kind"
         );
         use base64::Engine;
         let encoded = read["audio"].as_str().unwrap_or_default();
         ensure!(
-            encoded.len() as u64 <= muxscope_voice::MAX_AUDIO_BYTES.div_ceil(3) * 4,
-            "The admin's voice returned too much audio"
+            encoded.len() as u64 <= MAX_AUDIO_BYTES.div_ceil(3) * 4,
+            "The voice returned too much audio"
         );
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(encoded)
-            .map_err(|_| anyhow!("The admin's voice returned audio that is not base64"))?;
-        ensure!(!bytes.is_empty(), "The admin's voice returned no audio");
+            .map_err(|_| anyhow!("The voice returned audio that is not base64"))?;
+        ensure!(!bytes.is_empty(), "The voice returned no audio");
         Ok(Audio {
             mime: "audio/mpeg",
             seconds: read["seconds"].as_f64().unwrap_or(0.0),
@@ -546,10 +506,11 @@ impl Reading for AdminReading {
     }
 }
 
-impl Drop for AdminReading {
+impl Drop for ServiceReading {
     fn drop(&mut self) {
-        // The admin forgets an idle reading on its own; this ends it sooner.
-        let _ = self.client.call_timeout(
+        // The service forgets an idle reading on its own; this ends it sooner.
+        let _ = speech(
+            &self.client,
             "narrate_end",
             serde_json::json!({"reading": self.id}),
             Duration::from_secs(5),
@@ -923,7 +884,6 @@ pub(crate) fn speakable(markdown: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
 
     #[test]
     fn speakable_keeps_prose_and_drops_code_tables_quotes_and_tools() {
@@ -934,20 +894,6 @@ mod tests {
             speakable(reply),
             "Done. I fixed the bug in app.rs; see the PR or link. first. second!"
         );
-    }
-
-    fn settings(command: &str) -> Settings {
-        Settings {
-            provider: Provider::ElevenLabs,
-            token: TokenSource::Command {
-                command: vec!["/bin/sh".into(), "-c".into(), command.into()],
-            },
-            voice: "JBFqnCBsd6RMkjVDRZzb".into(),
-            model: default_model(),
-            timeout_seconds: 10,
-            rewrite: None,
-            endpoint: None,
-        }
     }
 
     /// Hands back what it was asked to read, to show what reached the voice,
@@ -1297,151 +1243,17 @@ mod tests {
     }
 
     #[test]
-    fn settings_reject_odd_voices_models_and_timeouts() {
-        assert!(validate(&settings("echo k")).is_ok());
-        let mut bad = settings("echo k");
-        bad.voice = "../x".into();
-        assert!(validate(&bad).is_err());
-        let mut bad = settings("echo k");
-        bad.model = "m odel".into();
-        assert!(validate(&bad).is_err());
-        let mut bad = settings("echo k");
-        bad.timeout_seconds = 1;
-        assert!(validate(&bad).is_err());
-    }
-
-    /// A loopback stand-in for the voice service: checks the key, voice, and
-    /// model, answers with fake MP3 bytes and a request ID, and keeps each body.
-    fn service(status: u16) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let bodies = Arc::new(Mutex::new(Vec::new()));
-        let seen = bodies.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut request = String::new();
-                reader.read_line(&mut request).unwrap();
-                let mut length = 0;
-                let mut key = String::new();
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" {
-                        break;
-                    }
-                    let lower = line.to_ascii_lowercase();
-                    if let Some(value) = lower.strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap();
-                    }
-                    if lower.starts_with("xi-api-key:") {
-                        key = line[11..].trim().to_owned();
-                    }
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                assert!(
-                    request.contains("/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_44100_128"),
-                    "{request}"
-                );
-                assert_eq!(key, "secret-key");
-                assert_eq!(body["model_id"], "eleven_multilingual_v2");
-                let audio = format!("MP3[{}]", body["text"].as_str().unwrap());
-                let mut bodies = seen.lock().unwrap();
-                bodies.push(body);
-                write!(
-                    stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: audio/mpeg\r\nrequest-id: r{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{audio}",
-                    bodies.len(),
-                    audio.len()
-                )
-                .unwrap();
-            }
-        });
-        (format!("http://{address}/v1/text-to-speech"), bodies)
-    }
-
-    #[test]
-    fn elevenlabs_reads_each_piece_after_the_ones_before_and_replays_from_cache() {
-        let (endpoint, seen) = service(200);
-        let narrator = Narrator::new(
-            Box::new(ElevenLabs::new(
-                &settings("printf secret-key").voice_settings(),
-                &endpoint,
-            )),
-            None,
-        );
-        let text: String = (0..60)
-            .map(|n| format!("Sentence {n} {}. ", "x".repeat(88)))
-            .collect();
-        let mut read = Vec::new();
-        let mut collect = |audio: &Audio, _| {
-            assert_eq!(audio.mime, "audio/mpeg");
-            read.push(String::from_utf8(audio.bytes.clone()).unwrap());
-            Ok(())
-        };
-        narrator
-            .narrate(&text, &AtomicBool::new(false), &mut collect)
-            .unwrap();
-        let bodies = seen.lock().unwrap().clone();
-        assert_eq!(bodies.len(), 4);
-        assert!(read[0].starts_with("MP3[Sentence 0 ") && read.len() == 4);
-        assert!(bodies[0].get("previous_request_ids").is_none());
-        assert_eq!(bodies[1]["previous_request_ids"], serde_json::json!(["r1"]));
-        assert_eq!(
-            bodies[3]["previous_request_ids"],
-            serde_json::json!(["r1", "r2", "r3"])
-        );
-        let mut replayed = Vec::new();
-        narrator
-            .narrate(&text, &AtomicBool::new(false), &mut |audio, _| {
-                replayed.push(String::from_utf8(audio.bytes.clone()).unwrap());
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(replayed, read, "a replay sends every part again");
-        assert_eq!(seen.lock().unwrap().len(), 4, "a replay is cached");
-    }
-
-    #[test]
     fn a_closed_listener_ends_the_reading() {
-        let (endpoint, bodies) = service(200);
-        let narrator = Narrator::new(
-            Box::new(ElevenLabs::new(
-                &settings("printf secret-key").voice_settings(),
-                &endpoint,
-            )),
-            None,
-        );
+        let narrator = Narrator::new(Box::new(Echo), None);
         let text: String = (0..60).map(|n| format!("Sentence {n}. ")).collect();
+        let mut heard = 0;
         let error = narrator
             .narrate(&text, &AtomicBool::new(false), &mut |_, _| {
+                heard += 1;
                 bail!("The app left")
             })
             .unwrap_err();
         assert_eq!(error.to_string(), "The app left");
-        assert_eq!(bodies.lock().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn refusals_report_status_without_the_key() {
-        let (endpoint, _) = service(401);
-        let narrator = Narrator::new(
-            Box::new(ElevenLabs::new(
-                &settings("printf secret-key").voice_settings(),
-                &endpoint,
-            )),
-            None,
-        );
-        let error = narrator
-            .narrate("Hi.", &AtomicBool::new(false), &mut |_, _| Ok(()))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("401") && !error.contains("secret-key"),
-            "{error}"
-        );
+        assert_eq!(heard, 1);
     }
 }

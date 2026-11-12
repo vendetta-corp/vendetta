@@ -8,15 +8,16 @@ use std::time::Duration;
 
 /// A call's deadline when its method names none.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
-/// The longest deadline a method may declare.
-pub const MAX_DEADLINE: Duration = Duration::from_secs(300);
+/// The longest deadline a method may declare: a half-hour recording's
+/// transcription, which has ten minutes, with room for its upload.
+pub const MAX_DEADLINE: Duration = Duration::from_secs(900);
 /// A call's arguments when its method names no bound: 64 KiB of JSON.
 pub const DEFAULT_ARGS: usize = 64 * 1024;
 /// A result when its method names no bound: 1 MiB of JSON.
 pub const DEFAULT_RESULT: usize = 1024 * 1024;
-/// The largest arguments or result a method may declare: 16 MiB of bytes
+/// The largest arguments or result a method may declare: 32 MiB of bytes
 /// as base64, with room for the JSON around them.
-pub const MAX_PAYLOAD: usize = 24 * 1024 * 1024;
+pub const MAX_PAYLOAD: usize = 48 * 1024 * 1024;
 /// Calls of one method in flight at once when it names no bound.
 pub const DEFAULT_CALLS: usize = 4;
 pub const MAX_CALLS: usize = 16;
@@ -24,6 +25,16 @@ pub const MAX_SERVICES: usize = 8;
 pub const MAX_METHODS: usize = 32;
 /// The change events a plugin may raise for a service it serves, by kind.
 pub const RAISABLE_EVENTS: [&str; 1] = ["tasks"];
+/// The speech service (`muxscope-speech`): transcription and narration. The
+/// worker routes a person's calls of it to the admin's for what their own
+/// lacks (docs/protocol.md, "Speech").
+pub const SPEECH: &str = "speech";
+/// The most of one recording the speech service transcribes, in seconds.
+pub const SPEECH_MAX_SECONDS: u32 = 1800;
+/// How long one recording's transcription may take, all its segments.
+pub const SPEECH_TOTAL_TIME: Duration = Duration::from_secs(600);
+/// The longest piece of text one narration call reads.
+pub const SPEECH_PIECE_CHARS: usize = 4_500;
 
 /// Who may call a method. The worker itself may always call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

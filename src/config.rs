@@ -26,8 +26,6 @@ pub struct Config {
     pub master: muxscope_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub personal_hub: crate::personal_hub::Settings,
-    /// The speech-to-text service the worker offers its plugins.
-    pub transcription: Option<muxscope_transcription::Settings>,
     pub schedules: Schedules,
     /// Deleting stopped conversations from Muxscope after a while.
     pub auto_delete: crate::auto_delete::Settings,
@@ -260,7 +258,6 @@ impl Default for Config {
             master: muxscope_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
             personal_hub: crate::personal_hub::Settings::default(),
-            transcription: None,
             schedules: Schedules::default(),
             auto_delete: crate::auto_delete::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
@@ -361,9 +358,6 @@ impl Config {
         config.people.validate()?;
         crate::plugins::validate(&config)?;
         crate::personal_hub::validate(&config)?;
-        if let Some(transcription) = &config.transcription {
-            transcription.validate()?;
-        }
         crate::terminal::validate(&config.launch)?;
         crate::auto_delete::validate(&config.auto_delete)?;
         crate::machines::validate(&config.machines, &config.master.project)?;

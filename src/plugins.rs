@@ -37,7 +37,9 @@ const HUD: &str = "hud";
 const HOST_KITTY: &str = "host-kitty";
 const SHORTCUTS: &str = "shortcuts";
 const WEBHOOKS: &str = "webhooks";
-const BUILTIN: [&str; 12] = [
+/// Transcription and narration, served to plugins as the `speech` service.
+pub(crate) const SPEECH: &str = "speech";
+const BUILTIN: [&str; 13] = [
     MESSAGING,
     HUD_KITTY,
     DICTATION,
@@ -50,6 +52,7 @@ const BUILTIN: [&str; 12] = [
     crate::tailnet::PLUGIN,
     "github",
     "ntfy",
+    SPEECH,
 ];
 
 #[derive(Clone, Deserialize)]

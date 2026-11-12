@@ -60,7 +60,6 @@ pub(crate) struct Options {
     pub directory: PathBuf,
     pub control: PathBuf,
     pub personal_hub: bool,
-    pub narration: Option<crate::narration::Settings>,
     /// Keep each chat's place in a team current from the worker's `teams`,
     /// and devices' project files from its `project_files`.
     pub teams: bool,
@@ -70,11 +69,9 @@ pub(crate) struct Options {
 
 struct Shared {
     hub: Arc<Hub>,
-    /// The voice that reads replies aloud: the configured one, or, for a
-    /// person without one, the admin's while it offers it.
+    /// The voice that reads replies aloud, while the speech service offers
+    /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
-    /// Narration is configured here, never the admin's.
-    narration_own: bool,
     /// The worker's providers layer version, once it answered `providers`.
     providers_version: std::sync::atomic::AtomicU32,
     directory: PathBuf,
@@ -165,21 +162,15 @@ pub(crate) fn start(
     } else {
         None
     };
-    // A person with none of their own reads with the admin's voice, when they
-    // take it: asked now, and again by `watch_voice`.
-    let narrator = match &options.narration {
-        Some(settings) => Some(Arc::new(crate::narration::create(
-            settings,
+    // The speech service's voice: asked now, and again by `watch_voice`, as
+    // the speech plugin, or a person's link to the admin, comes and goes.
+    let narrator = crate::narration::offer(&options.control).map(|offer| {
+        Arc::new(crate::narration::from_offer(
+            &offer,
+            &options.control,
             &options.directory,
-        )?)),
-        None => crate::narration::admin_offer(&options.control).map(|offer| {
-            Arc::new(crate::narration::admin(
-                &offer,
-                &options.control,
-                &options.directory,
-            ))
-        }),
-    };
+        ))
+    });
     let web = crate::app_web::root(settings.web.as_deref())?;
     hub.voice_max_seconds.store(
         options.voice_max_seconds,
@@ -188,7 +179,6 @@ pub(crate) fn start(
     let shared = Arc::new(Shared {
         hub,
         narrator: Mutex::new(narrator),
-        narration_own: options.narration.is_some(),
         providers_version: std::sync::atomic::AtomicU32::new(0),
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
@@ -2891,8 +2881,8 @@ fn projects(sessions: &Value) -> Vec<wire::Project> {
 /// How often the worker's providers are read again for devices.
 const PROVIDERS_RECHECK: Duration = Duration::from_secs(2);
 
-/// Keeps the features devices see current: a person's narration comes and
-/// goes with the admin's offer, asked every [`crate::VOICE_RECHECK`], and
+/// Keeps the features devices see current: narration comes and goes with the
+/// speech service's offer, asked every [`crate::VOICE_RECHECK`], and
 /// transcription with the router's answer; any change reaches every device
 /// as a `features` event, so none reconnects for it.
 fn watch_voice(shared: Arc<Shared>) -> Result<()> {
@@ -2905,13 +2895,13 @@ fn watch_voice(shared: Arc<Shared>) -> Result<()> {
             let mut providers_checked = Instant::now() - Duration::from_secs(60);
             while !shared.stop.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_secs(1));
-                if !shared.narration_own && checked.elapsed() >= crate::VOICE_RECHECK {
+                if checked.elapsed() >= crate::VOICE_RECHECK {
                     checked = Instant::now();
-                    let offer = crate::narration::admin_offer(&shared.control);
+                    let offer = crate::narration::offer(&shared.control);
                     let mut narrator = shared.narrator.lock().unwrap();
                     match (&offer, narrator.is_some()) {
                         (Some(offer), false) => {
-                            *narrator = Some(Arc::new(crate::narration::admin(
+                            *narrator = Some(Arc::new(crate::narration::from_offer(
                                 offer,
                                 &shared.control,
                                 &shared.directory,

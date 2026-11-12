@@ -1,15 +1,17 @@
 //! Voice for people through the admin: a person's worker transcribes and
-//! narrates with the admin's `[transcription]` and narration voice, over the
+//! narrates with the admin's speech service (`muxscope-speech`), over the
 //! instance link, so the admin's credentials never leave the admin. On the
 //! admin's side, the peer methods serve only people who take voice from it,
-//! within limits per person; on a person's side, the worker forwards its
-//! plugins' calls when it has no service of its own. Neither side keeps or
-//! logs audio or text, and nothing is retried.
+//! within limits per person, and forward to the speech plugin on their
+//! behalf; on a person's side, the worker routes its plugins' calls of the
+//! speech service to the admin's for what its own lacks. Neither side keeps
+//! or logs audio or text, and nothing is retried.
 
 use anyhow::{Context, Result, anyhow, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_transcription::{Audio as Recording, MAX_AUDIO_SECONDS, TOTAL_TIME, Transcriber};
-use muxscope_voice::{CHUNK_CHARS, ElevenLabs, ElevenLabsReading, Reading};
+use muxscope_protocol::{
+    Caller, CallerKind, Event,
+    services::{SPEECH, SPEECH_MAX_SECONDS, SPEECH_PIECE_CHARS, SPEECH_TOTAL_TIME},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -35,121 +37,52 @@ const READING_IDLE: Duration = Duration::from_secs(120);
 /// The most text one reading may read, its rewrite's lengthening included.
 const READING_CHARS: usize = 40_000;
 /// A link call that waits for the admin's answer longer than any recording takes.
-const TRANSCRIBE_REPLY: Duration = TOTAL_TIME.saturating_add(Duration::from_secs(30));
+const TRANSCRIBE_REPLY: Duration = SPEECH_TOTAL_TIME.saturating_add(Duration::from_secs(30));
 const PIECE_REPLY: Duration = Duration::from_secs(320);
 const OFFER_REPLY: Duration = Duration::from_secs(5);
 /// How long a transcription or reading waits for the link to the admin.
 const LINK_WAIT: Duration = Duration::from_secs(10);
 /// An answer from the admin is asked again after this; a failed one at once.
 const OFFER_FRESH: Duration = Duration::from_secs(5);
+/// What a person's worker puts before a reading the admin opened.
+const ADMIN_READING: &str = "admin:";
 
-/// The admin's narration, from its `[plugins.messaging.narration]`: the voice
-/// and, when the rewrite is a provider preset, the preset a person's own
-/// Claude, Codex, or omp runs.
-struct Narration {
-    voice: ElevenLabs,
-    rewrite: Option<Value>,
+/// The speech plugin's answer that it does not serve this, or no plugin
+/// serves speech at all.
+fn unconfigured(error: &anyhow::Error) -> bool {
+    let text = error.to_string();
+    text.starts_with("speech_unconfigured") || text.starts_with("service_unknown")
 }
 
-fn transcriber() -> &'static Mutex<Option<Arc<dyn Transcriber>>> {
-    static TRANSCRIBER: OnceLock<Mutex<Option<Arc<dyn Transcriber>>>> = OnceLock::new();
-    TRANSCRIBER.get_or_init(Mutex::default)
+/// A call of this worker's speech plugin for `person`.
+fn speech(person: &str, method: &str, args: Value, stop: &AtomicBool) -> Result<Value> {
+    crate::services::call_as_worker(SPEECH, method, args, Some(person), None, stop)
 }
 
-fn narration() -> &'static Mutex<Option<Narration>> {
-    static NARRATION: OnceLock<Mutex<Option<Narration>>> = OnceLock::new();
-    NARRATION.get_or_init(Mutex::default)
-}
-
-/// The admin's `[transcription]`, offered to people too.
-pub fn offer_transcription(service: Arc<dyn Transcriber>) {
-    *transcriber().lock().unwrap() = Some(service);
-}
-
-/// `[plugins.messaging.narration]` as far as the worker needs it; the rest of
-/// the table is the messaging plugin's.
-#[derive(Deserialize)]
-struct NarrationTable {
-    provider: String,
-    token: muxscope_credentials::TokenSource,
-    voice: String,
-    #[serde(default = "muxscope_voice::default_model")]
-    model: String,
-    #[serde(default = "muxscope_voice::default_timeout")]
-    timeout_seconds: u64,
-    rewrite: Option<RewriteTable>,
-    /// Tests only: a stand-in voice service on loopback.
-    endpoint: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct RewriteTable {
-    provider: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
-    #[serde(default)]
-    command: Vec<String>,
-    timeout_seconds: Option<u64>,
-}
-
-#[derive(Deserialize, Default)]
-struct MessagingTable {
-    narration: Option<NarrationTable>,
-}
-
-/// The admin's narration voice from its messaging plugin's table, offered to
-/// people; a table that does not parse offers none.
-pub fn offer_narration(messaging: Option<&crate::plugins::Plugin>) {
-    let table = messaging
-        .filter(|plugin| plugin.enabled)
-        .and_then(|plugin| plugin.settings::<MessagingTable>().ok())
-        .and_then(|table| table.narration);
-    let Some(table) = table.filter(|table| table.provider == "elevenlabs") else {
-        return;
-    };
-    let settings = muxscope_voice::ElevenLabsSettings {
-        token: table.token,
-        voice: table.voice,
-        model: table.model,
-        timeout_seconds: table.timeout_seconds,
-    };
-    let endpoint = match settings
-        .validate()
-        .and_then(|()| muxscope_voice::endpoint(table.endpoint.as_deref()))
-    {
-        Ok(endpoint) => endpoint,
-        Err(error) => {
-            eprintln!("Narration for people unavailable: {error:#}");
-            return;
+/// Only a preset crosses to people: a command is the admin's own program.
+fn preset(rewrite: &Value) -> Value {
+    let preset =
+        rewrite["command"].as_array().is_none_or(Vec::is_empty) && rewrite["provider"].is_string();
+    if !preset {
+        return Value::Null;
+    }
+    let mut kept = serde_json::Map::new();
+    for key in ["provider", "model", "effort", "timeout_seconds"] {
+        if !rewrite[key].is_null() {
+            kept.insert(key.into(), rewrite[key].clone());
         }
-    };
-    // Only a preset crosses: a command is the admin's own program.
-    let rewrite = table
-        .rewrite
-        .filter(|rewrite| rewrite.command.is_empty() && rewrite.provider.is_some())
-        .map(|rewrite| {
-            let mut preset = json!({"provider": rewrite.provider, "model": rewrite.model});
-            if let Some(effort) = rewrite.effort {
-                preset["effort"] = json!(effort);
-            }
-            if let Some(timeout) = rewrite.timeout_seconds {
-                preset["timeout_seconds"] = json!(timeout);
-            }
-            preset
-        });
-    *narration().lock().unwrap() = Some(Narration {
-        voice: ElevenLabs::new(&settings, &endpoint),
-        rewrite,
-    });
+    }
+    Value::Object(kept)
 }
 
-/// What the admin offers people: `{transcription, narration, rewrite}`.
-fn offered() -> Value {
-    let narration = narration().lock().unwrap();
+/// What the admin offers `person`: `{transcription, narration, rewrite}`.
+fn offered(person: &str) -> Value {
+    let offer = speech(person, "offer", json!({}), &AtomicBool::new(false)).unwrap_or_default();
+    let narration = offer["narration"] == true;
     json!({
-        "transcription": transcriber().lock().unwrap().is_some(),
-        "narration": narration.is_some(),
-        "rewrite": narration.as_ref().and_then(|narration| narration.rewrite.clone()),
+        "transcription": offer["transcription"].is_string(),
+        "narration": narration,
+        "rewrite": if narration { preset(&offer["rewrite"]) } else { Value::Null },
     })
 }
 
@@ -216,13 +149,15 @@ impl Drop for Counted<'_> {
 
 static TRANSCRIPTIONS: std::sync::LazyLock<Counts> = std::sync::LazyLock::new(Counts::default);
 
-/// One person's open reading on the admin: the voice's reading, holding the
-/// key only while it lasts.
+/// One person's open reading on the admin: the speech plugin's reading it
+/// stands for, and what the person read with it.
 struct Open {
     person: String,
-    reading: Arc<Mutex<ElevenLabsReading>>,
+    reading: String,
     used: Instant,
     chars: usize,
+    /// A piece is being read: each carries on from the one before.
+    reading_piece: bool,
 }
 
 fn readings() -> &'static Mutex<HashMap<u64, Open>> {
@@ -232,8 +167,30 @@ fn readings() -> &'static Mutex<HashMap<u64, Open>> {
 
 static NEXT_READING: AtomicU64 = AtomicU64::new(1);
 
-fn expire(open: &mut HashMap<u64, Open>) {
-    open.retain(|_, reading| reading.used.elapsed() < READING_IDLE);
+/// Readings unused past [`READING_IDLE`], taken out to be closed.
+fn expire(open: &mut HashMap<u64, Open>) -> Vec<Open> {
+    let idle: Vec<u64> = open
+        .iter()
+        .filter(|(_, reading)| reading.used.elapsed() >= READING_IDLE)
+        .map(|(id, _)| *id)
+        .collect();
+    idle.into_iter().filter_map(|id| open.remove(&id)).collect()
+}
+
+/// Closes readings at the speech plugin, which forgets idle ones on its own.
+fn close(ended: Vec<Open>) {
+    for open in ended {
+        let _ = speech(
+            &open.person,
+            "narrate_end",
+            json!({"reading": open.reading}),
+            &AtomicBool::new(false),
+        );
+    }
+}
+
+fn theirs(open: &HashMap<u64, Open>, person: &str) -> usize {
+    open.values().filter(|r| r.person == person).count()
 }
 
 /// The bytes base64 `text` holds, without decoding it.
@@ -272,7 +229,7 @@ pub fn serve(
     stop: &AtomicBool,
 ) -> Option<Result<Value>> {
     let result = match method {
-        "voice_offer" => serves(person).map(|()| offered()),
+        "voice_offer" => serves(person).map(|()| offered(&person.name)),
         "transcribe" => serves(person).and_then(|()| transcribe(person, params, stop)),
         "narrate_start" => serves(person).and_then(|()| narrate_start(person, stop)),
         "narrate_piece" => serves(person).and_then(|()| narrate_piece(person, params, stop)),
@@ -287,15 +244,10 @@ fn transcribe(
     params: Value,
     stop: &AtomicBool,
 ) -> Result<Value> {
-    let service = transcriber()
-        .lock()
-        .unwrap()
-        .clone()
-        .context("voice_unavailable: the admin has no transcription service")?;
     let request: TranscribeRequest = serde_json::from_value(params)?;
     ensure!(
-        (1..=MAX_AUDIO_SECONDS).contains(&request.max_seconds),
-        "max_seconds is 1 to {MAX_AUDIO_SECONDS}"
+        (1..=SPEECH_MAX_SECONDS).contains(&request.max_seconds),
+        "max_seconds is 1 to {SPEECH_MAX_SECONDS}"
     );
     too_large(&request.audio)?;
     let _slot = TRANSCRIPTIONS
@@ -303,47 +255,65 @@ fn transcribe(
         .context(
             "voice_busy: the admin is already transcribing for you; try again when it is done",
         )?;
-    let bytes = STANDARD
-        .decode(request.audio)
-        .map_err(|_| anyhow!("audio must be base64"))?;
-    let transcript =
-        service.transcribe_up_to(Recording::from_bytes(bytes)?, request.max_seconds, stop)?;
-    Ok(json!({"text": transcript.text, "seconds": transcript.seconds, "cut": transcript.cut}))
+    let heard = speech(
+        &person.name,
+        "transcribe",
+        json!({"audio": request.audio, "max_seconds": request.max_seconds}),
+        stop,
+    )
+    .map_err(|error| match unconfigured(&error) {
+        true => anyhow!("voice_unavailable: the admin has no transcription service"),
+        false => error,
+    })?;
+    Ok(json!({"text": heard["text"], "seconds": heard["seconds"], "cut": heard["cut"]}))
 }
 
 fn narrate_start(person: &crate::peers::identity::Person, stop: &AtomicBool) -> Result<Value> {
-    let voice = narration()
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|narration| narration.voice.clone())
-        .context("voice_unavailable: the admin has no narration voice")?;
-    {
-        let mut open = readings().lock().unwrap();
-        expire(&mut open);
-        let theirs = open.values().filter(|r| r.person == person.name).count();
-        ensure!(
-            theirs < PERSON_READINGS,
-            "voice_busy: you already have {PERSON_READINGS} readings open"
-        );
+    let room = || -> Result<()> {
+        let ended = {
+            let mut open = readings().lock().unwrap();
+            let ended = expire(&mut open);
+            ensure!(
+                theirs(&open, &person.name) < PERSON_READINGS,
+                "voice_busy: you already have {PERSON_READINGS} readings open"
+            );
+            ended
+        };
+        close(ended);
+        Ok(())
+    };
+    room()?;
+    // The plugin loads the key: it may take a while, outside the lock.
+    let started =
+        speech(&person.name, "narrate_start", json!({}), stop).map_err(
+            |error| match unconfigured(&error) {
+                true => anyhow!("voice_unavailable: the admin has no narration voice"),
+                false => error,
+            },
+        )?;
+    let reading = started["reading"]
+        .as_str()
+        .context("The speech plugin started no reading")?
+        .to_owned();
+    if let Err(error) = room() {
+        close(vec![Open {
+            person: person.name.clone(),
+            reading,
+            used: Instant::now(),
+            chars: 0,
+            reading_piece: false,
+        }]);
+        return Err(error);
     }
-    // The key is loaded outside the lock: it may take a while.
-    let reading = voice.begin(stop)?;
     let id = NEXT_READING.fetch_add(1, Ordering::Relaxed);
-    let mut open = readings().lock().unwrap();
-    expire(&mut open);
-    let theirs = open.values().filter(|r| r.person == person.name).count();
-    ensure!(
-        theirs < PERSON_READINGS,
-        "voice_busy: you already have {PERSON_READINGS} readings open"
-    );
-    open.insert(
+    readings().lock().unwrap().insert(
         id,
         Open {
             person: person.name.clone(),
-            reading: Arc::new(Mutex::new(reading)),
+            reading,
             used: Instant::now(),
             chars: 0,
+            reading_piece: false,
         },
     );
     Ok(json!({"reading": id}))
@@ -358,46 +328,142 @@ fn narrate_piece(
     let text = params["text"].as_str().context("text is required")?;
     let chars = text.chars().count();
     ensure!(
-        (1..=CHUNK_CHARS).contains(&chars),
-        "A piece is 1 to {CHUNK_CHARS} characters"
+        (1..=SPEECH_PIECE_CHARS).contains(&chars),
+        "A piece is 1 to {SPEECH_PIECE_CHARS} characters"
     );
-    let reading = {
+    let (reading, ended) = {
         let mut open = readings().lock().unwrap();
-        expire(&mut open);
+        let ended = expire(&mut open);
         let entry = open
             .get_mut(&id)
             .filter(|entry| entry.person == person.name)
             .context("voice_unknown_reading: that reading ended or is not yours")?;
+        ensure!(
+            !entry.reading_piece,
+            "voice_busy: that reading is reading a piece already"
+        );
         ensure!(
             entry.chars + chars <= READING_CHARS,
             "This reply is too long to read aloud"
         );
         entry.chars += chars;
         entry.used = Instant::now();
-        entry.reading.clone()
+        entry.reading_piece = true;
+        (entry.reading.clone(), ended)
     };
-    // One piece at a time per reading: each carries on from the one before.
-    let audio = reading
-        .try_lock()
-        .map_err(|_| anyhow!("voice_busy: that reading is reading a piece already"))?
-        .read(text, stop)?;
+    close(ended);
+    let read = speech(
+        &person.name,
+        "narrate_piece",
+        json!({"reading": reading, "text": text}),
+        stop,
+    );
     if let Some(entry) = readings().lock().unwrap().get_mut(&id) {
         entry.used = Instant::now();
+        entry.reading_piece = false;
     }
-    Ok(json!({"mime": audio.mime, "seconds": audio.seconds, "audio": STANDARD.encode(audio.bytes)}))
+    let read = read?;
+    Ok(json!({"mime": read["mime"], "seconds": read["seconds"], "audio": read["audio"]}))
 }
 
 fn narrate_end(person: &crate::peers::identity::Person, params: &Value) -> Value {
     if let Some(id) = params["reading"].as_u64() {
-        let mut open = readings().lock().unwrap();
-        if open
-            .get(&id)
-            .is_some_and(|entry| entry.person == person.name)
-        {
-            open.remove(&id);
-        }
+        let ended = {
+            let mut open = readings().lock().unwrap();
+            match open.get(&id) {
+                Some(entry) if entry.person == person.name => open.remove(&id),
+                _ => None,
+            }
+        };
+        close(ended.into_iter().collect());
     }
     json!({})
+}
+
+/// A supervised plugin's call of the speech service: its own worker's
+/// plugin's, and, for a person who takes voice from the admin, the admin's
+/// for what their own lacks or when they run none.
+pub fn route(
+    publish: &dyn Fn(&Event),
+    method: &str,
+    args: Value,
+    plugin: String,
+    deadline: Option<Duration>,
+    stop: &AtomicBool,
+) -> Result<Value> {
+    let caller = Caller {
+        kind: CallerKind::Plugin,
+        plugin: Some(plugin),
+        on_behalf: None,
+    };
+    let local = |args: Value| {
+        crate::services::call(
+            publish,
+            SPEECH,
+            method,
+            args,
+            caller.clone(),
+            deadline,
+            stop,
+        )
+    };
+    if !takes_voice(&muxscope_protocol::state_directory()) {
+        return local(args);
+    }
+    match method {
+        "offer" => Ok(merge(local(json!({})).ok(), admin_offer())),
+        "transcribe" => match local(args.clone()) {
+            Err(error) if unconfigured(&error) => transcribe_via_admin(args, stop),
+            other => other,
+        },
+        "narrate_start" => match local(args) {
+            Err(error) if unconfigured(&error) => {
+                let started = narrate_via_admin("narrate_start", json!({}))?;
+                let id = started["reading"]
+                    .as_u64()
+                    .context("The admin started no reading")?;
+                Ok(json!({"reading": format!("{ADMIN_READING}{id}")}))
+            }
+            other => other,
+        },
+        "narrate_piece" | "narrate_end" => {
+            let admins = args["reading"]
+                .as_str()
+                .and_then(|reading| reading.strip_prefix(ADMIN_READING))
+                .map(str::parse::<u64>);
+            match admins {
+                Some(id) => {
+                    let mut args = args;
+                    args["reading"] = json!(id.context("reading is not one the admin opened")?);
+                    narrate_via_admin(method, args)
+                }
+                None => local(args),
+            }
+        }
+        _ => local(args),
+    }
+}
+
+/// What this person has: their own speech plugin's offer, and the admin's
+/// for what it lacks.
+fn merge(own: Option<Value>, admin: Option<Value>) -> Value {
+    let own = own.unwrap_or_default();
+    let admin = admin.unwrap_or_default();
+    let transcription = if own["transcription"].is_string() {
+        own["transcription"].clone()
+    } else if admin["transcription"] == true {
+        json!("admin")
+    } else {
+        Value::Null
+    };
+    let (narration, rewrite) = if own["narration"] == true {
+        (true, own["rewrite"].clone())
+    } else if admin["narration"] == true {
+        (true, admin["rewrite"].clone())
+    } else {
+        (false, Value::Null)
+    };
+    json!({"transcription": transcription, "narration": narration, "rewrite": rewrite})
 }
 
 // A person's side.
@@ -408,7 +474,6 @@ pub fn takes_voice(state: &Path) -> bool {
     crate::instances::setup::shared(state)
         .is_some_and(|modes| modes.voice == crate::instances::registry::Mode::Proxy)
 }
-
 /// The admin's link, once linked, waiting up to `wait` for it.
 fn admin_link(wait: Duration) -> Result<(Arc<crate::peers::Peers>, Arc<crate::peers::link::Link>)> {
     let deadline = Instant::now() + wait;
@@ -503,6 +568,7 @@ pub fn narrate_via_admin(method: &str, params: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
 
     #[test]
     fn a_recording_is_measured_by_its_bytes() {
@@ -540,25 +606,40 @@ mod tests {
 
     #[test]
     fn only_a_rewrite_preset_crosses_to_people() {
-        let parse = |text: &str| {
-            let plugin: crate::plugins::Plugin = toml::from_str(text).unwrap();
-            offer_narration(Some(&plugin));
-            offered()
-        };
-        let base = "[narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'abc'\n";
-        let offer = parse(&format!(
-            "{base}[narration.rewrite]\nprovider = 'claude'\nmodel = 'haiku'\n"
-        ));
-        assert_eq!(offer["narration"], true);
-        assert_eq!(offer["rewrite"]["provider"], "claude");
-        assert_eq!(offer["rewrite"]["model"], "haiku");
-        let offer = parse(&format!(
-            "{base}[narration.rewrite]\ncommand = ['/home/me/rewrite']\n"
-        ));
+        let crossed = preset(&json!({"provider": "claude", "model": "haiku", "effort": "low"}));
         assert_eq!(
-            offer["rewrite"],
+            crossed,
+            json!({"provider": "claude", "model": "haiku", "effort": "low"})
+        );
+        assert_eq!(
+            preset(&json!({"command": ["/home/me/rewrite"]})),
             Value::Null,
             "a command is the admin's own"
         );
+        assert_eq!(preset(&Value::Null), Value::Null);
+    }
+
+    #[test]
+    fn a_persons_own_speech_wins_and_the_admins_fills_in() {
+        let admin =
+            json!({"transcription": true, "narration": true, "rewrite": {"provider": "omp"}});
+        let own = json!({"transcription": "chatgpt", "narration": false, "rewrite": null});
+        assert_eq!(
+            merge(Some(own), Some(admin.clone())),
+            json!({"transcription": "chatgpt", "narration": true, "rewrite": {"provider": "omp"}})
+        );
+        assert_eq!(
+            merge(None, Some(admin)),
+            json!({"transcription": "admin", "narration": true, "rewrite": {"provider": "omp"}})
+        );
+        assert_eq!(
+            merge(None, None),
+            json!({"transcription": null, "narration": false, "rewrite": null})
+        );
+        let gone = anyhow!("service_unknown: no service speech");
+        assert!(unconfigured(&gone));
+        assert!(!unconfigured(&anyhow!(
+            "service_timeout: speech did not answer"
+        )));
     }
 }

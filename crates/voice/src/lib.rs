@@ -15,7 +15,7 @@ use std::{
 };
 
 /// ElevenLabs accepts up to 5,000 characters per request with its multilingual model.
-pub const CHUNK_CHARS: usize = 4_500;
+pub const CHUNK_CHARS: usize = muxscope_protocol::services::SPEECH_PIECE_CHARS;
 /// The most audio one piece may return.
 pub const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TOKEN_BYTES: usize = 4 * 1024;
@@ -52,8 +52,9 @@ pub struct Audio {
 
 /// A voice service adapter.
 pub trait Voice: Send + Sync {
-    /// Gets ready to read one reply, such as by loading the service's key.
-    fn start(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + '_>>;
+    /// Gets ready to read one reply, such as by loading the service's key,
+    /// which the reading holds while it lasts.
+    fn begin(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + Send>>;
 }
 
 /// One reply read aloud piece by piece, each continuing from those before it.
@@ -135,7 +136,7 @@ impl ElevenLabs {
 
     /// A reading of its own, which outlives this borrow: the key is loaded
     /// now and dropped with the reading.
-    pub fn begin(&self, stop: &AtomicBool) -> Result<ElevenLabsReading> {
+    pub fn reading(&self, stop: &AtomicBool) -> Result<ElevenLabsReading> {
         let settings = &self.0.settings;
         let deadline = Instant::now() + Duration::from_secs(settings.timeout_seconds);
         let key = settings
@@ -153,8 +154,8 @@ impl ElevenLabs {
 }
 
 impl Voice for ElevenLabs {
-    fn start(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
-        Ok(Box::new(self.begin(stop)?))
+    fn begin(&self, stop: &AtomicBool) -> Result<Box<dyn Reading + Send>> {
+        Ok(Box::new(self.reading(stop)?))
     }
 }
 
@@ -216,5 +217,129 @@ impl Reading for ElevenLabsReading {
             seconds: audio.len() as f64 / MP3_BYTES_PER_SECOND,
             bytes: audio,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::Mutex;
+
+    fn settings(command: &str) -> ElevenLabsSettings {
+        ElevenLabsSettings {
+            token: TokenSource::Command {
+                command: vec!["/bin/sh".into(), "-c".into(), command.into()],
+            },
+            voice: "JBFqnCBsd6RMkjVDRZzb".into(),
+            model: default_model(),
+            timeout_seconds: 10,
+        }
+    }
+
+    #[test]
+    fn settings_reject_odd_voices_models_and_timeouts() {
+        assert!(settings("echo k").validate().is_ok());
+        let mut bad = settings("echo k");
+        bad.voice = "../x".into();
+        assert!(bad.validate().is_err());
+        let mut bad = settings("echo k");
+        bad.model = "m odel".into();
+        assert!(bad.validate().is_err());
+        let mut bad = settings("echo k");
+        bad.timeout_seconds = 1;
+        assert!(bad.validate().is_err());
+        assert!(endpoint(Some("https://example.com/tts")).is_err());
+        assert!(endpoint(Some("http://127.0.0.1:9/v1")).is_ok());
+    }
+
+    /// A loopback stand-in for the voice service: checks the key, voice, and
+    /// model, answers with fake MP3 bytes and a request ID, and keeps each body.
+    fn service(status: u16) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let seen = bodies.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut length = 0;
+                let mut key = String::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(value) = lower.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if lower.starts_with("xi-api-key:") {
+                        key = line[11..].trim().to_owned();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert!(
+                    request.contains("/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_44100_128"),
+                    "{request}"
+                );
+                assert_eq!(key, "secret-key");
+                assert_eq!(body["model_id"], "eleven_multilingual_v2");
+                let audio = format!("MP3[{}]", body["text"].as_str().unwrap());
+                let mut bodies = seen.lock().unwrap();
+                bodies.push(body);
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: audio/mpeg\r\nrequest-id: r{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{audio}",
+                    bodies.len(),
+                    audio.len()
+                )
+                .unwrap();
+            }
+        });
+        (format!("http://{address}/v1/text-to-speech"), bodies)
+    }
+
+    #[test]
+    fn each_piece_carries_on_from_the_ones_before() {
+        let (endpoint, seen) = service(200);
+        let voice = ElevenLabs::new(&settings("printf secret-key"), &endpoint);
+        let stop = AtomicBool::new(false);
+        let mut reading = voice.begin(&stop).unwrap();
+        for n in 0..4 {
+            let audio = reading.read(&format!("Piece {n}."), &stop).unwrap();
+            assert_eq!(audio.mime, "audio/mpeg");
+            assert_eq!(audio.bytes, format!("MP3[Piece {n}.]").into_bytes());
+        }
+        let bodies = seen.lock().unwrap().clone();
+        assert!(bodies[0].get("previous_request_ids").is_none());
+        assert_eq!(bodies[1]["previous_request_ids"], serde_json::json!(["r1"]));
+        assert_eq!(
+            bodies[3]["previous_request_ids"],
+            serde_json::json!(["r1", "r2", "r3"])
+        );
+    }
+
+    #[test]
+    fn refusals_report_status_without_the_key() {
+        let (endpoint, _) = service(401);
+        let voice = ElevenLabs::new(&settings("printf secret-key"), &endpoint);
+        let stop = AtomicBool::new(false);
+        let error = voice
+            .begin(&stop)
+            .unwrap()
+            .read("Hi.", &stop)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("401") && !error.contains("secret-key"),
+            "{error}"
+        );
     }
 }

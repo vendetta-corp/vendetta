@@ -138,8 +138,6 @@ pub struct Settings {
     pub discord: Option<DiscordSettings>,
     pub app: Option<AppSettings>,
     pub(crate) speech: Option<crate::speech::Settings>,
-    /// The app's Listen voice; without it the app reads replies on the device.
-    pub(crate) narration: Option<crate::narration::Settings>,
     pub(crate) progress: muxscope_protocol::ProgressContent,
     pub idle_timeout: IdleTimeoutSettings,
     pub voice: VoiceSettings,
@@ -272,9 +270,6 @@ pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Resu
     master.validate()?;
     settings.idle_timeout.validate()?;
     settings.voice.validate()?;
-    if let Some(narration) = &settings.narration {
-        crate::narration::validate(narration)?;
-    }
     if let Some(speech) = &settings.speech {
         crate::speech::validate(speech)?;
     }
@@ -1064,7 +1059,6 @@ impl Runtime {
                         directory: directory.clone(),
                         control: control.clone(),
                         personal_hub,
-                        narration: settings.narration.clone(),
                         teams: true,
                         voice_max_seconds: settings.voice.max_seconds,
                     }),
@@ -1316,7 +1310,6 @@ mod tests {
                     directory: PathBuf::new(),
                     control: PathBuf::new(),
                     personal_hub: false,
-                    narration: None,
                     teams: false,
                     voice_max_seconds: VoiceSettings::default().max_seconds,
                 }),

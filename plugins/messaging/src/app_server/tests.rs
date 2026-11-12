@@ -53,7 +53,6 @@ fn fixture_with(control: Option<&str>, personal_hub: bool) -> Fixture {
         directory: state.clone(),
         control: state.join(control.unwrap_or("missing-control.sock")),
         personal_hub,
-        narration: None,
         teams: false,
         voice_max_seconds: 900,
     };
@@ -466,9 +465,11 @@ fn serve_control(
                     Some(Ok(
                         json!({"protocol":muxscope_protocol::PROTOCOL,"tmux_socket":"/x"}),
                     ))
-                } else if method == "narration" {
-                    // The start's question whether the admin narrates: no test's.
-                    Some(Ok(json!({"available": false})))
+                } else if method == "service_call" && params["method"] == "offer" {
+                    // The start's question whether the speech service narrates: no test's.
+                    Some(Ok(
+                        json!({"transcription": null, "narration": false, "rewrite": null}),
+                    ))
                 } else if method == "providers" {
                     // The providers poll: a worker without the layer, unless a test says.
                     Some(Err("Unknown method".into()))

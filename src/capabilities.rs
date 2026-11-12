@@ -27,16 +27,19 @@ pub fn configure(config: &crate::config::Config) {
             .and_then(|table| table.get("git")?.get("hosts")?.as_table().cloned())
             .is_some_and(|hosts| !hosts.is_empty())
     });
-    let narration = config
+    // Voice is the speech plugin's: transcription, narration, or both.
+    let voice = config
         .plugins
-        .get("messaging")
+        .get(crate::plugins::SPEECH)
         .filter(|plugin| plugin.enabled)
         .and_then(|plugin| plugin.settings::<toml::Table>().ok())
-        .is_some_and(|table| table.contains_key("narration"));
+        .is_some_and(|table| {
+            table.contains_key("transcription") || table.contains_key("narration")
+        });
     let _ = OFFERED.set(Offered {
         claude: proxy.is_some(),
         git,
-        voice: config.transcription.is_some() || narration,
+        voice,
     });
 }
 
