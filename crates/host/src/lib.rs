@@ -486,13 +486,6 @@ pub fn split_target(target: &str) -> Result<(&str, Option<&str>, Option<&str>)> 
     }
 }
 
-/// The session a location names.
-pub fn session_of(location: &TerminalRef) -> Result<&str> {
-    split_target(&location.target)
-        .map(|(session, ..)| session)
-        .context("Invalid terminal target")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
