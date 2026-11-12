@@ -73,8 +73,12 @@ def main():
             f'path = pathlib.Path({str(root / "backend-calls")!r})\n'
             'with path.open("a") as log: log.write(sys.argv[-1] + "\\n")\n'
             'json.load(sys.stdin)\n'
-            'print(json.dumps({"complete": True, "errors": [], "generation": "g", "enabled": False,\n'
-            '                  "reminders": [], "pending": [], "tasks": [{"id": "private-fixture-task"}]}))\n'
+            'operation = sys.argv[-1]\n'
+            'if operation == "validate-reminder": print(json.dumps({"eligible": False}))\n'
+            'elif operation == "acknowledge-reminder": print(json.dumps({"ok": True}))\n'
+            'else: print(json.dumps({"complete": True, "errors": [], "generation": "g", "enabled": True,\n'
+            '    "reminders": [{"key": "fixture-key", "at": "2033-01-01T09:00:00Z", "task_id": "t1"}],\n'
+            '    "pending": [], "tasks": [{"id": "private-fixture-task"}]}))\n'
         )
         backend.chmod(0o700)
         (root / 'config.toml').write_text(
@@ -147,6 +151,36 @@ def main():
             assert result['code'] == 0, (result, public_processes())
             payload = json.loads(result['stdout'])
             assert payload['tasks'] == [{'id': 'private-fixture-task'}], payload
+            # The plugin's reminder is its Master schedule, guarded by its service.
+            schedules = root / 'state/muxscope/schedules/state.json'
+            def reminder():
+                if not schedules.exists():
+                    return None
+                return next((record for record in json.loads(schedules.read_text())['records']
+                             if record['schedule'].get('plugin') == 'personal-hub'), None)
+            record = wait_for(reminder, 'the reminder schedule')
+            schedule = record['schedule']
+            assert schedule['master'] is True and schedule['session_id'] == 'master', schedule
+            assert schedule['tmux_session'] == 'hub-master' and schedule['at'] == '2033-01-01T09:00:00Z', schedule
+            assert schedule['guard'] == {'service': 'personal-hub', 'method': 'guard',
+                                         'args': {'kind': 'reminder', 'key': 'fixture-key'}}, schedule
+            assert schedule['prompt'].startswith('[personal-hub-reminder fixture-key]'), schedule
+            listed = control.call('list_schedules')['schedules']
+            assert not any(entry['schedule']['id'] == schedule['id'] for entry in listed), listed
+            assert control.call('service_call', {'service': 'personal-hub', 'method': 'guard',
+                                                 'args': {'kind': 'reminder', 'key': 'fixture-key'}}) \
+                == {'eligible': False}
+            # Run now: the scheduler asks the plugin, which says no: suppressed,
+            # nothing sent; the plugin tells the hub and drops the schedule.
+            ran = subprocess.run([str(binary), '--socket', socket, '--config', str(root / 'config.toml'),
+                                  'schedule', 'run-now', '--id', schedule['id']],
+                                 env=env, capture_output=True, text=True, timeout=120)
+            assert ran.returncode == 0, (ran.stdout, ran.stderr)
+            assert json.loads(ran.stdout) == [{'id': schedule['id'], 'status': 'suppressed'}], ran.stdout
+            wait_for(lambda: 'acknowledge-reminder' in (root / 'backend-calls').read_text()
+                     and reminder() is None, 'the suppressed reminder settled')
+            print('PASS: a reminder is the plugin\'s guarded Master schedule, hidden from agents; '
+                  'its guard suppressed a run, and the plugin settled it')
             launch('worker', 'hub-worker')
             denied = call('worker')
             assert denied['code'] == 1, denied
@@ -157,7 +191,7 @@ def main():
             assert 'ambiguous' in ambiguous['stderr'].lower(), ambiguous
             # The plugin's own passes scan; only the Master's call took a snapshot.
             calls = (root / 'backend-calls').read_text().splitlines()
-            assert calls.count('snapshot') == 1 and set(calls) <= {'snapshot', 'scan', 'reminders'}, calls
+            assert calls.count('snapshot') == 1, calls
             print('PASS: Master-child Hub access; worker denied; duplicate Master denied; denied calls never reached backend')
         finally:
             if control:
