@@ -2,7 +2,8 @@
 # Sign an unsigned IPA with a distribution certificate and provisioning profile, on Linux or macOS.
 # Usage: scripts/sign-ipa.sh unsigned.ipa signed.ipa
 # SIGNING_DIR (default ~/.local/share/muxscope-ios/signing) holds adhoc.p12, adhoc.password
-# and adhoc.mobileprovision. The bundle ID, team and push environment come from the profile.
+# and adhoc.mobileprovision, and optionally display_name, the name under the app's icon.
+# The bundle ID, team and push environment come from the profile.
 # Requires rcodesign (apple-codesign) and openssl.
 set -euo pipefail
 INPUT=$(realpath "${1:?usage: sign-ipa.sh unsigned.ipa signed.ipa}")
@@ -18,13 +19,15 @@ openssl smime -inform der -verify -noverify -in "$DIR/adhoc.mobileprovision" -ou
 (cd "$WORK" && unzip -q "$INPUT")
 APP=$(echo "$WORK"/Payload/*.app)
 cp "$DIR/adhoc.mobileprovision" "$APP/embedded.mobileprovision"
-python3 -I - "$WORK/profile.plist" "$APP/Info.plist" "$WORK/entitlements.plist" <<'EOF'
-import plistlib, sys
+python3 -I - "$WORK/profile.plist" "$APP/Info.plist" "$WORK/entitlements.plist" "$DIR/display_name" <<'EOF'
+import os, plistlib, sys
 profile = plistlib.load(open(sys.argv[1], 'rb'))['Entitlements']
 app_id = profile['application-identifier']
 team = profile['com.apple.developer.team-identifier']
 info = plistlib.load(open(sys.argv[2], 'rb'))
 info['CFBundleIdentifier'] = app_id.removeprefix(team + '.')
+if os.path.exists(sys.argv[4]):
+    info['CFBundleDisplayName'] = open(sys.argv[4]).read().strip()
 plistlib.dump(info, open(sys.argv[2], 'wb'), fmt=plistlib.FMT_BINARY)
 entitlements = {'application-identifier': app_id, 'com.apple.developer.team-identifier': team,
                 'get-task-allow': profile.get('get-task-allow', False), 'keychain-access-groups': [app_id]}

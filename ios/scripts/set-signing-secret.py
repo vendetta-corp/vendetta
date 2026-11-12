@@ -7,7 +7,7 @@ Usage:
   set-signing-secret.py asc-key DIR < forgejo-token       API key -> ASC_API_KEY
 
   An identity's DIR holds adhoc.p12, adhoc.password, and adhoc.mobileprovision (as for
-  sign-ipa.sh). PREFIX is the R2 folder of an ad-hoc identity's install pages, e.g. adhoc.
+  sign-ipa.sh), and optionally display_name. PREFIX is the R2 folder of an ad-hoc identity's install pages, e.g. adhoc.
   The key's DIR holds AuthKey.p8 and key.json ({"key_id": ..., "issuer_id": ...}).
   The Forgejo token (repository admin) is read from stdin; nothing secret is printed.
 """
@@ -25,11 +25,14 @@ API = os.environ.get("FORGEJO_API", "https://git.example.com/api/v1")
 
 def identity(folder):
     read = lambda f: open(os.path.join(folder, f), "rb").read()
-    return {
+    value = {
         "p12": base64.b64encode(read("adhoc.p12")).decode(),
         "password": read("adhoc.password").decode().rstrip("\n"),
         "profile": base64.b64encode(read("adhoc.mobileprovision")).decode(),
     }
+    if os.path.exists(os.path.join(folder, "display_name")):
+        value["display_name"] = read("display_name").decode().strip()
+    return value
 
 
 def main():
