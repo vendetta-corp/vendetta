@@ -9,6 +9,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
+use muxscope_protocol::rpc::Id;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -244,26 +245,6 @@ pub struct Control {
     without_peers: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Id {
-    id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CloseIdle {
-    id: String,
-    activity_key: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Read {
-    id: String,
-    lines: Option<u32>,
-    #[serde(default)]
-    check_input: bool,
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Send {
@@ -2406,7 +2387,10 @@ impl Control {
         ))
     }
 
-    fn close_idle_agent(&mut self, args: CloseIdle) -> Result<Value> {
+    fn close_idle_agent(
+        &mut self,
+        args: muxscope_protocol::rpc::agents::CloseIdleAgent,
+    ) -> Result<Value> {
         let id = &args.id;
         let rejected = || json!({"id":id,"terminated":false,"rejected":true});
         // Its project file keeps it running: stopping it idle would only restart it.

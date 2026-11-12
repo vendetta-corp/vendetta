@@ -1,0 +1,244 @@
+//! Listing, reading, naming, waiting on, and closing agents; history
+//! listings; project items.
+
+use super::{Request, requests};
+use crate::{Profile, State};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+requests! {
+    /// The live agents.
+    ListAgents = "list_agents" {};
+    /// What creating an agent offers: providers, models, and efforts.
+    LaunchOptions = "launch_options" {};
+    ListTmuxSessions = "list_tmux_sessions" {};
+    /// Untrusted terminal output, for clients that draw it themselves.
+    Screen = "screen" {id};
+    IdleAgentStatus = "idle_agent_status" {id};
+    /// Whether an exact process is proven gone.
+    ProcessGone = "process_gone" {process_key};
+}
+
+/// Whether `previous` exited and `current` replaced it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessReplaced {
+    pub previous: String,
+    pub current: String,
+}
+
+impl Request for ProcessReplaced {
+    const METHOD: &'static str = "process_replaced";
+    type Reply = Value;
+}
+
+/// An agent's terminal text.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadAgent {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u32>,
+    #[serde(default)]
+    pub check_input: bool,
+}
+
+impl Request for ReadAgent {
+    const METHOD: &'static str = "read_agent";
+    type Reply = Value;
+}
+
+/// Names a conversation, by a live agent's handle or its key.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameAgent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    pub name: String,
+}
+
+impl Request for RenameAgent {
+    const METHOD: &'static str = "rename_agent";
+    type Reply = Value;
+}
+
+/// A conversation, by a handle or its key: `agent_info` and `agent_commands`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Conversation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+}
+
+/// A conversation's provider, session, and place.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AgentInfo(pub Conversation);
+
+impl Request for AgentInfo {
+    const METHOD: &'static str = "agent_info";
+    type Reply = Value;
+}
+
+/// The slash commands a conversation's provider offers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AgentCommands(pub Conversation);
+
+impl Request for AgentCommands {
+    const METHOD: &'static str = "agent_commands";
+    type Reply = Value;
+}
+
+/// Closes an agent that has stayed idle since `activity_key`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloseIdleAgent {
+    pub id: String,
+    pub activity_key: String,
+}
+
+impl Request for CloseIdleAgent {
+    const METHOD: &'static str = "close_idle_agent";
+    type Reply = Value;
+}
+
+/// Stops an agent.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloseAgent {
+    pub id: String,
+    #[serde(default)]
+    pub guard_state: bool,
+}
+
+impl Request for CloseAgent {
+    const METHOD: &'static str = "close_agent";
+    type Reply = Value;
+}
+
+/// Binds a session profile to the agent a launch started.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BindSessionProfile {
+    pub id: String,
+    pub session_profile: Profile,
+    pub expected_launch_token: String,
+    pub expected_server_key: String,
+}
+
+impl Request for BindSessionProfile {
+    const METHOD: &'static str = "bind_session_profile";
+    type Reply = Value;
+}
+
+/// A project folder's file: `trust_project`, `start_declared`, and
+/// `approve_project_item`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectItem {
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<bool>,
+    /// The file's hash as `project_files` showed it, for trusting and approving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// `agent` or `schedule`, for `approve_project_item`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TrustProject(pub ProjectItem);
+
+impl Request for TrustProject {
+    const METHOD: &'static str = "trust_project";
+    type Reply = Value;
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StartDeclared(pub ProjectItem);
+
+impl Request for StartDeclared {
+    const METHOD: &'static str = "start_declared";
+    type Reply = Value;
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ApproveProjectItem(pub ProjectItem);
+
+impl Request for ApproveProjectItem {
+    const METHOD: &'static str = "approve_project_item";
+    type Reply = Value;
+}
+
+/// Waits for an agent to reach a state.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitForAgent {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<State>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+}
+
+impl Request for WaitForAgent {
+    const METHOD: &'static str = "wait_for_agent";
+    type Reply = Value;
+}
+
+/// The history's conversations, newest first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListHistory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Only this conversation, from every journal of the history's seven days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+}
+
+impl Request for ListHistory {
+    const METHOD: &'static str = "list_history";
+    type Reply = Value;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn requests_carry_the_fields_the_worker_reads() {
+        assert_eq!(ListAgents {}.params().unwrap(), json!({}));
+        assert_eq!(
+            Screen { id: "a".into() }.params().unwrap(),
+            json!({"id": "a"})
+        );
+        let info = AgentInfo(Conversation {
+            id: None,
+            conversation_key: Some("k".into()),
+        });
+        assert_eq!(info.params().unwrap(), json!({"conversation_key": "k"}));
+        let trust = TrustProject(ProjectItem {
+            folder: "/p".into(),
+            trusted: Some(true),
+            ..Default::default()
+        });
+        assert_eq!(
+            trust.params().unwrap(),
+            json!({"folder": "/p", "trusted": true})
+        );
+        assert!(serde_json::from_value::<ProjectItem>(json!({"folder": "/p", "x": 1})).is_err());
+    }
+}

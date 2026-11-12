@@ -6,6 +6,10 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use muxscope_protocol::rpc::{
     Request,
+    agents::{
+        AgentCommands, AgentInfo, CloseAgent, Conversation, LaunchOptions, ListAgents, ListHistory,
+        ListTmuxSessions, ReadAgent, RenameAgent,
+    },
     teams::{
         AssignAgents, DeleteMember, KeepAgents, MuteAgents, ReleaseAgents, SetTeamChoice, Team,
     },
@@ -408,21 +412,21 @@ fn run(client: &Client, command: Command) -> Result<Value> {
     // The conversation whose final replies the result lists, for their links.
     let mut replies = None;
     let (method, arguments) = match command {
-        Command::List => ("list_agents", json!({})),
-        Command::Sessions => ("list_tmux_sessions", json!({})),
-        Command::History { limit } => ("list_history", object([("limit", json!(limit))])),
+        Command::List => typed(ListAgents {})?,
+        Command::Sessions => typed(ListTmuxSessions {})?,
+        Command::History { limit } => typed(ListHistory {
+            limit,
+            conversation_key: None,
+        })?,
         Command::Read {
             agent,
             lines,
             check_input,
-        } => (
-            "read_agent",
-            object([
-                ("id", resolve(client, &agent, Scope::Live)?),
-                ("lines", json!(lines)),
-                ("check_input", json!(check_input)),
-            ]),
-        ),
+        } => typed(ReadAgent {
+            id: resolve_id(client, &agent, Scope::Live)?,
+            lines,
+            check_input,
+        })?,
         Command::Messages { agent, cursor } => {
             let (id, conversation) = resolve_entry(client, &agent, Scope::Conversation)?;
             replies = Some(conversation);
@@ -700,27 +704,28 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Delete { agent } => typed(DeleteMember {
             agent: conversation(client, &agent)?,
         })?,
-        Command::Options => ("launch_options", json!({})),
+        Command::Options => typed(LaunchOptions {})?,
         Command::Resume { conversation } => (
             "resume_agent",
             json!({"id": resolve(client, &conversation, Scope::Exited)?}),
         ),
-        Command::Rename { agent, name } => (
-            "rename_agent",
-            json!({"id": resolve(client, &agent, Scope::Conversation)?, "name": name}),
-        ),
-        Command::Close { agent, guard_state } => (
-            "close_agent",
-            json!({"id": resolve(client, &agent, Scope::Live)?, "guard_state": guard_state}),
-        ),
-        Command::Info { agent } => (
-            "agent_info",
-            json!({"id": resolve(client, &agent, Scope::Conversation)?}),
-        ),
-        Command::Commands { agent } => (
-            "agent_commands",
-            json!({"id": resolve(client, &agent, Scope::Conversation)?}),
-        ),
+        Command::Rename { agent, name } => typed(RenameAgent {
+            id: Some(resolve_id(client, &agent, Scope::Conversation)?),
+            conversation_key: None,
+            name,
+        })?,
+        Command::Close { agent, guard_state } => typed(CloseAgent {
+            id: resolve_id(client, &agent, Scope::Live)?,
+            guard_state,
+        })?,
+        Command::Info { agent } => typed(AgentInfo(Conversation {
+            id: Some(resolve_id(client, &agent, Scope::Conversation)?),
+            conversation_key: None,
+        }))?,
+        Command::Commands { agent } => typed(AgentCommands(Conversation {
+            id: Some(resolve_id(client, &agent, Scope::Conversation)?),
+            conversation_key: None,
+        }))?,
         Command::BindProfile {
             agent,
             profile,
@@ -817,6 +822,14 @@ fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
 /// entry whose process_key or conversation_key is `reference`.
 fn resolve(client: &Client, reference: &str, scope: Scope) -> Result<Value> {
     resolve_entry(client, reference, scope).map(|(id, _)| id)
+}
+
+/// [`resolve`], for a typed request.
+fn resolve_id(client: &Client, reference: &str, scope: Scope) -> Result<String> {
+    resolve(client, reference, scope)?
+        .as_str()
+        .map(str::to_owned)
+        .context("Invalid agent handle")
 }
 
 /// [`resolve`]'s handle, and its entry's conversation_key.

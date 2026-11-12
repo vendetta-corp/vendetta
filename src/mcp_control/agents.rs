@@ -1,6 +1,10 @@
 //! Listing, reading, naming, waiting on, and closing agents; history listings; project items.
 
 use super::*;
+use muxscope_protocol::rpc::agents::{
+    BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, ListHistory, ProcessReplaced,
+    ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("process_replaced", process_replaced),
@@ -125,7 +129,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
 }
 
 fn read_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Read = serde_json::from_value(arguments)?;
+    let args: ReadAgent = serde_json::from_value(arguments)?;
     let lines = args.lines.unwrap_or(200);
     ensure!(
         (1..=2000).contains(&lines),
@@ -162,7 +166,7 @@ fn read_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
 }
 
 fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Rename = serde_json::from_value(arguments)?;
+    let args: RenameAgent = serde_json::from_value(arguments)?;
     let conversation = match (args.id, args.conversation_key) {
         (Some(id), None) => control.message_target(&id)?.2,
         (None, Some(key)) => {
@@ -191,7 +195,7 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
 }
 
 fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: AgentInfo = serde_json::from_value(arguments)?;
+    let args: Conversation = serde_json::from_value(arguments)?;
     let (provider, session_id, conversation, hint) = match (&args.id, args.conversation_key) {
         (Some(id), None) => control.message_target(id)?,
         (None, Some(key)) => {
@@ -235,7 +239,7 @@ fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
 }
 
 fn agent_commands(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: AgentInfo = serde_json::from_value(arguments)?;
+    let args: Conversation = serde_json::from_value(arguments)?;
     let (conversation, recorded) = match (&args.id, args.conversation_key) {
         (Some(id), None) => (
             control.message_target(id)?.2,
@@ -256,12 +260,12 @@ fn idle_agent_status(control: &mut Control, _name: &str, arguments: Value) -> Re
 }
 
 fn close_idle_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: CloseIdle = serde_json::from_value(arguments)?;
+    let args: CloseIdleAgent = serde_json::from_value(arguments)?;
     control.close_idle_agent(args)
 }
 
 fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Close = serde_json::from_value(arguments)?;
+    let args: CloseAgent = serde_json::from_value(arguments)?;
     control.close_agent(&args.id, args.guard_state)
 }
 
@@ -310,7 +314,7 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
         control.is_owner(),
         "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Muxscope app"
     );
-    let args: ProjectCall = serde_json::from_value(arguments)?;
+    let args: ProjectItem = serde_json::from_value(arguments)?;
     if name == "approve_project_item" {
         let (Some(kind), Some(id)) = (args.kind.as_deref(), args.id.as_deref()) else {
             bail!("approve_project_item takes {{folder, kind, id}}");
@@ -341,7 +345,7 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
 }
 
 fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Wait = serde_json::from_value(arguments)?;
+    let args: WaitForAgent = serde_json::from_value(arguments)?;
     let seconds = args.timeout_seconds.unwrap_or(10);
     ensure!(seconds <= 30, "timeout_seconds must be between 0 and 30");
     let expected = control
@@ -373,41 +377,6 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
             Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
         );
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Rename {
-    id: Option<String>,
-    conversation_key: Option<String>,
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AgentInfo {
-    id: Option<String>,
-    conversation_key: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Close {
-    id: String,
-    #[serde(default)]
-    guard_state: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProjectCall {
-    folder: String,
-    trusted: Option<bool>,
-    /// The file's hash as `project_files` showed it, for trusting and approving.
-    hash: Option<String>,
-    /// `agent` or `schedule`, for `approve_project_item`.
-    kind: Option<String>,
-    id: Option<String>,
 }
 
 /// Each listed agent's place in a team: `manager` when it manages one, and
@@ -478,30 +447,6 @@ fn place_in_teams(agents: &mut [Value]) {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BindSessionProfile {
-    id: String,
-    session_profile: crate::session_profiles::Profile,
-    expected_launch_token: String,
-    expected_server_key: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Wait {
-    id: String,
-    state: Option<State>,
-    timeout_seconds: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProcessReplaced {
-    previous: String,
-    current: String,
-}
-
 fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ListHistory = serde_json::from_value(arguments)?;
     let limit = args.limit.unwrap_or(256);
@@ -569,12 +514,4 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     crate::auto_delete::mark(&mut entries, master);
     crate::project_file::mark(&mut entries);
     Ok(json!({"entries":entries}))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ListHistory {
-    limit: Option<usize>,
-    /// Only this conversation, from every journal of the history's seven days.
-    conversation_key: Option<String>,
 }
