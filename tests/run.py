@@ -31,7 +31,14 @@ def load():
 
 
 def pattern(glob):
-    """A glob as a regex: `*` within a folder, `**` across, `{a,b}` either."""
+    """A glob as a regex: `*` within a folder, `**` across, `{a,b}` either. A module's
+    glob (`x.rs`) also matches its folder of submodules and tests (`x/`)."""
+    if glob.endswith('.rs'):
+        return re.compile(f'(?:{source(glob)}|{source(glob[:-3])}/.*)\\Z')
+    return re.compile(source(glob) + r'(?:/.*)?\Z')
+
+
+def source(glob):
     out, i = '', 0
     while i < len(glob):
         c = glob[i]
@@ -54,7 +61,7 @@ def pattern(glob):
         else:
             out += re.escape(c)
         i += 1
-    return re.compile(out + r'(?:/.*)?\Z')
+    return out
 
 
 def git(*args):

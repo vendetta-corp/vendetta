@@ -1,0 +1,588 @@
+use super::*;
+use crate::codex::State;
+
+fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
+    Entry {
+        boot: "boot".into(),
+        server: "/tmp/test,socket,12,34,boot".into(),
+        managed: false,
+        pane: "%1".into(),
+        tmux_session: "$1".into(),
+        provider: "codex".into(),
+        pid: 42,
+        process_start: "100".into(),
+        session_id: "conversation".into(),
+        session_profile_id: None,
+        cwd: "PRIVATE_CWD".into(),
+        session_file: "PRIVATE_FILE".into(),
+        exited: false,
+        state: State::Approval,
+        activity,
+        detail: "PRIVATE_PROMPT".into(),
+        updated_ms,
+        title: "PRIVATE_TITLE".into(),
+        project: "PRIVATE_PROJECT".into(),
+        tab: "PRIVATE_TAB".into(),
+    }
+}
+
+#[test]
+fn a_machine_sends_a_bounded_number_of_alerts() {
+    let inner = muxscope_protocol::process_key("b", "claude", 7, "9");
+    let machine = muxscope_protocol::machine_key("g", &inner).unwrap();
+    let mut budget = MachineBudget::default();
+    let now = Instant::now();
+    for _ in 0..MACHINE_ALERTS_PER_MINUTE {
+        assert!(budget.allow(&machine, now));
+    }
+    assert!(!budget.allow(&machine, now));
+    assert!(
+        budget.allow(&inner, now),
+        "the host's own agents are not bounded"
+    );
+    assert!(budget.allow(&machine, now + Duration::from_secs(61)));
+}
+
+#[test]
+fn a_status_probe_does_not_make_a_starting_worker_quit() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let paths = Paths::at(dir.path().join("notifications")).unwrap();
+    // A probe that holds the lock for an instant, as status does.
+    let probe = paths.lock("worker.lock").unwrap().unwrap();
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        drop(probe);
+    });
+    let lock = paths.worker_lock().unwrap();
+    release.join().unwrap();
+    assert!(
+        lock.is_some(),
+        "a brief probe was taken for a running worker"
+    );
+    drop(lock);
+    // A worker holding it throughout is still seen.
+    let held = paths.lock("worker.lock").unwrap().unwrap();
+    assert!(paths.worker_lock().unwrap().is_none());
+    drop(held);
+}
+
+#[test]
+fn baseline_legacy_and_linked_panes_do_not_generate_notifications() {
+    let mut scanner = Scanner::new(1000);
+    assert!(
+        scanner
+            .accept(&entry(Some(Activity::Approval), 999), 1100)
+            .is_none()
+    );
+    assert!(scanner.accept(&entry(None, 1001), 1100).is_none());
+    let first = entry(Some(Activity::Approval), 1001);
+    assert!(scanner.accept(&first, 1100).is_some());
+    let mut linked = first.clone();
+    linked.pane = "%2".into();
+    linked.tmux_session = "$2".into();
+    linked.title = "renamed".into();
+    assert!(scanner.accept(&linked, 1100).is_none());
+    linked.session_id = "another-conversation".into();
+    assert!(scanner.accept(&linked, 1100).is_some());
+    linked.server = "/tmp/other,12,34,boot".into();
+    assert!(scanner.accept(&linked, 1100).is_none());
+}
+
+#[test]
+fn changed_journals_preserve_every_new_attention_transition() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let journal = dir.path().join("hook-codex-42-100.json");
+    let mut entries = vec![entry(Some(Activity::Completed), 999)];
+    fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
+    let mut scanner = Scanner::new(1000);
+    let mut received = Vec::new();
+    scanner
+        .scan(dir.path(), 1000, |entry, _| {
+            received.push(entry.activity.unwrap())
+        })
+        .unwrap();
+    assert!(received.is_empty());
+    entries.extend([
+        entry(Some(Activity::Approval), 1001),
+        entry(Some(Activity::Working), 1002),
+        entry(Some(Activity::Completed), 1003),
+        entry(Some(Activity::Error), 1003),
+    ]);
+    fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
+    scanner
+        .scan(dir.path(), 1004, |entry, _| {
+            received.push(entry.activity.unwrap())
+        })
+        .unwrap();
+    scanner
+        .scan(dir.path(), 1005, |entry, _| {
+            received.push(entry.activity.unwrap())
+        })
+        .unwrap();
+    assert_eq!(
+        received,
+        [Activity::Approval, Activity::Completed, Activity::Error]
+    );
+    // A hook written just after the poll's timestamp must not be lost to the
+    // unchanged-file cache on the next poll.
+    entries.push(entry(Some(Activity::Input), 1006));
+    fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
+    scanner
+        .scan(dir.path(), 1005, |entry, _| {
+            received.push(entry.activity.unwrap())
+        })
+        .unwrap();
+    scanner
+        .scan(dir.path(), 1007, |entry, _| {
+            received.push(entry.activity.unwrap())
+        })
+        .unwrap();
+    assert_eq!(
+        received,
+        [
+            Activity::Approval,
+            Activity::Completed,
+            Activity::Error,
+            Activity::Input
+        ]
+    );
+    fs::remove_file(journal).unwrap();
+    scanner
+        .scan(dir.path(), 62_000, |_, _| panic!("expired event replayed"))
+        .unwrap();
+    assert!(scanner.files.is_empty());
+    assert!(scanner.seen.is_empty());
+    let mut restarted = Scanner::new(1004);
+    assert!(restarted.accept(&entries[1], 1005).is_none());
+}
+
+#[test]
+fn payload_is_private_by_default_and_title_is_explicitly_sanitized() {
+    let mut event = entry(Some(Activity::Approval), 1001);
+    let message = Message::from_entry(&event, "", &Settings::default()).unwrap();
+    assert!(!message.title.contains("PRIVATE"));
+    assert!(!message.body.contains("PRIVATE"));
+    let settings = Settings {
+        label: "Chosen machine label".into(),
+        include_title: true,
+        ..Settings::default()
+    };
+    event.title = format!("✳ A\r\n\t\u{202e}{}", "z".repeat(200));
+    let message = Message::from_entry(&event, "", &settings).unwrap();
+    assert!(!message.title.contains(&settings.label));
+    let (_, label) = message.body.split_once('\n').unwrap();
+    assert_eq!(label, settings.label);
+    let (title, event) = message.title.split_once(" · ").unwrap();
+    assert_eq!(event, "needs approval");
+    assert_eq!(title.chars().count(), 120);
+    assert!(title.chars().all(visible));
+    assert!(title.starts_with('A'), "status glyphs dropped");
+    assert!(!message.body.contains("PRIVATE"));
+}
+
+fn listing(agents: &[(&str, &str, bool, &str)]) -> Vec<serde_json::Value> {
+    agents
+        .iter()
+        .map(|(process, state, question, detail)| {
+            serde_json::json!({"process_key": process, "provider": "claude",
+                    "conversation_key": format!("conversation-{process}"), "state": state,
+                    "question_pending": question, "detail": detail, "title": "Refactor"})
+        })
+        .collect()
+}
+
+fn kinds(alerts: Vec<Observed>) -> Vec<(String, u8)> {
+    alerts
+        .into_iter()
+        .map(|alert| (alert.process, alert.activity as u8))
+        .collect()
+}
+
+#[test]
+fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
+    let boot = muxscope_ui_common::process::boot_id();
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    let gone = muxscope_protocol::process_key(boot, "claude", dead, "1");
+    let me = std::process::id();
+    let alive =
+        muxscope_protocol::process_key(boot, "claude", me, &crate::codex::process_start(me));
+    let mut transitions = Transitions::default();
+    let now = Instant::now();
+    transitions.observe(
+        &listing(&[(&gone, "idle", false, ""), (&alive, "idle", false, "")]),
+        now,
+    );
+    transitions.observe(&[], now);
+    let exits = transitions.exits();
+    assert_eq!(
+        kinds(exits.clone()),
+        [(gone.clone(), Activity::Stopped as u8)]
+    );
+    assert_eq!(exits[0].key, format!("conversation-{gone}"));
+    assert_eq!(exits[0].title, "Refactor");
+    assert!(transitions.exits().is_empty(), "each exit once");
+    // A process still running that a listing missed has not exited.
+    transitions.observe(&listing(&[(&alive, "idle", false, "")]), now);
+    transitions.observe(&[], now);
+    assert!(transitions.exits().is_empty());
+}
+
+#[test]
+fn alerts_wait_until_their_chat_is_shown_or_the_wait_ends() {
+    let start = Instant::now();
+    let message = |title: &str| {
+        Arc::new(Message {
+            title: title.into(),
+            body: String::new(),
+            chat: None,
+        })
+    };
+    let titles = |released: Vec<Released>| {
+        released
+            .iter()
+            .map(|(message, _, _)| message.title.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut awaiting = Awaiting::default();
+    for key in ["a", "b", "c"] {
+        awaiting.hold((key.into(), 10), message(key), start + EXPIRY, None, start);
+    }
+    // a's chat was shown as listed when it fired; b's only as listed before.
+    let shown = |key: &str, updated_ms: i64| {
+        Some(match key {
+            "a" => updated_ms <= 10,
+            "b" => updated_ms <= 5,
+            _ => false,
+        })
+    };
+    assert_eq!(titles(awaiting.released(start, shown)), ["a"]);
+    assert!(awaiting.released(start + SHOWN_WAIT / 2, shown).is_empty());
+    let late = awaiting.released(start + SHOWN_WAIT, shown);
+    assert!(
+        late.iter()
+            .all(|(_, deadline, _)| *deadline == start + EXPIRY)
+    );
+    assert_eq!(titles(late), ["b", "c"]);
+    // With no plugin that shows replies, nothing waits.
+    awaiting.hold(("d".into(), 10), message("d"), start + EXPIRY, None, start);
+    assert_eq!(titles(awaiting.released(start, |_, _| None)), ["d"]);
+    assert!(awaiting.held.is_empty());
+}
+
+#[test]
+fn a_quiet_turn_ends_without_an_alert_or_holding_back_the_next() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let quiet = |state: &str, quiet: bool| {
+        let mut agents = listing(&[("m", state, false, "")]);
+        agents[0]["quiet"] = serde_json::json!(quiet);
+        agents
+    };
+    transitions.observe(&quiet("idle", false), start);
+    transitions.observe(&quiet("running", true), start);
+    transitions.observe(&quiet("idle", true), start);
+    assert!(transitions.due(start + HOLD).is_empty(), "quiet");
+    transitions.observe(&quiet("running", false), start + HOLD);
+    transitions.observe(&quiet("idle", false), start + HOLD);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD * 2)),
+        [("m".to_owned(), Activity::Completed as u8)],
+        "the next turn alerts at once"
+    );
+}
+
+#[test]
+fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(
+        &listing(&[("a", "idle", false, ""), ("b", "running", false, "")]),
+        start,
+    );
+    assert!(
+        transitions.pending.is_empty(),
+        "the first listing is a baseline"
+    );
+    transitions.observe(
+        &listing(&[("a", "running", false, ""), ("b", "idle", false, "")]),
+        start,
+    );
+    assert!(
+        transitions.due(start + HOLD / 2).is_empty(),
+        "held for hooks"
+    );
+    transitions.observe(
+        &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
+        start + HOLD / 2,
+    );
+    transitions.alerted(Some(chat_link("conversation-a")), start + HOLD / 2);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [("b".to_owned(), Activity::Completed as u8)]
+    );
+    assert!(
+        transitions.due(start + HOLD * 2).is_empty(),
+        "a's hook alert won"
+    );
+}
+
+#[test]
+fn observed_questions_approvals_and_flickers() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(
+        &listing(&[
+            ("a", "running", false, ""),
+            ("b", "running", false, ""),
+            ("c", "running", false, ""),
+            ("d", "running", false, ""),
+        ]),
+        start,
+    );
+    transitions.observe(
+        &listing(&[
+            ("a", "input", true, ""),
+            ("b", "approval", false, ""),
+            ("c", "idle", false, ""),
+            ("d", "idle", false, "Interrupted"),
+        ]),
+        start,
+    );
+    transitions.observe(
+        &listing(&[
+            ("a", "input", true, ""),
+            ("b", "approval", false, ""),
+            ("c", "running", false, ""),
+            ("d", "idle", false, ""),
+        ]),
+        start,
+    );
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [
+            ("a".to_owned(), Activity::Input as u8),
+            ("b".to_owned(), Activity::Approval as u8)
+        ],
+        "c resumed within the hold and d was interrupted"
+    );
+    let mut codex = listing(&[("e", "running", false, "")]);
+    codex[0]["provider"] = "aider".into();
+    transitions.observe(&codex, start);
+    codex[0]["state"] = "idle".into();
+    transitions.observe(&codex, start);
+    assert!(
+        transitions.pending.is_empty(),
+        "only launchable providers alert"
+    );
+}
+
+#[test]
+fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
+    let notice = hud_notice(
+        "claude",
+        Activity::Completed,
+        ("✳ Fix the build", "muxscope", "%12"),
+        false,
+        "## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one",
+    )
+    .unwrap();
+    assert_eq!(
+        notice,
+        serde_json::json!({"agent": "Fix the build", "project": "muxscope",
+                "pane": "%12", "provider": "Claude Code", "event": "finished",
+                "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
+    );
+    let master = hud_notice(
+        "codex",
+        Activity::Approval,
+        ("stale task", "home", ""),
+        true,
+        "x",
+    )
+    .unwrap();
+    assert_eq!(
+        (master["agent"].as_str(), master["event"].as_str()),
+        (Some("Master"), Some("needs approval"))
+    );
+    // Untitled, it is named by its provider; very long text is cut.
+    let long = hud_notice(
+        "omp",
+        Activity::Input,
+        ("", "p", ""),
+        false,
+        &"word ".repeat(1000),
+    )
+    .unwrap();
+    assert_eq!(long["agent"], "omp");
+    assert_eq!(
+        long["text"].as_str().unwrap().chars().count(),
+        HUD_CHARS + 1
+    );
+    assert!(hud_notice("aider", Activity::Completed, ("t", "p", ""), false, "x").is_none());
+    assert_eq!(asked("claude-native-idle"), "");
+    assert_eq!(
+        asked("Permission: exec_command"),
+        "Permission: exec_command"
+    );
+}
+
+#[test]
+fn finished_alerts_show_the_reply_as_plain_text() {
+    assert_eq!(
+        excerpt("## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one\n- two"),
+        "Done Fixed the alert path. - one - two"
+    );
+    assert_eq!(
+        excerpt("Clips:\n\n| Clip | Length |\n|---|:---:|\n| 1 | 0:04 |\n\n---\nDone"),
+        "Clips: Clip · Length · 1 · 0:04 Done"
+    );
+    let long = excerpt(&"word ".repeat(200));
+    assert_eq!(long.chars().count(), REPLY_CHARS + 1);
+    assert!(long.ends_with('…'));
+    let settings = Settings {
+        include_title: true,
+        include_reply: true,
+        ..Settings::default()
+    };
+    let finished = Message::from_parts(
+        "claude",
+        Activity::Completed,
+        "Refactor",
+        "k",
+        Some("All set."),
+        false,
+        &settings,
+    )
+    .unwrap();
+    assert_eq!(
+        (finished.title.as_str(), finished.body.as_str()),
+        ("Refactor", "All set.")
+    );
+    let asked = Message::from_parts(
+        "claude",
+        Activity::Input,
+        "Refactor",
+        "k",
+        Some("All set."),
+        false,
+        &settings,
+    )
+    .unwrap();
+    assert_eq!(asked.title, "Refactor · needs input");
+    assert!(
+        !asked.body.contains("All set."),
+        "only finished turns carry a reply"
+    );
+    let master = Message::from_parts(
+        "claude",
+        Activity::Completed,
+        "✳ Daily Kubernetes cluster health check",
+        "k",
+        Some("I started a new agent."),
+        true,
+        &settings,
+    )
+    .unwrap();
+    assert_eq!(master.title, "Master");
+    assert_eq!(
+        master.body, "I started a new agent.",
+        "never Master's stale title"
+    );
+}
+
+#[test]
+fn app_links_name_the_conversation_by_hash_alone() {
+    let mut event = entry(Some(Activity::Completed), 1001);
+    event.session_id = "019a-session".into();
+    let chat = Message::from_entry(&event, "", &Settings::default())
+        .unwrap()
+        .chat
+        .unwrap();
+    assert_eq!(chat.len(), 32);
+    assert!(
+        chat.bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    );
+    assert_eq!(
+        chat,
+        chat_link("muxscope:conversation:v1/5:codex/12:019a-session")
+    );
+    event.pid += 1;
+    assert_eq!(
+        Message::from_entry(&event, "", &Settings::default())
+            .unwrap()
+            .chat,
+        Some(chat),
+        "a conversation keeps its link across processes"
+    );
+}
+
+fn job(deadline: Instant) -> Job {
+    Job {
+        message: Arc::new(Message {
+            title: "Test".into(),
+            body: "Test".into(),
+            chat: None,
+        }),
+        deadline,
+        completion: None,
+    }
+}
+
+#[test]
+fn retries_have_a_finite_attempt_budget_and_never_send_expired_jobs() {
+    let stop = AtomicBool::new(false);
+    let mut calls = 0;
+    assert!(!retry(&job(Instant::now() + EXPIRY), &stop, |_, _, _| {
+        calls += 1;
+        false
+    }));
+    assert_eq!(calls, 3);
+    assert!(!retry(&job(Instant::now()), &stop, |_, _, _| panic!(
+        "expired delivery attempted"
+    )));
+    stop.store(true, Ordering::Relaxed);
+    assert!(!retry(
+        &job(Instant::now() + EXPIRY),
+        &stop,
+        |_, _, _| panic!("cancelled delivery attempted")
+    ));
+}
+
+#[test]
+fn slow_backend_cannot_block_desktop_and_queues_are_bounded() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (entered, enter) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let slow = spawn_lane("slow-test", stop.clone(), move |_, _, _| {
+        entered.send(()).unwrap();
+        blocked.recv().unwrap();
+        true
+    })
+    .unwrap();
+    slow.sender.send(job(Instant::now() + EXPIRY)).unwrap();
+    enter.recv_timeout(Duration::from_secs(30)).unwrap();
+    for _ in 0..QUEUE_LIMIT {
+        assert!(slow.sender.try_send(job(Instant::now())).is_ok());
+    }
+    assert!(matches!(
+        slow.sender.try_send(job(Instant::now())),
+        Err(mpsc::TrySendError::Full(_))
+    ));
+    let (delivered, delivery) = mpsc::channel();
+    let fast = spawn_lane("desktop-test", stop.clone(), move |_, _, _| {
+        delivered.send(()).unwrap();
+        true
+    })
+    .unwrap();
+    fast.sender.send(job(Instant::now() + EXPIRY)).unwrap();
+    delivery.recv_timeout(Duration::from_secs(30)).unwrap();
+    stop.store(true, Ordering::Relaxed);
+    release.send(()).unwrap();
+    drop(slow.sender);
+    drop(fast.sender);
+    slow.thread.join().unwrap();
+    fast.thread.join().unwrap();
+}

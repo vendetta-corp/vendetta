@@ -1,0 +1,4028 @@
+/// The tree layout: every project's agents in one list.
+fn tree() -> Config {
+    Config {
+        layout: crate::chooser_layout::Layout::tree(),
+        ..Config::default()
+    }
+}
+
+fn hint(index: usize, count: usize) -> String {
+    crate::keys::Keys::default().hint(index, count)
+}
+use super::*;
+
+/// A manager in a tab beside a shell, a member in another tab of its
+/// project, and a member in another project.
+fn team_fixture() -> App {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::icons::Icons::Text,
+        ..tree()
+    });
+    app.icons = IconSet::detect(crate::icons::Icons::Text);
+    let agent = |pid: u32, title: &str| crate::codex::Agent {
+        provider: Provider::Omp,
+        title: title.into(),
+        pid,
+        session_id: format!("s-{pid}"),
+        state: State::Idle,
+        question_pending: false,
+        detail: String::new(),
+        updated_ms: 0,
+        source: String::new(),
+        cwd: "/tmp/project".into(),
+    };
+    let mut fixture = panes();
+    let mut other = fixture[2].clone();
+    other.session = "$2".into();
+    other.session_name = "other".into();
+    other.window = "@5".into();
+    other.id = "%9".into();
+    other.pid = 300;
+    other.window_index = 0;
+    other.window_active = true;
+    other.active = true;
+    fixture.push(other);
+    fixture[0].agents.push(agent(200, "Lead"));
+    fixture[2].agents.push(agent(201, "Fix A"));
+    fixture[3].agents.push(agent(202, "Fix B"));
+    app.panes = fixture;
+    let listed = |pid: u32, title: &str, manager: bool, managed_by: Option<&str>| {
+        serde_json::json!({"provider": "omp", "pid": pid, "title": title,
+                "conversation_key": format!("k-{pid}"), "manager": manager,
+                "managed_by": managed_by})
+    };
+    app.teams = Teams::listed(
+        &[
+            listed(200, "Lead", true, None),
+            listed(201, "Fix A", false, Some("k-200")),
+            listed(202, "Fix B", false, Some("k-200")),
+        ],
+        &[],
+    );
+    app.rebuild();
+    app
+}
+
+fn row_of(app: &App, label: &str) -> usize {
+    app.rows
+        .iter()
+        .position(|row| row.label.contains(label))
+        .unwrap_or_else(|| panic!("no row {label}"))
+}
+
+#[test]
+fn members_nest_beneath_their_manager_and_leave_their_own_place() {
+    let mut app = team_fixture();
+    let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    // The folded tab shows only the manager besides a shell, so it is the
+    // manager's row; members follow it in the tree's order, the other
+    // project's named. That project keeps its header.
+    assert_eq!(
+        labels,
+        ["other", "project", "0: Lead *", "other / Fix B", "Fix A"]
+    );
+    let tab = app.rows[2].key.clone();
+    for member in [3, 4] {
+        assert_eq!(app.rows[member].parent.as_ref(), Some(&tab));
+        assert_eq!(app.rows[member].kind, Kind::Pane);
+    }
+    // Each member's own tab is gone, and opening its row opens its pane.
+    assert!(!labels.iter().any(|label| label.starts_with("1:")));
+    for (row, pane) in [(4, 2), (3, 3)] {
+        app.selected = row;
+        assert_eq!(app.selected_target(), Some(app.panes[pane].location()));
+        assert_eq!(
+            app.selected_pane().map(|pane| pane.id.as_str()),
+            Some(app.panes[pane].id.as_str())
+        );
+    }
+    // Project headers still show each agent running in them.
+    assert_eq!(app.rows[1].members.len(), 3);
+    assert!(app.rows[0].members.contains(&3));
+    // One level deeper than the manager's row, with its mark.
+    let screen = rendered(&mut app, 120, 30);
+    let line = |text: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(text))
+            .unwrap_or_else(|| panic!("{text} not drawn:\n{screen}"))
+            .to_owned()
+    };
+    let indent = |line: String| {
+        line.chars()
+            .position(|c| matches!(c, '▸' | '└' | '▾'))
+            .unwrap()
+    };
+    // The preview's header names the selected member's manager; the tree does not.
+    assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
+    assert!(!line("Fix A").contains("[Manager]"));
+    // Beneath their manager, members carry no member tag.
+    assert!(!line("Fix A").contains('↳'), "{}", line("Fix A"));
+    assert!(
+        !line("other / Fix B").contains('↳'),
+        "{}",
+        line("other / Fix B")
+    );
+    // Compact, one column a level.
+    let compact = rendered(&mut app, 60, 20);
+    let compact_line = |text: &str| {
+        compact
+            .lines()
+            .find(|line| line.contains(text))
+            .unwrap_or_else(|| panic!("{text} not drawn compact:\n{compact}"))
+            .to_owned()
+    };
+    assert_eq!(
+        indent(compact_line("other / Fix B")),
+        indent(compact_line("Lead")) + 1
+    );
+    // Unfolded, the manager's pane is its row; its members go beneath it.
+    app.expanded.insert(tab.clone(), true);
+    app.rebuild();
+    let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "other",
+            "project",
+            "0: tab 0 *",
+            "Lead *",
+            "other / Fix B",
+            "Fix A",
+            "1 %1  fish"
+        ]
+    );
+    assert_eq!(app.rows[5].parent, Some(app.rows[3].key.clone()));
+    let screen = rendered(&mut app, 120, 30);
+    let line = |text: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(text))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
+    // Released, members are back in their own tabs.
+    app.teams.managed_by.clear();
+    app.teams.managers.clear();
+    app.rebuild();
+    let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "other",
+            "0: Fix B *",
+            "project",
+            "0: tab 0 *",
+            "Lead *",
+            "1 %1  fish",
+            "1: Fix A"
+        ]
+    );
+}
+
+/// The team fixture with Fix A managing Deep, in another tab of the
+/// other project: three levels.
+fn nested_fixture() -> App {
+    let mut app = team_fixture();
+    let mut deep = app.panes[3].clone();
+    deep.window = "@6".into();
+    deep.id = "%10".into();
+    deep.pid = 301;
+    deep.window_index = 1;
+    deep.window_active = false;
+    deep.agents[0].pid = 204;
+    deep.agents[0].title = "Deep".into();
+    app.panes.push(deep);
+    let listed = |pid: u32, title: &str, manager: bool, managed_by: Option<&str>| {
+        serde_json::json!({"provider": "omp", "pid": pid, "title": title,
+                "conversation_key": format!("k-{pid}"), "manager": manager,
+                "managed_by": managed_by})
+    };
+    app.teams = Teams::listed(
+        &[
+            listed(200, "Lead", true, None),
+            listed(201, "Fix A", true, Some("k-200")),
+            listed(202, "Fix B", false, Some("k-200")),
+            listed(204, "Deep", false, Some("k-201")),
+        ],
+        &[],
+    );
+    app.rebuild();
+    app
+}
+
+#[test]
+fn teams_nest_three_levels_beneath_their_managers() {
+    let mut app = nested_fixture();
+    let shown: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(
+        shown,
+        [
+            "other",
+            "project",
+            "0: Lead *",
+            "other / Fix B",
+            "Fix A",
+            "other / Deep"
+        ]
+    );
+    let fix_a = row_of(&app, "Fix A");
+    let deep = row_of(&app, "Deep");
+    assert_eq!(app.rows[deep].parent, Some(app.rows[fix_a].key.clone()));
+    app.selected = deep;
+    assert_eq!(app.selected_target(), Some(app.panes[4].location()));
+    // The preview names the selected agent; select one no row matches.
+    app.selected = row_of(&app, "Fix B");
+    let screen = rendered(&mut app, 120, 30);
+    let line = |text: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(text))
+            .unwrap_or_else(|| panic!("{text} not drawn:\n{screen}"))
+            .to_owned()
+    };
+    let indent = |line: String| {
+        line.chars()
+            .position(|c| matches!(c, '▸' | '└' | '▾' | '├'))
+            .unwrap_or_else(|| panic!("no branch in {line}"))
+    };
+    assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
+    assert_eq!(indent(line("Deep")), indent(line("Fix A")) + 2);
+    assert!(line("Fix A").contains("[Manager]"), "{}", line("Fix A"));
+    assert!(!line("Deep").contains('↳'), "{}", line("Deep"));
+    // The projects view lists the whole tree in the top manager's project.
+    app.config.layout = crate::chooser_layout::Layout::default();
+    app.rebuild();
+    app.selected = row_of(&app, "project");
+    assert_eq!(
+        labels(&app, app.agent_rows()),
+        ["0: Lead *", "other / Fix B", "Fix A", "other / Deep"]
+    );
+    // A sub-manager released leaves its manager and keeps its team.
+    app.config.layout = crate::chooser_layout::Layout::tree();
+    app.rebuild();
+    app.selected = row_of(&app, "Fix A");
+    app.release_mode();
+    let screen = rendered(&mut app, 120, 30);
+    assert!(
+        screen.contains("Release 1 agent from its manager?"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("leaves Lead's team and keeps its own"),
+        "{screen}"
+    );
+    app.mode = Mode::Normal;
+    app.teams.managed_by.remove("k-201");
+    app.rebuild();
+    let shown: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(
+        shown,
+        [
+            "other",
+            "project",
+            "0: Lead *",
+            "other / Fix B",
+            "1: Fix A",
+            "other / Deep"
+        ]
+    );
+    assert_eq!(
+        app.rows[row_of(&app, "Deep")].parent,
+        Some(app.rows[row_of(&app, "1: Fix A")].key.clone())
+    );
+}
+
+#[test]
+fn a_team_that_loops_nests_nowhere() {
+    let listed = |pid: u32, managed_by: &str| {
+        serde_json::json!({"provider": "omp", "pid": pid, "title": "A",
+                "conversation_key": format!("k-{pid}"), "manager": true,
+                "managed_by": managed_by})
+    };
+    let teams = Teams::listed(&[listed(1, "k-2"), listed(2, "k-1")], &[]);
+    assert!(teams.managed_by.is_empty());
+    let mut app = nested_fixture();
+    app.teams.managed_by.insert("k-200".into(), "k-204".into());
+    let looping = Teams::listed(
+        &app.teams
+            .managed_by
+            .iter()
+            .map(|(key, manager)| {
+                serde_json::json!({"conversation_key": key,
+                    "manager": true, "managed_by": manager})
+            })
+            .collect::<Vec<_>>(),
+        &[],
+    );
+    assert!(!looping.managed_by.contains_key("k-200"));
+    assert!(!looping.under("k-204", "k-200"));
+}
+
+#[test]
+fn the_projects_view_lists_members_beneath_their_manager_in_its_project() {
+    let mut app = team_fixture();
+    app.config.layout = crate::chooser_layout::Layout::default();
+    app.rebuild();
+    assert_eq!(labels(&app, app.project_rows()), ["other", "project"]);
+    app.selected = 1;
+    assert_eq!(
+        labels(&app, app.agent_rows()),
+        ["0: Lead *", "other / Fix B", "Fix A"]
+    );
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("other / Fix B"), "{screen}");
+    // Their own project says where they went.
+    app.selected = 0;
+    assert!(app.agent_rows().is_empty());
+    let screen = rendered(&mut app, 200, 50);
+    assert!(
+        screen.contains("Its agents are listed beneath their manager's."),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_member_away_from_its_manager_names_it_and_the_name_gives_way_first() {
+    let mut app = team_fixture();
+    // The manager's project folded, its members stay in their own tabs,
+    // each naming its manager; Fix A's project is folded with it.
+    let project = app.rows[row_of(&app, "project")].key.clone();
+    app.expanded.insert(project, false);
+    app.rebuild();
+    let screen = rendered(&mut app, 120, 30);
+    let line = |screen: &str, text: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(text))
+            .unwrap_or_else(|| panic!("{text} not drawn:\n{screen}"))
+            .to_owned()
+    };
+    assert!(line(&screen, "Fix B").contains("Fix B ↳ Lead"), "{screen}");
+    // Narrow, the name shortens and the tag stays whole.
+    app.teams
+        .names
+        .insert("k-200".into(), "Lead the release".into());
+    app.teams
+        .names
+        .insert("k-202".into(), "Fix the flaky parser test".into());
+    for pane in &mut app.panes {
+        for agent in &mut pane.agents {
+            if agent.pid == 202 {
+                agent.title = "Fix the flaky parser test".into();
+            }
+        }
+    }
+    app.rebuild();
+    let narrow = rendered(&mut app, 40, 20);
+    let row = line(&narrow, "↳");
+    assert!(row.contains("↳ Lead the release"), "{narrow}");
+    assert!(row.contains("Fix t…"), "{narrow}");
+    assert!(!row.contains("Fix the flaky parser test"), "{narrow}");
+    // A manager the chooser does not list gives no tag.
+    app.teams.names.remove("k-200");
+    let screen = rendered(&mut app, 120, 30);
+    assert!(!screen.contains('↳'), "{screen}");
+}
+
+#[test]
+fn history_tags_managers_and_names_every_members_manager() {
+    let mut app = team_fixture();
+    let lead = app.panes[0].clone();
+    let member = app.panes[2].clone();
+    let mut entries = [
+        activity(&lead, State::Idle, 2),
+        activity(&member, State::Running, 1),
+    ];
+    entries[0].pid = 200;
+    entries[0].title = "Lead".into();
+    entries[1].pid = 201;
+    entries[1].title = "Fix A".into();
+    for entry in &mut entries {
+        entry.provider = "omp".into();
+        entry.session_id = format!("s-{}", entry.pid);
+    }
+    let (lead_key, member_key) = (
+        crate::lifecycle::conversation(&entries[0]),
+        crate::lifecycle::conversation(&entries[1]),
+    );
+    app.teams.managers.insert(lead_key.clone());
+    app.teams.names.insert(lead_key.clone(), "Lead".into());
+    app.teams.managed_by.insert(member_key, lead_key);
+    app.history = entries.to_vec();
+    app.rebuild_history();
+    let screen = rendered(&mut app, 160, 30);
+    let history: Vec<&str> = screen
+        .lines()
+        .filter(|line| line.contains("project / "))
+        .collect();
+    assert!(
+        history.iter().any(|line| line.contains("[Manager] Lead")),
+        "{screen}"
+    );
+    assert!(
+        history.iter().any(|line| line.contains("Fix A ↳ Lead")),
+        "{screen}"
+    );
+}
+
+#[test]
+fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
+    let mut app = team_fixture();
+    let glyph = app.icons.get(Icon::Muted);
+    // Nothing muted: the key mutes the selection; tagged, the tagged agents.
+    app.selected = row_of(&app, "Fix A");
+    assert_eq!(app.mute_targets(true), Ok((vec!["k-201".to_owned()], true)));
+    app.tags.insert(app.rows[row_of(&app, "Lead")].key.clone());
+    app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
+    assert_eq!(
+        app.mute_targets(true),
+        Ok((vec!["k-200".to_owned(), "k-202".to_owned()], true))
+    );
+    // The board's key takes its window's agent alone.
+    assert_eq!(
+        app.mute_targets(false),
+        Ok((vec!["k-201".to_owned()], true))
+    );
+    app.tags.clear();
+    // Muted, every view marks it beside its status, and the key unmutes.
+    app.teams.muted.insert("k-201".into());
+    assert_eq!(
+        app.mute_targets(true),
+        Ok((vec!["k-201".to_owned()], false))
+    );
+    // The list's column, left of the panels beside it.
+    let mark = |screen: &str, title: &str| {
+        screen
+            .lines()
+            .map(|line| line.split("││").next().unwrap_or_default())
+            .find(|line| line.contains(title))
+            .unwrap_or_else(|| panic!("{title} not drawn:\n{screen}"))
+            .contains(glyph)
+    };
+    let tree = rendered(&mut app, 160, 40);
+    assert!(mark(&tree, "Fix A") && !mark(&tree, "Lead"), "{tree}");
+    assert_eq!(app.mute_hint(), "unmute");
+    app.config.layout = crate::chooser_layout::Layout::default();
+    app.rebuild();
+    app.selected = row_of(&app, "Fix A");
+    let projects = rendered(&mut app, 200, 50);
+    assert!(
+        mark(&projects, "Fix A") && !mark(&projects, "Lead"),
+        "{projects}"
+    );
+    // History rows too.
+    let mut entry = activity(&app.panes[2], State::Idle, 1);
+    entry.title = "Fix A".into();
+    entry.session_id = "s-201".into();
+    app.update_history(vec![entry.clone()]);
+    app.teams.muted = HashSet::from([crate::lifecycle::conversation(&entry)]);
+    app.focus = Focus::History;
+    let history = rendered(&mut app, 200, 50);
+    let line = history
+        .lines()
+        .find(|line| line.contains("Activity history"))
+        .map(|_| history.split("Activity history").nth(1).unwrap().to_owned())
+        .unwrap();
+    assert!(
+        line.lines()
+            .any(|row| row.contains("Fix A") && row.contains(glyph)),
+        "{history}"
+    );
+    // A row with no mark keeps its age and title in line with a marked one.
+    let mut other = activity(&app.panes[0], State::Idle, 2);
+    other.title = "Unmarked".into();
+    other.session_id = "s-209".into();
+    app.update_history(vec![entry.clone(), other]);
+    let history = rendered(&mut app, 200, 50);
+    let column = |title: &str| {
+        history
+            .lines()
+            .filter_map(|line| line.split("││").nth(1))
+            .find_map(|row| row.find(title).map(|at| row[..at].chars().count()))
+            .unwrap_or_else(|| panic!("{title} not in history:\n{history}"))
+    };
+    assert_eq!(column("Fix A"), column("Unmarked"), "{history}");
+    // Nothing to mute on a project's header.
+    app.focus = Focus::Tree;
+    app.selected = 0;
+    assert!(app.mute_targets(true).is_err());
+}
+
+#[test]
+fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
+    let mut app = team_fixture();
+    let glyph = app.icons.get(Icon::Kept);
+    app.selected = row_of(&app, "Fix A");
+    assert_eq!(app.keep_targets(true), Ok((vec!["k-201".to_owned()], true)));
+    assert_eq!(app.keep_hint(), "keep");
+    app.tags.insert(app.rows[row_of(&app, "Lead")].key.clone());
+    app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
+    assert_eq!(
+        app.keep_targets(true),
+        Ok((vec!["k-200".to_owned(), "k-202".to_owned()], true))
+    );
+    assert_eq!(
+        app.keep_targets(false),
+        Ok((vec!["k-201".to_owned()], true))
+    );
+    app.tags.clear();
+    app.teams.kept.insert("k-201".into());
+    assert_eq!(
+        app.keep_targets(true),
+        Ok((vec!["k-201".to_owned()], false))
+    );
+    assert_eq!(app.keep_hint(), "unkeep");
+    let mark = |screen: &str, title: &str| {
+        screen
+            .lines()
+            .map(|line| line.split("││").next().unwrap_or_default())
+            .find(|line| line.contains(title))
+            .unwrap_or_else(|| panic!("{title} not drawn:\n{screen}"))
+            .contains(glyph)
+    };
+    let tree = rendered(&mut app, 160, 40);
+    assert!(mark(&tree, "Fix A") && !mark(&tree, "Lead"), "{tree}");
+    assert!(
+        tree.contains("unkeep"),
+        "the footer names the key's effect:\n{tree}"
+    );
+    // An exited conversation shows when auto-delete deletes it, and the bookmark once kept.
+    let mut entry = activity(&app.panes[2], State::Idle, 1);
+    entry.title = "Gone soon".into();
+    entry.session_id = "s-gone".into();
+    entry.exited = true;
+    app.update_history(vec![entry.clone()]);
+    let key = crate::lifecycle::conversation(&entry);
+    let now = chrono::Utc::now().timestamp_millis();
+    app.teams
+        .deletes
+        .insert(key.clone(), now + 2 * 86_400_000 + 60_000);
+    app.focus = Focus::History;
+    let history = rendered(&mut app, 200, 50);
+    let row = |screen: &str| {
+        screen
+            .split("Activity history")
+            .nth(1)
+            .and_then(|panel| panel.lines().find(|row| row.contains("Gone soon")))
+            .map(str::to_owned)
+            .unwrap_or_else(|| panic!("no history row:\n{screen}"))
+    };
+    assert!(row(&history).contains("deletes in 2d"), "{history}");
+    assert!(!row(&history).contains(glyph), "{history}");
+    app.teams.deletes.clear();
+    app.teams.kept.insert(key);
+    let history = rendered(&mut app, 200, 50);
+    assert!(
+        row(&history).contains(glyph) && !row(&history).contains("deletes"),
+        "{history}"
+    );
+    assert_eq!(
+        app.keep_targets(false),
+        Ok((vec![crate::lifecycle::conversation(&entry)], false))
+    );
+    app.focus = Focus::Tree;
+    app.selected = 0;
+    assert!(app.keep_targets(true).is_err());
+}
+
+#[test]
+fn deletion_times_count_down_rounded_down_as_the_apps_do() {
+    // As the apps count down: rounded down.
+    let hour = 3_600_000;
+    assert_eq!(deletes_in(72 * hour, 0), "deletes in 3d");
+    assert_eq!(deletes_in(71 * hour, 0), "deletes in 2d");
+    assert_eq!(deletes_in(24 * hour, 0), "deletes in 1d");
+    assert_eq!(deletes_in(23 * hour + 54 * 60_000, 0), "deletes in 23h");
+    assert_eq!(deletes_in(hour, 0), "deletes in 1h");
+    assert_eq!(deletes_in(59 * 60_000, 0), "deletes in 59m");
+    assert_eq!(deletes_in(30_000, 0), "deletes soon");
+    assert_eq!(deletes_in(0, hour), "deletes soon");
+}
+
+#[test]
+fn members_stay_in_place_when_their_manager_is_not_shown() {
+    // Searched away.
+    let mut app = team_fixture();
+    app.query = "fix".into();
+    app.rebuild();
+    assert!(app.rows.iter().any(|row| row.label == "1: Fix A"));
+    assert!(app.rows.iter().all(|row| row.label != "Fix A"));
+    // Its project folded.
+    let mut app = team_fixture();
+    app.expanded
+        .insert(app.rows[row_of(&app, "project")].key.clone(), false);
+    app.rebuild();
+    let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(labels, ["other", "0: Fix B *", "project"]);
+    // Its folded tab shows another agent that is not its member.
+    let mut app = team_fixture();
+    let stranger = crate::codex::Agent {
+        pid: 203,
+        title: "Stranger".into(),
+        ..app.panes[0].agents[0].clone()
+    };
+    app.panes[1].agents.push(stranger);
+    app.rebuild();
+    assert!(app.rows.iter().any(|row| row.label == "1: Fix A"));
+    assert!(app.rows.iter().all(|row| !row.label.contains(" / Fix B")));
+}
+
+#[test]
+fn team_actions_refuse_what_the_worker_would() {
+    let mut app = team_fixture();
+    let lead = row_of(&app, "Lead");
+    // Nothing tagged.
+    app.selected = lead;
+    app.absorb_mode();
+    assert!(app.error.starts_with("Tag the agents"), "{}", app.error);
+    // Teams nest: a member may manage, and a manager may join a team,
+    // but never one it leads at any depth.
+    let fix_a = app.rows[row_of(&app, "Fix A")].key.clone();
+    app.tags.insert(fix_a.clone());
+    app.selected = row_of(&app, "Fix B");
+    app.absorb_mode();
+    assert!(
+        matches!(&app.mode, Mode::Absorb { manager, .. } if manager.key == "k-202"),
+        "{}",
+        app.error
+    );
+    app.mode = Mode::Normal;
+    app.tags.clear();
+    app.tags.insert(app.rows[lead].key.clone());
+    app.selected = row_of(&app, "Fix A");
+    app.absorb_mode();
+    assert_eq!(
+        app.error,
+        "Lead leads Fix A's team, so it cannot join it; untag it."
+    );
+    app.error.clear();
+    app.tags.insert(fix_a.clone());
+    app.release_mode();
+    assert!(matches!(&app.mode, Mode::Release(agents) if agents.len() == 2));
+    app.mode = Mode::Normal;
+    assert_eq!(app.team_refusal(&app.tagged_team_agents()), None);
+    // The selected manager takes the tagged agents.
+    app.tags.clear();
+    app.tags.insert(fix_a);
+    app.selected = lead;
+    app.absorb_mode();
+    let Mode::Absorb { manager, members } = &app.mode else {
+        panic!("no confirmation: {}", app.error);
+    };
+    assert_eq!(manager.key, "k-200");
+    assert_eq!(
+        members.iter().map(|m| m.key.as_str()).collect::<Vec<_>>(),
+        ["k-201"]
+    );
+    let screen = rendered(&mut app, 120, 30);
+    assert!(
+        screen.contains("Make Lead the manager of 1 tagged agent?"),
+        "{screen}"
+    );
+    assert!(screen.contains("already its member"), "{screen}");
+    // Releasing a manager dissolves its team.
+    app.mode = Mode::Normal;
+    app.tags.clear();
+    app.release_mode();
+    let screen = rendered(&mut app, 120, 30);
+    assert!(screen.contains("Dissolve 1 team?"), "{screen}");
+    assert!(
+        screen.contains("its 2 members go on without it"),
+        "{screen}"
+    );
+    // The Master never manages.
+    app.mode = Mode::Normal;
+    app.config.master.project = "other".into();
+    app.teams.managers.clear();
+    app.teams.managed_by.clear();
+    app.rebuild();
+    app.tags.insert(app.rows[row_of(&app, "Fix A")].key.clone());
+    app.selected = row_of(&app, "Fix B");
+    app.absorb_mode();
+    assert!(
+        app.error.contains("The Master leads every agent"),
+        "{}",
+        app.error
+    );
+}
+
+#[test]
+fn the_team_choice_key_opens_on_a_manager_only() {
+    let mut app = team_fixture();
+    app.selected = row_of(&app, "Fix A");
+    let refusal = app.team_choice_manager().unwrap_err();
+    assert_eq!(
+        refusal,
+        "E sets a manager's team model and effort; select a manager."
+    );
+    let offered = |screen: String| {
+        screen
+            .replace('\u{a0}', " ")
+            .contains("E team model & effort")
+    };
+    assert!(!offered(rendered(&mut app, 220, 40)));
+    app.selected = row_of(&app, "Lead");
+    let manager = app.team_choice_manager().unwrap();
+    assert_eq!(
+        (manager.key.as_str(), manager.name.as_str()),
+        ("k-200", "Lead")
+    );
+    // The footer offers it on a manager.
+    assert!(offered(rendered(&mut app, 220, 40)));
+    app.team_dialog = Some(crate::launch_ui::TeamDialog::new(manager.key, manager.name));
+    let screen = rendered(&mut app, 120, 30);
+    assert!(screen.contains("Team model & effort"), "{screen}");
+    assert!(screen.contains("Manager"), "{screen}");
+    assert!(screen.contains("Lead"), "{screen}");
+    // With no save under way, the Master key closes it.
+    app.focus_master();
+    assert!(app.team_dialog.is_none());
+}
+
+#[test]
+fn renaming_a_row_with_one_agent_names_its_conversation() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    let agent = |pid: u32, session: &str, title: &str| crate::codex::Agent {
+        provider: Provider::Claude,
+        title: title.into(),
+        pid,
+        session_id: session.into(),
+        state: crate::codex::State::Idle,
+        question_pending: false,
+        detail: String::new(),
+        updated_ms: 0,
+        source: String::new(),
+        cwd: "/tmp/project".into(),
+    };
+    let mut fixture = panes();
+    fixture[0].agents.push(agent(200, "s-0", "Fix it"));
+    fixture[2].agents.push(agent(201, "s-1", "One"));
+    fixture[2].agents.push(agent(202, "s-2", "Two"));
+    app.panes = fixture;
+    app.rebuild();
+    let row = |app: &App, kind: Kind, pane: usize| {
+        app.rows
+            .iter()
+            .position(|row| row.kind == kind && row.members.contains(&pane))
+            .unwrap()
+    };
+    app.selected = row(&app, Kind::Pane, 0);
+    assert_eq!(
+        app.name_subject(),
+        Some((
+            crate::names::key(Provider::Claude, 200, "s-0"),
+            "Fix it".into()
+        ))
+    );
+    // A tab with two agents, a pane without one, and a session rename
+    // in tmux as before.
+    for (kind, pane) in [(Kind::Window, 2), (Kind::Pane, 1), (Kind::Session, 0)] {
+        app.selected = row(&app, kind, pane);
+        assert_eq!(app.name_subject(), None);
+        assert!(app.rename_subject().is_some());
+    }
+}
+
+#[test]
+fn searching_selects_the_row_named_like_the_query() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.selected = 0;
+    app.query = "tab 1".into();
+    app.rebuild();
+    app.select_search_match();
+    assert!(
+        app.rows[app.selected].label.contains("tab 1"),
+        "{}",
+        app.rows[app.selected].label
+    );
+    // A query that matches only what rows hold, not their names, keeps
+    // the selection the rebuild left.
+    app.query = "terminal".into();
+    app.rebuild();
+    let kept = app.selected;
+    app.select_search_match();
+    assert_eq!(app.selected, kept);
+}
+
+#[test]
+fn private_numeric_ids_do_not_merge_or_expand_deletion_scope() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    let public = panes().remove(0);
+    let mut private = public.clone();
+    private.server = "private,2".into();
+    private.managed_project = Some(public.project().to_owned());
+    app.panes = vec![public, private];
+    app.rebuild();
+    assert_eq!(
+        app.rows
+            .iter()
+            .filter(|row| row.kind == Kind::Window)
+            .count(),
+        2
+    );
+    assert_eq!(
+        app.rows
+            .iter()
+            .map(|row| &row.key)
+            .collect::<HashSet<_>>()
+            .len(),
+        app.rows.len()
+    );
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Pane && row.pane == Some(1))
+        .unwrap();
+    assert_eq!(app.selected_target(), Some(app.panes[1].location()));
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("missing exact confirmation")
+    };
+    assert!(deletion.validate_members(&app.panes).is_ok());
+    assert!(Deletion::contains(&deletion.targets, &app.panes[1]));
+    assert!(!Deletion::contains(&deletion.targets, &app.panes[0]));
+    let mut changed = app.panes.clone();
+    changed[1].server = "private,3".into();
+    assert!(deletion.validate_members(&changed).is_err());
+}
+
+#[test]
+fn deletion_scope_enumerates_all_descendants_without_prefix_matches() {
+    let mut all = panes();
+    let mut unrelated = all[0].clone();
+    unrelated.session = "$10".into();
+    unrelated.window = "@10".into();
+    unrelated.id = "%10".into();
+    all.push(unrelated);
+    let session = vec![(
+        Kind::Session,
+        TerminalRef::new("test,1".into(), "$1".into()),
+    )];
+    assert_eq!(
+        all.iter()
+            .filter(|pane| Deletion::contains(&session, pane))
+            .map(|pane| pane.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["%0", "%1", "%2"]
+    );
+    let window = vec![(
+        Kind::Window,
+        TerminalRef::new("test,1".into(), "$1:@0".into()),
+    )];
+    assert_eq!(
+        all.iter()
+            .filter(|pane| Deletion::contains(&window, pane))
+            .map(|pane| pane.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["%0", "%1"]
+    );
+    let tagged = vec![
+        (
+            Kind::Pane,
+            TerminalRef::new("test,1".into(), "$1:@0.%1".into()),
+        ),
+        (
+            Kind::Pane,
+            TerminalRef::new("test,1".into(), "$1:@1.%2".into()),
+        ),
+    ];
+    assert_eq!(
+        all.iter()
+            .filter(|pane| Deletion::contains(&tagged, pane))
+            .map(|pane| pane.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["%1", "%2"]
+    );
+}
+use crate::host::tests::panes;
+
+#[test]
+fn master_first_in_every_sort_preserves_navigation() {
+    for sort in [Sort::Name, Sort::Activity, Sort::Status] {
+        for reverse in [false, true] {
+            let mut app = App::new(Config {
+                view: View::All,
+                expand: Expand::Sessions,
+                sort,
+                ..tree()
+            });
+            app.panes = tracked_panes();
+            for (i, name) in ["alpha", "beta", "z-master"].into_iter().enumerate() {
+                app.panes[i].session = format!("${i}");
+                app.panes[i].session_name = name.into();
+                app.panes[i].activity = i as u64;
+            }
+            app.panes[0].agents[0].state = State::Running;
+            app.panes[1].agents[0].state = State::Input;
+            app.reverse = reverse;
+            app.config.master.project = "absent".into();
+            app.rebuild();
+            let ordinary: Vec<_> = app
+                .rows
+                .iter()
+                .filter(|row| row.label != "z-master")
+                .map(|row| row.label.clone())
+                .collect();
+            app.selected = app.rows.iter().position(|row| row.label == "beta").unwrap();
+            app.config.master.project = "z-master".into();
+            app.rebuild();
+            assert_eq!(app.rows[0].label, "z-master");
+            assert_eq!(app.rows[app.selected].label, "beta");
+            assert_eq!(
+                app.rows[1..]
+                    .iter()
+                    .map(|row| row.label.clone())
+                    .collect::<Vec<_>>(),
+                ordinary
+            );
+            app.focus_master();
+            // The Master project's agent row, not its header.
+            let master = &app.rows[app.selected];
+            assert!(master.kind != Kind::Session && master.members == [2]);
+            app.move_project(1);
+            let navigated = app.rows[app.selected].key.clone();
+            app.rebuild();
+            assert_eq!(app.rows[app.selected].key, navigated);
+        }
+    }
+}
+
+#[test]
+fn escape_shows_every_project_even_one_with_no_agent() {
+    let mut app = App::new(tree());
+    app.panes = panes();
+    app.query = "x".into();
+    app.attention_only = true;
+    app.agent_filter = View::Codex;
+    app.clear_filters();
+    assert!(app.query.is_empty() && !app.attention_only);
+    assert!(app.agent_filter == View::All);
+    // The fixture's project has no agent, so only All lists it.
+    assert!(app.rows.iter().any(|row| row.label == "project"));
+    app.agent_filter = tree().view;
+    app.rebuild();
+    assert!(!app.rows.iter().any(|row| row.label == "project"));
+    app.clear_filters();
+    assert!(app.rows.iter().any(|row| row.label == "project"));
+}
+
+#[test]
+fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
+    let mut app = App::new(tree());
+    app.panes = panes();
+    app.config.master.project = "project".into();
+    for mode in [
+        Mode::Normal,
+        Mode::Search,
+        Mode::Rename("unsubmitted".into()),
+        Mode::Help,
+    ] {
+        app.mode = mode;
+        app.focus = Focus::History;
+        app.query = "no match".into();
+        app.attention_only = true;
+        app.agent_filter = View::Codex;
+        app.focus_master();
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(app.focus == Focus::Tree);
+        assert_eq!(app.rows[app.selected].label, "project");
+        assert!(app.query.is_empty());
+        assert!(app.agent_filter == View::All);
+        assert!(!app.attention_only);
+    }
+    app.begin_jump("a".into());
+    app.focus_master();
+    assert!(matches!(app.mode, Mode::Normal));
+    app.config.master.project = "missing-master".into();
+    let selected = app.rows[app.selected].key.clone();
+    app.focus_master();
+    assert!(app.error.contains("missing-master"));
+    assert_eq!(app.rows[app.selected].key, selected);
+    assert!(!app.rows.iter().any(|row| row.label == "missing-master"));
+}
+
+#[test]
+fn agents_are_found_by_the_state_the_legend_names() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    for (pane, state) in [(1, State::Unknown), (2, State::Input)] {
+        app.panes[pane].agents.push(crate::codex::Agent {
+            question_pending: false,
+            provider: Provider::Claude,
+            title: format!("agent {pane}"),
+            pid: 40 + pane as u32,
+            session_id: format!("s{pane}"),
+            state,
+            detail: String::new(),
+            updated_ms: 0,
+            source: "hook".into(),
+            cwd: String::new(),
+        });
+    }
+    for (query, found, hidden) in [
+        ("unknown", "agent 1", "agent 2"),
+        ("waiting", "agent 2", "agent 1"),
+    ] {
+        app.query = query.into();
+        app.rebuild();
+        let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+        assert!(
+            labels.iter().any(|label| label.contains(found)),
+            "{query}: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label.contains(hidden)),
+            "{query}: {labels:?}"
+        );
+    }
+}
+
+#[test]
+fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
+    // %0 is the project's selected terminal; the Master agent runs elsewhere.
+    for (agent, kind) in [(2, Kind::Window), (1, Kind::Pane)] {
+        let mut app = App::new(tree());
+        app.panes = panes();
+        app.config.master.project = "project".into();
+        app.panes[agent].agents.push(crate::codex::Agent {
+            question_pending: false,
+            provider: Provider::Claude,
+            title: "Master".into(),
+            pid: 42,
+            session_id: "master".into(),
+            state: State::Input,
+            detail: String::new(),
+            updated_ms: 0,
+            source: "hook".into(),
+            cwd: String::new(),
+        });
+        app.rebuild();
+        app.focus_master();
+        let row = &app.rows[app.selected];
+        assert!(row.kind == kind, "{}", row.label);
+        assert!(row.members.contains(&agent));
+        assert!(!row.members.contains(&0));
+        assert!(app.error.is_empty());
+    }
+}
+
+#[test]
+fn focus_master_preserves_pending_mutations_and_their_receipts() {
+    let hosts = &Hosts::new("/unused".into());
+    for kind in 0..3 {
+        let mut app = App::new(Config {
+            view: View::All,
+            ..tree()
+        });
+        app.config.master.project = "project".into();
+        app.panes = panes();
+        app.query = "project".into();
+        app.focus = Focus::History;
+        app.rebuild();
+        match kind {
+            0 => {
+                let (sender, receiver) = mpsc::channel();
+                let mut dialog = crate::session_ui::Dialog::new("/tmp".into());
+                dialog.set_pending_for_test(receiver);
+                app.session_dialog = Some(dialog);
+                app.focus_master();
+                let dialog = app
+                    .session_dialog
+                    .as_mut()
+                    .expect("pending session was dismissed");
+                sender.send(Err("receipt-kept".into())).unwrap();
+                assert_eq!(dialog.poll().unwrap().unwrap_err(), "receipt-kept");
+                assert!(!dialog.key(
+                    crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+                    &app.config.keys,
+                    hosts,
+                ));
+                assert!(!dialog.busy(), "uncertain creation was dispatched again");
+            }
+            1 => {
+                let (sender, receiver) = mpsc::channel();
+                let mut dialog =
+                    crate::launch_ui::Dialog::new("project".into(), "/tmp".into(), vec![]);
+                dialog.set_pending_for_test(receiver);
+                app.launch_dialog = Some(dialog);
+                app.focus_master();
+                let dialog = app
+                    .launch_dialog
+                    .as_mut()
+                    .expect("pending launch was dismissed");
+                sender.send(Err("receipt-kept".into())).unwrap();
+                assert!(matches!(dialog.poll(), Some(Err(error)) if error == "receipt-kept"));
+                assert!(!dialog.key(
+                    crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+                    &app.config.keys,
+                    hosts,
+                ));
+                assert!(!dialog.busy(), "uncertain launch was dispatched again");
+            }
+            _ => {
+                app.open_schedules(hosts.socket());
+                let (sender, receiver) = mpsc::channel();
+                app.schedule_manager
+                    .as_mut()
+                    .unwrap()
+                    .set_pending_for_test(receiver);
+                app.focus_master();
+                let manager = app
+                    .schedule_manager
+                    .as_mut()
+                    .expect("pending schedule was dismissed");
+                sender.send(Err("receipt-kept".into())).unwrap();
+                manager.poll();
+                assert!(!manager.busy());
+            }
+        }
+        assert_eq!(app.query, "project", "pending shortcut changed filters");
+        assert!(app.focus == Focus::History, "pending shortcut moved focus");
+        assert!(rendered(&mut app, 160, 44).contains("receipt-kept"));
+        // A subsequent, explicit shortcut can dismiss the completed result.
+        app.focus_master();
+        assert!(app.session_dialog.is_none());
+        assert!(app.launch_dialog.is_none());
+        assert!(app.schedule_manager.is_none());
+        assert!(app.focus == Focus::Tree);
+        assert_eq!(app.rows[app.selected].label, "project");
+    }
+}
+
+fn tracked_panes() -> Vec<Pane> {
+    panes()
+        .into_iter()
+        .map(|mut pane| {
+            pane.agents.push(crate::codex::Agent {
+                question_pending: false,
+                provider: Provider::Codex,
+                title: "Agent task".into(),
+                pid: pane.pid,
+                session_id: "thread".into(),
+                state: State::Input,
+                detail: String::new(),
+                updated_ms: 1,
+                source: "hook".into(),
+                cwd: String::new(),
+            });
+            pane
+        })
+        .collect()
+}
+/// The projects view with two projects: alpha with two tabs, the first
+/// of two panes, and beta with one.
+fn projects_fixture() -> App {
+    let mut app = App::new(Config {
+        view: View::All,
+        sort: Sort::Name,
+        icons: crate::icons::Icons::Text,
+        ..Config::default()
+    });
+    let mut panes = tracked_panes();
+    for pane in &mut panes {
+        pane.session_name = "alpha".into();
+    }
+    panes[0].agents[0].title = "Alpha one".into();
+    panes[2].agents[0].title = "Alpha two".into();
+    let mut beta = panes[0].clone();
+    beta.session = "$2".into();
+    beta.session_name = "beta".into();
+    beta.window = "@7".into();
+    beta.id = "%7".into();
+    beta.pid = 400;
+    beta.agents[0].pid = 400;
+    beta.agents[0].title = "Beta one".into();
+    panes.push(beta);
+    app.panes = panes;
+    app.rebuild();
+    app
+}
+
+fn labels(app: &App, rows: Vec<usize>) -> Vec<String> {
+    rows.into_iter()
+        .map(|index| app.rows[index].label.clone())
+        .collect()
+}
+
+#[test]
+fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
+    use crate::project_file_ui::tests::listing;
+    let folder = "/p/shop".to_owned();
+    let mut app = App::new(Config {
+        view: View::All,
+        sort: Sort::Name,
+        icons: crate::icons::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files =
+        crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
+    app.rebuild();
+    // The project shows though nothing of it runs, its file's row first
+    // with its agents beneath it, and the member beneath its manager.
+    let shop = row_of(&app, "shop");
+    let lead = crate::project_file_ui::row_key(&folder, "lead");
+    let file = crate::project_file_ui::file_row_key(&folder);
+    let rows: Vec<_> = app.rows[shop + 1..]
+        .iter()
+        .take_while(|row| row.kind != Kind::Session)
+        .map(|row| (row.label.clone(), row.parent.clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("muxscope.toml".to_owned(), Some(app.rows[shop].key.clone())),
+            ("Lead".to_owned(), Some(file.clone())),
+            ("Backend".to_owned(), Some(lead.clone())),
+            ("web".to_owned(), Some(file.clone())),
+        ]
+    );
+    app.selected = shop;
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("shop ⚿"), "{screen}");
+    assert!(screen.contains("Waiting for your trust"), "{screen}");
+    assert!(
+        screen
+            .replace('\u{a0}', " ")
+            .contains("A trust project file"),
+        "{screen}"
+    );
+    app.selected = row_of(&app, "Backend");
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Codex ≡ ⚿ Backend"), "{screen}");
+    assert!(screen.contains("In Lead's team"), "{screen}");
+    // Renaming and closing it are refused with the file's reason.
+    assert!(app.named_in_file().unwrap().contains("[agents.backend]"));
+    app.kill_mode(false);
+    assert!(matches!(app.mode, Mode::Normal) && app.error.contains("not running"));
+    // The trust key confirms with what the listing says it starts.
+    app.selected = shop;
+    app.project_file_mode();
+    let Mode::ProjectFile(confirm) = &app.mode else {
+        panic!("no confirmation: {}", app.error);
+    };
+    assert_eq!(confirm.decision, crate::project_file_ui::Decision::Trust);
+    assert_eq!(confirm.hash, "h1");
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Trust shop's muxscope.toml?"), "{screen}");
+    assert!(
+        screen.contains("Backend (backend) · Codex · in Lead's team, muted"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("nightly · cron 0 3 * * * Europe/Athens · prompts Lead"),
+        "{screen}"
+    );
+    app.mode = Mode::Normal;
+    // A listing that did not read back decides nothing.
+    app.teams.files_error = Some("did not read back".into());
+    app.project_file_mode();
+    assert!(matches!(app.mode, Mode::Normal) && app.error == "did not read back");
+    app.teams.files_error = None;
+    // Trusted: a paused agent shows its state, one awaiting approval is
+    // approved alone, and running ones leave no row.
+    app.teams.files = crate::project_file_ui::parse(listing(
+        &folder,
+        "trusted",
+        ["running", "paused", "awaiting_approval"],
+    ))
+    .unwrap();
+    let web = app.teams.files[0].agents[2].clone();
+    app.teams.files[0].pending = vec![crate::project_file::Pending::agent(web)];
+    app.rebuild();
+    assert!(app.rows.iter().all(|row| row.label != "Lead"));
+    app.selected = row_of(&app, "Backend");
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Codex ≡ ‖ Backend"), "{screen}");
+    assert!(
+        screen.replace('\u{a0}', " ").contains("Enter start"),
+        "{screen}"
+    );
+    app.selected = row_of(&app, "web");
+    app.project_file_mode();
+    let Mode::ProjectFile(confirm) = &app.mode else {
+        panic!("no confirmation: {}", app.error);
+    };
+    assert_eq!(
+        confirm.decision,
+        crate::project_file_ui::Decision::Approve(vec![("agent".into(), "web".into())])
+    );
+}
+
+#[test]
+fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
+    use crate::project_file_ui::tests::listing;
+    let folder = "/p/shop".to_owned();
+    let mut app = App::new(Config {
+        view: View::All,
+        sort: Sort::Name,
+        icons: crate::icons::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files =
+        crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
+    app.rebuild();
+    let key = crate::project_file_ui::file_row_key(&folder);
+    let beneath = |app: &App| {
+        let shop = row_of(app, "shop");
+        app.rows[shop + 1..]
+            .iter()
+            .take_while(|row| row.kind != Kind::Session)
+            .map(|row| row.label.clone())
+            .collect::<Vec<_>>()
+    };
+    // Open while the file waits for trust, its state on the row.
+    app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
+    let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+    assert!(
+        screen.contains("▾ ≡ muxscope.toml  ⚿ Waiting for trust"),
+        "{screen}"
+    );
+    assert!(screen.contains("Enter info"), "{screen}");
+    assert!(screen.contains("A trust project file"), "{screen}");
+    assert_eq!(beneath(&app).len(), 4);
+    // Folded by the fold key, to one row; the owner's choice is kept by
+    // folder, for the loop to save.
+    app.branch(false);
+    assert_eq!(beneath(&app), ["muxscope.toml"]);
+    assert_eq!(app.file_open.get(&folder), Some(&false));
+    assert!(app.file_open_changed);
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("▸ ≡ muxscope.toml"), "{screen}");
+    // Its trust key still decides from the folded row.
+    app.project_file_mode();
+    assert!(matches!(&app.mode, Mode::ProjectFile(confirm)
+            if confirm.decision == crate::project_file_ui::Decision::Trust));
+    app.mode = Mode::Normal;
+    app.branch(true);
+    assert_eq!(beneath(&app).len(), 4);
+    // Trusted with nothing waiting: folded unless the owner opened it,
+    // its paused agent inside.
+    app.file_open.clear();
+    app.teams.files = crate::project_file_ui::parse(listing(
+        &folder,
+        "trusted",
+        ["running", "paused", "running"],
+    ))
+    .unwrap();
+    app.rebuild();
+    assert_eq!(beneath(&app), ["muxscope.toml"]);
+    app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("▸ ≡ muxscope.toml  Trusted"), "{screen}");
+    // Enter shows what it declares, its schedule in words, and the action.
+    let hosts = &Hosts::new("/unused".into());
+    assert_eq!(app.open_selected(hosts), None);
+    assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
+    let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+    for shown in [
+        "shop's muxscope.toml",
+        "Folder   /p/shop",
+        "State    Trusted",
+        "Lead (lead) · Claude Code · opus · ⚑ manages a team",
+        "Backend (backend) · Codex · in Lead's team, muted",
+        "nightly · Every day at 03:00, Europe/Athens (0 3 * * *)",
+        "prompts Lead",
+        "A untrust project file, after confirming.",
+        "Edit the file in its repository",
+        "A untrust project file  Esc close",
+    ] {
+        assert!(screen.contains(shown), "{shown}\n{screen}");
+    }
+    app.decide_file(&folder);
+    assert!(matches!(&app.mode, Mode::ProjectFile(confirm)
+            if confirm.decision == crate::project_file_ui::Decision::Untrust));
+    // Scrollable on a phone-sized terminal.
+    app.mode = Mode::FileInfo(folder.clone());
+    rendered(&mut app, 40, 14);
+    assert!(app.help_max_scroll > 0);
+    // From the overview: its row selected, and its info open.
+    app.mode = Mode::Normal;
+    app.selected = 0;
+    app.open_overview(
+        crate::overview_ui::Entry::ProjectFile(folder.clone()),
+        hosts,
+    );
+    assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
+    assert_eq!(app.rows[app.selected].key, key);
+}
+
+#[test]
+fn the_projects_view_lists_projects_and_the_selected_ones_agents() {
+    let mut app = projects_fixture();
+    app.selected = 0;
+    let text = rendered(&mut app, 200, 50);
+    assert_eq!(app.list_panel(), Panel::Projects);
+    assert_eq!(labels(&app, app.project_rows()), ["alpha", "beta"]);
+    let agents = labels(&app, app.agent_rows());
+    assert_eq!(agents.len(), 2, "{agents:?}");
+    assert!(agents[0].starts_with("0: Alpha one") && agents[1].starts_with("1: Alpha two"));
+    assert!(
+        text.contains("Alpha two") && !text.contains("Beta one"),
+        "{text}"
+    );
+    assert!(text.contains("Projects  1/2") && text.contains("alpha · tabs / panes  0/2"));
+    // Moving through the projects shows each one's agents.
+    app.move_by(1);
+    assert_eq!(app.rows[app.selected].label, "beta");
+    let text = rendered(&mut app, 200, 50);
+    assert!(
+        text.contains("Beta one") && !text.contains("Alpha two"),
+        "{text}"
+    );
+    app.move_by(1);
+    assert_eq!(app.rows[app.selected].label, "beta");
+    // Right goes into a project's agents, which keep to it; left comes back.
+    app.move_by(-1);
+    app.branch(true);
+    assert_eq!(app.list_panel(), Panel::Agents);
+    assert!(app.rows[app.selected].label.starts_with("0: Alpha one"));
+    app.move_by(1);
+    app.move_by(1);
+    assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+    assert!(rendered(&mut app, 200, 50).contains("alpha · tabs / panes  2/2"));
+    app.branch(false);
+    assert_eq!(app.rows[app.selected].label, "alpha");
+    // Back in, at the agent last selected there.
+    app.branch(true);
+    assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+    // A project's agents fold and unfold as in the tree, then left leaves.
+    app.move_by(-1);
+    app.branch(true);
+    assert!(app.is_expanded(&app.rows[app.selected].key));
+    assert_eq!(app.agent_rows().len(), 4);
+    app.branch(false);
+    assert_eq!(app.agent_rows().len(), 2);
+    app.branch(false);
+    assert_eq!(app.list_panel(), Panel::Projects);
+    // Tab selects the next project, from either list.
+    app.branch(true);
+    app.move_project(1);
+    assert_eq!(app.rows[app.selected].label, "beta");
+    assert_eq!(app.list_panel(), Panel::Projects);
+    // Hints number the focused list's own rows from its selection.
+    rendered(&mut app, 200, 50);
+    assert_eq!(app.jump_hints().count, 2);
+    app.activate_hint(1);
+    assert_eq!(app.rows[app.selected].label, "alpha");
+    app.branch(true);
+    rendered(&mut app, 200, 50);
+    assert_eq!(app.jump_hints().count, 2);
+    app.activate_hint(1);
+    assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+    // Enter on an agent row opens that tab.
+    assert!(!app.opens_agents());
+    assert_eq!(
+        app.selected_target(),
+        Some(TerminalRef::new("test,1".into(), "$1:@1".into()))
+    );
+    app.branch(false);
+    assert_eq!(
+        app.selected_target(),
+        Some(TerminalRef::new("test,1".into(), "$1".into()))
+    );
+}
+
+#[test]
+fn enter_on_a_project_goes_into_its_agents_and_one_with_none_opens() {
+    let hosts = &Hosts::new("/unused".into());
+    let mut app = projects_fixture();
+    app.selected = 0;
+    assert!(app.opens_agents());
+    assert_eq!(app.open_selected(hosts), None);
+    assert_eq!(app.list_panel(), Panel::Agents);
+    assert!(app.rows[app.selected].label.starts_with("0: Alpha one"));
+    // Back out and in again, at the agent last selected there.
+    app.move_by(1);
+    app.branch(false);
+    assert_eq!(app.open_selected(hosts), None);
+    assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
+    // A hint that opens at once goes in the same way.
+    app.branch(false);
+    app.config.confirm_jumps = false;
+    rendered(&mut app, 200, 50);
+    assert!(app.activate_hint(1));
+    assert_eq!(app.rows[app.selected].label, "beta");
+    assert_eq!(app.open_selected(hosts), None);
+    assert!(app.rows[app.selected].label.starts_with("0: Beta one"));
+    // A project with nothing beneath it still opens its session.
+    app.panes
+        .extend(panes().into_iter().take(1).map(|mut pane| {
+            pane.session = "$3".into();
+            pane.session_name = "quiet".into();
+            pane
+        }));
+    app.agent_filter = View::Agents;
+    app.clear_filters();
+    let quiet = app
+        .rows
+        .iter()
+        .position(|row| row.label == "quiet")
+        .unwrap();
+    app.selected = quiet;
+    if app.beneath(quiet).is_empty() {
+        assert!(!app.opens_agents());
+    }
+    // The tree's projects open as before.
+    app.config.layout = crate::chooser_layout::Layout::tree();
+    app.rebuild();
+    app.selected = 0;
+    assert!(!app.opens_agents());
+}
+
+#[test]
+fn projects_count_their_agents_by_state_beside_their_names() {
+    let mut app = projects_fixture();
+    app.panes[2].agents[0].state = State::Running;
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.update_history(vec![gone(&app.panes[0])]);
+    app.rebuild();
+    let alpha = app.project_rows()[0];
+    let beta = app.project_rows()[1];
+    // Approval, input, running, idle, unknown, exited.
+    assert_eq!(app.project_counts(alpha), [0, 2, 1, 0, 0, 1]);
+    assert_eq!(app.project_counts(beta), [0, 1, 0, 0, 0, 0]);
+    app.selected = alpha;
+    let text = rendered(&mut app, 200, 50);
+    let line = |name: &str| {
+        text.lines()
+            .find(|line| line.contains(&format!(" {name} ")) && line.contains(" ?"))
+            .unwrap_or_else(|| panic!("{name}: {text}"))
+            .to_owned()
+    };
+    let (alpha_line, beta_line) = (line("alpha"), line("beta"));
+    // The count, then its state's icon.
+    assert!(alpha_line.contains("1 ▶"), "{alpha_line}");
+    // Beside the name, only the states a project has.
+    assert!(
+        alpha_line.contains(" alpha  2 ?  1 ▶  1 × "),
+        "{alpha_line}"
+    );
+    assert!(beta_line.contains(" beta  1 ? "), "{beta_line}");
+}
+
+#[test]
+fn a_projects_live_agents_then_its_exited_ones_each_most_recent_first() {
+    let mut app = projects_fixture();
+    // Live tabs 3 and 4, tab 4's agent the more recent; a plain tab 5;
+    // conversations that exited in tabs 1 and 2, tab 2's the more recent.
+    for pane in &mut app.panes[..3] {
+        pane.window_index += 3;
+        pane.agents[0].updated_ms = 10;
+    }
+    app.panes[2].agents[0].updated_ms = 20;
+    let mut shell = app.panes[0].clone();
+    shell.window = "@5".into();
+    shell.window_index = 5;
+    shell.window_name = "shell".into();
+    shell.id = "%50".into();
+    shell.pid = 500;
+    shell.agents.clear();
+    app.panes.push(shell);
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    let exited = |tab: &str, title: &str, time: i64, pid: u32| {
+        let mut entry = gone(&app.panes[0]);
+        entry.tab = tab.into();
+        entry.title = title.into();
+        entry.updated_ms = time;
+        entry.pid = pid;
+        entry.session_id = title.into();
+        entry
+    };
+    let entries = vec![
+        exited("1: older", "Older", 5, 901),
+        exited("2: newer", "Newer", 8, 902),
+    ];
+    app.update_history(entries);
+    app.selected = 0;
+    let agents = labels(&app, app.agent_rows());
+    assert_eq!(agents.len(), 5, "{agents:?}");
+    assert!(agents[0].starts_with("4: Alpha two"), "{agents:?}");
+    assert!(agents[1].starts_with("3: Alpha one"), "{agents:?}");
+    assert!(agents[2].starts_with("5: shell"), "{agents:?}");
+    assert_eq!(agents[3..], ["2: Newer", "1: Older"]);
+    // Activity reorders them.
+    app.panes[0].agents[0].updated_ms = 30;
+    app.rebuild();
+    assert!(labels(&app, app.agent_rows())[0].starts_with("3: Alpha one"));
+    // The tree keeps tab order, exited conversations at their recorded tabs.
+    app.config.layout = crate::chooser_layout::Layout::tree();
+    app.rebuild();
+    let alpha = app
+        .rows
+        .iter()
+        .position(|row| row.label == "alpha")
+        .unwrap();
+    assert_eq!(app.rows[alpha + 1].label, "1: Older");
+    assert_eq!(app.rows[alpha + 2].label, "2: Newer");
+}
+
+#[test]
+fn the_projects_view_previews_only_a_live_agent() {
+    let mut app = projects_fixture();
+    app.selected = 0;
+    assert!(!app.previews_selection());
+    assert!(!app.preview_visible(200, 50));
+    app.branch(true);
+    assert!(app.previews_selection() && app.preview_visible(200, 50));
+    // History previews its live agents, not its exited ones.
+    app.update_history(vec![
+        activity(&app.panes[0], State::Input, 2),
+        gone(&app.panes[2]),
+    ]);
+    app.focus = Focus::History;
+    for (row, &index) in app.history_rows.clone().iter().enumerate() {
+        app.history_selected = row;
+        assert_eq!(app.previews_selection(), !app.history[index].exited);
+    }
+    // The tree previews any pane, as before.
+    app.focus = Focus::Tree;
+    app.config.layout = crate::chooser_layout::Layout::tree();
+    app.rebuild();
+    app.selected = 0;
+    assert!(app.previews_selection());
+}
+
+#[test]
+fn the_projects_view_searches_the_list_it_is_in() {
+    let mut app = projects_fixture();
+    let search = |app: &mut App, query: &str| {
+        app.query = query.into();
+        app.rebuild();
+        app.select_search_match();
+    };
+    // Among the projects, a search matches their names and stays there.
+    app.selected = app.project_rows()[0];
+    app.begin_search();
+    search(&mut app, "alpha one");
+    assert!(
+        app.project_rows().is_empty(),
+        "an agent's title is no project's name"
+    );
+    search(&mut app, "bet");
+    assert_eq!(labels(&app, app.project_rows()), ["beta"]);
+    assert_eq!(app.list_panel(), Panel::Projects);
+    assert_eq!(app.rows[app.selected].label, "beta");
+    app.clear_filters();
+    // In a project's agents, a search begins afresh and filters only them.
+    app.selected = app.project_rows()[0];
+    app.enter_agents();
+    app.begin_search();
+    search(&mut app, "two");
+    assert_eq!(app.list_panel(), Panel::Agents);
+    assert!(app.rows[app.selected].label.contains("Alpha two"));
+    assert_eq!(labels(&app, app.project_rows()), ["alpha", "beta"]);
+    assert_eq!(labels(&app, app.agent_rows()).len(), 1);
+    // With no match the project stays selected, and says so.
+    search(&mut app, "nothing");
+    assert_eq!(app.rows[app.selected].label, "alpha");
+    let text = rendered(&mut app, 200, 50);
+    assert!(text.contains("Nothing in this project matches."), "{text}");
+    search(&mut app, "two");
+    assert!(app.rows[app.selected].label.contains("Alpha two"));
+    // Esc in the agents goes back to their project; there it clears.
+    assert!(app.leave_agents());
+    assert_eq!(app.rows[app.selected].label, "alpha");
+    assert!(!app.leave_agents());
+}
+
+#[test]
+fn escape_in_the_projects_view_shows_every_project() {
+    let mut app = projects_fixture();
+    app.selected = app.project_rows()[1];
+    app.begin_search();
+    app.query = "beta".into();
+    app.rebuild();
+    assert_eq!(labels(&app, app.project_rows()), ["beta"]);
+    // A project with no agent is listed once filters are cleared.
+    app.panes.extend(panes().into_iter().map(|mut pane| {
+        pane.session = "$3".into();
+        pane.session_name = "quiet".into();
+        pane.server = "test,1".into();
+        pane
+    }));
+    app.agent_filter = View::Agents;
+    app.clear_filters();
+    assert_eq!(labels(&app, app.project_rows()), ["alpha", "beta", "quiet"]);
+    assert_eq!(app.rows[app.selected].label, "beta");
+    app.move_project(1);
+    assert_eq!(app.rows[app.selected].label, "quiet");
+    let text = rendered(&mut app, 200, 50);
+    assert!(
+        text.contains("tab 0") && !text.contains("No agents"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_default_layout_puts_projects_and_agents_left_and_history_and_preview_right() {
+    let mut app = projects_fixture();
+    app.selected = 0;
+    app.update_history(vec![activity(&app.panes[0], State::Input, 1)]);
+    // Over a project, history takes the whole column.
+    let text = rendered(&mut app, 200, 50);
+    assert!(text.contains("Activity history") && !text.contains("Preview"));
+    assert_eq!(app.preview_area, Rect::default());
+    assert_eq!(
+        app.history_area.height,
+        app.projects_area.height + app.tree_area.height + 2
+    );
+    // Over an agent, the preview is beneath it.
+    app.branch(true);
+    let text = rendered(&mut app, 200, 50);
+    assert!(text.contains("Activity history") && text.contains("Preview"));
+    assert_eq!(app.projects_area.x, app.tree_area.x);
+    assert!(app.tree_area.y > app.projects_area.y + app.projects_area.height);
+    assert!(app.history_area.x > app.projects_area.x + app.projects_area.width);
+    assert_eq!(app.preview_area.x, app.history_area.x);
+    assert!(app.preview_area.y > app.history_area.y + app.history_area.height);
+    // Narrower than the preview's least width, history takes its column.
+    rendered(&mut app, 110, 40);
+    assert_eq!(app.preview_area, Rect::default());
+    assert_eq!(
+        app.history_area.height,
+        app.projects_area.height + app.tree_area.height + 2
+    );
+    // Without history, the preview does.
+    app.config.history.enabled = false;
+    rendered(&mut app, 200, 50);
+    assert_eq!(app.history_area, Rect::default());
+    assert!(app.preview_area.height > 35);
+    // The tree layout, from the configuration.
+    let config: Config = toml::from_str(
+            "[layout]\ncolumns = [{ panels = ['tree', 'history'] }, { width = 40, panels = ['preview'] }]",
+        )
+        .unwrap();
+    app.config.layout = config.layout;
+    app.config.history.enabled = true;
+    app.rebuild();
+    rendered(&mut app, 200, 50);
+    assert_eq!(app.projects_area, Rect::default());
+    assert_eq!(app.list_panel(), Panel::Tree);
+    assert!(app.history_area.y > app.tree_area.y && app.preview_area.x > app.tree_area.x);
+    assert_eq!(app.preview_area.x, 121);
+}
+
+#[test]
+fn compact_projects_view_shows_the_projects_or_one_projects_agents() {
+    let mut app = projects_fixture();
+    app.selected = 0;
+    app.update_history(vec![activity(&app.panes[0], State::Input, 1)]);
+    let text = rendered(&mut app, 40, 24);
+    assert!(
+        text.contains("Projects") && text.contains("History"),
+        "{text}"
+    );
+    assert!(text.contains("alpha") && text.contains("beta") && !text.contains("Alpha two"));
+    assert!(text.contains("Enter g ?"), "{text}");
+    assert_eq!(app.tree_area, Rect::default());
+    assert!(app.projects_area.height > 0 && app.history_area.height > 0);
+    app.branch(true);
+    let text = rendered(&mut app, 40, 24);
+    assert!(text.contains(" alpha ") && text.contains("Alpha two") && !text.contains("beta"));
+    assert!(text.contains("Left g ?"), "{text}");
+    assert_eq!(app.projects_area, Rect::default());
+    assert!(app.tree_area.height > 0);
+    app.branch(false);
+    rendered(&mut app, 40, 24);
+    assert!(app.projects_area.height > 0 && app.tree_area == Rect::default());
+}
+
+#[test]
+fn the_footer_names_the_way_to_the_other_list() {
+    let mut app = projects_fixture();
+    app.selected = 0;
+    let footer = |app: &mut App| rendered(app, 200, 50).replace('\u{a0}', " ");
+    let text = footer(&mut app);
+    assert!(
+        text.contains("g projects/history") && text.contains("Enter agents"),
+        "{text}"
+    );
+    assert!(!text.contains("Left/h projects") && !text.contains("Enter open"));
+    app.branch(true);
+    let text = footer(&mut app);
+    assert!(text.contains("Enter open"), "{text}");
+    assert!(
+        text.contains("g agents/history") && text.contains("Left/h projects"),
+        "{text}"
+    );
+    app.focus = Focus::History;
+    assert!(!footer(&mut app).contains("Left/h projects"));
+}
+
+#[test]
+fn a_layout_that_makes_no_sense_falls_back_and_says_why() {
+    let config: Config =
+        toml::from_str("view = 'all'\n[layout]\ncolumns = [{ panels = ['agents'] }]").unwrap();
+    assert!(config.layout.projects());
+    let mut app = App::new(config);
+    app.panes = tracked_panes();
+    app.rebuild();
+    let said = "[layout] lists agents without projects; using the default layout";
+    assert!(rendered(&mut app, 200, 50).contains(said));
+    assert!(rendered(&mut app, 60, 30).contains("using the default"));
+}
+
+#[test]
+fn stop_targets_the_selection_or_every_tagged_row_without_duplicates() {
+    // Live PIDs, so each target pins a real process start.
+    let live = [std::process::id(), std::os::unix::process::parent_id()];
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    for (index, pane) in app.panes.iter_mut().enumerate() {
+        pane.agents[0].pid = live[index % 2];
+    }
+    app.rebuild();
+    let pids = |app: &App| match &app.mode {
+        Mode::Stop(targets) => {
+            let mut pids: Vec<u32> = targets.iter().map(|t| t.pid).collect();
+            pids.sort_unstable();
+            pids
+        }
+        _ => Vec::new(),
+    };
+    let first = app
+        .rows
+        .iter()
+        .position(|row| row.kind != Kind::Session && row.members.len() == 1)
+        .unwrap();
+    app.selected = first;
+    app.stop_mode();
+    let expected = app.panes[app.rows[first].members[0]].agents[0].pid;
+    assert_eq!(pids(&app), [expected]);
+    app.mode = Mode::Normal;
+    app.tags = app.rows.iter().map(|row| row.key.clone()).collect();
+    app.stop_mode();
+    let mut all = live.to_vec();
+    all.sort_unstable();
+    assert_eq!(pids(&app), all);
+    app.mode = Mode::Normal;
+    app.tags.clear();
+    app.panes.iter_mut().for_each(|pane| pane.agents.clear());
+    app.rebuild();
+    app.stop_mode();
+    assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
+}
+
+#[test]
+fn the_overview_stops_or_closes_only_its_selected_agent() {
+    let live = [std::process::id(), std::os::unix::process::parent_id()];
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    for (index, pane) in app.panes.iter_mut().enumerate() {
+        pane.agents[0].pid = live[index % 2];
+    }
+    app.rebuild();
+    // Tagged rows are not what the overview acts on.
+    app.tags = app.rows.iter().map(|row| row.key.clone()).collect();
+    let tagged = app.tags.clone();
+    let pane = app.panes[1].clone();
+    let entry = crate::overview_ui::Entry::Agent {
+        pid: pane.agents[0].pid,
+        provider: pane.agents[0].provider.as_str().into(),
+        pane: pane.id.clone(),
+        exited: false,
+    };
+    let socket = std::path::Path::new("/nonexistent");
+    app.overview_action(Action::Stop, entry.clone(), socket);
+    let Mode::Stop(targets) = &app.mode else {
+        panic!("no stop confirmation: {}", app.error)
+    };
+    assert_eq!(
+        targets.iter().map(|t| t.pid).collect::<Vec<_>>(),
+        [pane.agents[0].pid]
+    );
+    assert_eq!(app.tags, tagged, "tags are kept");
+    app.mode = Mode::Normal;
+    app.overview_action(Action::Close, entry.clone(), socket);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("no close confirmation: {}", app.error)
+    };
+    assert!(Deletion::contains(&deletion.targets, &pane));
+    assert!(
+        app.panes
+            .iter()
+            .filter(|other| other.id != pane.id)
+            .all(|other| !Deletion::contains(&deletion.targets, other))
+    );
+    app.mode = Mode::Normal;
+    // Rename asks for the agent's own name, starting from its title.
+    app.overview_action(Action::Rename, entry, socket);
+    let Mode::Name { key, input } = &app.mode else {
+        panic!("no rename: {}", app.error)
+    };
+    let agent = &pane.agents[0];
+    assert_eq!(
+        *key,
+        crate::names::key(agent.provider, agent.pid, &agent.session_id)
+    );
+    assert_eq!(*input, agent.title);
+    app.mode = Mode::Normal;
+    let gone = crate::overview_ui::Entry::Agent {
+        pid: 1,
+        provider: "codex".into(),
+        pane: "%404".into(),
+        exited: false,
+    };
+    app.overview_action(Action::Stop, gone, socket);
+    assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
+}
+
+fn activity(pane: &Pane, state: State, time: i64) -> crate::history::Entry {
+    crate::history::Entry {
+        server: pane.server.clone(),
+        boot: muxscope_ui_common::process::boot_id().into(),
+        managed: pane.managed_project.is_some(),
+        pane: pane.id.clone(),
+        tmux_session: pane.session.clone(),
+        provider: "codex".into(),
+        pid: pane.pid,
+        process_start: "1".into(),
+        session_id: "thread".into(),
+        session_profile_id: None,
+        state,
+        activity: None,
+        detail: String::new(),
+        updated_ms: time,
+        title: "Agent task".into(),
+        project: pane.project().to_owned(),
+        tab: pane.window_name.clone(),
+        cwd: pane.cwd.clone(),
+        session_file: String::new(),
+        exited: false,
+    }
+}
+
+/// An exited conversation in `pane`'s project, of another process.
+fn gone(pane: &Pane) -> crate::history::Entry {
+    let mut entry = archived(pane);
+    entry.pid = 999;
+    entry.session_id = "gone".into();
+    entry.tab = "9: gone".into();
+    entry
+}
+
+fn archived(pane: &Pane) -> crate::history::Entry {
+    let mut entry = activity(pane, State::Input, 10);
+    entry.server = "/tmp/muxscope-test,100,1000".into();
+    entry.tab = format!("{}: {}", pane.window_index, pane.window_name);
+    entry.exited = true;
+    entry
+}
+
+#[test]
+fn an_exited_agent_without_a_tab_or_title_is_named_by_its_provider() {
+    let app = App::new(tree());
+    let mut entry = archived(&panes()[0]);
+    entry.server.clear();
+    entry.tab.clear();
+    entry.title.clear();
+    assert_eq!(app.history_label(&entry, false), "project (exited) / Codex");
+    assert_eq!(app.history_label(&entry, true), "project Codex (exited)");
+}
+
+#[test]
+fn a_finished_deletion_says_what_it_did() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.selected = 0;
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("missing confirmation: {}", app.error)
+    };
+    let mut deletion = deletion.clone();
+    deletion.entries.clear();
+    assert_eq!(deletion_done(&deletion), "Closed 3 terminals");
+    // Only topics left to delete are said to wait on the messaging worker.
+    let entry = activity(&app.panes[0], State::Idle, 0);
+    deletion.entries.push((entry.clone(), Vec::new()));
+    assert_eq!(
+        deletion_done(&deletion),
+        "Closed 3 terminals and deleted 1 conversation"
+    );
+    let topic = |thread: &str| -> crate::lifecycle::TopicRef {
+        serde_json::from_value(serde_json::json!(
+            {"account": "a", "owner": "o", "destination": {"channel": "c", "thread": thread}}
+        ))
+        .unwrap()
+    };
+    let place = |platform: &str| crate::lifecycle::Place {
+        platform: platform.into(),
+        name: "project / Agent".into(),
+    };
+    deletion.entries.push((entry, vec![topic("7"), topic("8")]));
+    deletion.places = vec![(topic("7"), place("telegram")), (topic("8"), place("app"))];
+    deletion.targets.clear();
+    assert_eq!(
+        deletion_done(&deletion),
+        "Deleted 2 conversations; the messaging worker has yet to delete 1 Telegram topic and 1 app chat"
+    );
+}
+
+#[test]
+fn closing_the_choosers_own_terminal_is_refused_before_confirming() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    // The chooser runs in the project's first pane.
+    app.panes[0].pid = std::process::id();
+    app.rebuild();
+    app.selected = 0;
+    app.kill_mode(false);
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(
+        app.error,
+        "That includes the chooser's own terminal; close it from another one."
+    );
+}
+
+#[test]
+fn project_confirmation_rejects_added_members_and_linked_memberships() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.selected = 0;
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("missing confirmation")
+    };
+    assert!(deletion.validate_members(&app.panes).is_ok());
+    let mut added = app.panes[0].clone();
+    added.id = "%99".into();
+    added.window = "@99".into();
+    let mut current = app.panes.clone();
+    current.push(added);
+    assert!(deletion.validate_members(&current).is_err());
+    let mut linked = app.panes[0].clone();
+    linked.session = "$2".into();
+    linked.session_name = "unselected".into();
+    let mut current = app.panes.clone();
+    current.push(linked);
+    assert!(deletion.validate_members(&current).is_err());
+    app.mode = Mode::Normal;
+    app.panes = current;
+    app.rebuild();
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Session && row.label == "project")
+        .unwrap();
+    app.kill_mode(false);
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.error.contains("unselected linked project"));
+    app.tags = app
+        .rows
+        .iter()
+        .filter(|row| row.kind == Kind::Session)
+        .map(|row| row.key.clone())
+        .collect();
+    app.kill_mode(true);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("missing linked confirmation")
+    };
+    assert!(deletion.validate_members(&app.panes).is_ok());
+}
+
+#[test]
+fn managed_window_does_not_claim_same_index_ordinary_archive() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    let ordinary = panes().remove(0);
+    app.history.push(archived(&ordinary));
+    let mut managed = ordinary;
+    managed.managed_project = Some("project".into());
+    managed.session = "$9".into();
+    managed.session_name = "muxscope-managed".into();
+    managed.window = "@99".into();
+    managed.id = "%99".into();
+    app.panes.push(managed);
+    app.rebuild();
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Window && row.pane.is_some())
+        .unwrap();
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("missing confirmation")
+    };
+    assert!(deletion.entries.is_empty());
+    assert!(Deletion::contains(&deletion.targets, &app.panes[0]));
+}
+
+#[test]
+fn native_managed_archive_does_not_hide_or_claim_renumbered_ordinary_window() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    let mut ordinary = panes().remove(0);
+    ordinary.window_index = 0;
+    let mut archive = archived(&ordinary);
+    archive.managed = true;
+    archive.tab = "0: Agents".into();
+    app.history.push(archive);
+    app.panes.push(ordinary);
+    for command in ["fish", "sleep"] {
+        app.panes[0].command = command.into();
+        app.rebuild();
+        assert!(app.rows.iter().any(|row| row.archive == Some(0)));
+        assert!(app.rows.iter().any(|row| {
+            row.kind == Kind::Pane && row.target(&app.panes) == Some(app.panes[0].location())
+        }));
+        app.selected = app
+            .rows
+            .iter()
+            .position(|row| {
+                row.kind == Kind::Window && row.pane == Some(0) && row.archive.is_none()
+            })
+            .unwrap();
+        assert!(app.selected_target().is_some());
+        app.kill_mode(false);
+        let Mode::Kill { deletion, .. } = &app.mode else {
+            panic!("missing ordinary-window confirmation");
+        };
+        assert!(deletion.entries.is_empty());
+        app.mode = Mode::Normal;
+    }
+}
+
+#[test]
+fn project_shell_appearance_preserves_selection_tags_and_expansion() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Sessions,
+        ..tree()
+    });
+    let mut managed = panes().remove(0);
+    managed.managed_project = Some("project".into());
+    managed.session = "$9".into();
+    managed.session_name = "muxscope-managed".into();
+    managed.window = "@99".into();
+    managed.id = "%99".into();
+    app.panes.push(managed);
+    app.rebuild();
+    let header = app.rows[0].key.clone();
+    app.expanded.insert(header.clone(), true);
+    app.expanded
+        .insert(format!("{header}\x1f{:?}/@99", app.panes[0].server), true);
+    app.tags.insert(header);
+    app.rebuild();
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Pane)
+        .unwrap();
+    let exact = app.selected_target();
+    app.panes.push(panes().remove(0));
+    app.rebuild();
+    assert_eq!(app.selected_target(), exact);
+    let header = app
+        .rows
+        .iter()
+        .find(|row| row.kind == Kind::Session)
+        .unwrap();
+    assert!(app.tags.contains(&header.key));
+    assert!(app.is_expanded(&header.key));
+    assert!(app.is_expanded(&format!("{}\x1f{:?}/@99", header.key, app.panes[0].server)));
+    app.panes.pop();
+    app.rebuild();
+    assert_eq!(app.selected_target(), exact);
+    assert!(app.tags.contains(&app.rows[0].key));
+}
+
+#[test]
+fn archives_replace_shell_tabs_without_becoming_live_targets() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        confirm_jumps: false,
+        relative_jumps: false,
+        ..tree()
+    });
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.panes = panes();
+    let entry = archived(&app.panes[0]);
+    app.update_history(vec![entry.clone()]);
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.archive.is_some())
+        .unwrap();
+    assert_eq!(app.rows[app.selected].label, "0: Agent task");
+    assert!(app.selected_pane().is_none());
+    assert!(app.selected_target().is_none());
+    assert_eq!(app.selected_entry().unwrap().agent_key(), entry.agent_key());
+    assert!(app.activate_hint(app.selected));
+    app.kill_mode(false);
+    assert!(
+        matches!(&app.mode, Mode::Kill { deletion, .. } if deletion.targets.is_empty()
+            && deletion.entries.len() == 1 && deletion.entries[0].0.agent_key() == entry.agent_key())
+    );
+    app.tags.insert(app.rows[app.selected].key.clone());
+    app.kill_mode(true);
+    assert!(
+        matches!(&app.mode, Mode::Kill { deletion, .. } if deletion.targets.is_empty()
+            && deletion.entries.len() == 1 && deletion.entries[0].0.agent_key() == entry.agent_key())
+    );
+    assert!(!app.rows.iter().any(|row| {
+        row.pane.is_some_and(|i| app.panes[i].window_index == 0) && row.kind != Kind::Session
+    }));
+    let live = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Window && row.archive.is_none())
+        .unwrap();
+    app.selected = live;
+    assert_eq!(
+        app.selected_target(),
+        Some(TerminalRef::new("test,1".into(), "$1:@1".into()))
+    );
+
+    // A real process owns the entire tab, even when a search hides it.
+    app.panes[1].command = "sleep".into();
+    app.query = entry.title.clone();
+    app.rebuild();
+    assert!(!app.rows.iter().any(|row| row.archive.is_some()));
+    assert_eq!(app.history.len(), 1);
+    app.focus = Focus::History;
+    assert_eq!(app.selected_entry().unwrap().agent_key(), entry.agent_key());
+    assert!(app.selected_target().is_none());
+    app.panes[1].dead = true;
+    app.rebuild();
+    assert!(app.rows.iter().any(|row| row.archive.is_some()));
+}
+
+#[test]
+fn archive_locations_survive_closed_projects_and_reused_tmux_ids() {
+    let mut app = App::new(tree());
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    let mut entry = archived(&panes()[0]);
+    entry.tab = "7: editor".into();
+    app.update_history(vec![entry.clone()]);
+    assert_eq!(
+        app.rows
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["project", "7: Agent task"]
+    );
+    assert!(app.rows.iter().all(|row| row.target(&app.panes).is_none()));
+    app.selected = 1;
+    let key = app.rows[app.selected].key.clone();
+    let mut unrelated = tracked_panes().remove(0);
+    unrelated.session_name = "different-project".into();
+    app.panes.push(unrelated);
+    app.rebuild();
+    assert_eq!(app.rows[app.selected].key, key);
+    assert!(app.selected_pane().is_none());
+    app.move_project(1);
+    assert_eq!(app.rows[app.selected].label, "different-project");
+
+    // Restoring a project's name changes its live IDs, not archive selection.
+    app.panes[0].session_name = entry.project.clone();
+    app.panes[0].session = "$99".into();
+    app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
+    app.rebuild();
+    assert_eq!(app.rows[app.selected].key, key);
+    assert_eq!(
+        app.rows[app.selected].parent,
+        Some(project_key(&entry.project, &app.panes))
+    );
+}
+
+#[test]
+fn archive_refresh_and_deletion_preserve_other_conversations() {
+    let mut app = App::new(tree());
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    let first = archived(&panes()[0]);
+    let mut second = archived(&panes()[2]);
+    second.title = "Another task".into();
+    second.session_id = "another-thread".into();
+    app.update_history(vec![first.clone(), second.clone()]);
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.label == "1: Another task")
+        .unwrap();
+    app.update_history(vec![second.clone(), first.clone()]);
+    assert_eq!(
+        app.selected_entry().unwrap().agent_key(),
+        second.agent_key()
+    );
+    app.remove_history(&first);
+    assert_eq!(
+        app.selected_entry().unwrap().agent_key(),
+        second.agent_key()
+    );
+    assert_eq!(app.history.len(), 1);
+    app.update_history(vec![first, second.clone()]);
+    assert_eq!(app.history.len(), 1);
+    assert_eq!(
+        app.selected_entry().unwrap().agent_key(),
+        second.agent_key()
+    );
+}
+
+#[test]
+fn archive_tree_uses_provider_search_and_namespace_filters_not_history_visibility() {
+    let mut app = App::new(tree());
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.config.history.enabled = false;
+    app.config.history.events.clear();
+    let entry = archived(&panes()[0]);
+    let mut foreign = entry.clone();
+    foreign.server = "/tmp/other-socket,100,1000".into();
+    foreign.title = "Foreign archive".into();
+    let mut unlocated = entry.clone();
+    unlocated.pid += 10;
+    unlocated.tab = "editor".into();
+    unlocated.title = "No recorded index".into();
+    app.update_history(vec![entry, foreign, unlocated]);
+    assert_eq!(
+        app.rows.iter().filter(|row| row.archive.is_some()).count(),
+        1
+    );
+    app.agent_filter = View::Omp;
+    app.rebuild();
+    assert!(app.rows.is_empty());
+    app.agent_filter = View::Codex;
+    app.query = "agent task project".into();
+    app.rebuild();
+    assert_eq!(app.rows[1].label, "0: Agent task");
+    app.query = "missing".into();
+    app.rebuild();
+    assert!(app.rows.is_empty());
+}
+
+#[test]
+fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
+    let mut app = App::new(Config {
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.update_history(vec![archived(&panes()[0])]);
+    let archives = |app: &App| app.rows.iter().filter(|row| row.archive.is_some()).count();
+    assert_eq!(app.history_rows.len(), 1);
+    assert_eq!(archives(&app), 1);
+    app.hide_exited = true;
+    app.rebuild();
+    assert!(app.history_rows.is_empty());
+    assert_eq!(archives(&app), 0);
+    // Opened from the overview by name, it shows again for this chooser.
+    let entry = app.history[0].clone();
+    let hosts = &Hosts::new("/unused".into());
+    let opened = app.open_overview(
+        crate::overview_ui::Entry::Agent {
+            pid: entry.pid,
+            provider: entry.provider.clone(),
+            pane: String::new(),
+            exited: true,
+        },
+        hosts,
+    );
+    assert!(opened.is_none() && !app.hide_exited);
+    assert_eq!(app.history_rows[app.history_selected], 0);
+    assert!(app.notice.ends_with("(exited)."), "{}", app.notice);
+}
+
+#[test]
+fn an_ended_agent_on_the_board_is_restored_or_deleted_by_its_conversation() {
+    let mut app = App::new(Config {
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    let mut other = archived(&panes()[0]);
+    other.pid += 10;
+    other.session_id = "other-session".into();
+    let entry = archived(&panes()[0]);
+    app.update_history(vec![other, entry.clone()]);
+    app.hide_exited = true;
+    app.rebuild();
+    let key = muxscope_protocol::conversation_key(
+        &entry.boot,
+        &entry.provider,
+        entry.pid,
+        &entry.process_start,
+        &entry.session_id,
+    );
+    let hosts = &Hosts::new("/unused".into());
+    // Enter selects its history row, where Enter restores it.
+    let opened = app.open_overview(crate::overview_ui::Entry::Ended(key.clone()), hosts);
+    assert!(opened.is_none() && !app.hide_exited && app.focus == Focus::History);
+    let selected = app.history_rows[app.history_selected];
+    assert_eq!(app.history[selected].pid, entry.pid);
+    assert!(app.notice.starts_with("Enter restores"), "{}", app.notice);
+    // Its close asks to delete it from the history; nothing else acts.
+    let socket = std::path::Path::new("/unused");
+    app.overview_action(
+        Action::Stop,
+        crate::overview_ui::Entry::Ended(key.clone()),
+        socket,
+    );
+    assert!(app.error.contains("has ended"), "{}", app.error);
+    app.error.clear();
+    app.overview_action(Action::Close, crate::overview_ui::Entry::Ended(key), socket);
+    assert!(matches!(app.mode, Mode::Kill { .. }), "{}", app.error);
+    // A conversation the history no longer has is said to be gone.
+    app.mode = Mode::Normal;
+    app.overview_action(
+        Action::Close,
+        crate::overview_ui::Entry::Ended("conversation:gone".into()),
+        socket,
+    );
+    assert_eq!(app.error, "That conversation is no longer in the history.");
+    app.error.clear();
+    assert!(
+        app.open_overview(
+            crate::overview_ui::Entry::Ended("conversation:gone".into()),
+            hosts
+        )
+        .is_none()
+    );
+    assert!(app.error.contains("not visible"), "{}", app.error);
+}
+
+#[test]
+fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
+    let mut app = App::new(Config {
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.config.history.enabled = false;
+    app.update_history(vec![archived(&panes()[0])]);
+    app.selected = 1;
+    for (width, height) in [(80, 24), (160, 40)] {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = app.tree_area.y + 1;
+        let text: String = (app.tree_area.x..app.tree_area.right())
+            .map(|x| buffer[(x, row)].symbol())
+            .collect();
+        let start = text.find("0: Agent task (exited)").unwrap();
+        assert_eq!(buffer[(app.tree_area.x + start as u16, row)].fg, MUTED);
+        let provider = text.find(app.icons.provider(Provider::Codex).0).unwrap();
+        assert!(provider < start);
+        assert_eq!(buffer[(app.tree_area.x + provider as u16, row)].fg, MUTED);
+        let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(!text.contains("Preview · %"));
+    }
+}
+
+fn rendered(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .chunks(width as usize)
+        .map(|line| line.iter().map(|cell| cell.symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn provider_view_cycle_filters_tree_and_history_consistently() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    let base = panes().remove(0);
+    for (index, provider) in Provider::ALL.into_iter().enumerate() {
+        let mut pane = base.clone();
+        pane.id = format!("%{index}");
+        pane.index = index as u32;
+        pane.pid = 100 + index as u32;
+        pane.agents.push(crate::codex::Agent {
+            question_pending: false,
+            provider,
+            title: format!("{provider} task"),
+            pid: pane.pid,
+            session_id: provider.to_string(),
+            state: State::Input,
+            detail: String::new(),
+            updated_ms: 1,
+            source: "hook".into(),
+            cwd: String::new(),
+        });
+        let mut entry = activity(&pane, State::Input, 1);
+        entry.provider = provider.to_string();
+        app.history.push(entry);
+        app.panes.push(pane);
+    }
+    let mut terminal = base;
+    terminal.id = "%6".into();
+    terminal.index = 6;
+    app.panes.push(terminal);
+    for (view, expected) in [
+        ("all", vec![0, 1, 2, 3, 4, 5, 6]),
+        ("agents", vec![0, 1, 2, 3, 4, 5]),
+        ("codex", vec![0]),
+        ("omp", vec![1]),
+        ("claude", vec![2]),
+        ("opencode", vec![3]),
+        ("gemini", vec![4]),
+        ("aider", vec![5]),
+    ] {
+        let config: Config = toml::from_str(&format!("view = '{view}'")).unwrap();
+        assert_eq!(app.agent_filter, config.view);
+        app.rebuild();
+        let visible_panes: Vec<_> = app
+            .rows
+            .iter()
+            .filter(|row| row.kind == Kind::Pane)
+            .map(|row| app.panes[row.pane.unwrap()].id.as_str())
+            .collect();
+        let expected_panes: Vec<_> = expected.iter().map(|i| format!("%{i}")).collect();
+        assert_eq!(visible_panes, expected_panes, "{view}");
+        let visible_history: Vec<_> = app
+            .history_rows
+            .iter()
+            .map(|index| app.history[*index].pane.as_str())
+            .collect();
+        let expected_history: Vec<_> = expected
+            .iter()
+            .filter(|i| **i < 6)
+            .map(|i| format!("%{i}"))
+            .collect();
+        assert_eq!(visible_history, expected_history, "{view}");
+        app.agent_filter = app.agent_filter.next();
+    }
+    assert_eq!(app.agent_filter, View::All);
+}
+
+#[test]
+fn compact_preserves_names_statuses_history_and_navigation_after_resizing() {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.panes[0].agents[0].title = "Build dashboard".into();
+    app.rebuild();
+    app.update_history(vec![
+        activity(&app.panes[0], State::Input, 1),
+        activity(&app.panes[1], State::Approval, 2),
+    ]);
+    let text = rendered(&mut app, 40, 24);
+    assert!(text.contains("Sessions") && text.contains("History"));
+    assert!(text.contains("? project:0"));
+    assert_eq!(app.tree_area.height + app.history_area.height, 22);
+    assert_eq!(app.tree_area.width, 40);
+    for auxiliary in [
+        "MUXSCOPE",
+        "Projects / tabs / panes",
+        "Activity history",
+        "/tmp/project",
+        "ready for you",
+        "move",
+        "Preview",
+    ] {
+        assert!(!text.contains(auxiliary), "{auxiliary}");
+    }
+    app.activate_hint(1);
+    let target = app.selected_target();
+    let text = rendered(&mut app, 160, 44);
+    assert!(text.contains("MUXSCOPE") && text.contains("Preview"));
+    assert_eq!(app.selected_target(), target);
+    app.focus = Focus::History;
+    rendered(&mut app, 40, 24);
+    app.activate_hint(1);
+    assert_eq!(app.selected_pane().unwrap().id, "%1");
+    assert_eq!(app.selected_target(), Some(app.panes[1].location()));
+    assert_eq!(app.jump_hints().label(1), "0");
+    assert_eq!(app.preview_area, Rect::default());
+    rendered(&mut app, 160, 44);
+    assert_eq!(app.selected_pane().unwrap().id, "%1");
+    assert!(app.preview_area.width > 0);
+}
+
+#[test]
+fn typing_a_search_shows_only_the_keys_that_act_while_typing() {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.mode = Mode::Search;
+    let text = rendered(&mut app, 160, 44).replace('\u{a0}', " ");
+    assert!(
+        text.contains("Enter keep filter  Esc clear  Down move  Tab project  Ctrl+u clear text"),
+        "{text}"
+    );
+    assert!(!text.contains("new agent") && !text.contains("Down/j"));
+    app.mode = Mode::Normal;
+    assert!(
+        rendered(&mut app, 160, 44)
+            .replace('\u{a0}', " ")
+            .contains("n new agent")
+    );
+}
+
+#[test]
+fn a_compact_chooser_says_why_the_worker_is_unavailable() {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.worker_error = Some("The Muxscope worker is not running".into());
+    // Wide, the header says it; compact, the bottom line does.
+    assert!(rendered(&mut app, 160, 44).contains("The Muxscope worker is not running"));
+    let compact = rendered(&mut app, 60, 20);
+    assert!(!compact.contains("MUXSCOPE"), "{compact}");
+    assert!(
+        compact.contains("The Muxscope worker is not running"),
+        "{compact}"
+    );
+    app.worker_error = None;
+    assert!(!rendered(&mut app, 60, 20).contains("worker"));
+}
+
+#[test]
+fn compact_visibility_small_heights_queries_errors_and_forced_modes() {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    for (width, height) in [(20, 6), (32, 12), (80, 40), (160, 12)] {
+        let text = rendered(&mut app, width, height);
+        assert!(text.contains("Sessions") && text.contains("History"));
+        assert!(!text.contains("MUXSCOPE") && !text.contains("Preview"));
+        assert!(app.tree_area.height > 0 && app.history_area.height > 0);
+        assert!(!app.preview_visible(width, height));
+    }
+    app.mode = Mode::Search;
+    app.query = "a long search with a visible ending".into();
+    assert!(rendered(&mut app, 32, 24).contains("visible ending█"));
+    app.mode = Mode::Normal;
+    app.query.clear();
+    app.error = "That pane has closed.".into();
+    assert!(rendered(&mut app, 32, 24).contains("That pane has closed."));
+    app.error.clear();
+    app.config.history.enabled = false;
+    rendered(&mut app, 40, 24);
+    assert_eq!(app.tree_area.height, 23);
+    assert_eq!(app.history_area, Rect::default());
+    app.config.compact.mode = crate::config::CompactMode::Never;
+    assert!(rendered(&mut app, 40, 24).contains("MUXSCOPE"));
+    app.config.compact.mode = crate::config::CompactMode::Always;
+    assert!(!rendered(&mut app, 160, 44).contains("MUXSCOPE"));
+}
+
+#[test]
+fn compact_help_wraps_and_scrolls_to_the_last_shortcut() {
+    let mut app = App::new(Config {
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.mode = Mode::Help;
+    assert!(rendered(&mut app, 32, 18).contains("Move down"));
+    assert!(app.help_max_scroll > 16);
+    app.help_scroll = u16::MAX;
+    let text = rendered(&mut app, 32, 18);
+    assert_eq!(app.help_scroll, app.help_max_scroll);
+    assert!(text.contains("Esc returns."));
+    app.help_scroll = 0;
+    assert!(rendered(&mut app, 32, 18).contains("Move down"));
+}
+
+#[test]
+fn history_hints_preview_filtering_and_closed_targets() {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.rebuild();
+    let entries = vec![
+        activity(&app.panes[0], State::Running, 3),
+        activity(&app.panes[1], State::Input, 2),
+        activity(&app.panes[2], State::Approval, 1),
+    ];
+    app.update_history(entries.clone());
+    app.focus = Focus::History;
+    assert!(!app.activate_hint(1));
+    assert_eq!(app.selected_pane().unwrap().id, "%1");
+    assert_eq!(app.selected_target(), Some(app.panes[1].location()));
+    assert_eq!(app.jump_hints().label(1), "0");
+    let mut new_entries = entries;
+    new_entries[0] = activity(&app.panes[0], State::Idle, 4);
+    app.update_history(new_entries.clone());
+    assert_eq!(app.history_selected, 1);
+    assert_eq!(app.selected_pane().unwrap().id, "%1");
+    // Replacing the selected agent's event keeps its row and target.
+    new_entries[1] = activity(&app.panes[1], State::Approval, 5);
+    new_entries.swap(0, 1);
+    app.update_history(new_entries);
+    assert_eq!(app.history_selected, 1);
+    assert_eq!(app.selected_history().unwrap().updated_ms, 5);
+    assert_eq!(app.selected_pane().unwrap().id, "%1");
+    app.attention_only = true;
+    app.rebuild();
+    assert_eq!(app.history_rows.len(), 2);
+    app.select_position(0);
+    assert_eq!(app.selected_pane().unwrap().id, "%1");
+    let selected = app.history_rows[app.history_selected];
+    app.history[selected].exited = true;
+    assert!(app.selected_pane().is_none());
+    assert!(app.selected_target().is_none());
+    app.panes.retain(|p| p.id != "%1");
+    assert_eq!(app.selected_target(), None);
+    app.config.confirm_jumps = false;
+    assert!(app.activate_hint(0));
+    app.query = "not present".into();
+    app.rebuild();
+    assert!(app.history_rows.is_empty());
+}
+
+#[test]
+fn history_order_stays_fixed_until_the_chooser_is_reopened() {
+    let mut app = App::new(tree());
+    app.panes = panes();
+    app.focus = Focus::History;
+    let first = activity(&app.panes[0], State::Running, 3);
+    let mut second = activity(&app.panes[1], State::Input, 2);
+    let third = activity(&app.panes[2], State::Running, 4);
+    app.update_history(vec![first.clone(), second.clone()]);
+    assert_eq!(app.selected_history().unwrap().pid, first.pid);
+    second.state = State::Running;
+    second.title = "Updated task".into();
+    let incoming = vec![third.clone(), second.clone(), first.clone()];
+    app.update_history(incoming.clone());
+    assert_eq!(
+        app.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
+        vec![first.pid, second.pid, third.pid]
+    );
+    assert_eq!(app.selected_history().unwrap().pid, first.pid);
+    assert_eq!(app.history[1].state, State::Running);
+    assert_eq!(app.history[1].title, "Updated task");
+    // Focus, search, and another turn must not reset the opening's order.
+    app.focus = Focus::Tree;
+    app.query = "Updated".into();
+    app.rebuild_history();
+    second.state = State::Input;
+    app.update_history(vec![second, third, first]);
+    app.query.clear();
+    app.rebuild_history();
+    assert_eq!(
+        app.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
+        vec![100, 101, 102]
+    );
+    let mut reopened = App::new(tree());
+    reopened.update_history(incoming);
+    assert_eq!(
+        reopened.history.iter().map(|e| e.pid).collect::<Vec<_>>(),
+        vec![102, 101, 100]
+    );
+}
+
+#[test]
+fn history_targets_the_recorded_session_for_linked_panes() {
+    let mut app = App::new(Config {
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    let entry = activity(&app.panes[0], State::Input, 1);
+    let mut linked = app.panes[0].clone();
+    linked.session = "$9".into();
+    app.panes.insert(0, linked);
+    app.update_history(vec![entry]);
+    app.focus = Focus::History;
+    assert_eq!(app.selected_target(), Some(app.panes[1].location()));
+    app.panes.retain(|p| p.session != "$1");
+    assert!(app.selected_target().is_none());
+}
+
+#[test]
+fn history_layout_is_optional_and_uses_the_lower_half() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.update_history(vec![activity(&app.panes[0], State::Input, 1)]);
+    let mut terminal = Terminal::new(TestBackend::new(160, 44)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    assert!(app.history_area.y > app.tree_area.y);
+    assert_eq!(app.history_area.x, app.tree_area.x);
+    assert!(app.preview_area.x > app.history_area.x);
+    assert!(app.tree_area.height.abs_diff(app.history_area.height) <= 1);
+    app.config.history.enabled = false;
+    terminal.draw(|f| app.draw(f)).unwrap();
+    assert_eq!(app.history_area, Rect::default());
+    app.config.history.enabled = true;
+    app.config.compact.mode = crate::config::CompactMode::Never;
+    app.focus = Focus::History;
+    let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    assert!(app.history_area.height > 0);
+    assert_eq!(app.tree_area.height, 0);
+}
+
+#[test]
+fn relative_hint_labels_map_back_to_each_visible_row() {
+    for count in [0_usize, 1, 14, 40, 400] {
+        for origin in [0, count / 2, count.saturating_sub(1)] {
+            let hints = JumpHints {
+                offset: 7,
+                count,
+                origin,
+                labels: (0..count).map(|i| hint(i, count)).collect(),
+            };
+            assert_eq!(hints.row(count), None);
+            assert_eq!(hints.label(6), "");
+            assert_eq!(hints.label(7 + count), "");
+            for index in 0..count {
+                let row = hints.row(index).unwrap();
+                assert_eq!(hints.label(row), hint(index, count));
+            }
+        }
+    }
+}
+
+#[test]
+fn relative_hints_restart_after_selection_and_freeze_during_entry() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.height = 6;
+    assert!(!app.activate_hint(3));
+    assert_eq!(app.selected, 3);
+    assert_eq!(app.jump_hints().label(3), "0");
+    assert_eq!(app.jump_hints().label(4), "1");
+    assert_eq!(app.jump_hints().label(0), "3");
+    app.activate_hint(1);
+    assert_eq!(app.selected, 4);
+    app.activate_hint(1);
+    assert_eq!(app.selected, 5);
+    app.activate_hint(1);
+    assert_eq!(app.selected, 0);
+
+    app.selected = 1;
+    app.begin_jump(String::new());
+    // A viewport resize must not change the targets of an unfinished hint.
+    app.height = 2;
+    app.offset = 2;
+    assert_eq!(app.jump_hints().label(2), "1");
+    assert_eq!(app.jump_hints().row(1), Some(2));
+    app.activate_hint(1);
+    assert_eq!(app.selected, 2);
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(app.jump_hints().count, 2);
+    assert_eq!(app.jump_hints().label(2), "0");
+}
+
+#[test]
+fn project_navigation_skips_children_wraps_and_respects_filters() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        sort: Sort::Name,
+        ..tree()
+    });
+    app.panes = panes();
+    for (i, name) in ["alpha", "beta", "gamma"].into_iter().enumerate() {
+        app.panes[i].session = format!("${i}");
+        app.panes[i].session_name = name.into();
+        app.panes[i].window = format!("@{i}");
+    }
+    app.rebuild();
+    app.height = 2;
+    app.selected = 2; // A pane inside alpha.
+    app.move_project(1);
+    assert_eq!(app.selected, 3);
+    assert_eq!(app.rows[app.selected].label, "beta");
+    assert!((app.offset..app.offset + app.height).contains(&app.selected));
+
+    app.selected = 5; // A pane inside beta; reverse skips beta's own header.
+    app.move_project(-1);
+    assert_eq!(app.selected, 0);
+    app.move_project(-1);
+    assert_eq!(app.rows[app.selected].label, "gamma");
+    app.move_project(1);
+    assert_eq!(app.selected, 0);
+
+    app.query = "beta".into();
+    app.rebuild();
+    app.selected = 2;
+    app.move_project(1);
+    assert_eq!(app.selected, 0);
+    assert_eq!(app.rows[app.selected].label, "beta");
+    app.move_project(-1);
+    assert_eq!(app.selected, 0);
+
+    app.query.clear();
+    app.all_branches(false);
+    app.selected = 0;
+    app.move_project(1);
+    assert_eq!(app.rows[app.selected].label, "beta");
+
+    app.query = "no matching project".into();
+    app.rebuild();
+    app.move_project(1);
+    app.move_project(-1);
+    assert!(app.rows.is_empty());
+    assert_eq!(app.selected, 0);
+}
+
+#[test]
+fn hints_select_with_confirmation_and_open_only_when_disabled() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        relative_jumps: false,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.height = 2;
+    app.offset = 2;
+    app.begin_jump("a".into());
+    assert!(!app.activate_hint(1));
+    assert_eq!(app.selected, 3);
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(
+        app.rows[app.selected].target(&app.panes),
+        Some(app.panes[1].location())
+    );
+
+    // A digit outside the viewport cannot select an offscreen row.
+    assert!(!app.activate_hint(2));
+    assert_eq!(app.selected, 3);
+
+    app.config.confirm_jumps = false;
+    assert!(app.activate_hint(0));
+    assert_eq!(app.selected_target(), Some(app.panes[0].location()));
+    assert_eq!(app.selected, 2);
+}
+
+#[test]
+fn jump_hints_skip_commands_and_stay_unique_on_tall_terminals() {
+    assert_eq!(hint(10, 44), "aa");
+    assert_eq!(hint(17, 44), "ah");
+    assert_eq!(hint(36, 44), "ia");
+    for height in [44, 400, 1000] {
+        let labels: Vec<_> = (0..height).map(|i| hint(i, height)).collect();
+        assert_eq!(labels.iter().collect::<HashSet<_>>().len(), height);
+        for label in &labels[10..] {
+            assert!(!"bcdfghjklqrtvx".contains(label.chars().next().unwrap()));
+            assert_eq!(label.len(), labels[10].len());
+        }
+    }
+}
+
+#[test]
+fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
+    let mut app = App::new(tree());
+    app.panes = panes();
+    app.panes[0].agents.push(crate::codex::Agent {
+        question_pending: false,
+        provider: Provider::Codex,
+        title: "Build the dashboard".into(),
+        pid: 42,
+        session_id: "thread".into(),
+        state: State::Input,
+        detail: String::new(),
+        updated_ms: 0,
+        source: "hook".into(),
+        cwd: String::new(),
+    });
+    app.rebuild();
+    assert_eq!(app.rows.len(), 2);
+    assert!(app.rows.iter().all(|r| r.kind != Kind::Pane));
+    app.move_by(1);
+    assert!(app.rows[app.selected].kind == Kind::Window);
+    app.branch(true);
+    assert_eq!(app.rows.len(), 3);
+    assert!(app.rows[2].kind == Kind::Pane);
+}
+
+#[test]
+fn session_shows_each_status_in_tab_pane_and_process_order() {
+    let mut app = App::new(Config {
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = panes();
+    for (pane, pid, provider, state) in [
+        (0, 30, "omp", State::Input),
+        (0, 20, "codex", State::Running),
+        (1, 40, "codex", State::Input),
+        (2, 50, "omp", State::Input),
+    ] {
+        app.panes[pane].agents.push(crate::codex::Agent {
+            question_pending: false,
+            provider: Provider::parse(provider).unwrap(),
+            title: "Task".into(),
+            pid,
+            session_id: pid.to_string(),
+            state,
+            detail: String::new(),
+            updated_ms: 0,
+            source: "hook".into(),
+            cwd: String::new(),
+        });
+    }
+    app.panes.reverse();
+    app.rebuild();
+    let line = summary(
+        &app.rows[0],
+        &app.panes,
+        &app.unplaced,
+        &app.teams.machines,
+        &app.icons,
+        &app.large_icons,
+    );
+    assert_eq!(line.to_string(), "▶ ? ? ? ");
+    assert_eq!(line.spans[0].style.fg, Some(GREEN));
+    assert!(
+        line.spans[1..]
+            .iter()
+            .all(|span| span.style.fg == Some(YELLOW))
+    );
+    // Tabs still identify their agents beside the title.
+    assert!(
+        summary(
+            &app.rows[1],
+            &app.panes,
+            &app.unplaced,
+            &app.teams.machines,
+            &app.icons,
+            &app.large_icons
+        )
+        .to_string()
+        .contains("Codex")
+    );
+}
+
+#[test]
+fn expanded_tree_includes_every_session_window_and_pane() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    assert_eq!(app.rows.len(), 6);
+    assert_eq!(
+        app.rows[3].target(&app.panes),
+        Some(app.panes[1].location())
+    );
+    app.all_branches(false);
+    assert_eq!(app.rows.len(), 1);
+    app.branch(true);
+    assert_eq!(app.rows.len(), 3);
+}
+#[test]
+fn finished_one_time_schedules_fold_under_a_browsable_group() {
+    let mut app = App::new(tree());
+    let record =
+        |id: &str, cron: Option<&str>, at: Option<&str>, claimed: bool| crate::scheduling::Record {
+            schedule: crate::scheduling::Schedule {
+                id: id.into(),
+                cron: cron.map(Into::into),
+                at: at.map(Into::into),
+                timezone: None,
+                enabled: !claimed,
+                provider: "claude".into(),
+                session_id: None,
+                session_file: None,
+                reuse: false,
+                cwd: "/tmp".into(),
+                tmux_session: "master".into(),
+                prompt: "prompt".into(),
+                master: false,
+                guard: None,
+                source: None,
+                plugin: None,
+            },
+            created_minute: 0,
+            last_claimed_minute: None,
+            last_claimed_at: claimed.then(|| at.unwrap().into()),
+            last_outcome: None,
+            recovery_needed: false,
+            conversation: None,
+        };
+    app.schedules = vec![
+        record("daily", Some("0 9 * * *"), None, false),
+        record("done", None, Some("2020-01-01T00:00:00Z"), true),
+        record("later", None, Some("2999-01-01T00:00:00Z"), false),
+    ];
+    app.rebuild();
+    let keys = |app: &App| app.rows.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+    let group = format!("{}{PAST_SCHEDULES}", keys(&app)[0]);
+    assert_eq!(
+        keys(&app)[1..],
+        ["cron:daily", "cron:later", group.as_str()]
+    );
+    assert_eq!(app.rows[3].label, "Past schedules (1)");
+    // A new agent from a schedule, or the group of past ones, starts in
+    // the schedule's project and folder.
+    for selected in [1, 3] {
+        app.selected = selected;
+        assert_eq!(
+            app.launch_place(),
+            Some(("master".to_owned(), "/tmp".to_owned()))
+        );
+    }
+
+    app.selected = 3;
+    app.branch(true);
+    assert_eq!(keys(&app)[4], "cron:done");
+    assert_eq!(app.rows[4].parent.as_deref(), Some(group.as_str()));
+    app.selected = 4;
+    app.branch(false);
+    assert_eq!(app.selected, 3);
+    assert_eq!(app.rows.len(), 4);
+    app.branch(true);
+    assert_eq!(app.rows.len(), 5);
+    app.branch(false);
+    assert_eq!(app.rows.len(), 4);
+
+    app.query = "done".into();
+    app.rebuild();
+    assert_eq!(keys(&app)[1..], [group.as_str(), "cron:done"]);
+}
+#[test]
+fn searching_opens_ancestors_and_keeps_the_matching_pane() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Sessions,
+        ..tree()
+    });
+    app.panes = panes();
+    app.query = "%1".into();
+    app.rebuild();
+    assert_eq!(app.rows.len(), 3);
+    assert_eq!(
+        app.rows[2].target(&app.panes),
+        Some(app.panes[1].location())
+    );
+}
+#[test]
+fn native_agents_are_individually_selectable_with_default_tab_expansion() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Tabs,
+        ..tree()
+    });
+    let mut agents = panes();
+    for (index, pane) in agents.iter_mut().enumerate() {
+        pane.managed_project = Some("project".into());
+        pane.window = "@20".into();
+        pane.window_name = "Agents".into();
+        pane.window_index = 0;
+        pane.index = index as u32;
+    }
+    app.panes = agents;
+    app.rebuild();
+    for pane in &app.panes {
+        assert!(app.rows.iter().any(|row| {
+            row.kind == Kind::Pane && row.target(&app.panes) == Some(pane.location())
+        }));
+    }
+    let session = app
+        .rows
+        .iter()
+        .find(|row| row.kind == Kind::Session)
+        .unwrap();
+    assert_eq!(
+        session.target(&app.panes),
+        Some(TerminalRef::new("test,1".into(), "$1".into()))
+    );
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Window)
+        .unwrap();
+    let window = app.rows[app.selected].key.clone();
+    assert!(app.is_expanded(&window));
+    app.branch(false);
+    assert!(!app.is_expanded(&window));
+    assert!(
+        !app.rows
+            .iter()
+            .any(|row| row.parent.as_ref() == Some(&window))
+    );
+    app.branch(true);
+    assert!(app.is_expanded(&window));
+    assert!(
+        app.rows
+            .iter()
+            .any(|row| row.kind == Kind::Pane && row.parent.as_ref() == Some(&window))
+    );
+}
+
+#[test]
+fn origin_selects_the_most_specific_visible_row_of_its_exact_pane() {
+    for (expand, kind) in [
+        (Expand::Sessions, Kind::Session),
+        (Expand::Tabs, Kind::Window),
+        (Expand::Panes, Kind::Pane),
+    ] {
+        let mut app = App::new(Config {
+            view: View::All,
+            expand,
+            ..tree()
+        });
+        app.panes = panes();
+        app.rebuild();
+        let row = &app.rows[app.origin_row("$1", "%1").unwrap()];
+        assert!(row.kind == kind);
+        assert!(row.members.contains(&1));
+        if kind == Kind::Pane {
+            assert_eq!(row.target(&app.panes), Some(app.panes[1].location()));
+        }
+        assert_eq!(app.origin_row("$2", "%1"), None);
+        assert_eq!(app.origin_row("$1", "%9"), None);
+    }
+}
+
+#[test]
+fn originating_project_without_agents_keeps_a_selectable_header() {
+    let mut app = App::new(tree());
+    assert_ne!(app.config.view, View::All);
+    app.panes = panes();
+    app.rebuild();
+    assert!(app.rows.is_empty());
+    app.origin_project = Some("project".into());
+    app.rebuild();
+    assert_eq!(app.rows.len(), 1);
+    assert!(app.rows[0].kind == Kind::Session && app.rows[0].label == "project");
+    assert_eq!(app.rows[0].pane, Some(0));
+    app.query = "elsewhere".into();
+    app.rebuild();
+    assert!(app.rows.is_empty());
+}
+
+#[test]
+fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
+    let mut app = App::new(tree());
+    app.panes = tracked_panes();
+    let dir = crate::test_support::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    std::fs::create_dir_all(cwd.join(".git")).unwrap();
+    let other = dir.path().join("elsewhere");
+    std::fs::create_dir(&other).unwrap();
+    let agent = |pid, cwd: &std::path::Path, state| crate::codex::Agent {
+        provider: Provider::Claude,
+        title: format!("Plain terminal {pid}"),
+        pid,
+        session_id: String::new(),
+        state,
+        question_pending: false,
+        detail: "Ready".into(),
+        updated_ms: 0,
+        source: "hook".into(),
+        cwd: cwd.to_string_lossy().into_owned(),
+    };
+    app.unplaced = vec![
+        Discovered::outside_tmux(agent(901, &cwd, State::Input)),
+        Discovered::outside_tmux(agent(902, &other, State::Running)),
+    ];
+    app.rebuild();
+    let project = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Session && row.label == "project")
+        .unwrap();
+    // The tmux session of the same name gains the agent beside its panes.
+    assert!(app.rows[project].pane.is_some());
+    assert_eq!(app.rows[project].agents, vec![0]);
+    let child = app
+        .rows
+        .iter()
+        .position(|row| row.hostless() == Some(0))
+        .unwrap();
+    assert_eq!(
+        app.rows[child].parent.as_deref(),
+        Some(app.rows[project].key.as_str())
+    );
+    assert_eq!(app.rows[child].label, "Plain terminal 901");
+    assert_eq!(app.rows[child].target(&app.panes), None);
+    assert_eq!(app.rows[child].rename_target(&app.panes), None);
+    assert!(
+        summary(
+            &app.rows[child],
+            &app.panes,
+            &app.unplaced,
+            &app.teams.machines,
+            &app.icons,
+            &[None, None]
+        )
+        .to_string()
+        .contains(app.icons.state(State::Input))
+    );
+    // A project with no tmux session gets a header of its own.
+    let elsewhere = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Session && row.label == "elsewhere")
+        .unwrap();
+    assert_eq!(app.rows[elsewhere].pane, None);
+    assert_eq!(app.rows[elsewhere].agents, vec![1]);
+    app.selected = child;
+    assert_eq!(
+        app.selected_hostless().map(|found| found.agent.pid),
+        Some(901)
+    );
+    assert!(app.selected_pane().is_none());
+    let screen = rendered(&mut app, 160, 30);
+    assert!(screen.contains("Runs outside tmux"), "{screen}");
+    app.query = "elsewhere".into();
+    app.rebuild();
+    assert!(app.rows.iter().all(|row| row.hostless() != Some(0)));
+    assert!(app.rows.iter().any(|row| row.hostless() == Some(1)));
+}
+
+/// A machine agent as the worker lists it: pid 0, no host pane, and its
+/// wrapped keys, with `machine`.
+fn machine_value(inner_pid: u32, state: &str, machine_state: &str) -> serde_json::Value {
+    let inner = muxscope_protocol::process_key("boot", "claude", inner_pid, "1");
+    serde_json::json!({
+        "id": format!("a{inner_pid}"), "provider": "claude",
+        "title": format!("Machine task {inner_pid}"), "pid": 0, "session_id": "s",
+        "state": state, "question_pending": false, "detail": "", "updated_ms": 1,
+        "source": "hook", "cwd": "/home/me/.local/state/muxscope/machines/project/repo",
+        "project": "project", "pane": "", "window": "", "tmux_session_id": "",
+        "sessions": [],
+        "process_key": muxscope_protocol::machine_key("project", &inner).unwrap(),
+        "conversation_key": muxscope_protocol::machine_key(
+            "project",
+            &format!("{inner}-conversation"),
+        ),
+        "machine": {"name": "project", "state": machine_state, "pid": inner_pid,
+                    "pane": "%3", "window": "@1", "session": "$0", "host_pane": "%41"},
+    })
+}
+
+/// `value`, a machine entry, as another person's worker lists it to this
+/// one: its keys wrapped with their name, and `shared`.
+fn received_value(mut value: serde_json::Value, state: &str) -> serde_json::Value {
+    let wrap = |key: &serde_json::Value| {
+        muxscope_protocol::peer_key("georgi", key.as_str().unwrap()).unwrap()
+    };
+    let session = format!("s{}", value["machine"]["pid"]);
+    let inner: serde_json::Value = muxscope_protocol::machine_key(
+        "project",
+        &muxscope_protocol::serialized_key("conversation", &["claude", &session]),
+    )
+    .into();
+    value["process_key"] = wrap(&value["process_key"]).into();
+    value["conversation_key"] = wrap(&inner).into();
+    value["shared"] = serde_json::json!({"by": "Georgi", "person": "georgi",
+            "key": inner, "state": state});
+    // As the worker lists it: no path of the sharer's.
+    value.as_object_mut().unwrap().remove("cwd");
+    value
+}
+
+#[test]
+fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
+    let mut app = App::new(tree());
+    let mut panes = tracked_panes();
+    // This person's own machine project of the same name, shared with Ana.
+    let mut own = machine_value(170, "running", "running");
+    own["shares"] = serde_json::json!([{"id": "s-1", "person": "ana", "name": "Ana"}]);
+    let mut listed = vec![
+        own,
+        received_value(machine_value(171, "running", "running"), "linked"),
+    ];
+    let mut machines = crate::machines_ui::assign(&mut listed);
+    let mut ended = machine_value(160, "idle", "running");
+    ended["id"] = "history-1".into();
+    ended["exited"] = true.into();
+    ended["tab"] = "0: Agents".into();
+    for field in ["boot", "server", "tmux_session", "process_start"] {
+        ended[field] = "".into();
+    }
+    let mut recorded = vec![received_value(ended, "linked")];
+    machines.extend(crate::machines_ui::assign(&mut recorded));
+    app.unplaced = place_agents(&mut panes, &listed);
+    app.panes = panes;
+    app.teams = Teams::listed(&listed, &recorded);
+    app.teams.machines = machines;
+    let mut entry: crate::history::Entry = serde_json::from_value(recorded[0].clone()).unwrap();
+    entry.exited = true;
+    app.update_history(vec![entry]);
+    app.rebuild();
+
+    let row_of = |app: &App, label: &str| {
+        app.rows
+            .iter()
+            .position(|row| row.kind == Kind::Session && row.label == label)
+            .unwrap()
+    };
+    // The received agent is under its own project row, never this person's.
+    let own_project = row_of(&app, "project");
+    let received = row_of(&app, "project ⇄ Georgi");
+    assert_eq!(app.rows[own_project].agents, vec![0]);
+    assert_eq!(app.rows[received].agents, vec![1]);
+    let badge = |app: &App, row: usize| {
+        summary(
+            &app.rows[row],
+            &app.panes,
+            &app.unplaced,
+            &app.teams.machines,
+            &app.icons,
+            &[None, None],
+        )
+        .to_string()
+    };
+    let (received_glyph, given_glyph) = (app.icons.get(Icon::Received), app.icons.get(Icon::Given));
+    let agent_row = |app: &App, index: usize| {
+        app.rows
+            .iter()
+            .position(|row| row.hostless() == Some(index))
+            .unwrap()
+    };
+    let mine = badge(&app, agent_row(&app, 0));
+    assert!(mine.contains(&format!("{given_glyph}1")), "{mine}");
+    assert!(!mine.contains(received_glyph), "{mine}");
+    let theirs = badge(&app, agent_row(&app, 1));
+    assert!(theirs.contains(received_glyph), "{theirs}");
+    let screen = rendered(&mut app, 160, 30);
+    assert!(screen.contains("project ⇄ Georgi"), "{screen}");
+
+    // The preview names the sharer.
+    app.selected = agent_row(&app, 1);
+    let screen = rendered(&mut app, 160, 30);
+    assert!(screen.contains("shared by Georgi"), "{screen}");
+    assert!(
+        process_label(app.unplaced[1].agent.pid, listed[1]["process_key"].as_str())
+            .contains("georgi's machine project")
+    );
+
+    // What the sharer keeps says why.
+    for action in [
+        Action::Close,
+        Action::Stop,
+        Action::Rename,
+        Action::Keep,
+        Action::Absorb,
+        Action::TeamChoice,
+        Action::Schedule,
+        Action::Confirm,
+    ] {
+        let refusal = app.share_refusal(action);
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|text| text.contains("Georgi")),
+            "{action:?}: {refusal:?}"
+        );
+    }
+    // Everyone a project is shared with may start agents in it, and mute.
+    assert_eq!(app.share_refusal(Action::NewAgent), None);
+    assert_eq!(app.share_refusal(Action::Mute), None);
+    assert!(
+        app.share_refusal(Action::Confirm)
+            .unwrap()
+            .contains("run on their computer")
+    );
+    // This person's own agent is unaffected.
+    app.selected = agent_row(&app, 0);
+    assert_eq!(app.share_refusal(Action::Close), None);
+    // Tagged received agents count for the tagged actions.
+    app.tags.insert(app.rows[agent_row(&app, 1)].key.clone());
+    assert!(app.share_refusal(Action::Stop).is_some());
+    app.tags.clear();
+    app.selected = received;
+    assert!(
+        app.share_refusal(Action::Confirm)
+            .unwrap()
+            .contains("no session here")
+    );
+
+    // An ended conversation resumes, unless the sharer cannot be reached.
+    app.focus = Focus::History;
+    app.history_selected = 0;
+    assert_eq!(app.share_refusal(Action::Confirm), None);
+    assert!(app.share_refusal(Action::Close).is_some());
+    for machine in app.teams.machines.values_mut() {
+        if let Some(shared) = machine.shared.as_mut() {
+            shared.state = muxscope_protocol::SharedState::Unreachable;
+        }
+    }
+    assert!(
+        app.share_refusal(Action::Confirm)
+            .unwrap()
+            .contains("not reachable")
+    );
+
+    // A share refusal from the worker shows its sentence.
+    app.error = "worker error: share_none: nobody called x".into();
+    let screen = rendered(&mut app, 160, 30);
+    assert!(
+        screen.contains("This is not shared with you, or no longer."),
+        "{screen}"
+    );
+}
+
+#[test]
+fn machine_agents_join_their_project_apart_from_every_host_pane() {
+    let mut app = App::new(tree());
+    let mut panes = tracked_panes();
+    let host_agents: Vec<usize> = panes.iter().map(|pane| pane.agents.len()).collect();
+    // Both machine agents have pid 0 and no pane; a host pane with an empty
+    // ID or PID 0 must not take them.
+    panes[0].id.clear();
+    let mut listed = vec![
+        machine_value(170, "running", "running"),
+        machine_value(171, "idle", "stopped"),
+    ];
+    let mut machines = crate::machines_ui::assign(&mut listed);
+    let mut recorded = vec![serde_json::json!({
+        "id": "history-1", "boot": "", "server": "", "pane": "", "tmux_session": "",
+        "provider": "claude", "pid": 0, "process_start": "", "session_id": "old",
+        // A stopped machine's entries, from the host's copy, have no detail.
+        "state": "idle", "updated_ms": 1, "title": "Ended in machine",
+        "project": "project", "tab": "0: Agents", "exited": true,
+        "process_key": muxscope_protocol::machine_key(
+            "project",
+            &muxscope_protocol::process_key("boot", "claude", 160, "1"),
+        ),
+        "machine": {"name": "project", "state": "running", "pid": 160},
+    })];
+    machines.extend(crate::machines_ui::assign(&mut recorded));
+    app.unplaced = place_agents(&mut panes, &listed);
+    assert_eq!(
+        panes
+            .iter()
+            .map(|pane| pane.agents.len())
+            .collect::<Vec<_>>(),
+        host_agents
+    );
+    app.panes = panes;
+    app.teams = Teams::listed(&listed, &recorded);
+    app.teams.machines = machines;
+    let mut entry: crate::history::Entry = serde_json::from_value(recorded[0].clone()).unwrap();
+    entry.exited = true;
+    app.update_history(vec![entry]);
+    app.rebuild();
+
+    let project = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Session && row.label == "project")
+        .unwrap();
+    assert_eq!(app.rows[project].agents, vec![0, 1]);
+    let rows: Vec<usize> = (0..2)
+        .map(|index| {
+            app.rows
+                .iter()
+                .position(|row| row.hostless() == Some(index))
+                .unwrap()
+        })
+        .collect();
+    assert_ne!(app.rows[rows[0]].key, app.rows[rows[1]].key);
+    for (index, &row) in rows.iter().enumerate() {
+        assert_eq!(
+            app.rows[row].parent.as_deref(),
+            Some(app.rows[project].key.as_str())
+        );
+        assert_eq!(app.rows[row].target(&app.panes), None);
+        app.selected = row;
+        assert_eq!(
+            app.selected_machine().map(|machine| &machine.process_key),
+            listed[index]["process_key"]
+                .as_str()
+                .map(str::to_owned)
+                .as_ref()
+        );
+        // Each names its own conversation, not another machine agent's.
+        assert_eq!(
+            app.name_subject().map(|(key, _)| key),
+            listed[index]["conversation_key"]
+                .as_str()
+                .map(str::to_owned)
+        );
+    }
+    // The running one shows its state, the stopped one that it is stopped,
+    // both with the machine badge, as does their project.
+    let badge = |row: usize| {
+        summary(
+            &app.rows[row],
+            &app.panes,
+            &app.unplaced,
+            &app.teams.machines,
+            &app.icons,
+            &[None, None],
+        )
+    };
+    let machine = app.icons.get(Icon::Machine);
+    let running = badge(rows[0]).to_string();
+    assert!(running.contains(machine), "{running}");
+    assert!(
+        running.contains(app.icons.state(State::Running)),
+        "{running}"
+    );
+    let stopped = badge(rows[1]);
+    assert!(stopped.to_string().contains(app.icons.get(Icon::Stopped)));
+    assert!(!stopped.to_string().contains(app.icons.state(State::Idle)));
+    assert!(
+        stopped
+            .spans
+            .iter()
+            .any(|span| span.content.contains(app.icons.get(Icon::Stopped))
+                && span.style.fg == Some(MUTED))
+    );
+    assert!(badge(project).to_string().contains(machine));
+    assert!(app.row_has_machine(&app.rows[project]));
+
+    // The ended conversation is in the history, never at a host tab.
+    assert!(app.rows.iter().all(|row| row.archive.is_none()));
+    assert!(archive_location(&app.history[0], &app.panes, &app.server).is_none());
+    assert_eq!(
+        app.conversation(&app.history[0]),
+        app.teams.machines[&app.history[0].pid].conversation_key
+    );
+
+    // Gone from the listing, its entry is exited before the machine's history says so.
+    let exited: Vec<bool> = machine_entries_exited(&recorded, &listed)
+        .map(|(_, exited)| exited)
+        .collect();
+    assert_eq!(exited, [true]);
+    let mut still = recorded.clone();
+    still[0]["exited"] = false.into();
+    still[0]["process_key"] = listed[0]["process_key"].clone();
+    let exited: Vec<bool> = machine_entries_exited(&still, &listed)
+        .map(|(_, e)| e)
+        .collect();
+    assert_eq!(exited, [false]);
+    still[0]["machine"] = serde_json::Value::Null;
+    still[0]["process_key"] = "muxscope:process:v1/elsewhere".into();
+    let exited: Vec<bool> = machine_entries_exited(&still, &listed)
+        .map(|(_, e)| e)
+        .collect();
+    assert_eq!(
+        exited,
+        [false],
+        "a host entry is the worker's to call exited"
+    );
+
+    // A live machine agent's history entry names its machine as its server,
+    // and is still the live agent, never an exited one.
+    let mut live = app.history[0].clone();
+    live.exited = false;
+    live.pid = app.unplaced[0].agent.pid;
+    live.server = "muxscope-machine:project".into();
+    let label = app.history_label(&live, false);
+    assert!(
+        !label.contains("(exited)") && label.contains("Machine task 170"),
+        "{label}"
+    );
+
+    // The preview names the machine; typing in it is not offered.
+    app.selected = rows[0];
+    let screen = rendered(&mut app, 160, 30);
+    assert!(screen.contains("machine project"), "{screen}");
+    assert!(!screen.contains("Runs outside tmux"), "{screen}");
+    assert!(machine_typing(&app.config.keys).contains("not in machines yet"));
+    assert_eq!(
+        process_label(app.unplaced[0].agent.pid, listed[0]["process_key"].as_str()),
+        "in machine project"
+    );
+    assert_eq!(process_label(4242, None), "PID 4242");
+
+    // A refusal shows its sentence, not its code.
+    app.error = "machine_stopped: The machine project is stopped.".into();
+    let screen = rendered(&mut app, 160, 30);
+    assert!(
+        screen.contains("The machine project is stopped."),
+        "{screen}"
+    );
+    assert!(!screen.contains("machine_stopped"), "{screen}");
+
+    // A new session never starts in a machine conversation's folder.
+    app.history[0].cwd = "/srv/project".into();
+    app.focus = Focus::History;
+    app.history_selected = app
+        .history_rows
+        .iter()
+        .position(|&index| index == 0)
+        .unwrap();
+    assert_eq!(
+        app.selected_entry().map(|entry| entry.pid),
+        Some(app.history[0].pid)
+    );
+    assert_eq!(app.session_cwd(), None);
+
+    // Deleting it goes only as the worker's plan, which deletes it in the machine.
+    let deletion = Deletion::new(
+        &app.server,
+        Vec::new(),
+        &app.panes,
+        vec![app.history[0].clone()],
+    )
+    .unwrap();
+    let refused = deletion_request(&deletion, None).unwrap_err().to_string();
+    assert!(refused.contains("inside its machine"), "{refused}");
+    // The worker's plan, as it answers plan_history_deletion for a machine's.
+    let planned = serde_json::json!({
+        "plan": {"machine": "project", "inner": {"entries": [], "opaque": 1},
+                 "host": serde_json::to_value(&deletion).unwrap()},
+        "topics": [], "conversation_key": "k",
+    });
+    let (shown, plan) = machine_deletion(&planned, &app.history[0]).unwrap();
+    assert_eq!(shown.entries[0].0.pid, app.history[0].pid);
+    assert_eq!(
+        plan, planned["plan"],
+        "the plan goes back exactly as planned"
+    );
+    assert!(
+        machine_deletion(
+            &serde_json::json!({"plan": {"machine": "project"}}),
+            &app.history[0]
+        )
+        .is_err()
+    );
+    let (method, arguments) = deletion_request(&shown, Some(&plan)).unwrap();
+    assert_eq!((method, &arguments["plan"]), ("delete_history", &plan));
+}
+
+#[test]
+fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place() {
+    let receipt = serde_json::json!({
+        "machine": {"name": "project", "state": "running"},
+        "process_key": "muxscope:machine:v1/7:project/5:inner",
+        "server_key": "inside,9", "target": "$9:@9.%9", "pane": "%9",
+    });
+    let mut asked = None;
+    let opened = restored(&receipt, |key| {
+        asked = Some(key.to_owned());
+        Ok(TerminalRef::new("host,1".into(), "$1:@2.%3".into()))
+    })
+    .unwrap();
+    assert_eq!(
+        asked.as_deref(),
+        Some("muxscope:machine:v1/7:project/5:inner")
+    );
+    assert_eq!(
+        (opened.server.as_str(), opened.target.as_str()),
+        ("host,1", "$1:@2.%3")
+    );
+    let host = restored(
+        &serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"}),
+        |_| panic!("a host conversation never opens through a machine"),
+    )
+    .unwrap();
+    assert_eq!(host.target, "$1:@1.%1");
+
+    // Resumed but not listed yet: the host attach pane its receipt names.
+    let unlisted = serde_json::json!({
+        "machine": {"name": "project", "target": "$9:@9.%9"},
+        "process_key": null, "server_key": "host,1", "target": "$1:@2.%41",
+    });
+    let opened = restored(&unlisted, |_| panic!("no key to focus")).unwrap();
+    assert_eq!(opened.target, "$1:@2.%41");
+    let detached = serde_json::json!({
+        "machine": {"name": "project"}, "process_key": null,
+        "server_key": "", "target": "",
+    });
+    assert!(restored(&detached, |_| panic!("no key to focus")).is_err());
+}
+
+#[test]
+fn a_new_session_never_starts_in_a_machines_folder() {
+    let mut app = App::new(tree());
+    let mut panes = tracked_panes();
+    let state = muxscope_protocol::state_directory();
+    panes[0].cwd = state
+        .join("machines/project/project")
+        .to_string_lossy()
+        .into_owned();
+    app.panes = panes;
+    app.rebuild();
+    app.selected = app.rows.iter().position(|row| row.pane == Some(0)).unwrap();
+    assert!(
+        app.selected_pane()
+            .is_some_and(|pane| pane.cwd.contains("/machines/"))
+    );
+    assert_eq!(app.session_cwd(), None);
+    app.panes[0].cwd = "/srv/project".into();
+    assert_eq!(app.session_cwd().as_deref(), Some("/srv/project"));
+}
+
+#[test]
+fn single_native_agent_is_targeted_by_its_collapsed_tab() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Tabs,
+        ..tree()
+    });
+    let mut agent = panes().remove(0);
+    agent.managed_project = Some("project".into());
+    agent.window = "@20".into();
+    agent.window_name = "Agents".into();
+    agent.window_index = 0;
+    app.panes = vec![agent];
+    app.rebuild();
+    assert!(!app.rows.iter().any(|row| row.kind == Kind::Pane));
+    let window = app
+        .rows
+        .iter()
+        .find(|row| row.kind == Kind::Window)
+        .unwrap();
+    assert!(!app.is_expanded(&window.key));
+    assert_eq!(window.target(&app.panes), Some(app.panes[0].location()));
+    let mut second = app.panes[0].clone();
+    second.id = "%21".into();
+    second.index = 1;
+    app.panes.push(second);
+    app.rebuild();
+    assert_eq!(
+        app.rows.iter().filter(|row| row.kind == Kind::Pane).count(),
+        2
+    );
+    app.panes.pop();
+    app.rebuild();
+    assert!(!app.rows.iter().any(|row| row.kind == Kind::Pane));
+}
+
+#[test]
+fn managed_projects_group_with_manual_panes_without_broad_targets() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    let mut managed = app.panes[0].clone();
+    managed.session_name = "project".into();
+    managed.managed_project = Some("project".into());
+    managed.window = "@20".into();
+    managed.id = "%20".into();
+    app.panes.push(managed.clone());
+    managed.managed_project = Some("other".into());
+    managed.session = "$9".into();
+    managed.session_name = "other".into();
+    managed.window = "@21".into();
+    managed.id = "%21".into();
+    app.panes.push(managed);
+    app.rebuild();
+    let projects: Vec<_> = app
+        .rows
+        .iter()
+        .filter(|row| row.kind == Kind::Session)
+        .collect();
+    assert_eq!(
+        projects
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["other", "project"]
+    );
+    let project = projects.iter().find(|row| row.label == "project").unwrap();
+    assert_eq!(
+        project.members.iter().copied().collect::<HashSet<_>>(),
+        HashSet::from([0, 1, 2, 3])
+    );
+    assert_eq!(
+        project.target(&app.panes),
+        Some(TerminalRef::new("test,1".into(), "$1".into()))
+    );
+    assert_eq!(
+        project.rename_target(&app.panes),
+        project.target(&app.panes)
+    );
+    assert_eq!(
+        projects[0].target(&app.panes),
+        Some(TerminalRef::new("test,1".into(), "$9".into()))
+    );
+    assert!(app.rows.iter().any(
+        |row| row.kind == Kind::Pane && row.target(&app.panes) == Some(app.panes[3].location())
+    ));
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Session && row.label == "project")
+        .unwrap();
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("missing confirmation")
+    };
+    assert!(deletion.targets.iter().all(|(kind, _)| *kind == Kind::Pane));
+    assert!(Deletion::contains(&deletion.targets, &app.panes[3]));
+    assert!(!Deletion::contains(&deletion.targets, &app.panes[4]));
+}
+
+#[test]
+fn selection_survives_refresh_and_linked_windows_are_unique() {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.selected = 3;
+    let selected = app.rows[3].key.clone();
+    app.panes.reverse();
+    app.rebuild();
+    assert_eq!(app.rows[app.selected].key, selected);
+    let mut linked = app.panes[0].clone();
+    linked.session = "$2".into();
+    linked.session_name = "linked".into();
+    app.panes.push(linked);
+    app.rebuild();
+    let keys: HashSet<_> = app.rows.iter().map(|r| &r.key).collect();
+    assert_eq!(keys.len(), app.rows.len());
+}
+#[test]
+fn render_handles_small_and_wide_terminals() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Panes,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    for (w, h) in [(20, 5), (80, 24), (160, 40)] {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert_eq!(text.contains("Preview"), w >= 120);
+    }
+}
