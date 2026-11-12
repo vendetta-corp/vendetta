@@ -95,14 +95,14 @@ impl Active {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(runtime_file(tmux, "lock").ok()?)
+            .open(runtime_file(&tmux.socket, "lock").ok()?)
             .ok()?;
         lock.try_lock().ok()?;
-        let data = runtime_file(tmux, "display.json").ok()?;
+        let data = runtime_file(&tmux.socket, "display.json").ok()?;
         Some(Self {
             _lock: lock,
             panel: desktop::Panel::new(&data),
-            record: hyprland::record_path(tmux).ok()?,
+            record: hyprland::record_path(&tmux.socket).ok()?,
             data,
             connection: None,
             connection_read: Instant::now() - CONTROL,
@@ -196,7 +196,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
                 );
                 loaded = next;
             }
-            let wanted = loaded.hud.enabled && toggle::enabled(&tmux);
+            let wanted = loaded.hud.enabled && toggle::enabled(&tmux.socket);
             match (wanted, active.is_some()) {
                 (true, false) => {
                     // A panel opened again lists the agents afresh.

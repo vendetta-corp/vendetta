@@ -20,8 +20,8 @@ pub struct Record {
 pub struct Chooser(PathBuf);
 
 impl Chooser {
-    pub fn new(tmux: &Tmux, client: Option<&str>) -> Result<Self> {
-        let directory = runtime_file(tmux, "display.choosers")?;
+    pub fn new(socket: &Path, client: Option<&str>) -> Result<Self> {
+        let directory = runtime_file(socket, "display.choosers")?;
         fs::create_dir_all(&directory)?;
         let pid = std::process::id();
         let record = Record {

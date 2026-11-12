@@ -4,21 +4,16 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use muxscope_ui_common::visibility::{Record, live_records};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub use muxscope_ui_common::visibility::Chooser;
 
-/// The shared runtime files of the user's hosts at `socket`.
-pub fn runtime_file(socket: &Path, extension: &str) -> Result<PathBuf> {
-    muxscope_ui_common::runtime::runtime_file(
-        &muxscope_ui_common::tmux::Tmux::new(socket),
-        extension,
-    )
-}
+pub use muxscope_ui_common::runtime::runtime_file;
 
-/// Advertise this full chooser to the desktop panel and the worker.
+/// Advertise this full chooser to the desktop panel and the worker, in a file
+/// named for the user's hosts at `socket`.
 pub fn advertise(socket: &Path, viewport: Option<&str>) -> Result<Chooser> {
-    Chooser::new(&muxscope_ui_common::tmux::Tmux::new(socket), viewport)
+    Chooser::new(socket, viewport)
 }
 
 fn active_pane<'a>(viewports: &'a [Viewport], id: &str) -> Result<(&'a str, &'a str)> {
@@ -84,7 +79,7 @@ pub(crate) fn forward_master(hosts: &Hosts, viewport: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, path::PathBuf};
 
     fn current_record(tty: PathBuf) -> Record {
         let pid = std::process::id();
