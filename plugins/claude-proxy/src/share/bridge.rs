@@ -21,9 +21,15 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 /// How long a stopped server has before SIGKILL.
 const GRACE: Duration = Duration::from_secs(5);
 
-pub fn serve(stream: UnixStream, server: &Server, cwd: &Path) -> Result<()> {
+/// `started` hears whether a stdio server started, for the admin's picker.
+pub fn serve(
+    stream: UnixStream,
+    server: &Server,
+    cwd: &Path,
+    started: &dyn Fn(bool),
+) -> Result<()> {
     match server.transport {
-        Transport::Stdio => stdio(stream, server, cwd),
+        Transport::Stdio => stdio(stream, server, cwd, started),
         Transport::Http => http(stream, server),
         Transport::Sse => bail!("{}: SSE servers are not shared", server.name),
     }
@@ -45,7 +51,7 @@ fn signal_group(pid: u32, signal: i32) {
     }
 }
 
-fn stdio(stream: UnixStream, server: &Server, cwd: &Path) -> Result<()> {
+fn stdio(stream: UnixStream, server: &Server, cwd: &Path, started: &dyn Fn(bool)) -> Result<()> {
     let definition = &server.definition;
     let program = definition["command"]
         .as_str()
@@ -73,9 +79,22 @@ fn stdio(stream: UnixStream, server: &Server, cwd: &Path) -> Result<()> {
     if let Some(root) = &server.root {
         command.env("CLAUDE_PLUGIN_ROOT", root);
     }
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("{}: start the server", server.name))?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            // The target hears only that it would not start; the cause stays
+            // in this log.
+            started(false);
+            let mut line = json!({"jsonrpc": "2.0", "method": muxscope_protocol::MCP_START_FAILED,
+                "params": {"server": server.name}})
+            .to_string();
+            line.push('\n');
+            let mut stream = &stream;
+            let _ = stream.write_all(line.as_bytes());
+            return Err(error).with_context(|| format!("{}: start the server", server.name));
+        }
+    };
+    started(true);
     let pid = child.id();
     let mut stdin = child.stdin.take().context("The server's stdin")?;
     let mut stdout = child.stdout.take().context("The server's stdout")?;
@@ -449,6 +468,35 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_would_not_start_says_only_that() {
+        let directory = tempfile::tempdir().unwrap();
+        let (client, served) = UnixStream::pair().unwrap();
+        let stand = server(
+            Transport::Stdio,
+            json!({"command": "/nonexistent/stand-SECRET-PATH"}),
+        );
+        let said = std::sync::Mutex::new(None);
+        let error = serve(served, &stand, directory.path(), &|ok| {
+            *said.lock().unwrap() = Some(ok)
+        })
+        .unwrap_err();
+        assert_eq!(*said.lock().unwrap(), Some(false));
+        assert!(
+            format!("{error:#}").contains("start the server"),
+            "{error:#}"
+        );
+        let mut line = String::new();
+        BufReader::new(client).read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["method"], muxscope_protocol::MCP_START_FAILED);
+        assert_eq!(message["params"], json!({"server": "stand"}));
+        assert!(
+            !line.contains("SECRET"),
+            "the cause reached the target: {line}"
+        );
+    }
+
+    #[test]
     fn a_stdio_server_runs_with_its_environment_and_ends_with_the_client() {
         let directory = tempfile::tempdir().unwrap();
         let (client, served) = UnixStream::pair().unwrap();
@@ -459,7 +507,7 @@ mod tests {
         });
         let stand = server(Transport::Stdio, definition);
         let cwd = directory.path().to_path_buf();
-        let handle = thread::spawn(move || serve(served, &stand, &cwd));
+        let handle = thread::spawn(move || serve(served, &stand, &cwd, &|_| {}));
         let mut writer = client.try_clone().unwrap();
         writer
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
@@ -523,7 +571,7 @@ mod tests {
                    "headers": {"Authorization": "Bearer ADMIN"}}),
         );
         let (client, served) = UnixStream::pair().unwrap();
-        thread::spawn(move || serve(served, &stand, Path::new("/")));
+        thread::spawn(move || serve(served, &stand, Path::new("/"), &|_| {}));
         let mut writer = client.try_clone().unwrap();
         let mut reader = BufReader::new(client.try_clone().unwrap());
         writer
