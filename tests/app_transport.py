@@ -31,6 +31,8 @@ import sys
 import tempfile
 import time
 import zlib
+from fixtures.waiting import free_port  # noqa: E402
+from fixtures import waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -85,13 +87,7 @@ def png(size):
 
 
 def wait_for(predicate, description, timeout=20):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(.05)
-    raise AssertionError(description)
+    return waiting.wait(predicate, description, timeout, every=.05)
 
 
 class Client:
@@ -660,12 +656,6 @@ def owner_media(client, port):
     stream.close()
     print('PASS an owner photo is kept by content and its media URL streams byte ranges')
     return granted['url']
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
 
 
 def main():

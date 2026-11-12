@@ -12,7 +12,6 @@ for the app's server, reads the dialog and answers it:
 
 A client the worker does not supervise, as an agent's `muxscope agent`, is refused.
 """
-import http.server
 import json
 import os
 from pathlib import Path
@@ -20,11 +19,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
+from fixtures import anthropic_model  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -75,84 +74,27 @@ while True:
 '''
 
 
-def event(name, data):
-    return f'event: {name}\ndata: {json.dumps(data)}\n\n'.encode()
-
-
-class Model(http.server.BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
-
-    def log_message(self, *_):
-        pass
-
-    def reply(self, kind, body):
-        self.send_response(200)
-        self.send_header('content-type', kind)
-        self.send_header('content-length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        self.reply('application/json', b'{"data":[]}')
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers['content-length']))
-        if 'count_tokens' in self.path:
-            return self.reply('application/json', b'{"input_tokens":1}')
-        text = body.decode()
-        request = json.loads(text)
-        tool = None
-        answer = 'ok'
-        # The conversation grows, so the newest phase is checked first.
-        if TITLE_ASK in text or 'Write the title' in text:
-            answer = 'Synthetic approval fixture'
-        elif 'toolu_owned_again' in text:
-            answer = APPROVED_DONE
-        elif 'toolu_owned_approve' in text and 'approved this call from Muxscope' in text:
-            # As told: the same call again, unchanged.
-            tool = ('toolu_owned_again', 'Bash', APPROVE_CALL)
-        elif 'toolu_owned_approve' in text:
-            answer = 'SYNTHETIC APPROVE NOT TOLD'
-        elif APPROVE_PROMPT in text:
-            tool = ('toolu_owned_approve', 'Bash', APPROVE_CALL)
-        elif 'toolu_owned_decline' in text:
-            answer = DECLINED_DONE
-        elif DECLINE_PROMPT in text:
-            tool = ('toolu_owned_decline', 'Bash', DECLINE_CALL)
-        message = {'id': 'msg_owned', 'type': 'message', 'role': 'assistant',
-                   'model': 'claude-sonnet-4-5', 'stop_sequence': None,
-                   'usage': {'input_tokens': 1, 'output_tokens': 1}}
-        if not request.get('stream'):
-            return self.reply('application/json', json.dumps({
-                **message, 'content': [{'type': 'text', 'text': answer}], 'stop_reason': 'end_turn'}).encode())
-        if tool:
-            block = {'type': 'tool_use', 'id': tool[0], 'name': tool[1], 'input': {}}
-            delta = {'type': 'input_json_delta', 'partial_json': json.dumps(tool[2])}
-            stop = 'tool_use'
-        else:
-            block = {'type': 'text', 'text': ''}
-            delta = {'type': 'text_delta', 'text': answer}
-            stop = 'end_turn'
-        self.reply('text/event-stream', b''.join([
-            event('message_start', {'type': 'message_start', 'message': {
-                **message, 'content': [], 'stop_reason': None}}),
-            event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': block}),
-            event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': delta}),
-            event('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
-            event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
-                                    'usage': {'output_tokens': 1}}),
-            event('message_stop', {'type': 'message_stop'}),
-        ]))
-
-
-def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.2)
-    raise AssertionError(message() if callable(message) else message)
+def reply(text, request):
+    """What the stand-in model says to each request."""
+    tool = None
+    answer = 'ok'
+    # The conversation grows, so the newest phase is checked first.
+    if TITLE_ASK in text or 'Write the title' in text:
+        answer = 'Synthetic approval fixture'
+    elif 'toolu_owned_again' in text:
+        answer = APPROVED_DONE
+    elif 'toolu_owned_approve' in text and 'approved this call from Muxscope' in text:
+        # As told: the same call again, unchanged.
+        tool = ('toolu_owned_again', 'Bash', APPROVE_CALL)
+    elif 'toolu_owned_approve' in text:
+        answer = 'SYNTHETIC APPROVE NOT TOLD'
+    elif APPROVE_PROMPT in text:
+        tool = ('toolu_owned_approve', 'Bash', APPROVE_CALL)
+    elif 'toolu_owned_decline' in text:
+        answer = DECLINED_DONE
+    elif DECLINE_PROMPT in text:
+        tool = ('toolu_owned_decline', 'Bash', DECLINE_CALL)
+    return anthropic_model.tool(*tool) if tool else answer
 
 
 def main():
@@ -160,8 +102,7 @@ def main():
         print('SKIP claude is not installed')
         return
     root = Path(tempfile.mkdtemp(prefix='muxscope-claude-approval-'))
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
     try:
@@ -182,7 +123,7 @@ def main():
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
-                   ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
+                   ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(worker_config),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)

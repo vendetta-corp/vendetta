@@ -33,6 +33,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -134,16 +135,6 @@ def call(path, method, target, body=None, headers=None):
         return response.status, response.read()
     finally:
         connection.close()
-
-
-def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message() if callable(message) else message)
 
 
 def credentials(path, token, expires_ms):

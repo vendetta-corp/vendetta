@@ -10,7 +10,6 @@ shows the session's cost so far, which Claude records in its transcript only
 when the session stops, and for each limit window the highest reading, the
 cache's or the responses'. Nothing touches the terminal.
 """
-import http.server
 import json
 import os
 from pathlib import Path
@@ -19,11 +18,12 @@ import socket as unix
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import anthropic_model  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 # A synthetic subscription login: Claude reports limits only for one. The
@@ -52,65 +52,16 @@ def iso(seconds):
     return time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(seconds))
 
 
-def event(name, data):
-    return f'event: {name}\ndata: {json.dumps(data)}\n\n'.encode()
-
-
-class Model(http.server.BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
-
-    def log_message(self, *_):
-        pass
-
-    def reply(self, kind, body):
-        self.send_response(200)
-        self.send_header('content-type', kind)
-        self.send_header('content-length', str(len(body)))
-        for name, value in LIMITS.items():
-            self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        self.reply('application/json', b'{"data":[]}')
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers['content-length']))
-        if 'count_tokens' in self.path:
-            return self.reply('application/json', b'{"input_tokens":1}')
-        text = body.decode()
-        request = json.loads(text)
-        tool = None
-        answer = 'ok'
-        if PROMPT in text and 'Write a title' not in text and 'Write the title' not in text:
-            if 'toolu_owned_sleep' in text:
-                answer = DONE
-            else:
-                tool = ('toolu_owned_sleep', 'Bash', {'command': SLEEP, 'description': 'Owned fixture wait'})
-        message = {'id': f'msg_owned_{time.monotonic_ns()}', 'type': 'message', 'role': 'assistant',
-                   'model': 'claude-sonnet-4-5', 'stop_sequence': None,
-                   'usage': {'input_tokens': 1000, 'output_tokens': 100}}
-        if not request.get('stream'):
-            return self.reply('application/json', json.dumps({
-                **message, 'content': [{'type': 'text', 'text': answer}], 'stop_reason': 'end_turn'}).encode())
-        if tool:
-            block = {'type': 'tool_use', 'id': tool[0], 'name': tool[1], 'input': {}}
-            delta = {'type': 'input_json_delta', 'partial_json': json.dumps(tool[2])}
-            stop = 'tool_use'
+def reply(text, request):
+    """What the stand-in model says to each request."""
+    tool = None
+    answer = 'ok'
+    if PROMPT in text and 'Write a title' not in text and 'Write the title' not in text:
+        if 'toolu_owned_sleep' in text:
+            answer = DONE
         else:
-            block = {'type': 'text', 'text': ''}
-            delta = {'type': 'text_delta', 'text': answer}
-            stop = 'end_turn'
-        self.reply('text/event-stream', b''.join([
-            event('message_start', {'type': 'message_start', 'message': {
-                **message, 'content': [], 'stop_reason': None}}),
-            event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': block}),
-            event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': delta}),
-            event('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
-            event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
-                                    'usage': {'output_tokens': 100}}),
-            event('message_stop', {'type': 'message_stop'}),
-        ]))
+            tool = ('toolu_owned_sleep', 'Bash', {'command': SLEEP, 'description': 'Owned fixture wait'})
+    return anthropic_model.tool(*tool) if tool else answer
 
 
 class Control:
@@ -139,24 +90,12 @@ class Control:
         self.socket.close()
 
 
-def wait(predicate, message, timeout=30):
-    """Waits for predicate; message is a callable, so it shows the state at the timeout."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message())
-
-
 def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
     root = Path(tempfile.mkdtemp(prefix='muxscope-claude-usage-'))
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = anthropic_model.serve(reply, usage=(1000, 100), headers=LIMITS)
     socket = str(root / 'tmux.sock')
     control = None
     try:
@@ -181,7 +120,7 @@ def main():
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_OAUTH_TOKEN=TOKEN,
-                   ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
+                   ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(state), MUXSCOPE_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)

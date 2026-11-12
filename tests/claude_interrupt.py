@@ -11,7 +11,6 @@ typed in the terminal, Muxscope's runs again. A prompt held when Escape stops
 the tool joins its result and reads read; one held when Escape stops an answer
 reads dropped and never runs.
 """
-import http.server
 import json
 import os
 from pathlib import Path
@@ -24,6 +23,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
+from fixtures import anthropic_model  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -51,122 +52,57 @@ released = threading.Event()
 streaming = threading.Event()
 
 
-def event(name, data):
-    return f'event: {name}\ndata: {json.dumps(data)}\n\n'.encode()
-
-
-class Model(http.server.BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
-
-    def log_message(self, *_):
-        pass
-
-    def handle(self):
-        # An interrupted answer drops its connection mid-request.
-        try:
-            super().handle()
-        except ConnectionResetError:
-            pass
-
-    def reply(self, kind, body):
-        self.send_response(200)
-        self.send_header('content-type', kind)
-        self.send_header('content-length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        self.reply('application/json', b'{"data":[]}')
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers['content-length']))
-        if 'count_tokens' in self.path:
-            return self.reply('application/json', b'{"input_tokens":1}')
-        text = body.decode()
-        request = json.loads(text)
-        # The newest user message: Claude can append a system one after it.
-        last = json.dumps([message for message in request.get('messages', [])
-                           if message.get('role') == 'user'][-1:])
-        tool = None
-        if TITLE_ASK in text or 'Write the title' in text:
-            kinds.append('title')
-            answer = 'Synthetic interrupt fixture'
-        elif LATER in last:
-            kinds.append('later')
-            answer = LATER_REPLY
-        elif STREAMED in last:
-            kinds.append('streamed')
-            # Still answering when the owner presses Escape.
-            streaming.set()
-            released.wait(120)
-            return
-        elif DROPPED in last:
-            kinds.append('dropped')
-            answer = 'The dropped prompt ran.'
-        elif TYPED in last:
-            kinds.append('typed')
-            answer = TYPED_REPLY
-        elif ESCAPED_ID in last:
-            kinds.append('escaped-result')
-            answer = 'The slow tool finished, which Escape should have prevented.'
-        elif ESCAPED in last:
-            kinds.append('escaped')
-            tool = (ESCAPED_ID, 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'})
-            answer = ''
-        elif AFTER in last:
-            kinds.append('after')
-            answer = REPLY
-        elif TOOL_ID in last:
-            kinds.append('tool-result')
-            answer = 'The slow tool finished, which an interrupt should have prevented.'
-        elif WORKING in last:
-            kinds.append('working')
-            tool = (TOOL_ID, 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'})
-            answer = ''
-        elif THINKING in last:
-            kinds.append('thinking')
-            # The model is still answering when the interrupt comes.
-            answering.set()
-            released.wait(120)
-            return
-        else:
-            kinds.append('other')
-            answer = 'ok'
-        message = {'id': f'msg_{len(kinds)}', 'type': 'message', 'role': 'assistant',
-                   'model': 'claude-sonnet-4-5', 'stop_sequence': None,
-                   'usage': {'input_tokens': 1, 'output_tokens': 1}}
-        if not request.get('stream'):
-            return self.reply('application/json', json.dumps({
-                **message, 'content': [{'type': 'text', 'text': answer}], 'stop_reason': 'end_turn'}).encode())
-        if tool:
-            block = {'type': 'tool_use', 'id': tool[0], 'name': tool[1], 'input': {}}
-            delta = {'type': 'input_json_delta', 'partial_json': json.dumps(tool[2])}
-            stop = 'tool_use'
-        else:
-            block = {'type': 'text', 'text': ''}
-            delta = {'type': 'text_delta', 'text': answer}
-            stop = 'end_turn'
-        self.reply('text/event-stream', b''.join([
-            event('message_start', {'type': 'message_start', 'message': {
-                **message, 'content': [], 'stop_reason': None}}),
-            event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': block}),
-            event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': delta}),
-            event('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
-            event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
-                                    'usage': {'output_tokens': 1}}),
-            event('message_stop', {'type': 'message_stop'}),
-        ]))
-
-
-def wait(predicate, message, timeout=30):
-    """Waits for predicate; message is a callable, so it shows the state at the timeout."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message())
+def reply(text, request):
+    """What the stand-in model says to each request."""
+    # The newest user message: Claude can append a system one after it.
+    last = json.dumps([message for message in request.get('messages', [])
+                       if message.get('role') == 'user'][-1:])
+    tool = None
+    if TITLE_ASK in text or 'Write the title' in text:
+        kinds.append('title')
+        answer = 'Synthetic interrupt fixture'
+    elif LATER in last:
+        kinds.append('later')
+        answer = LATER_REPLY
+    elif STREAMED in last:
+        kinds.append('streamed')
+        # Still answering when the owner presses Escape.
+        streaming.set()
+        released.wait(120)
+        return
+    elif DROPPED in last:
+        kinds.append('dropped')
+        answer = 'The dropped prompt ran.'
+    elif TYPED in last:
+        kinds.append('typed')
+        answer = TYPED_REPLY
+    elif ESCAPED_ID in last:
+        kinds.append('escaped-result')
+        answer = 'The slow tool finished, which Escape should have prevented.'
+    elif ESCAPED in last:
+        kinds.append('escaped')
+        tool = (ESCAPED_ID, 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'})
+        answer = ''
+    elif AFTER in last:
+        kinds.append('after')
+        answer = REPLY
+    elif TOOL_ID in last:
+        kinds.append('tool-result')
+        answer = 'The slow tool finished, which an interrupt should have prevented.'
+    elif WORKING in last:
+        kinds.append('working')
+        tool = (TOOL_ID, 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'})
+        answer = ''
+    elif THINKING in last:
+        kinds.append('thinking')
+        # The model is still answering when the interrupt comes.
+        answering.set()
+        released.wait(120)
+        return
+    else:
+        kinds.append('other')
+        answer = 'ok'
+    return anthropic_model.tool(*tool) if tool else answer
 
 
 def slow_tool_running():
@@ -178,8 +114,7 @@ def main():
         print('SKIP claude is not installed')
         return
     root = Path(tempfile.mkdtemp(prefix='muxscope-claude-interrupt-'))
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
     try:
@@ -197,7 +132,7 @@ def main():
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
-                   ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
+                   ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)

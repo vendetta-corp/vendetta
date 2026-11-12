@@ -22,7 +22,6 @@ Usage: tests/git_proxy.py
 import base64
 import contextlib
 import http.server
-import json
 import os
 from pathlib import Path
 import shutil
@@ -32,10 +31,10 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -49,16 +48,6 @@ CLIENT_SECRET = 'SYNTHETIC-client-own-password'
 seen = []
 expected = {'token': TOKENS[0]}
 forge = {}
-
-
-def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message() if callable(message) else message)
 
 
 class Forge(http.server.BaseHTTPRequestHandler):

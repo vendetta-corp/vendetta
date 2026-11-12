@@ -16,20 +16,14 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
+from fixtures import waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ('alert-log', 'host-tmux', 'hud-kitty', 'messaging')
 
 
 def wait_for(predicate, description, timeout=20):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(.05)
-    raise AssertionError(description)
+    return waiting.wait(predicate, description, timeout, every=.05)
 
 
 def children(pid):

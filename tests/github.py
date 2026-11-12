@@ -27,10 +27,10 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -39,16 +39,6 @@ TOKEN = 'gho_SYNTHETIC' + 'x' * 30
 LOGIN = 'octotest'
 CODE = 'WDJB-MJHT'
 state = {'approved': False, 'polls': 0, 'slowed': False, 'refuse': False, 'root': None, 'seen': []}
-
-
-def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message() if callable(message) else message)
 
 
 class GitHub(http.server.BaseHTTPRequestHandler):

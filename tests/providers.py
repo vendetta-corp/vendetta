@@ -14,7 +14,6 @@ standard input, as an agent would.
 Usage: tests/providers.py
 """
 import contextlib
-import json
 import os
 from pathlib import Path
 import shutil
@@ -25,6 +24,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -119,16 +119,6 @@ def _cmdline(entry):
         return (entry / 'cmdline').read_bytes()
     except OSError:
         return b''
-
-
-def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message() if callable(message) else message)
 
 
 def main():

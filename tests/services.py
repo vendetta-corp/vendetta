@@ -28,11 +28,11 @@ import socket as sockets
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/muxscope'
@@ -150,13 +150,7 @@ while True:
 
 
 def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.1)
-    raise AssertionError(message() if callable(message) else message)
+    return waiting.wait(predicate, message, timeout, every=.1)
 
 
 def plugin_pid(script):

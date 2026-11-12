@@ -1,0 +1,113 @@
+"""A stand-in Anthropic Messages API on loopback for Claude Code tests.
+
+`serve(answer)` starts it; `answer(text, request)` gets each request's raw
+body and its JSON and returns what the model says: a string,
+`tool(id, name, input)` for one tool call, or None to leave the request
+unanswered. Each reply has its own message ID and reports the `usage` given.
+Model listings answer empty and token counts answer 1, as every Claude test
+needs.
+"""
+
+import http.server
+import itertools
+import json
+import threading
+
+
+def event(name, data):
+    """One server-sent event."""
+    return f'event: {name}\ndata: {json.dumps(data)}\n\n'.encode()
+
+
+class tool:
+    """One tool call the model makes."""
+
+    def __init__(self, id, name, input):
+        self.id, self.name, self.input = id, name, input
+
+
+replies = itertools.count(1)
+
+
+def message(input_tokens, output_tokens):
+    return {'id': f'msg_stand_in_{next(replies)}', 'type': 'message', 'role': 'assistant',
+            'model': 'claude-sonnet-4-5', 'stop_sequence': None,
+            'usage': {'input_tokens': input_tokens, 'output_tokens': output_tokens}}
+
+
+def stream(said, input_tokens=1, output_tokens=1):
+    """A streamed reply saying `said`: text, or a `tool` call."""
+    if isinstance(said, tool):
+        block = {'type': 'tool_use', 'id': said.id, 'name': said.name, 'input': {}}
+        delta = {'type': 'input_json_delta', 'partial_json': json.dumps(said.input)}
+        stop = 'tool_use'
+    else:
+        block = {'type': 'text', 'text': ''}
+        delta = {'type': 'text_delta', 'text': said}
+        stop = 'end_turn'
+    return b''.join([
+        event('message_start', {'type': 'message_start', 'message': {
+            **message(input_tokens, output_tokens), 'content': [], 'stop_reason': None}}),
+        event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': block}),
+        event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': delta}),
+        event('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
+        event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
+                                'usage': {'output_tokens': output_tokens}}),
+        event('message_stop', {'type': 'message_stop'}),
+    ])
+
+
+def whole(said, input_tokens=1, output_tokens=1):
+    """An unstreamed text reply, as title requests get: "ok" for a tool call
+    or nothing."""
+    text = said if isinstance(said, str) and said else 'ok'
+    return json.dumps({**message(input_tokens, output_tokens), 'content': [{'type': 'text', 'text': text}],
+                       'stop_reason': 'end_turn'}).encode()
+
+
+def handler(answer, usage=(1, 1), headers=None):
+    class Model(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def log_message(self, *_):
+            pass
+
+        def reply(self, kind, body):
+            self.send_response(200)
+            self.send_header('content-type', kind)
+            self.send_header('content-length', str(len(body)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.reply('application/json', b'{"data":[]}')
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers['content-length']))
+            if 'count_tokens' in self.path:
+                return self.reply('application/json', b'{"input_tokens":1}')
+            text = body.decode()
+            request = json.loads(text)
+            said = answer(text, request)
+            if said is None:
+                return
+            if request.get('stream'):
+                self.reply('text/event-stream', stream(said, *usage))
+            else:
+                self.reply('application/json', whole(said, *usage))
+
+    return Model
+
+
+def serve(answer, usage=(1, 1), headers=None):
+    """Starts the stand-in on a loopback port, each reply reporting `usage`
+    as (input tokens, output tokens) and carrying `headers`, such as rate
+    limits; `.base_url` is its address.
+    `shutdown()` stops it, and `.thread` is the thread serving it."""
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler(answer, usage, headers))
+    server.base_url = f'http://127.0.0.1:{server.server_address[1]}'
+    server.thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server.thread.start()
+    return server
