@@ -103,45 +103,7 @@ extension WireJob {
             } else {
                 status = .waiting
             }
-            return JobStep(id: name, title: Self.stepTitle(name, kind: kind), status: status)
-        }
-    }
-
-    /// A step's name in words, as its job means it: `image` is "Build the
-    /// image", `restart` "Start it after a reboot" in a new project and
-    /// "Restart their Muxscope" in an update. The worker's step names are in
-    /// src/instances and src/machines/container.rs.
-    public static func stepTitle(_ step: String, kind: WireJobKind? = nil) -> String {
-        let removing = kind == .instanceRemove || kind == .projectRemove
-        let person = kind == .instanceAdd || kind == .instanceUpdate || kind == .instanceRemove
-        switch step {
-        // A container project made or recreated.
-        case "config": return "Write the configuration"
-        case "image": return "Build the image"
-        case "clone": return "Clone the repository"
-        case "claude": return "Connect Claude"
-        case "create": return "Create the machine"
-        case "recreate": return "Recreate the machine"
-        case "restart": return person ? "Restart their Muxscope" : "Start it after a reboot"
-        case "ready": return kind == .instanceAdd ? "Mark them ready" : "Ready"
-        // A person added, updated, or removed.
-        case "record": return "Record them"
-        case "removing": return "Mark them as leaving"
-        case "units": return "Set up the services that run their Muxscope"
-        case "folder": return removing ? "Remove or keep their folder" : "Write their folder and settings"
-        case "worker": return removing ? "Stop their Muxscope" : "Start their Muxscope"
-        case "serve": return removing ? "Take back their address" : "Give them their address"
-        case "master": return "Make their Master"
-        case "machines": return removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image"
-        case "targets": return "Remove their Claude and git access"
-        // A container project removed.
-        case "shares": return "End the shares"
-        case "container": return "Remove the container"
-        case "volumes": return "Delete the volumes"
-        case "forget": return kind == .projectRemove ? "Forget the project" : "Forget them"
-        default:
-            let words = step.replacingOccurrences(of: "_", with: " ")
-            return words.prefix(1).uppercased() + words.dropFirst()
+            return JobStep(id: name, title: labels.flatMap { index < $0.count ? $0[index] : nil } ?? name, status: status)
         }
     }
 
@@ -159,8 +121,8 @@ extension WireJob {
 
     public var running: Bool { state == .running }
 
-    /// The step it is on in words, or "Starting" before the first.
-    public var stepText: String { step.map { Self.stepTitle($0, kind: kind) } ?? "Starting" }
+    /// The step it is on in words, as the server says it, or "Starting" before the first.
+    public var stepText: String { step_label ?? "Starting" }
 }
 
 /// The jobs as the server last sent them, newest first.

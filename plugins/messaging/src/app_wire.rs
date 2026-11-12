@@ -776,6 +776,12 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
     pub steps: Vec<String>,
+    /// Each of `steps` in words, as this job means it.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// `step` in words, or "Starting" before the first.
+    #[serde(default)]
+    pub step_label: String,
     pub state: JobState,
     /// Why it failed: the step's command and output, for people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -787,6 +793,74 @@ pub struct Job {
     /// done and their Muxscope linked; `pair` makes a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairing: Option<Pairing>,
+}
+
+impl Job {
+    /// A step's name in words, as its job means it: `image` is "Build the
+    /// image", `restart` "Start it after a reboot" in a new project and
+    /// "Restart their Muxscope" in an update. The worker's step names are in
+    /// src/instances and src/machines/container.rs.
+    pub(crate) fn step_title(step: &str, kind: JobKind) -> String {
+        use JobKind::*;
+        let removing = matches!(kind, InstanceRemove | ProjectRemove);
+        let person = matches!(kind, InstanceAdd | InstanceUpdate | InstanceRemove);
+        match step {
+            // A container project made or recreated.
+            "config" => "Write the configuration",
+            "image" => "Build the image",
+            "clone" => "Clone the repository",
+            "claude" => "Connect Claude",
+            "create" => "Create the machine",
+            "recreate" => "Recreate the machine",
+            "restart" if person => "Restart their Muxscope",
+            "restart" => "Start it after a reboot",
+            "ready" if kind == InstanceAdd => "Mark them ready",
+            "ready" => "Ready",
+            // A person added, updated, or removed.
+            "record" => "Record them",
+            "removing" => "Mark them as leaving",
+            "units" => "Set up the services that run their Muxscope",
+            "folder" if removing => "Remove or keep their folder",
+            "folder" => "Write their folder and settings",
+            "worker" if removing => "Stop their Muxscope",
+            "worker" => "Start their Muxscope",
+            "serve" if removing => "Take back their address",
+            "serve" => "Give them their address",
+            "master" => "Make their Master",
+            "machines" if removing => "Remove their containers and volumes",
+            "machines" => "Move their stopped machines to the new image",
+            "targets" => "Remove their Claude and git access",
+            // A container project removed.
+            "shares" => "End the shares",
+            "container" => "Remove the container",
+            "volumes" => "Delete the volumes",
+            "forget" if kind == ProjectRemove => "Forget the project",
+            "forget" => "Forget them",
+            _ => {
+                let words = step.replace('_', " ");
+                let mut chars = words.chars();
+                return chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default();
+            }
+        }
+        .to_owned()
+    }
+
+    /// The job with its steps in words, as the apps show them.
+    pub(crate) fn labelled(mut self) -> Self {
+        self.labels = self
+            .steps
+            .iter()
+            .map(|step| Self::step_title(step, self.kind))
+            .collect();
+        self.step_label = self.step.as_deref().map_or_else(
+            || "Starting".to_owned(),
+            |step| Self::step_title(step, self.kind),
+        );
+        self
+    }
 }
 
 #[typeshare]
@@ -2441,6 +2515,84 @@ mod tests {
     }
 
     /// Regenerates the clients' wire types; `UPDATE_WIRE=1` writes them.
+    /// Every step the worker names (src/admin, src/machines/container.rs)
+    /// has its own words for its job, and a person's removal never reads
+    /// as adding them.
+    #[test]
+    fn job_steps_are_sent_in_words() {
+        use JobKind::*;
+        let jobs = [
+            (
+                ProjectCreate,
+                &[
+                    "config", "image", "clone", "claude", "create", "restart", "ready",
+                ][..],
+            ),
+            (ProjectRemove, &["shares", "container", "forget"]),
+            (MachineRecreate, &["recreate"]),
+            (
+                InstanceAdd,
+                &[
+                    "record", "units", "folder", "worker", "serve", "ready", "image", "master",
+                ],
+            ),
+            (
+                InstanceUpdate,
+                &["image", "units", "folder", "restart", "machines"],
+            ),
+            (
+                InstanceRemove,
+                &[
+                    "removing", "serve", "machines", "worker", "targets", "folder", "forget",
+                ],
+            ),
+        ];
+        for (kind, steps) in jobs {
+            for step in steps {
+                let fallback = Job::step_title(&format!("{step}_unknown"), kind);
+                assert!(fallback.ends_with(" unknown"), "{fallback}");
+                if *step != "ready" || kind == InstanceAdd {
+                    let mut name = step.to_string();
+                    name[..1].make_ascii_uppercase();
+                    assert_ne!(Job::step_title(step, kind), name, "{kind:?} {step}");
+                }
+            }
+        }
+        assert_eq!(
+            Job::step_title("restart", ProjectCreate),
+            "Start it after a reboot"
+        );
+        assert_eq!(
+            Job::step_title("restart", InstanceUpdate),
+            "Restart their Muxscope"
+        );
+        assert_eq!(Job::step_title("ready", InstanceAdd), "Mark them ready");
+        assert_eq!(
+            Job::step_title("forget", ProjectRemove),
+            "Forget the project"
+        );
+        assert_eq!(
+            Job::step_title("some_new_step", ProjectCreate),
+            "Some new step"
+        );
+        for step in ["serve", "machines", "worker", "folder"] {
+            assert_ne!(
+                Job::step_title(step, InstanceRemove),
+                Job::step_title(step, InstanceAdd)
+            );
+        }
+        let job: Job = serde_json::from_value(serde_json::json!({
+            "id": "j", "kind": "project_create", "target": "p", "step": "image",
+            "steps": ["config", "image"], "state": "running", "started_ms": 1,
+        }))
+        .unwrap();
+        let job = job.labelled();
+        assert_eq!(job.labels, ["Write the configuration", "Build the image"]);
+        assert_eq!(job.step_label, "Build the image");
+        let starting = Job { step: None, ..job }.labelled();
+        assert_eq!(starting.step_label, "Starting");
+    }
+
     #[test]
     fn wire_types_are_current() {
         const HEADER: &str = "// Generated from plugins/messaging/src/app_wire.rs by its wire_types_are_current test; do not edit.\n";

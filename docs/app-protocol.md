@@ -683,7 +683,9 @@ linked again): read the container projects shown again.
   `topic_deleted`.
 
 `jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
-steps, state, error?, started_ms, ended_ms?, pairing?}]`: show each step, the failing one's
+steps, labels, step_label, state, error?, started_ms, ended_ms?, pairing?}]`: show each
+step by its `labels` entry (the words for that step in this kind of job) and the current
+one by `step_label` ("Starting" before the first), the failing one's
 `error`, and offer Retry, the same request again. A job with no `instance` acts on the
 admin's own machine (adding a person is one); one with no `step` is starting. Events
 are not replayed: a device asks `jobs {request, action: "list"}` when it connects, as it

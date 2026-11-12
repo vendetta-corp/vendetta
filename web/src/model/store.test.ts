@@ -690,7 +690,7 @@ describe("jobs after a reconnect", () => {
     expect(asked).toMatchObject({ type: "jobs", action: "list" });
     receive({ type: "jobs_result", request: asked.request, action: "list", ok: true, value: { jobs: [adding] } });
     await listed;
-    expect(store.state.jobs).toEqual([{ id: "j1", kind: "instance_add", target: "mira", steps: ["user", "home"], state: "running", started_ms: 1 }]);
+    expect(store.state.jobs).toEqual([{ id: "j1", kind: "instance_add", target: "mira", steps: ["user", "home"], labels: [], step_label: "Starting", state: "running", started_ms: 1 }]);
   });
 
   it("a list reply asked for before a jobs event never replaces what the event said", async () => {

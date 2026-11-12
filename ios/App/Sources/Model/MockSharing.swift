@@ -281,7 +281,49 @@ final class MockSharing: @unchecked Sendable {
     }
 
     func announcePeople(_ socket: MockSocket) { socket.event(["type": "people", "people": .array(people.map(JSON.object))]) }
-    func announceJobs(_ socket: MockSocket) { socket.event(["type": "jobs", "jobs": .array(jobs.map(JSON.object))]) }
+    func announceJobs(_ socket: MockSocket) { socket.event(["type": "jobs", "jobs": .array(jobs.map(Self.labelled))]) }
+
+    /// A job as the server sends it: its steps in words beside their names.
+    static func labelled(_ job: [String: JSON]) -> JSON {
+        var job = job
+        let kind = job["kind"]?.string ?? ""
+        let steps = job["steps"]?.array?.compactMap(\.string) ?? []
+        job["labels"] = .array(steps.map { .string(stepTitle($0, kind: kind)) })
+        job["step_label"] = .string(job["step"]?.string.map { stepTitle($0, kind: kind) } ?? "Starting")
+        return .object(job)
+    }
+
+    /// A step in words, as the server's `Job::step_title` (plugins/messaging/src/app_wire.rs) says it.
+    static func stepTitle(_ step: String, kind: String) -> String {
+        let removing = kind == "instance_remove" || kind == "project_remove"
+        let person = kind == "instance_add" || kind == "instance_update" || kind == "instance_remove"
+        switch step {
+        case "config": return "Write the configuration"
+        case "image": return "Build the image"
+        case "clone": return "Clone the repository"
+        case "claude": return "Connect Claude"
+        case "create": return "Create the machine"
+        case "recreate": return "Recreate the machine"
+        case "restart": return person ? "Restart their Muxscope" : "Start it after a reboot"
+        case "ready": return kind == "instance_add" ? "Mark them ready" : "Ready"
+        case "record": return "Record them"
+        case "removing": return "Mark them as leaving"
+        case "units": return "Set up the services that run their Muxscope"
+        case "folder": return removing ? "Remove or keep their folder" : "Write their folder and settings"
+        case "worker": return removing ? "Stop their Muxscope" : "Start their Muxscope"
+        case "serve": return removing ? "Take back their address" : "Give them their address"
+        case "master": return "Make their Master"
+        case "machines": return removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image"
+        case "targets": return "Remove their Claude and git access"
+        case "shares": return "End the shares"
+        case "container": return "Remove the container"
+        case "volumes": return "Delete the volumes"
+        case "forget": return kind == "project_remove" ? "Forget the project" : "Forget them"
+        default:
+            let words = step.replacingOccurrences(of: "_", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
+    }
 
     /// The chats of a person's shares, again, as their topic events.
     func refreshTopics(_ socket: MockSocket, person: String) {
@@ -434,7 +476,7 @@ final class MockSharing: @unchecked Sendable {
         case "projects": projects(frame, args, action, ok, fail, socket)
         case "shares": shares(args, action, ok, fail, socket)
         case "jobs":
-            if action == "list" { ok(["jobs": .array(jobs.map(JSON.object))]) } else { fail("invalid", "Unsupported jobs action") }
+            if action == "list" { ok(["jobs": .array(jobs.map(Self.labelled))]) } else { fail("invalid", "Unsupported jobs action") }
         default:
             if admin { ok(claudeLogin()) } else { fail("admin_only", "Only the admin's devices can do this.") }
         }

@@ -263,7 +263,7 @@ final class ProvidersTests: XCTestCase {
     func shareJob(_ id: String, _ state: WireJobState) -> WireJob {
         WireJob(
             id: id, kind: .instanceUpdate, instance: nil, target: "ana", step: state == .running ? "folder" : "machines",
-            steps: ["image", "units", "folder", "restart", "machines"], state: state, error: nil, started_ms: 1, ended_ms: nil, pairing: nil)
+            steps: ["image", "units", "folder", "restart", "machines"], labels: nil, step_label: nil, state: state, error: nil, started_ms: 1, ended_ms: nil, pairing: nil)
     }
 
     /// The switch shows what was asked while the request is out and its job

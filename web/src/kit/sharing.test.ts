@@ -26,8 +26,6 @@ import {
   validPersonName,
   machineName,
   folderName,
-  STEP_LABEL,
-  stepLabel,
   until,
   targetName,
   tokens,
@@ -148,7 +146,7 @@ describe("events", () => {
     const [job] = state.jobs!;
     expect(job.instance).toBeUndefined();
     expect(job.step).toBeUndefined();
-    expect(stepLabel(job.step, job.kind)).toBe("Starting");
+    expect(job.step_label).toBe("Starting");
     expect(jobSteps(job).map((s) => s.state)).toEqual(["waiting", "waiting"]);
   });
 
@@ -210,7 +208,6 @@ describe("parsers", () => {
     expect(ana.providers.map((p) => p.id)).toEqual(["speech", "acme"]);
     // None listed: no switches.
     expect(parseInstances({ instances: [{ name: "b" }] })[0].providers).toEqual([]);
-    expect(stepLabel("units", "instance_update")).toBe("Set up the services that run their Muxscope");
   });
 
   test("container projects", () => {
@@ -220,13 +217,15 @@ describe("parsers", () => {
   });
 
   test("a job's steps: done before its step, its step as the job is, waiting after", () => {
-    const [job] = parseJobs({ jobs: [{ id: "j", kind: "project_create", instance: "g", target: "p", step: "image", steps: ["config", "image", "create", "ready"], state: "failed", error: "podman build: no space", started_ms: 1, ended_ms: 2 }] });
+    const labels = ["Write the configuration", "Build the image", "Create the machine", "Ready"];
+    const [job] = parseJobs({ jobs: [{ id: "j", kind: "project_create", instance: "g", target: "p", step: "image", steps: ["config", "image", "create", "ready"], labels, step_label: "Build the image", state: "failed", error: "podman build: no space", started_ms: 1, ended_ms: 2 }] });
     expect(jobSteps(job)).toEqual([
-      { step: "config", state: "done" },
-      { step: "image", state: "failed" },
-      { step: "create", state: "waiting" },
-      { step: "ready", state: "waiting" },
+      { step: "config", label: "Write the configuration", state: "done" },
+      { step: "image", label: "Build the image", state: "failed" },
+      { step: "create", label: "Create the machine", state: "waiting" },
+      { step: "ready", label: "Ready", state: "waiting" },
     ]);
+    expect(job.step_label).toBe("Build the image");
     expect(jobSteps({ ...job, state: "done" }).every((s) => s.state === "done")).toBe(true);
     expect(parseJobs({ jobs: [{ id: "x", state: "lost" }] })).toEqual([]);
   });
@@ -284,15 +283,6 @@ describe("parsers", () => {
     const [job] = parseJobs({ jobs: [{ id: "j1", kind: "instance_add", target: "mira", steps: ["ready"], step: "ready", state: "done", started_ms: 1, pairing: { code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9 } }] });
     expect(job.pairing).toEqual({ code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9 });
     expect(parseJobs({ jobs: [{ id: "j2", kind: "instance_add", target: "ana", steps: [], state: "done", started_ms: 1 }] })[0].pairing).toBeUndefined();
-  });
-
-  test("removing a person's steps say what goes, never how they were added", () => {
-    for (const step of ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]) {
-      const label = stepLabel(step, "instance_remove");
-      expect(label, step).not.toMatch(/^(Make|Give|Let|Serve|Record|Add|Copy|Set up|Start)/);
-    }
-    expect(stepLabel("worker", "instance_remove")).toBe("Stop their Muxscope");
-    expect(stepLabel("worker", "instance_add")).toBe("Start their Muxscope");
   });
 
   // The worker's own cases (crates/protocol), which the iOS kit runs too.
@@ -355,37 +345,6 @@ describe("the board", () => {
     expect(canvas.frames.map((f) => f.project)).toEqual(["groceries", "groceries · Georgi"]);
     expect(colorTarget(canvas.frames[0])).toEqual({ project: "groceries" });
     expect(colorTarget(canvas.frames[1])).toEqual({ project: "groceries", person: "georgi" });
-  });
-});
-
-describe("job steps", () => {
-  // The worker's own step lists (src/admin/mod.rs, src/machines/container.rs).
-  const REAL: [Wire.JobKind, string[]][] = [
-    ["instance_add", ["record", "units", "folder", "worker", "serve", "ready", "image", "master"]],
-    ["instance_update", ["image", "units", "folder", "restart", "machines"]],
-    ["instance_remove", ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]],
-    ["project_create", ["config", "image", "clone", "claude", "create", "restart", "ready"]],
-    ["project_remove", ["shares", "container", "forget"]],
-    ["machine_recreate", ["recreate"]],
-  ];
-  test("every step the worker runs has a title", () => {
-    // A title of its own, for that kind or for every job: never the name made readable.
-    for (const [kind, steps] of REAL) for (const step of steps) expect(step in STEP_LABEL || stepLabel(step, kind) !== stepLabel(step), `${kind} ${step}`).toBe(true);
-    expect(stepLabel("restart", "project_create")).toBe("Start with the computer");
-    expect(stepLabel("restart", "instance_update")).toBe("Restart their Muxscope");
-    // Removing a person never reads as adding them.
-    const removing = REAL.find(([kind]) => kind === "instance_remove")![1].map((step) => stepLabel(step, "instance_remove"));
-    expect(removing).toEqual([
-      "Mark them as leaving",
-      "Take away their address",
-      "Remove their containers and volumes",
-      "Stop their Muxscope",
-      "Remove their Claude and git access",
-      "Remove their folder",
-      "Forget them",
-    ]);
-    for (const step of REAL.find(([kind]) => kind === "instance_add")![1]) expect(removing).not.toContain(stepLabel(step, "instance_add"));
-    expect(stepLabel("brand_new")).toBe("Brand new");
   });
 });
 

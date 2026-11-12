@@ -115,7 +115,7 @@ test.describe("people", () => {
     await expect(boris.locator(".setting", { hasText: "Speech" }).getByText("Pending update")).toBeVisible();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-advanced.png`, fullPage: true });
     await voice.click();
-    await expect(takes.getByLabel("Build the machine image: running")).toBeVisible();
+    await expect(takes.getByLabel("Build the image: running")).toBeVisible();
     await expect(voice).toBeDisabled();
     await expect(takes.locator(".job")).toHaveCount(0, { timeout: 15_000 });
     await expect(voice).toBeEnabled();
@@ -304,7 +304,7 @@ test.describe("container projects", () => {
     await dialog(page).getByLabel("Repository URL").fill("https://git.example.com/me/shop.git");
     await expect(dialog(page).getByText("Makes ~/projects/shop")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Create" }).click();
-    await expect(dialog(page).locator(".job__step.is-failed")).toContainText("Build the machine image", { timeout: 15_000 });
+    await expect(dialog(page).locator(".job__step.is-failed")).toContainText("Build the image", { timeout: 15_000 });
     await expect(dialog(page).locator(".job__error")).toContainText("no space left");
     await dialog(page).getByRole("button", { name: "Retry" }).click();
     await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });

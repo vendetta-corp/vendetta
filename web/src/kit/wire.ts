@@ -506,6 +506,10 @@ export interface Job {
 	 */
 	step?: string;
 	steps: string[];
+	/** Each of `steps` in words, as this job means it. */
+	labels?: string[];
+	/** `step` in words, or "Starting" before the first. */
+	step_label?: string;
 	state: JobState;
 	/** Why it failed: the step's command and output, for people. */
 	error?: string;
