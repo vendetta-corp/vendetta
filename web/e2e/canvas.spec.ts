@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the canvas, its moves, menus, and touch.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, canvasWindow, terminalView, agentsSent, dragBy, nearTop, menuLayer, sized, middle, WINDOW_MENU, expectMenuAt, camera, movedBy } from "./helpers";
+import { MOCK, open, row, canvasWindow, terminalView, agentsSent, dragBy, nearTop, menuLayer, sized, middle, WINDOW_MENU, expectMenuAt, camera, movedBy, emptySpot, settled } from "./helpers";
 
 const frameBox = async (page: Page, project: string) => (await page.locator(`.canvas-frame[data-project="${project}"]`).boundingBox())!;
 
@@ -54,8 +54,9 @@ test("draws each project's frame in its color with its agents' windows, live scr
   expect(lit.stroke).toBeCloseTo(1.5, 1);
   expect(lit.dot).toBeCloseTo(6, 0);
   // A click on the board lets go of it.
-  const board = (await overview.locator(".canvas__viewport").boundingBox())!;
-  await page.mouse.click(board.x + 20, board.y + board.height / 2);
+  await settled(page);
+  const empty = await emptySpot(page);
+  await page.mouse.click(empty.x, empty.y);
   await expect(overview.locator(".canvas-window.is-selected")).toHaveCount(0);
 });
 
@@ -227,11 +228,13 @@ test("the selected window's prompt box sends to its chat the usual way", async (
   // The turn shows on the window, and the prompt is in the chat.
   await expect(canvasWindow(page, "Checkout copy").locator(".canvas-window__bar .state-dot.tone-live")).toBeVisible();
   await expect(prompt).toContainText("Running");
-  await prompt.getByRole("link", { name: "Open chat" }).click();
+  await prompt.getByRole("button", { name: "Open chat" }).click();
   await expect(page).toHaveURL(/#\/topic\/t4$/);
   await expect(page.locator(".message--owner", { hasText: "Shorter, please" })).toBeVisible();
   // An agent without a chat takes no prompt from here.
   await page.goto("/#/");
+  // Back as it was, brought close to Checkout copy: Fit all shows the rest.
+  await page.getByRole("button", { name: "Fit all" }).click();
   await canvasWindow(page, "aider").locator(".canvas-window__body").click();
   const none = page.getByRole("group", { name: "Prompt aider" });
   await expect(none).toContainText("no chat yet");
@@ -290,8 +293,8 @@ test("right-clicking a window, its title bar or its screen, opens its actions me
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   // The empty board shows nothing new; a frame's header offers its colors instead.
-  const board = (await page.locator(".canvas__viewport").boundingBox())!;
-  await page.mouse.click(board.x + board.width - 400, board.y + 40, { button: "right" });
+  const empty = await emptySpot(page);
+  await page.mouse.click(empty.x, empty.y, { button: "right" });
   await page.waitForTimeout(300);
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
@@ -371,6 +374,8 @@ test("the menu key and Shift+F10 open the selected window's menu below its ⋯ b
   const window = canvasWindow(page, "Checkout copy");
   await window.locator(".canvas-window__body").click();
   await expect(window).toHaveClass(/is-selected/);
+  // Brought close to read first.
+  await settled(page);
   await page.keyboard.press("Shift+F10");
   await expect(page.getByRole("menu")).toBeVisible();
   const more = (await window.getByRole("button", { name: "Actions for Checkout copy" }).boundingBox())!;
@@ -620,4 +625,47 @@ test.describe("on a touch screen", () => {
     await page.waitForTimeout(400);
     await movedBy(page, before, 0, -300);
   });
+});
+
+test("a click brings a window close to read with its prompt box docked under the board; a double click still opens its chat", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  const window = canvasWindow(page, "Checkout copy");
+  const zoom = () => page.locator(".canvas__board").evaluate((b) => Number(/scale\(([-\d.]+)\)/.exec((b as HTMLElement).style.transform)![1]));
+  const fitted = await zoom();
+  await window.locator(".canvas-window__body").click();
+  const prompt = page.getByRole("group", { name: "Prompt Checkout copy" });
+  await expect(prompt).toBeVisible();
+  await expect.poll(zoom).not.toBe(fitted);
+  await settled(page);
+  // Docked under the board, full width; the board ends where it starts.
+  const viewport = (await page.locator(".canvas__viewport").boundingBox())!;
+  const box = (await prompt.boundingBox())!;
+  expect(Math.abs(box.y - (viewport.y + viewport.height))).toBeLessThanOrEqual(2);
+  expect(Math.abs(box.width - viewport.width)).toBeLessThanOrEqual(2);
+  // Its head: state and project, Open, the chat's actions, and ✕.
+  await expect(prompt).toContainText("Ready · acme-art.shop");
+  await expect(prompt.getByRole("button", { name: "Actions for Checkout copy" })).toBeVisible();
+  await prompt.getByRole("button", { name: "Deselect" }).click();
+  await expect(prompt).toHaveCount(0);
+  // Fit all shows everything again, and a double click opens the chat, not a zoom.
+  await page.getByRole("button", { name: "Fit all" }).click();
+  await settled(page);
+  await window.locator(".canvas-window__body").dblclick();
+  await expect(page).toHaveURL(/#\/topic\/t4$/);
+});
+
+test("until the owner moves the board, it keeps every window in view as agents come", async ({ page }) => {
+  await open(page);
+  await settled(page);
+  await fetch(`${MOCK}/topics?group=g-shop&n=3`);
+  await expect(canvasWindow(page, "Extra agent 3")).toBeVisible();
+  await settled(page);
+  const viewport = (await page.locator(".canvas__viewport").boundingBox())!;
+  for (const box of await page.locator("[data-window]").evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom }; }))) {
+    expect(box.left).toBeGreaterThanOrEqual(viewport.x - 1);
+    expect(box.right).toBeLessThanOrEqual(viewport.x + viewport.width + 1);
+    expect(box.top).toBeGreaterThanOrEqual(viewport.y - 1);
+    expect(box.bottom).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
+  }
 });

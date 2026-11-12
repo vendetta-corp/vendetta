@@ -346,3 +346,92 @@ test("pulling a chat up past its newest message refreshes it, as on iOS; a short
   await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toBeVisible();
   await expect(page.locator(".pull-up--pill")).toHaveCount(0);
 });
+
+/** The board's zoom, from its transform. */
+const boardZoom = (page: Page) => page.locator(".canvas__board").evaluate((b) => Number(/scale\(([-\d.]+)\)/.exec((b as HTMLElement).style.transform)![1]));
+
+/** Waits for the board's camera to stop moving. */
+async function boardSettled(page: Page) {
+  let last = "";
+  await expect
+    .poll(async () => {
+      const now = await page.locator(".canvas__board").evaluate((b) => (b as HTMLElement).style.transform);
+      const still = !!now && now === last;
+      last = now;
+      return still;
+    }, { intervals: [150] })
+    .toBe(true);
+}
+
+/** One finger's tap, through the touch screen, as a phone sends it. */
+async function fingerTap(page: Page, at: { x: number; y: number }) {
+  await page.touchscreen.tap(at.x, at.y);
+}
+
+test("on the board a tap brings a window close to read, a double tap zooms in twice as close, and two fingers' tap zooms out, as on iOS", async ({ page }) => {
+  await open(page, "#/overview");
+  await expect(page.locator(".canvas__zoom")).toBeVisible();
+  await boardSettled(page);
+  const fitted = await boardZoom(page);
+  const window = page.locator('[data-window="k-t4"]');
+  // A point on the window's screen that nothing covers.
+  const on = await window.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    for (let y = r.top + 30; y < r.bottom; y += 10) for (let x = r.left + 10; x < r.right; x += 10) {
+      const hit = document.elementFromPoint(x, y);
+      if (hit && el.contains(hit) && hit.closest(".canvas-window__body")) return { x: Math.round(x), y: Math.round(y) };
+    }
+    return undefined;
+  });
+  expect(on).toBeTruthy();
+  await fingerTap(page, on!);
+  await expect(window).toHaveClass(/is-selected/);
+  // The prompt box docks under the board, and the window comes close, as wide as the board less its margins.
+  await expect(page.getByRole("group", { name: "Prompt Checkout copy" })).toBeVisible();
+  await expect.poll(() => boardZoom(page)).not.toBe(fitted);
+  await boardSettled(page);
+  const viewport = (await page.locator(".canvas__viewport").boundingBox())!;
+  const box = (await window.boundingBox())!;
+  expect(Math.abs(box.x + box.width / 2 - (viewport.x + viewport.width / 2))).toBeLessThanOrEqual(2);
+  expect(box.width).toBeLessThanOrEqual(viewport.width - 30);
+  expect(box.width).toBeGreaterThan(viewport.width - 40);
+  // A double tap zooms in twice as close where the finger is, and opens no chat.
+  const before = await boardZoom(page);
+  const spot = { x: Math.round(viewport.x + viewport.width / 2), y: Math.round(viewport.y + 120) };
+  await fingerTap(page, spot);
+  await page.waitForTimeout(80);
+  await fingerTap(page, spot);
+  await expect.poll(() => boardZoom(page)).toBeCloseTo(Math.min(2, before * 2), 2);
+  await expect(page).toHaveURL(/#\/overview$/);
+  await boardSettled(page);
+  // Two fingers tapped together zoom out by half.
+  const close = await boardZoom(page);
+  const cdp = await page.context().newCDPSession(page);
+  const c = { x: Math.round(viewport.x + viewport.width / 2), y: Math.round(viewport.y + viewport.height / 2) };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: c.x - 30, y: c.y, id: 1 }, { x: c.x + 30, y: c.y, id: 2 }] });
+  await page.waitForTimeout(60);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+  await expect.poll(() => boardZoom(page)).toBeCloseTo(close / 2, 2);
+  // ✕ lets go of it, and the prompt box goes.
+  await page.getByRole("button", { name: "Deselect" }).tap();
+  await expect(window).not.toHaveClass(/is-selected/);
+  await expect(page.getByRole("group", { name: "Prompt Checkout copy" })).toHaveCount(0);
+});
+
+test("a flick on the board glides, and stops before its windows leave the view", async ({ page }) => {
+  await open(page, "#/overview");
+  await expect(page.locator(".canvas__zoom")).toBeVisible();
+  await boardSettled(page);
+  const viewport = (await page.locator(".canvas__viewport").boundingBox())!;
+  const from = { x: Math.round(viewport.x + viewport.width / 2), y: Math.round(viewport.y + viewport.height / 2) };
+  // Fast, and let go moving: unbounded, it would carry the board far off.
+  await swipe(page, from, 0, -140, 0);
+  await boardSettled(page);
+  // Some window still shows on the board.
+  const shown = await page.locator("[data-window]").evaluateAll((els, v) => els.some((el) => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > v.y && r.top < v.y + v.height && r.right > v.x && r.left < v.x + v.width;
+  }), viewport);
+  expect(shown).toBe(true);
+});
