@@ -53,11 +53,8 @@ export function Pairing() {
           <Logo size={20} />
           muxscope
         </h1>
-        <p className="lead">Pair this browser with Muxscope to see and talk to your agents.</p>
-        <ol className="pairing__steps">
-          <li>Ask whoever set up Muxscope for you for a pairing link or code.</li>
-          <li>Paste the link, or enter the code.</li>
-        </ol>
+        <h2 className="pairing__title">Pair with Muxscope</h2>
+        <p className="pairing__lead muted">Ask whoever set up Muxscope for you for a pairing link or code.</p>
         {/* The command is for whoever runs Muxscope themselves, not the person they pair. */}
         <details className="pairing__self small muted">
           <summary>Set it up yourself</summary>
