@@ -28,6 +28,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import teams  # noqa: E402
+import owned_worker  # noqa: E402
 import tmux_control  # noqa: E402
 
 BINARY = tmux_control.BINARY
@@ -174,6 +175,10 @@ def main():
             manager_pane = fixtures['manager'][0]
             wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(manager_pane), 'No brief')
             print('PASS a manager with four muted members, and a muted agent with no manager')
+
+            # Workers keep notifications only while a connection subscribes to them.
+            listener = owned_worker.Control(env)
+            listener.call('subscribe', {'topics': ['notifications']})
 
             def notifications():
                 return rpc.call('notifications')['notifications']

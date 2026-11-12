@@ -548,6 +548,9 @@ brief = "NEWBIE BRIEF"
     print('PASS closing pauses a declared agent, and starting it resumes it')
 
     # Quick exits back off, then fail it, and the owner is told.
+    # Workers keep notifications only while a connection subscribes to them.
+    listener = owned_worker.Control(env)
+    listener.call('subscribe', {'topics': ['notifications']})
     (temp / 'crash').write_text('')
     count = len(starts())
     os.kill(again['pid'], signal.SIGKILL)
@@ -563,6 +566,7 @@ brief = "NEWBIE BRIEF"
     time.sleep(4)
     assert len(starts()) - count == 4, 'A failed agent was started again'
     (temp / 'crash').unlink()
+    listener.close()
     print('PASS quick exits back off and a crash loop fails the agent and tells the owner')
 
     # A fresh start that may have launched is never repeated on its own.
