@@ -5,9 +5,9 @@ import { MOCK, open, row, canvasWindow, inFlight, holdToRecord, sentFrames } fro
 test("pairs with a code and shows the chat list", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "muxscope" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pair with Muxscope" })).toBeVisible();
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
-  await page.getByRole("button", { name: "Pair", exact: true }).last().click();
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(row(page, "Master")).toBeVisible();
   await expect(row(page, "Web client parity")).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("muxscope.credentials")!).token)).toBe("mock-token");
@@ -17,7 +17,7 @@ test("refuses a wrong pairing code", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   await page.getByLabel("Pairing code").fill("ABCDE-FGHJK-LMNPQ-RSTUV");
-  await page.getByRole("button", { name: "Pair", exact: true }).last().click();
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("not valid");
 });
 
@@ -26,9 +26,34 @@ test("asks only for the code on its own endpoint; another server is one press aw
   await page.goto("/");
   await expect(page.getByLabel("Pairing code")).toBeVisible();
   await expect(page.getByLabel("Server", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Another server…" }).click();
   const origin = new URL(page.url());
-  await expect(page.getByLabel("Server", { exact: true })).toHaveValue(`ws://${origin.host}/v1`);
+  await page.getByRole("button", { name: `Another server… (now ${origin.host})` }).click();
+  await expect(page.getByLabel("Server", { exact: true })).toHaveValue("");
+});
+
+test("one field takes a whole pairing link, which carries its server", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  const origin = new URL(page.url());
+  await page.getByLabel("Pairing code or link").fill(`muxscope://pair?url=ws://${origin.host}/v1&code=mock-mock-mock-mock-mock`);
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(row(page, "Master")).toBeVisible();
+});
+
+test("a pairing link opened in the browser pairs at once", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  const origin = new URL(page.url());
+  await page.goto(`/?pair=${encodeURIComponent(`muxscope://pair?url=ws://${origin.host}/v1&code=mock-mock-mock-mock-mock`)}`);
+  await expect(row(page, "Master")).toBeVisible();
+});
+
+test("an entry that is no pairing code says so", async ({ page }) => {
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await page.getByLabel("Pairing code or link").fill("not a code");
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("That isn’t a Muxscope pairing code.");
 });
 
 test("orders Master first, attention before running, and badges unread", async ({ page }) => {

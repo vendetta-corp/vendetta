@@ -372,9 +372,6 @@
 .pairing__lead {
   font-size: var(--text-sm);
 }
-.pairing__or {
-  text-align: center;
-}
 .person__policy pre {
   margin: var(--space-2xs) 0;
   padding: var(--space-xs);
