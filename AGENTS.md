@@ -58,7 +58,8 @@ messaging is explicitly configured.
 - `plugins/messaging/src/media_store.rs`, `app_media.rs`, and `marks.rs`: the app's kept photos, videos, and audio by
   content hash, their byte-range URLs, and the owner's marks: checks, the prompt block, and reading it back.
 - `crates/credentials`: command/env token sources.
-- `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use. The worker serves the configured `[transcription]` to plugins as `transcribe`; messaging voice notes use it.
+- `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use, which calls the speech service through the worker; messaging voice notes and dictation use it.
+- `plugins/speech`: the `muxscope-speech` plugin: `[plugins.speech]`'s transcription (`crates/transcription`) and narration voice (`crates/voice`, ElevenLabs), served as the `speech` service (`offer`, `transcribe`, `narrate_start`/`piece`/`end`, readings scoped by caller). The core links neither crate.
 - `plugins/messaging/src/speech.rs`: subscription-backed speech.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, the JSON-line protocol to a desktop frontend, and `kept.rs`, recordings kept until their text is delivered.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
@@ -96,9 +97,10 @@ messaging is explicitly configured.
   only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
   (shared entries merged into listings, calls forwarded, `people` and share methods),
   and `cli.rs` (`muxscope share`).
-- `src/voice_share.rs`: voice for people: the admin's worker serves its `[transcription]` and its
-  messaging narration voice (`crates/voice`, the ElevenLabs reading both share) over the instance
-  link to people who take it; a person's worker without its own forwards its plugins' calls there.
+- `src/voice_share.rs`: voice for people: the admin's worker serves its speech plugin over the
+  instance link to people who take it, checking and bounding each call and forwarding it on their
+  behalf (`services::call_as_worker`); a person's worker routes its plugins' `speech` calls there
+  for what its own speech plugin lacks (`route`).
   `src/capabilities.rs`: what the admin has configured to share.
 - `src/person.rs`: a person's Muxscope under the admin's account: `[person]`, `[people]` limits,
   the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `muxscope
@@ -589,7 +591,8 @@ messaging is explicitly configured.
   crosses, never a command. Neither side keeps or logs audio or text, and nothing is retried.
   A person's voice follows the link: their messaging plugin asks again every 10 s and tells
   connected devices with a `features` event, so it comes whichever worker started first and goes
-  when the admin stops giving it, with no restart.
+  when the admin stops giving it, with no restart. The core keeps these bounds; the speech
+  plugin, which holds the credentials, serves the calls.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,
@@ -701,7 +704,7 @@ owned worker supervise two scripted plugins: one serving a service and keeping s
 checking callers, a 16 MiB payload, timeouts and cancellation never resent, the raised event, and the
 plugin's end.
 Voice for people, instance capability, or narration changes also run `python3 tests/voice_people.py`,
-which has the admin's owned worker and a person added through `tests/people.py`: an admin with a stand-in `[transcription] command`
+which has the admin's owned worker and a person added through `tests/people.py`: an admin whose speech plugin has a stand-in transcription command
 and a loopback stand-in voice service on a synthetic key, and a person with neither who takes voice
 from it. A recording is transcribed and pieces are read through the admin, the person's app device
 gets the voice features and a reading, limits refuse, and either side turning voice off gives none.
@@ -741,7 +744,7 @@ App media or marks changes also run `python3 tests/app_media.py`, which has real
 synthetic loopback model traffic link a photo, a video, audio files, and a video's subtitle
 tracks, streams their ranges, sends marks and cue suggestions and checks the exact prompt, and
 checks the history copies after a restart;
-then spoken marks through a stand-in `[transcription] command`, a failing and a slow clip.
+then spoken marks through a stand-in `[plugins.speech.transcription] command`, a failing and a slow clip.
 Job changes in messaging also run `python3 tests/app_jobs.py`, which has the real plugin carry a
 stand-in worker's just-started `instance_add` to a device, listed and through its events.
 Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
@@ -762,6 +765,9 @@ Dictation or transcription changes also run `python3 tests/dictation.py`, which 
 owned worker supervise the real plugin, records an owned PipeWire loopback source,
 logs a scripted frontend, and prompts fixture agents on an owned tmux server through an
 owned terminal, keeping and sending again a dictation whose transcription fails; it never uses the user's microphone, clipboard, windows, or agents.
+Speech plugin changes also run `python3 tests/voice_people.py`, `python3 tests/dictation.py`,
+`python3 tests/app_media.py`, and `python3 tests/tmux_telegram_lifecycle.py`, whose owned workers
+supervise the release `muxscope-speech` beside `muxscope`.
 macOS dictation changes run `swift test --package-path plugins/dictation-macos`; its
 Core tests also run on Linux, while the AppKit app builds only on a Mac.
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;

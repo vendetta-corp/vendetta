@@ -19,7 +19,7 @@ prompt, and their history copies after the restart; checks a reply's video with
 a narration SRT and an on-screen WebVTT as tracks on its blob, streams a track
 as text/vtt, sends a change, a removal, a new cue, and a spoken note on cues and
 checks the exact prompt, and its history copies; sends spoken mark notes and a spoken message through
-a stand-in `[transcription] command`, failing whole on a failing clip and
+a stand-in `[plugins.speech.transcription] command`, failing whole on a failing clip and
 serving another chat while a slow clip is heard, and checks the exact prompt
 and the transcripts on the owner's message; and that revoking the device ends
 its media URL.
@@ -192,7 +192,7 @@ def main():
         stand_in = root / 'transcribe.py'
         stand_in.write_text(STAND_IN)
         (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
-            f'[transcription]\nprovider = "command"\n'
+            f'[plugins.speech.transcription]\nprovider = "command"\n'
             f'command = ["python3", "{stand_in}", "{root}"]\ntimeout_seconds = 30\n'
             f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'

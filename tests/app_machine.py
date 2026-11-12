@@ -149,8 +149,8 @@ class StandIn:
             return {'requests': []}
         if method == 'teams':
             return {'managers': []}
-        if method == 'transcription':
-            return {'available': False}
+        if method == 'service_call' and params.get('service') == 'speech':
+            raise LookupError('service_unknown: no service speech')
         if method in ('report_health', 'report_shown', 'set_actions'):
             return {}
         raise LookupError(f'Unknown method {method}')

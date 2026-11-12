@@ -318,7 +318,6 @@ Supervised plugins only:
 |---|---|
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
 | `answer_agent_approval {id, approval_id, allow}` | The owner's answer, from an app device, to the dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again within two minutes, when it runs once. `{id, answered: true, allow}` once the call ended; `rejected: true` when that dialog is no longer open. Never for an agent, the Master, or a schedule. |
-| `transcription` | `{available, provider}`: whether `[transcription]` configures a speech-to-text service, or, for a person who takes voice from the admin and has none of their own, whether the admin offers one (`provider: "admin"`). |
 | `trigger_schedule {id, hook, run, data?}` | A webhook's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `hook` and `run` (1–128 letters, digits, `-`, `_`, `.`) make its history occurrence `webhook:HOOK:RUN`. `data`, up to 64 KiB, follows the prompt for this run only, fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. Personal hub schedules refuse. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error` with `kept`, the name of a recording kept to send again, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
 | `set_actions {actions}` | What this plugin can do for desktop-wide keys, replacing what it offered before: up to 32 `{name, run, description}`, `name` as `namespace:action` (lowercase letters, digits, and hyphens), `run` the argv started, without a shell, when the action's key is pressed, with any word `{key}` replaced by that key, and `description` up to 80 characters for the desktop's list. `[]` offers none. They end with the connection. The plugin never names a key: the shortcuts plugin gives keys to the names its config lists. |
@@ -326,9 +325,6 @@ Supervised plugins only:
 | `notification_delivered {id, delivered}` | Whether that alert reached the plugin's service. Report each once; an uncertain report is not repeated. |
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
-| `transcribe {audio, max_seconds?}` | Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A up to 32 MiB, to `{text, seconds, cut}`. Only the first `max_seconds` (1–1800, default 1800) are transcribed: `seconds` is how much was, and `cut` says the audio went on. It goes to the service in parts of about two minutes, in order, within 600 s; any part failing fails the call. Not retried; the core keeps neither audio nor text. Calls take as long as the service, so use a connection of its own and wait at least 630 s; closing that connection stops the service. Through the admin, recordings are at most 16 MiB. |
-| `narration` | Supervised plugins: `{available: false}`, or, for a person who takes voice from the admin and the admin narrates, `{available: true, provider: "admin", rewrite}`, `rewrite` the admin's preset (`{provider, model, effort?, timeout_seconds?}`) or null. Never waits for the link: ask again later (the messaging plugin does every 10 s). |
-| `narrate_start`, `narrate_piece {reading, text}`, `narrate_end {reading}` | Supervised plugins: the admin's [voice](#voice-for-people), passed on as they are. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
 | `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
 
@@ -540,15 +536,16 @@ never repeats it.
 ### Voice for people
 
 A person who takes voice from the admin (`instance --voice proxy`, the default; their
-worker reads `shared.json` in its state folder) and has no `[transcription]` or
-narration of their own uses the admin's, through the admin's worker, whose credentials
-never leave it. The admin answers only people its registry gives voice, named by the
-socket their link came on:
+worker reads `shared.json` in its state folder) and whose own [speech](#speech) lacks
+transcription or narration, or who runs none, uses the admin's, through the admin's
+worker, whose credentials never leave it. The admin answers only people its registry
+gives voice, named by the socket their link came on, and calls its speech plugin on
+their behalf (`caller.on_behalf`):
 
 | Link method | Result |
 |---|---|
-| `voice_offer {}` | `{transcription, narration, rewrite}`: what the admin has configured; `rewrite` is its rewrite preset, never a command. |
-| `transcribe {audio, max_seconds}` | As the worker's own `transcribe`; base64 up to 16 MiB of audio. One at a time per person and four in all (`voice_busy`). Closing the connection stops the service. |
+| `voice_offer {}` | `{transcription, narration, rewrite}`: booleans for what the admin's speech plugin offers; `rewrite` is its rewrite preset, never a command. |
+| `transcribe {audio, max_seconds}` | As the speech service's `transcribe`; base64 up to 16 MiB of audio. One at a time per person and four in all (`voice_busy`). Closing the connection stops the service. |
 | `narrate_start {}` | `{reading}`: a reading with the admin's narration voice, its key loaded now and held only while the reading lasts. Two open per person; one unused for two minutes ends. |
 | `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to 4,500 characters a piece and 40,000 a reading, each piece carrying on from those before. |
 | `narrate_end {reading}` | `{}`. |
@@ -758,8 +755,8 @@ plugin's (`service_taken`). Bounds:
 
 | Field | Default | At most |
 |---|---|---|
-| `deadline_ms` | 10 000 | 300 000 |
-| `max_args`, `max_result` (bytes of JSON) | 64 KiB, 1 MiB | 24 MiB |
+| `deadline_ms` | 10 000 | 900 000 |
+| `max_args`, `max_result` (bytes of JSON) | 64 KiB, 1 MiB | 48 MiB |
 | `max_calls` (in flight at once) | 4 | 16 |
 | methods per service | | 32 |
 
@@ -771,8 +768,8 @@ those, in that order, the peer is and the method allows: `{kind, plugin?}`, with
 `plugin` the calling plugin's name; the worker's own calls are `{kind: "worker",
 on_behalf?}`, `on_behalf` whom it calls for, such as a person over their link.
 
-Bytes, such as a recording, travel as base64 in `args` or `result`; 16 MiB of audio
-fits `max_args` of 23 MiB. Work in pieces, such as a reading aloud, is several calls:
+Bytes, such as a recording, travel as base64 in `args` or `result`; 32 MiB of audio
+fits `max_args` of 43 MiB. Work in pieces, such as a reading aloud, is several calls:
 one that opens it and answers an id, one per piece, one that closes it. The plugin
 keeps that state and may scope it by `caller`.
 
@@ -784,6 +781,27 @@ ends, the call is cancelled; either way the worker publishes `service_cancelled
 gets. When the plugin's connection ends, its calls fail with `service_gone` and its
 services go. Other errors: `service_unknown`, `service_refused` (not a caller the
 method names), `service_too_large` (args), and `service_busy` (`max_calls` under way).
+
+### Speech
+
+The `muxscope-speech` plugin serves `speech`, which supervised plugins call
+(`service_call {service: "speech", method, args}`); its settings are
+`[plugins.speech]`'s `transcription` and `narration` tables. Errors from a service it
+lacks start `speech_unconfigured`.
+
+| Method | Result |
+|---|---|
+| `offer {}` | `{transcription, narration, rewrite}`: the transcription provider's name or null, whether a voice reads aloud, and the listening rewrite (`{provider?, model?, effort?, command?, timeout_seconds?}`) or null, which the caller runs. |
+| `transcribe {audio, max_seconds?}` | Base64 Ogg/Opus, WebM/Opus, WAV, MP3, or M4A up to 32 MiB, to `{text, seconds, cut}`. Only the first `max_seconds` (1–1800, default 1800) are transcribed: `seconds` is how much was, and `cut` says the audio went on. It goes to the service in parts of about two minutes, in order, within 600 s; any part failing fails the call. Deadline 630 s; use a connection of its own, as closing it cancels the call and stops the service. |
+| `narrate_start {}` | `{reading}`, a string: a reading with the voice, its key loaded now and held only while the reading lasts. Four open per caller; one unused for two minutes ends. |
+| `narrate_piece {reading, text}` | `{mime: "audio/mpeg", seconds, audio}`, base64; 1 to 4,500 characters, each piece carrying on from those before, one at a time per reading (`speech_busy`). |
+| `narrate_end {reading}` | `{}`. |
+
+Readings are their caller's. For a person who takes voice from the admin, the worker
+answers `offer` with their own plugin's offer and the admin's for what it lacks
+(`transcription: "admin"`), and sends `transcribe` and `narrate_start` to the admin when
+their own has none; the admin's readings are named `admin:N`. Nothing is retried, and
+neither the plugin nor the worker keeps or logs audio or text.
 
 ### Plugin schedules
 

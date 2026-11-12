@@ -577,7 +577,7 @@ def main():
                 assert transcripts, 'No saved OMP transcripts'
                 # The owned worker transcribes voice notes through a loopback codex-lb route.
                 with (root / 'config/muxscope/config.toml').open('a') as config:
-                    config.write('[transcription]\nprovider = "codex-lb"\n'
+                    config.write('[plugins.speech.transcription]\nprovider = "codex-lb"\n'
                                  f'endpoint = "http://127.0.0.1:{servers[1].server_port}/backend-api/transcribe"\n'
                                  'token = { env = "MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN" }\n')
                 smoke_env = {**env, 'MUXSCOPE_LIFECYCLE_SOCKET': socket,

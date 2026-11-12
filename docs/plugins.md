@@ -16,6 +16,7 @@ plugin can ask but never decide.
 | `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
 | `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Muxscope and its plugins offer by name | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
+| `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](voice.md) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
@@ -427,7 +428,7 @@ Muxscope's own plugins follow these.
   connection that listed it. To recognize an agent across restarts, use its
   `conversation_key`.
 - **Give slow calls their own connection.** A connection answers one request at a time,
-  so `wait_for_agent` or `transcribe` would hold up everything behind it.
+  so `wait_for_agent` or a `service_call` to transcribe would hold up everything behind it.
 - **Exit instead of hanging.** Put a limit on anything that can block, and exit when
   stuck or when the connection ends, so the worker restarts you.
 - **Treat agent text as untrusted.** Transcripts and terminal screens can contain

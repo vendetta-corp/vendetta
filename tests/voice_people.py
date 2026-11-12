@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Voice for people through the admin, on owned workers and stand-ins only.
 
-The admin (the test's login name) runs an owned worker with a stand-in
-`[transcription] command` and narration through a loopback stand-in voice
-service on a synthetic key. Ana and bea are people added by the real
+The admin (the test's login name) runs an owned worker whose speech plugin
+(`muxscope-speech`) has a stand-in `[plugins.speech.transcription] command`
+and narration through a loopback stand-in voice service on a synthetic key.
+Ana's relay plugin calls the `speech` service as her plugins do. Ana and bea are people added by the real
 `muxscope instance add` under the same account (tests/people.py): ana has
 neither and takes voice from the admin (`--voice proxy`, the default), bea
 keeps her own (`--voice own`). Ana's worker starts first; her connected app
@@ -104,8 +105,13 @@ def features_now(device, want, what, timeout=60):
             device.send({'type': 'ping'})
 
 
+def speak(owner, method, args=None, **kwargs):
+    """A plugin's call of the speech service through its worker."""
+    return owner.call('service_call', {'service': 'speech', 'method': method, 'args': args or {}}, **kwargs)
+
+
 def main():
-    for binary in (BINARY, MESSAGING):
+    for binary in (BINARY, MESSAGING, BINARY.with_name('muxscope-speech')):
         assert binary.is_file(), f'Build the release binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='muxscope-voice-'))
     speech = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Speech)
@@ -142,12 +148,12 @@ command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relays[person]}"
 '''
     voice = f'''
-[transcription]
+[plugins.speech.transcription]
 provider = "command"
 command = ["{sys.executable}", "{transcribe}"]
 timeout_seconds = 30
 
-[plugins.messaging.narration]
+[plugins.speech.narration]
 provider = "elevenlabs"
 token = {{ command = ["{key}"] }}
 voice = "{VOICE}"
@@ -175,7 +181,7 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         port = people.app_port('ana')
         ana = Owner(relays['ana'])
         control = owned_worker.Control(ana_env)
-        assert ana.call('transcription', timeout=30) == {'available': False, 'provider': None}
+        assert speak(ana, 'offer', timeout=30)['transcription'] is None
         device, snapshot = paired(port, ana_env)
         assert snapshot['features']['transcription'] is False and snapshot['features']['narration'] is False
         # Then the admin: voice comes to ana's connected device, with no restart.
@@ -188,9 +194,9 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         assert features['narration_rewrite'] is False and features['voice_max_seconds'] == 900, features
         print('PASS ana started first, then the admin: voice reaches her connected device with no restart')
 
-        offered = ana.call('transcription', timeout=30)
-        assert offered == {'available': True, 'provider': 'admin'}, offered
-        heard = ana.call('transcribe', {'audio': audio, 'max_seconds': 60}, timeout=120)
+        offered = speak(ana, 'offer', timeout=30)
+        assert offered == {'transcription': 'admin', 'narration': True, 'rewrite': None}, offered
+        heard = speak(ana, 'transcribe', {'audio': audio, 'max_seconds': 60}, timeout=120)
         assert heard['text'] == f'{HEARD} True' and heard['cut'] is False, heard
         outputs.append(json.dumps(heard))
         print('PASS ana\'s worker transcribes with the admin\'s service')
@@ -218,17 +224,16 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         print('PASS voice by the link\'s socket: bea, who keeps her own, is refused, and a hello naming '
               'someone else on another\'s socket gets nothing')
 
-        narration = ana.call('narration', timeout=30)
-        assert narration == {'available': True, 'provider': 'admin', 'rewrite': None}, narration
-        reading = ana.call('narrate_start', timeout=30)['reading']
-        first = ana.call('narrate_piece', {'reading': reading, 'text': 'Hello Ana.'}, timeout=60)
-        second = ana.call('narrate_piece', {'reading': reading, 'text': 'Second piece.'}, timeout=60)
+        reading = speak(ana, 'narrate_start', timeout=30)['reading']
+        assert reading.startswith('admin:'), reading
+        first = speak(ana, 'narrate_piece', {'reading': reading, 'text': 'Hello Ana.'}, timeout=60)
+        second = speak(ana, 'narrate_piece', {'reading': reading, 'text': 'Second piece.'}, timeout=60)
         assert first['mime'] == 'audio/mpeg' and base64.b64decode(first['audio']) == b'ID3[Hello Ana.]', first
         assert base64.b64decode(second['audio']) == b'ID3[Second piece.]', second
         assert spoken[-2]['key'] == KEY and spoken[-2]['path'].startswith(f'/v1/text-to-speech/{VOICE}?')
         assert spoken[-1]['previous'] == [f'r{len(spoken) - 1}'], 'a piece did not carry on from the one before'
-        ana.call('narrate_end', {'reading': reading})
-        refused = ana.call('narrate_piece', {'reading': reading, 'text': 'After the end.'}, error=True)
+        speak(ana, 'narrate_end', {'reading': reading})
+        refused = speak(ana, 'narrate_piece', {'reading': reading, 'text': 'After the end.'}, error=True)
         assert 'voice_unknown_reading' in refused, refused
         print('PASS narration audio comes back piece by piece in the admin\'s voice, with the admin\'s key')
 
@@ -238,24 +243,24 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         busy = Owner(relays['ana'])
         holder = []
         running = threading.Thread(target=lambda: holder.append(
-            busy.call('transcribe', {'audio': audio, 'max_seconds': 60}, timeout=120)))
+            speak(busy, 'transcribe', {'audio': audio, 'max_seconds': 60}, timeout=120)))
         running.start()
         time.sleep(2)
-        refused = ana.call('transcribe', {'audio': audio, 'max_seconds': 60}, error=True, timeout=60)
+        refused = speak(ana, 'transcribe', {'audio': audio, 'max_seconds': 60}, error=True, timeout=60)
         assert 'voice_busy' in refused, refused
         running.join()
         slow.unlink()
         assert holder and holder[0]['text'].startswith(HEARD), holder
         too_large = base64.b64encode(b'\0' * (16 * 1024 * 1024 + 1)).decode()
-        refused = ana.call('transcribe', {'audio': too_large, 'max_seconds': 60}, error=True, timeout=60)
+        refused = speak(ana, 'transcribe', {'audio': too_large, 'max_seconds': 60}, error=True, timeout=60)
         assert 'voice_too_large' in refused, refused
-        readings = [ana.call('narrate_start', timeout=30)['reading'] for _ in range(2)]
-        refused = ana.call('narrate_start', error=True, timeout=30)
+        readings = [speak(ana, 'narrate_start', timeout=30)['reading'] for _ in range(2)]
+        refused = speak(ana, 'narrate_start', error=True, timeout=30)
         assert 'voice_busy' in refused, refused
-        refused = ana.call('narrate_piece', {'reading': readings[0], 'text': 'x' * 4501}, error=True)
+        refused = speak(ana, 'narrate_piece', {'reading': readings[0], 'text': 'x' * 4501}, error=True)
         assert '4500' in refused, refused
         for reading in readings:
-            ana.call('narrate_end', {'reading': reading})
+            speak(ana, 'narrate_end', {'reading': reading})
         print('PASS one transcription at a time, too large a recording, too long a piece, and a third '
               'reading are refused')
 
@@ -271,10 +276,11 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
 
         # Ana with her own voice takes none from the admin.
         shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'voice': 'own'}))
-        assert ana.call('transcription') == {'available': False, 'provider': None}
-        assert ana.call('narration') == {'available': False}
-        refused = ana.call('narrate_start', error=True)
-        assert 'voice_unavailable' in refused, refused
+        # Her own is a speech plugin she does not run.
+        refused = speak(ana, 'offer', error=True)
+        assert 'service_unknown' in refused, refused
+        refused = speak(ana, 'narrate_start', error=True)
+        assert 'service_unknown' in refused, refused
         features_now(device, {'transcription': False, 'narration': False}, 'voice off on ana\'s device')
         shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'voice': 'proxy'}))
         features_now(device, {'transcription': True, 'narration': True}, 'voice back on ana\'s device')
@@ -289,8 +295,8 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
                          for p in control.call('people')['people']), 'ana linked to the admin again', timeout=60)
         features_now(device, {'transcription': False, 'narration': False},
                      'voice off on ana\'s device once the admin gives none')
-        assert ana.call('transcription', timeout=30) == {'available': False, 'provider': None}
-        assert ana.call('narration', timeout=30) == {'available': False}
+        offered = speak(ana, 'offer', timeout=30)
+        assert offered == {'transcription': None, 'narration': False, 'rewrite': None}, offered
         device.close()
         control.close()
         print('PASS an admin that stops giving voice takes it from ana and her connected device, with no restart')
