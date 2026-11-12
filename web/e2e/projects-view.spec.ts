@@ -1,0 +1,204 @@
+// The web client against the mock endpoint: the projects view and audio files.
+import { type Page, expect, test } from "@playwright/test";
+import { MOCK, open, projectGroup, titled, launched, projectRow } from "./helpers";
+
+const countsOf = (scope: ReturnType<Page["locator"]>) => scope.locator(".state-counts").first();
+
+test("counts each project's agents by state beside its name in the tree, and starts an agent there from its +", async ({ page }) => {
+  await open(page);
+  const muxscope = projectGroup(page, "muxscope");
+  // What needs the owner first; exited chats and history's exited conversations after.
+  await expect(countsOf(muxscope.locator(".project"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  await expect(countsOf(muxscope.locator(".project")).locator(".state-dot")).toHaveCount(5);
+  await expect(countsOf(projectGroup(page, "acme-art.shop").locator(".project"))).toHaveAttribute("aria-label", "2 ready, 1 exited");
+  await muxscope.getByRole("button", { name: "Start an agent in muxscope" }).click();
+  const dialog = page.getByRole("dialog", { name: "New agent" });
+  // That project alone, with Start: one press starts it.
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await expect(dialog.getByRole("option", { selected: true })).toContainText("muxscope");
+  // An agent or a manager, as from the main button.
+  await expect(dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Start the agent in muxscope" }).click();
+  await expect(page.locator(".toast")).toContainText("Starting an agent in muxscope");
+  expect((await launched()).map((l) => l.project)).toEqual(["muxscope"]);
+});
+
+test("lists projects with their agents by state, remembered, and opens one to its agents and back", async ({ page }) => {
+  await open(page);
+  const layout = page.getByRole("radiogroup", { name: "Layout" });
+  await expect(layout.getByRole("radio", { name: "Tree" })).toHaveAttribute("aria-checked", "true");
+  await layout.getByRole("radio", { name: "Projects" }).click();
+  // The tree's order, then projects only history knows, then those only a muxscope.toml names.
+  const names = page.locator(".sidebar .project-row .row__title");
+  await expect(names).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
+  await expect(countsOf(projectRow(page, "muxscope"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  // Only exited conversations: a chat, or history alone.
+  await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
+  await expect(countsOf(projectRow(page, "recipes"))).toHaveAttribute("aria-label", "1 exited");
+  // A manager's members count with it, as the tree lists them, at every level: Docs lead, its two, and its sub-manager's two.
+  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "5 ready");
+  // Unread messages stay visible on the project.
+  await expect(projectRow(page, "muxscope").locator(".unread-badge, .badge").first()).toBeVisible();
+  await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
+  // This device remembers the view.
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(layout.getByRole("radio", { name: "Projects" })).toHaveAttribute("aria-checked", "true");
+  // A search finds projects by name.
+  const search = page.getByRole("searchbox", { name: "Search projects" });
+  await search.fill("SHOP");
+  await expect(names).toHaveText(["acme-art.shop"]);
+  await search.fill("");
+  // Entered: its agents as the tree lists them, live first, then exited.
+  await projectRow(page, "muxscope").locator(".row__link").click();
+  const agents = page.locator(".sidebar").getByRole("region", { name: "muxscope", exact: true });
+  const titles = agents.locator(".row__title");
+  await expect(titles).toHaveText(["Release notes", "Fix the HUD resize", "Resumed audit", "Web client parity", "Health check", "Flaky test triage"]);
+  await expect(agents.locator(".row--member")).toHaveCount(2);
+  await expect(agents.locator(".row--member .team-tag")).toHaveCount(0);
+  await expect(agents.locator(".list__label")).toHaveText("Exited");
+  await expect(agents.locator(".project__toggle .state-counts")).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  // A search inside filters its agents: a member without its manager wears its tag.
+  const inside = page.getByRole("searchbox", { name: "Search agents in the project" });
+  await inside.fill("parity");
+  await expect(titles).toHaveText(["Web client parity"]);
+  await expect(agents.locator(".row").filter({ hasText: "Web client parity" }).locator(".team-tag--member")).toContainText("Fix the HUD resize");
+  await inside.fill("");
+  // Opening an agent keeps the project open; reloading too.
+  await titled(agents, "Release notes").locator(".row__link").click();
+  await expect(page.getByRole("main", { name: "Release notes" })).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await expect(titles.first()).toHaveText("Release notes");
+  // Back to the projects.
+  await page.getByRole("button", { name: "Back to projects" }).click();
+  await expect(names.first()).toHaveText("muxscope");
+  // A + on a project starts an agent there.
+  await projectRow(page, "docs-site").getByRole("button", { name: "Start an agent in docs-site" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("option")).toHaveText([/^docs-site/]);
+  // A manager starts there too, the project already chosen.
+  await dialog.getByRole("radiogroup", { name: "Type" }).getByRole("radio", { name: "Manager" }).click();
+  await expect(dialog.getByRole("option", { name: /^docs-site/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("button", { name: "Start manager" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  // The tree, as before.
+  await layout.getByRole("radio", { name: "Tree" }).click();
+  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);
+});
+
+test("counts only chats that are not muted in a project's unread total, a muted chat's own count drawn quiet", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects") });
+  // Docs lead's one reply; its muted member's three stay on its own row.
+  await expect(projectRow(page, "docs-site").locator(".badge")).toHaveText("1");
+  await projectRow(page, "docs-site").locator(".row__link").click();
+  const member = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Changelog sweep$/ }) });
+  await expect(member.locator(".badge")).toHaveText("3");
+  await expect(member.locator(".badge")).toHaveClass(/is-muted/);
+  await expect(member.locator(".badge")).toHaveAccessibleName("3 unread, muted");
+  const lead = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Docs lead$/ }) });
+  await expect(lead.locator(".badge")).not.toHaveClass(/is-muted/);
+  // The page title counts none of the muted chats either.
+  const title = Number(/^\((\d+)\)/.exec(await page.title())?.[1] ?? 0);
+  expect(title).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Back to projects" }).click();
+  const rows = await page.locator(".sidebar .project-row .badge").allTextContents();
+  const masterBadge = page.locator(".sidebar .row--master .badge");
+  const master = (await masterBadge.count()) ? Number(await masterBadge.textContent()) : 0;
+  expect(rows.reduce((sum, n) => sum + Number(n), 0) + master).toBe(title);
+});
+
+test("a project needing the owner says so on its row, and an emptied project goes back to the list", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("peak-coach") });
+  await expect(page.locator(".sidebar").getByRole("region", { name: "peak-coach", exact: true }).locator(".row__title").first()).toHaveText("Training coach");
+  await fetch(`${MOCK}/ask?topic=t7&question=release`);
+  await page.getByRole("button", { name: "Back to projects" }).click();
+  await expect(projectRow(page, "peak-coach")).toHaveClass(/needs-you/);
+  await expect(countsOf(projectRow(page, "peak-coach"))).toHaveAttribute("aria-label", "1 question waiting, 1 exited");
+  // A remembered project that is gone shows the projects.
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("nowhere") });
+  await expect(page.locator(".sidebar .project-row").first()).toBeVisible();
+});
+
+test("plays an agent's audio file from its streamed URL, named, and a spoken reply as before", async ({ page }) => {
+  const frames: { type?: string; blob?: string }[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => frames.push(JSON.parse(String(f.payload)))));
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/audio?topic=t4`);
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const soft = chat.getByRole("group", { name: "Audio chime-1.wav" });
+  await expect(soft).toContainText("chime-1.wav");
+  await expect(soft).toContainText("0:20");
+  // The link's text shows under it; a link named for the file adds nothing.
+  await expect(chat.locator(".content", { has: page.getByRole("group", { name: "Audio chime-1.wav" }) })).toContainText("soft");
+  await expect(chat.locator(".content", { has: page.getByRole("group", { name: "Audio chime-2.wav" }) }).locator("p.plain")).toHaveCount(0);
+  await expect(chat.getByRole("group", { name: "Audio chime-2.wav" })).toBeVisible();
+  // Nothing is asked before Play; then a grant, and the player streams ranges of it.
+  expect(frames.filter((f) => f.type === "media")).toHaveLength(0);
+  await soft.getByRole("button", { name: "Play" }).click();
+  const player = soft.locator("audio");
+  await expect(player).toHaveAttribute("src", /\/media\/[^/]+\/chime-1\.wav$/);
+  await expect.poll(() => page.evaluate(() => (document.querySelector(".audio-file audio") as HTMLAudioElement | null)?.currentTime ?? 0)).toBeGreaterThan(0);
+  expect(frames.filter((f) => f.type === "media")).toHaveLength(1);
+  // A kept copy is never fetched whole over the socket.
+  expect(frames.filter((f) => f.type === "fetch" && f.blob?.startsWith("m-"))).toHaveLength(0);
+  const ranges: string[] = await (await fetch(`${MOCK}/media-ranges`)).json();
+  expect(ranges.length).toBeGreaterThan(0);
+  // The spoken reply plays from its fetched blob, as before.
+  await expect(chat.locator(".audio").filter({ hasText: /0:0\d|Spoken reply/ }).first()).toBeVisible();
+  await chat.locator(".audio .audio__play").last().click();
+  await expect.poll(() => page.evaluate(() => (document.querySelector(".audio-file audio") as HTMLAudioElement | null)?.paused)).toBe(true);
+  expect(frames.some((f) => f.type === "fetch" && f.blob?.startsWith("b"))).toBe(true);
+});
+
+test("lists the owner's suggestions on a video's subtitle cues under the reply, with each cue's words once its track loads", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/marks?topic=t4`);
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const list = chat.locator(".marked__note");
+  await expect(list).toHaveText([
+    "1Change narration cue 3 · Narration“Most people never even drove one.” → “Most never drove one.”",
+    "2Remove narration cue 1 · Narration“Most people who hate them never drove one.”too much",
+    "3New narration cue after 3, at 0:11.5 · Narration“Link in bio.”",
+    "4Change on-screen text cue 1 · On-screen text · EN“50% OFF” → “40% OFF”",
+    "5Note on narration cue 2 · Narration“Scroll the comments on any post.”different footage under this line",
+  ]);
+  // Cue marks are words: no picture, and the video is named.
+  await expect(chat.locator(".marked__picture")).toHaveCount(0);
+  await expect(chat.locator(".marked__media")).toHaveText("Video intro.mp4");
+  expect(errors).toEqual([]);
+});
+
+test("an audio file that cannot play asks for its URL once more, then says so", async ({ page }) => {
+  const frames: { type?: string; blob?: string }[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => frames.push(JSON.parse(String(f.payload)))));
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/audio?topic=t4`);
+  const row = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio broken.wav" });
+  await row.getByRole("button", { name: "Play" }).click();
+  await expect(row).toContainText("This audio cannot be played");
+  await page.waitForTimeout(1500);
+  expect(frames.filter((f) => f.type === "media").length).toBe(2);
+});
+
+test("a clock ahead of the server's asks for an audio URL again no sooner than a minute", async ({ page }) => {
+  // The page's clock runs 56 minutes ahead: its URL seems to expire within the hour's last five minutes.
+  await page.addInitScript(() => {
+    const ahead = 56 * 60_000;
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + ahead;
+  });
+  const frames: { type?: string; blob?: string }[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => frames.push(JSON.parse(String(f.payload)))));
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/audio?topic=t4`);
+  const soft = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio chime-1.wav" });
+  await soft.getByRole("button", { name: "Play" }).click();
+  await expect(soft.locator("audio")).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(frames.filter((f) => f.type === "media").length).toBe(1);
+});
+
+// MARK: Project files

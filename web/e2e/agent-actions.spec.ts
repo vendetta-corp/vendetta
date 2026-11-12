@@ -1,0 +1,232 @@
+// The web client against the mock endpoint: the connection, refresh, status, stop, interrupt, and delete.
+import { expect, test } from "@playwright/test";
+import { MOCK, open, row } from "./helpers";
+
+test("replaces the connection when the page returns after a while hidden", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    const counted = window as unknown as { sockets: number };
+    counted.sockets = 0;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        counted.sockets++;
+      }
+    };
+    let state: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    (window as unknown as { show: (shown: boolean) => void }).show = (shown) => {
+      state = shown ? "visible" : "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  });
+  await page.clock.install();
+  await open(page);
+  const sockets = () => page.evaluate(() => (window as unknown as { sockets: number }).sockets);
+  const show = (shown: boolean) => page.evaluate((shown) => (window as unknown as { show: (s: boolean) => void }).show(shown), shown);
+  const before = await sockets();
+  // A short look elsewhere keeps the connection.
+  await show(false);
+  await page.clock.fastForward(4_500);
+  await show(true);
+  expect(await sockets()).toBe(before);
+  // Over 5 s away, as iOS counts it, the link is replaced.
+  await show(false);
+  await page.clock.fastForward(5_500);
+  await show(true);
+  await expect.poll(sockets).toBe(before + 1);
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+});
+
+test("refreshes a chat to bring back a reply it missed", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/missed?topic=t4&text=${encodeURIComponent("The reply that got lost")}`);
+  await expect(page.getByText("The reply that got lost")).toHaveCount(0);
+  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Refresh" }).click();
+  await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toBeVisible();
+  await expect(page.locator(".toast")).toHaveText("Up to date");
+});
+
+test("takes long frames deflated and shows what they carry", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    const counted = window as unknown as { binary: number };
+    counted.binary = 0;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        this.addEventListener("message", (event) => {
+          if (event.data instanceof ArrayBuffer) counted.binary++;
+        });
+      }
+    };
+  });
+  await open(page);
+  // The snapshot is long enough to come deflated; the chat list is drawn from it.
+  expect(await page.evaluate(() => (window as unknown as { binary: number }).binary)).toBeGreaterThan(0);
+  await expect(row(page, "Checkout copy")).toBeVisible();
+});
+
+test("refreshes with what it holds, so a snapshot leaves out history it has", async ({ page }) => {
+  await page.addInitScript(() => {
+    const sent = window.WebSocket.prototype.send;
+    const hellos: Record<string, unknown>[] = [];
+    (window as unknown as { hellos: typeof hellos }).hellos = hellos;
+    window.WebSocket.prototype.send = function (data) {
+      try {
+        const frame = JSON.parse(String(data));
+        if (frame.type === "hello") hellos.push(frame);
+      } catch {}
+      return sent.call(this, data);
+    };
+  });
+  await open(page, "#/topic/master");
+  const chat = page.getByRole("main", { name: "Master" });
+  await expect(chat.getByText("What needs my attention today?")).toBeVisible();
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Refresh" }).click();
+  await expect(page.locator(".toast")).toHaveText("Up to date");
+  const hello = await page.evaluate(() => (window as unknown as { hellos: { epoch: string; known?: string[] }[] }).hellos.at(-1));
+  expect(hello?.epoch).toBe("");
+  expect(hello?.known?.length).toBeGreaterThan(0);
+  // Left out of the snapshot, the history it held is still shown.
+  await expect(chat.getByText("What needs my attention today?")).toBeVisible();
+});
+
+test("previews a chat's end beside its menu", async ({ page }) => {
+  await open(page);
+  await row(page, "Checkout copy").click({ button: "right" });
+  await expect(page.locator(".preview")).toContainText("Almost yours");
+});
+
+test("checks status and the terminal without posting in the chat", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const before = await page.locator(".message").count();
+  await page.locator(".inspector").getByRole("button", { name: "Status" }).click();
+  await expect(page.locator(".inspector .status-reply")).toContainText("Working on the web client");
+  await page.locator(".inspector").getByRole("button", { name: "Terminal" }).click();
+  await expect(page.locator(".inspector .terminal pre")).toContainText("33 pass");
+  expect(await page.locator(".message").count()).toBe(before);
+});
+
+test("shows status in a dialog on a narrower window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, "#/topic/t4");
+  await page.getByRole("button", { name: "Check status" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Working on the web client");
+});
+
+test("stops an agent after confirming, without a message in its chat", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "send" || frame.type === "agents") sent.push(frame);
+      } catch {}
+    }),
+  );
+  await open(page, "#/topic/t4", {}, { "agents.stop": 1200 });
+  const before = await page.locator(".message").count();
+  await page.getByRole("button", { name: "More", exact: true }).last().click();
+  await page.getByRole("menuitem", { name: "Stop agent" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
+  await expect(page.locator(".chat__head").getByRole("status", { name: "Stopping" })).toBeVisible();
+  await expect(row(page, "Checkout copy").getByRole("status", { name: "Stopping" })).toBeVisible();
+  await expect(page.locator(".chat__title")).toContainText("Exited");
+  await expect(page.getByRole("status", { name: "Stopping" })).toHaveCount(0);
+  expect(await page.locator(".message").count()).toBe(before);
+  expect(sent.filter((f) => f.type === "send")).toEqual([]);
+  expect(sent.filter((f) => f.action === "stop").map((f) => f.args)).toEqual([{ topic: "t4" }]);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  // A refusal is shown as is, and the agent keeps running.
+  await fetch(`${MOCK}/fail?request=agents.stop&message=${encodeURIComponent("Nothing was stopped: answer its question first.")}`);
+  await row(page, "Web client parity").click();
+  await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Stop agent" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
+  await expect(page.locator(".toast--error")).toHaveText("Nothing was stopped: answer its question first.");
+  await expect(page.locator(".chat__title")).toContainText("Running");
+});
+
+test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async ({ page }) => {
+  const menu = page.getByRole("menu");
+  for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 5120, height: 2160 }, { width: 390, height: 844 }]) {
+    await open(page, "#/topic/t1");
+    await page.setViewportSize(size);
+    await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+    await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+    await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeEnabled();
+    await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeInViewport();
+    await page.keyboard.press("Escape");
+  }
+  // On a phone too, it ends the turn.
+  await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Interrupt" }).click();
+  await expect(page.locator(".chat__title")).toContainText("Ready");
+  // Its place stays put where there is no turn to end.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await open(page, "#/topic/t2");
+  await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("button", { name: "More", exact: true }).click();
+  await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  // Muxscope's own chat has no agent to interrupt.
+  await page.goto("/#/root");
+  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+  await expect(menu.getByRole("menuitem").first()).toHaveText("Voice mode");
+  await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toHaveCount(0);
+});
+
+test("interrupts a running agent's turn once, without a message in its chat", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "send" || frame.type === "agents") sent.push(frame);
+      } catch {}
+    }),
+  );
+  await open(page, "#/topic/t1", {}, { "agents.interrupt": 1200 });
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  const before = await page.locator(".message").count();
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Interrupt" }).click();
+  await expect(page.locator(".chat__head").getByRole("status", { name: "Interrupting" })).toBeVisible();
+  // While it is on its way, another cannot be sent.
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".chat__title")).toContainText("Ready");
+  await expect(page.getByRole("status", { name: "Interrupting" })).toHaveCount(0);
+  expect(await page.locator(".message").count()).toBe(before);
+  expect(sent.filter((f) => f.type === "send")).toEqual([]);
+  expect(sent.filter((f) => f.action === "interrupt").map((f) => f.args)).toEqual([{ topic: "t1" }]);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await chat.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
+});
+
+test("shows why an interrupt was refused, and the turn goes on", async ({ page }) => {
+  // The turn ends on its own before the interrupt reaches the agent.
+  await open(page, "#/topic/t4", {}, { "agents.interrupt": 4000 });
+  await page.getByLabel("Message", { exact: true }).fill("Shorter please");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".chat__title")).toContainText("Running");
+  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Interrupt" }).click();
+  await expect(page.locator(".message--agent", { hasText: "Here is my answer" })).toBeVisible({ timeout: 8000 });
+  await expect(page.locator(".toast--error")).toHaveText("The agent isn't working on a turn. Nothing was interrupted.", { timeout: 8000 });
+  await expect(page.locator(".chat__title")).toContainText("Ready");
+});
+
+test("deletes an agent only after the router's confirmation", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await page.getByRole("button", { name: "More", exact: true }).last().click();
+  await page.getByRole("menuitem", { name: "Delete agent and chat" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ask to delete" }).click();
+  await page.getByRole("button", { name: "Yes, delete" }).click();
+  await expect(row(page, "Product photos")).toHaveCount(0);
+});
