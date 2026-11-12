@@ -10,6 +10,9 @@ use muxscope_protocol::rpc::{
         AgentCommands, AgentInfo, CloseAgent, Conversation, LaunchOptions, ListAgents, ListHistory,
         ListTmuxSessions, ReadAgent, RenameAgent,
     },
+    conversation::{
+        InterruptAgent, ReadAgentHistory, ReadAgentMessages, ReadAgentQuestion, ReadAgentTodos,
+    },
     teams::{
         AssignAgents, DeleteMember, KeepAgents, MuteAgents, ReleaseAgents, SetTeamChoice, Team,
     },
@@ -430,10 +433,10 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Messages { agent, cursor } => {
             let (id, conversation) = resolve_entry(client, &agent, Scope::Conversation)?;
             replies = Some(conversation);
-            (
-                "read_agent_messages",
-                object([("id", id), ("cursor", json!(cursor))]),
-            )
+            typed(ReadAgentMessages {
+                id: handle(id)?,
+                cursor,
+            })?
         }
         Command::Transcript {
             agent,
@@ -443,15 +446,12 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         } => {
             let (id, conversation) = resolve_entry(client, &agent, Scope::Conversation)?;
             replies = Some(conversation);
-            (
-                "read_agent_history",
-                object([
-                    ("id", id),
-                    ("limit", json!(limit)),
-                    ("responses", json!(responses)),
-                    ("reasoning", json!(reasoning)),
-                ]),
-            )
+            typed(ReadAgentHistory {
+                id: handle(id)?,
+                limit,
+                responses,
+                reasoning,
+            })?
         }
         Command::Progress {
             agent,
@@ -473,14 +473,12 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 ),
             ]),
         ),
-        Command::Todos { agent } => (
-            "read_agent_todos",
-            json!({"id": resolve(client, &agent, Scope::Live)?}),
-        ),
-        Command::Question { agent } => (
-            "read_agent_question",
-            json!({"id": resolve(client, &agent, Scope::Live)?}),
-        ),
+        Command::Todos { agent } => typed(ReadAgentTodos {
+            id: resolve_id(client, &agent, Scope::Live)?,
+        })?,
+        Command::Question { agent } => typed(ReadAgentQuestion {
+            id: resolve_id(client, &agent, Scope::Live)?,
+        })?,
         Command::Answer {
             agent,
             question_id,
@@ -533,10 +531,9 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     "images": images}),
             )
         }
-        Command::Interrupt { agent } => (
-            "interrupt_agent",
-            json!({"id": resolve(client, &agent, Scope::Live)?}),
-        ),
+        Command::Interrupt { agent } => typed(InterruptAgent {
+            id: resolve_id(client, &agent, Scope::Live)?,
+        })?,
         Command::Wait {
             agent,
             state,
@@ -826,8 +823,12 @@ fn resolve(client: &Client, reference: &str, scope: Scope) -> Result<Value> {
 
 /// [`resolve`], for a typed request.
 fn resolve_id(client: &Client, reference: &str, scope: Scope) -> Result<String> {
-    resolve(client, reference, scope)?
-        .as_str()
+    handle(resolve(client, reference, scope)?)
+}
+
+/// A listed handle, for a typed request.
+fn handle(id: Value) -> Result<String> {
+    id.as_str()
         .map(str::to_owned)
         .context("Invalid agent handle")
 }

@@ -1,6 +1,10 @@
 //! Talking to an agent: its messages, progress, questions, approvals, prompts, and interrupts.
 
 use super::*;
+use muxscope_protocol::rpc::conversation::{
+    AnswerAgentApproval, AnswerAgentQuestion, ReadAgentHistory, ReadAgentMessages,
+    ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("read_final", read_final),
@@ -28,13 +32,13 @@ fn read_final(_control: &mut Control, _name: &str, arguments: Value) -> Result<V
 }
 
 fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: ReadHistory = serde_json::from_value(arguments)?;
+    let args: ReadAgentHistory = serde_json::from_value(arguments)?;
     let (provider, session_id, _, hint) = control.message_target(&args.id)?;
     let entries = mcp_messages::history_of(
         &provider,
         &session_id,
         hint.as_deref(),
-        args.limit,
+        args.limit.unwrap_or(mcp_messages::MAX_HISTORY_ENTRIES),
         mcp_messages::HistoryContent {
             responses: args.responses,
             reasoning: args.reasoning,
@@ -62,7 +66,7 @@ fn prepare_agent_messages(control: &mut Control, _name: &str, arguments: Value) 
 }
 
 fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: ReadMessages = serde_json::from_value(arguments)?;
+    let args: ReadAgentMessages = serde_json::from_value(arguments)?;
     let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
     let result = mcp_messages::read(
         &provider,
@@ -170,7 +174,7 @@ fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Resul
 }
 
 fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: ReadProgress = serde_json::from_value(arguments)?;
+    let args: ReadAgentProgress = serde_json::from_value(arguments)?;
     let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
     let result = mcp_messages::read_progress(
         &provider,
@@ -260,7 +264,7 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
 /// plugin serves: never an agent's, the Master's, or a schedule's.
 fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
-    let args: AnswerApproval = serde_json::from_value(arguments)?;
+    let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
     let refused = json!({"id": args.id, "answered": false, "rejected": true});
     let Ok((_, agent)) = control.resolve(&args.id) else {
         return Ok(refused);
@@ -282,7 +286,7 @@ fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) ->
 }
 
 fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: AnswerQuestion = serde_json::from_value(arguments)?;
+    let args: AnswerAgentQuestion = serde_json::from_value(arguments)?;
     let (_, agent) = match control.writable(&args.id, false) {
         Ok(target) => target,
         Err(_) => return Ok(json!({"id":args.id,"submitted":false,"rejected":true})),
@@ -302,7 +306,7 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
 }
 
 fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Send = serde_json::from_value(arguments)?;
+    let args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
         && !control.machine_link
     {
@@ -512,69 +516,4 @@ fn notify_reply(control: &mut Control, _name: &str, arguments: Value) -> Result<
         json!({"conversation_key": caller, "flagged": false, "rejected": true,
                 "reason": "No quiet turn of yours is running: replies to the owner's prompts reach them anyway"})
     })
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadMessages {
-    id: String,
-    cursor: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadProgress {
-    id: String,
-    cursor: Option<String>,
-    #[serde(default)]
-    from_turn_start: bool,
-    #[serde(default)]
-    content: mcp_messages::ProgressContent,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RecordPrompt {
-    conversation_key: String,
-    text_hash: String,
-    origin: crate::prompts::Origin,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AnswerQuestion {
-    id: String,
-    question_id: String,
-    #[serde(default)]
-    answers: Vec<muxscope_protocol::Answer>,
-    #[serde(default)]
-    cancel: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AnswerApproval {
-    id: String,
-    approval_id: String,
-    allow: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadFinal {
-    reference: muxscope_protocol::FinalReference,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadHistory {
-    id: String,
-    #[serde(default = "default_history_limit")]
-    limit: usize,
-    /// Also the agent's responses between steps, not only its final answers.
-    #[serde(default)]
-    responses: bool,
-    /// Also the agent's readable thinking, each block an entry of its own.
-    #[serde(default)]
-    reasoning: bool,
 }

@@ -5,6 +5,7 @@
 //! agent, found by its conversation, or to Master.
 use anyhow::{Result, bail};
 use muxscope_dictation::{Recipient, Taken, kept::Destination};
+use muxscope_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 use muxscope_protocol::{Client, InputBlockReason, State};
 use muxscope_ui_common::plugin::control_socket;
 use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
@@ -282,9 +283,13 @@ impl Recipient for Target {
         let working = running.is_some_and(|running| running.contains(&agent.pid));
         let checked = Instant::now();
         // An unconfirmed submission stays `Uncertain`: it may have arrived.
-        let reply = self.client.call_timeout(
-            "send_message",
-            json!({"id": agent.id, "text": prompt(text), "origin": {"kind": "dictation"}}),
+        let reply = self.client.request_timeout(
+            &SendMessage {
+                id: agent.id.clone(),
+                text: prompt(text),
+                require_idle: false,
+                origin: Some(Origin::of(OriginKind::Dictation, None)),
+            },
             SUBMIT,
         );
         *self.handover.lock().unwrap() = Some(Handover {
