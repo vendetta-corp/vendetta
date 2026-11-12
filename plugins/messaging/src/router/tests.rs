@@ -1285,27 +1285,9 @@ impl Transport for FakeTransport {
             .map(|(sequence, text, destination, authorized)| Incoming {
                 sequence: *sequence,
                 message_id: Some(format!("owner-message-{sequence}")),
-                history: None,
                 text: Some(text.clone()),
-                destination: destination.clone(),
                 authorized: *authorized,
-                photo: None,
-                voice: None,
-                reply_voice: None,
-                reply_photo: None,
-                document: None,
-                reply_document: None,
-                reply_text: None,
-                callback: None,
-                reply_to: None,
-                media_group_id: None,
-                album_invalid: false,
-                album: Vec::new(),
-                album_target: None,
-                marks: None,
-                heard_voice: None,
-                expected_agent: None,
-                album_size: None,
+                ..Incoming::new(destination.clone())
             });
         Ok(text
             .chain(
@@ -8299,27 +8281,8 @@ fn rich_update(sequence: i64, destination: Destination) -> Incoming {
     Incoming {
         sequence,
         message_id: Some(format!("owner-message-{sequence}")),
-        history: None,
-        destination,
         authorized: true,
-        text: None,
-        photo: None,
-        voice: None,
-        reply_voice: None,
-        reply_photo: None,
-        document: None,
-        reply_document: None,
-        reply_text: None,
-        callback: None,
-        reply_to: None,
-        media_group_id: None,
-        album_invalid: false,
-        album: Vec::new(),
-        album_target: None,
-        marks: None,
-        heard_voice: None,
-        expected_agent: None,
-        album_size: None,
+        ..Incoming::new(destination)
     }
 }
 

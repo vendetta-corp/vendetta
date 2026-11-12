@@ -1064,29 +1064,8 @@ impl Discord {
             }
         }
         let mut incoming = Incoming {
-            sequence: 0,
-            message_id: None,
-            destination: destination.clone(),
             authorized: true,
-            text: None,
-            reply_to: None,
-            photo: None,
-            document: None,
-            voice: None,
-            reply_voice: None,
-            reply_photo: None,
-            reply_document: None,
-            reply_text: None,
-            callback: None,
-            history: None,
-            media_group_id: None,
-            album_invalid: false,
-            album: Vec::new(),
-            album_target: None,
-            marks: None,
-            heard_voice: None,
-            expected_agent: None,
-            album_size: None,
+            ..Incoming::new(destination.clone())
         };
         if interaction {
             if data["type"] != 3
@@ -1293,32 +1272,11 @@ impl Discord {
 
     fn cursor_update(destination: &Destination, message_id: u64) -> Incoming {
         Incoming {
-            sequence: 0,
-            message_id: None,
-            destination: destination.clone(),
-            authorized: false,
-            text: None,
-            reply_to: None,
-            photo: None,
-            document: None,
-            voice: None,
-            reply_voice: None,
-            reply_photo: None,
-            reply_document: None,
-            reply_text: None,
-            callback: None,
-            media_group_id: None,
-            album_invalid: false,
-            album: Vec::new(),
-            album_target: None,
-            marks: None,
-            heard_voice: None,
-            expected_agent: None,
-            album_size: None,
             history: Some(HistoryCursor {
                 destination: destination.clone(),
                 message_id,
             }),
+            ..Incoming::new(destination.clone())
         }
     }
 

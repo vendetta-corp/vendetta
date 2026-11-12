@@ -414,6 +414,38 @@ pub(crate) struct Incoming {
     pub expected_agent: Option<(String, String, String)>,
 }
 
+impl Incoming {
+    /// Input to this destination carrying nothing yet, and not authorized:
+    /// the adapter sets what it verified.
+    pub(crate) fn new(destination: Destination) -> Self {
+        Self {
+            sequence: 0,
+            message_id: None,
+            destination,
+            history: None,
+            authorized: false,
+            text: None,
+            reply_to: None,
+            photo: None,
+            document: None,
+            voice: None,
+            reply_voice: None,
+            reply_photo: None,
+            reply_document: None,
+            reply_text: None,
+            callback: None,
+            media_group_id: None,
+            album_invalid: false,
+            album: Vec::new(),
+            album_target: None,
+            album_size: None,
+            marks: None,
+            heard_voice: None,
+            expected_agent: None,
+        }
+    }
+}
+
 /// A voice note and the voice notes it replies to, transcribed, and the
 /// agent they were heard for.
 #[derive(Clone)]
