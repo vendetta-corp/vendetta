@@ -43,7 +43,7 @@ test.describe("connections", () => {
     await expect(lab.locator("img.provider-glyph")).toHaveCount(1);
     // A flow kind no client knows: said so, with Cancel; an unknown action has no button.
     const weather = provider(page, "Weather");
-    await expect(weather.getByText("Update the app to connect this.")).toBeVisible();
+    await expect(weather.getByText("Update the app to connect this", { exact: true })).toBeVisible();
     await expect(weather.getByRole("button")).toHaveText(["Cancel"]);
     await weather.getByRole("button", { name: "Cancel" }).click();
     await expect(weather.getByText("Not connected")).toBeVisible();
@@ -57,7 +57,8 @@ test.describe("connections", () => {
     await expect(acme.getByText("WDJB-MJHT")).toBeVisible();
     await expect(acme.getByRole("link", { name: "Open code.acme.test" })).toHaveAttribute("href", "https://code.acme.test/login/device");
     await expect(acme.getByRole("link", { name: "Open code.acme.test" })).toHaveAttribute("target", "_blank");
-    await expect(acme.getByLabel("Time left")).toHaveText(/^1[45]:\d\d$/);
+    await expect(acme.getByText("Enter this code at code.acme.test:")).toBeVisible();
+    await expect(acme.getByLabel("Time left")).toHaveText(/^Expires in 1[45] min$/);
     await acme.getByRole("button", { name: "Copy code" }).click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("WDJB-MJHT");
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/connections-code.png`, fullPage: true });
@@ -92,8 +93,8 @@ test.describe("connections", () => {
     await field.fill("wrong");
     await vault.getByRole("button", { name: "Submit" }).click();
     await expect(vault.getByRole("alert")).toHaveText("Vault refused that token.");
-    // Never kept once sent.
-    await expect(field).toHaveValue("");
+    // Kept to fix after a refusal; forgotten once taken.
+    await expect(field).toHaveValue("wrong");
     await field.fill("vlt_good");
     await vault.getByRole("button", { name: "Submit" }).click();
     await expect(vault.getByText("Connected as ops-bot")).toBeVisible();

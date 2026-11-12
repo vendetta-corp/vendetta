@@ -23,8 +23,6 @@ export const ITEM_ACTIONS = ["share", "unshare", "share_all", "unshare_all"] as 
 /** The buttons a provider's row may show, in this order. */
 export const BUTTON_ACTIONS = ["connect", "disconnect", "cancel"] as const;
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number];
-/** Flow kinds this client can walk through. */
-export const FLOW_KINDS = ["device_code", "open_url", "secret"] as const;
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 /** A plugin's icon is at most 16 KiB; base64 makes that about 22,000 characters. */
 const IMAGE_MAX = 22_000;
@@ -252,11 +250,59 @@ export function buttons(provider: Provider): ButtonAction[] {
   return BUTTON_ACTIONS.filter((a) => provider.actions.includes(a));
 }
 
-/** The flow to walk through while connecting; `unknown` for a kind this client cannot show. */
-export function flowOf(provider: Provider): { kind: (typeof FLOW_KINDS)[number] | "unknown"; flow: ProviderFlow } | undefined {
+/** How to connect while `connecting`, as the iOS Kit's `ProviderFlow`. A known kind missing
+ * what it needs, or a kind this client does not know, is `unknown`: "Update the app to connect this". */
+export type ConnectFlow =
+  | { kind: "device_code"; code: string; url: URL; expiresMs?: number }
+  | { kind: "open_url"; url: URL; expiresMs?: number }
+  | { kind: "secret"; label: string; placeholder?: string; helpUrl?: URL }
+  | { kind: "unknown" };
+
+export const UPDATE_NOTE = "Update the app to connect this";
+
+/** Only web addresses are opened: a provider's data names no other scheme. */
+export function webUrl(text: string | undefined): URL | undefined {
+  if (!text) return undefined;
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" || url.protocol === "http:" ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function connectFlow(flow: ProviderFlow): ConnectFlow {
+  const url = webUrl(flow.url);
+  const expires = flow.expires_ms !== undefined ? { expiresMs: flow.expires_ms } : {};
+  switch (flow.kind) {
+    case "device_code":
+      return flow.code && url ? { kind: "device_code", code: flow.code, url, ...expires } : { kind: "unknown" };
+    case "open_url":
+      return url ? { kind: "open_url", url, ...expires } : { kind: "unknown" };
+    case "secret": {
+      const help = webUrl(flow.help_url);
+      return { kind: "secret", label: flow.label || "Secret", ...(flow.placeholder ? { placeholder: flow.placeholder } : {}), ...(help ? { helpUrl: help } : {}) };
+    }
+    default:
+      return { kind: "unknown" };
+  }
+}
+
+/** The flow to walk through while connecting: only one's own provider, only while connecting. */
+export function flowOf(provider: Provider): ConnectFlow | undefined {
   const flow = provider.state.flow;
   if (provider.state.status !== "connecting" || !flow || provider.origin !== "own") return undefined;
-  return { kind: (FLOW_KINDS as readonly string[]).includes(flow.kind) ? (flow.kind as (typeof FLOW_KINDS)[number]) : "unknown", flow };
+  return connectFlow(flow);
+}
+
+/** "Expires in 9 min" from now; "Expired" once past; nothing without an expiry. */
+export function expiry(flow: ConnectFlow, now = Date.now()): string | undefined {
+  const ms = flow.kind === "device_code" || flow.kind === "open_url" ? flow.expiresMs : undefined;
+  if (ms === undefined) return undefined;
+  const seconds = ms / 1000 - now / 1000;
+  if (seconds <= 0) return "Expired";
+  if (seconds < 60) return `Expires in ${Math.ceil(seconds)} s`;
+  return `Expires in ${Math.ceil(seconds / 60)} min`;
 }
 
 /** Whether the admin's switch shows for it, and where: on when it is shared. */
@@ -290,13 +336,4 @@ export function parseProviderItems(value: unknown): { items: ProviderItem[]; cur
   });
   const cursor = str(v.cursor);
   return { items, ...(cursor ? { cursor } : {}) };
-}
-
-/** Time left on a code, as "m:ss"; "Expired" once it is gone. */
-export function remaining(expiresMs: number, now = Date.now()): string {
-  const left = Math.ceil((expiresMs - now) / 1000);
-  if (left <= 0) return "Expired";
-  const minutes = Math.floor(left / 60);
-  const seconds = left % 60;
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }

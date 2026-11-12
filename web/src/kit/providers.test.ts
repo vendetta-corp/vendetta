@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
 import { OWN_MACHINES, parseInstances, parseMachinesShared } from "./sharing";
-import { buttons, entryEveryone, entryGroups, entryStatus, entrySwitch, flowOf, needsReload, parseEntries, reloadSummary, iconSymbol, isSwitch, ownLine, parseIcon, parseProvider, parseProviderItems, parseProviders, projectSources, remaining, statusLine, statusTone } from "./providers";
+import { buttons, connectFlow, entryEveryone, entryGroups, entryStatus, entrySwitch, expiry, flowOf, needsReload, parseEntries, reloadSummary, iconSymbol, isSwitch, ownLine, parseIcon, parseProvider, parseProviderItems, parseProviders, projectSources, statusLine, statusTone } from "./providers";
 
 const base = { id: "acme", name: "Acme Code", icon: { symbol: "code" }, origin: "own", state: { status: "not_connected" }, actions: ["connect"], offers: [] };
 const provider = (over: Record<string, unknown> = {}) => parseProvider({ ...base, ...over })!;
@@ -72,10 +72,16 @@ describe("providers", () => {
 
   test("flows: known kinds walked through, an unknown kind said so, only while connecting", () => {
     const code = provider({ state: { status: "connecting", flow: { kind: "device_code", code: "ABCD-1234", url: "https://acme.test/device", expires_ms: 5 } } });
-    expect(flowOf(code)).toEqual({ kind: "device_code", flow: { kind: "device_code", code: "ABCD-1234", url: "https://acme.test/device", expires_ms: 5 } });
+    expect(flowOf(code)).toEqual({ kind: "device_code", code: "ABCD-1234", url: new URL("https://acme.test/device"), expiresMs: 5 });
     expect(flowOf(provider({ state: { status: "connecting", flow: { kind: "carrier_pigeon" } } }))?.kind).toBe("unknown");
     expect(flowOf(provider({ state: { status: "connected", flow: { kind: "secret" } } }))).toBeUndefined();
-    expect(flowOf(provider({ state: { status: "connecting", flow: { kind: "secret", label: "Token", placeholder: "tok_…" } } }))?.flow).toMatchObject({ label: "Token", placeholder: "tok_…" });
+    // Only web addresses open; a flow without what it needs reads as unknown, as on iOS.
+    expect(connectFlow({ kind: "open_url", url: "javascript:alert(1)" }).kind).toBe("unknown");
+    expect(connectFlow({ kind: "open_url", url: "file:///etc/passwd" }).kind).toBe("unknown");
+    expect(connectFlow({ kind: "device_code", code: "X", url: "data:text/html,hi" }).kind).toBe("unknown");
+    expect(connectFlow({ kind: "device_code", url: "https://a.test" }).kind).toBe("unknown");
+    expect(connectFlow({ kind: "secret", help_url: "javascript:alert(1)" })).toEqual({ kind: "secret", label: "Secret" });
+    expect(flowOf(provider({ state: { status: "connecting", flow: { kind: "secret", label: "Token", placeholder: "tok_…" } } }))).toMatchObject({ kind: "secret", label: "Token", placeholder: "tok_…" });
   });
 
   test("project sources: connected own providers offering one", () => {
@@ -110,8 +116,10 @@ describe("providers", () => {
   });
 
   test("a code's time left", () => {
-    expect(remaining(10_000 + 125_000, 10_000)).toBe("2:05");
-    expect(remaining(10_000, 10_000)).toBe("Expired");
+    expect(expiry({ kind: "open_url", url: new URL("https://a.test"), expiresMs: 10_000 + 125_000 }, 10_000)).toBe("Expires in 3 min");
+    expect(expiry({ kind: "open_url", url: new URL("https://a.test"), expiresMs: 10_000 + 41_200 }, 10_000)).toBe("Expires in 42 s");
+    expect(expiry({ kind: "open_url", url: new URL("https://a.test"), expiresMs: 10_000 }, 10_000)).toBe("Expired");
+    expect(expiry({ kind: "open_url", url: new URL("https://a.test") }, 10_000)).toBeUndefined();
   });
 
   test("the providers event and feature reach the state", () => {
