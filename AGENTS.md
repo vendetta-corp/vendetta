@@ -30,7 +30,7 @@ messaging is explicitly configured.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, the `view` renderer, and `toggle.rs`, its `start`, `stop`, and `toggle` commands and the `hud-kitty:` actions that run them.
 - `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser visibility records, Hyprland access (`desktop.rs`, and `hyprland.rs`, its request socket), runtime files, and the plugin feed shared by the chooser and presentation plugins.
-- `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
+- `src/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status.
 - `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown).
 - `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, process identity, state directory).
@@ -80,6 +80,7 @@ messaging is explicitly configured.
 - `src/connections.rs`: providers (docs/protocol.md, "Providers"): what a person can connect or is given, declared by plugins (`set_providers`) and by the worker for what the admin gives; calls routed to the owning plugin (`provider_call` → `provider_take`/`provider_reply`), the git plumbing for `git_host` providers, people's summaries for the admin, and `muxscope providers`. The apps render providers from data alone and name none.
 - `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
 - `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` writes a person's config).
+- `plugins/ntfy`: the `muxscope-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `muxscope-credentials`, and reports each delivery (`notification_delivered`) so `muxscope notify test` fails with it.
 - `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -713,6 +714,9 @@ real Claude in the person's environment on a synthetic model take a shared skill
 edit and for a new server in place, a busy session only once idle, a session with no Mod told
 once to restart, a new or unshared skill told once before a Muxscope prompt, and leave another's alone.
 `tests/machines.py` checks a machine gets what is picked for it and keeps its own across recreate.
+ntfy or alert delivery changes also run `python3 tests/ntfy.py`, which has an owned worker supervise
+the real plugin against a loopback stand-in ntfy server: a post arrives with its token, a failing
+server fails `muxscope notify test`, and no token in any log.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.

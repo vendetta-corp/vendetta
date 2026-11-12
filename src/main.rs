@@ -247,7 +247,7 @@ enum Action {
     /// admin's proxy socket, which runs it as the admin.
     #[command(hide = true)]
     McpBridge { socket: PathBuf },
-    /// Run optional desktop/ntfy alerts and configured agent messaging.
+    /// Run the worker: alerts, the control socket, and supervised plugins.
     Notify {
         #[command(subcommand)]
         command: notifications::Command,

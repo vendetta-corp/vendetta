@@ -151,7 +151,7 @@ impl Hud {
 #[serde(deny_unknown_fields)]
 pub struct Dictation {}
 
-/// `[notifications] hud` alerts: each shows for `seconds`; hovering shows the
+/// The worker's alerts: each shows for `seconds`; hovering shows the
 /// newest `max`, `visible` rows tall before they scroll.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]

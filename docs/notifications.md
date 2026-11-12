@@ -10,32 +10,26 @@ anything.
 
 ```toml
 [notifications]
-hud = true            # in the HUD's notifications section; the default
 desktop = false       # notify-send and a notification daemon; Notification Center on macOS
 include_title = false # opt in for desktop and phone: titles may contain private text
 include_reply = false # opt in for desktop and phone: the start of the reply
                       # (the HUD, on this machine only, always shows both)
 label = ""            # optional machine name shown in each alert
-
-[notifications.ntfy]  # optional phone delivery
-url = "https://ntfy.example.com/my-protected-topic"
-token_env = "MUXSCOPE_NTFY_TOKEN" # names the variable, not the secret
-app_links = false     # tapping opens the chat in the Muxscope app
 ```
 
 ```sh
 muxscope notify start   # detached; repeated starts are harmless
 muxscope notify status
-muxscope notify test    # send a test to every destination; needs the worker for the HUD
+muxscope notify test    # send a test to every destination; needs the worker
 muxscope notify stop
 muxscope notify run     # foreground, for a service manager
 ```
 
 With [`[plugins.hud]`](hud.md#desktop-hud) enabled, alerts go to its notifications
 card, at the bottom of its column, where each shows for a few seconds and the card
-keeps the recent ones; the worker keeps them in memory only. Without the HUD, turn on
-`desktop` or ntfy. Desktop alerts cover the HUD, so they are off unless
-`desktop = true`.
+keeps the recent ones; the worker keeps them in memory only, while the HUD or another
+plugin reads them. Without the HUD, turn on `desktop` or [ntfy](#ntfy). Desktop alerts
+cover the HUD, so they are off unless `desktop = true`.
 
 Start the worker from your graphical session so desktop alerts reach D-Bus.
 Restart it after changing configuration or credentials.
@@ -50,17 +44,27 @@ already runs it through launchd.
 `notify run` logs to standard error, such as the systemd journal
 (`journalctl --user -u <unit>`).
 
-**ntfy notes:**
+## ntfy
 
-- Use a protected topic; an obscure name is not access control.
-- Delivery needs only outbound HTTPS and `curl`.
+The `ntfy` plugin pushes each alert to an [ntfy](https://ntfy.sh) topic, for your phone.
+
+```toml
+[plugins.ntfy]
+url = "https://ntfy.example.com/my-protected-topic"
+token = { env = "MUXSCOPE_NTFY_TOKEN" } # or { command = ["pass", "show", "ntfy"] }; optional
+app_links = false     # tapping opens the chat in the Muxscope app
+```
+
+- Use a protected topic; an obscure name is not access control. The token is read
+  when the first alert goes out, and again a minute after a failed read.
+- Delivery needs only outbound HTTPS.
 - Self-hosted servers need `upstream-base-url: "https://ntfy.sh"` for timely
   iPhone delivery
   ([details](https://docs.ntfy.sh/config/#ios-instant-notifications)).
 - Alerts carry the provider, the event, and your `label`, and the title and start of
-  the reply only when you enable them. They never carry prompts or paths.
-- Delivery is best-effort: alerts expire after 60 s and are not replayed after
-  downtime.
+  the reply only when `[notifications]` enables them. They never carry prompts or paths.
+- Delivery is best-effort: alerts expire after 60 s, are tried three times, and are
+  not replayed after downtime. `muxscope notify test` fails when ntfy does.
 - With [`[plugins.messaging.app]`](apps.md) configured, an alert waits until the
   agent's chat shows what it announces, up to 12 s, so the push never beats the
   message.

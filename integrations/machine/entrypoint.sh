@@ -10,9 +10,6 @@ socket="/tmp/tmux-$(id -u)/muxscope"
 cat > ~/.config/muxscope/config.toml <<CONFIG
 [plugins.host-tmux]
 socket = "$socket"
-
-[notifications]
-hud = false
 CONFIG
 /usr/bin/python3 - <<'PY'
 import json, os

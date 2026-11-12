@@ -129,9 +129,14 @@ struct Hub {
     transcription: Option<(Arc<dyn Transcriber>, &'static str)>,
     /// The latest dictation, the connection that reported it, and when.
     dictation: Option<(u64, Dictation, Instant)>,
-    /// The newest notifications for the HUD, newest first, kept in memory only.
+    /// The newest notifications, newest first, kept in memory only while a
+    /// connection subscribes to them.
     notifications: std::collections::VecDeque<Value>,
     notified: u64,
+    /// The connections of plugins that deliver alerts, such as ntfy, by plugin name.
+    deliverers: HashMap<u64, String>,
+    /// Each test notification's deliveries: by plugin, whether it reported delivery.
+    tests: HashMap<u64, std::collections::BTreeMap<String, Option<bool>>>,
     /// Agents' alerts, pending and recently fired, kept in memory only.
     alerts: crate::alerts::Alerts,
     /// The actions for desktop-wide keys each plugin's connection offers, with
@@ -173,6 +178,28 @@ impl Hub {
                 Err(TrySendError::Disconnected(_)) => false,
             }
         });
+    }
+
+    /// Whether any connection subscribes to `notifications`.
+    fn notifications_wanted(&self) -> bool {
+        self.subscribers
+            .values()
+            .any(|subscriber| subscriber.topics.contains(&Topic::Notifications))
+    }
+
+    /// Keep `notice`, numbered and timed: the newest of the last
+    /// [`NOTIFICATIONS`]. Kept only while a connection subscribes to them.
+    fn notify(&mut self, mut notice: Value) -> Option<u64> {
+        if !self.notifications_wanted() {
+            return None;
+        }
+        self.notified += 1;
+        notice["id"] = json!(self.notified);
+        notice["at_ms"] = json!(chrono::Utc::now().timestamp_millis());
+        self.notifications.push_front(notice);
+        self.notifications.truncate(NOTIFICATIONS);
+        self.publish(&Event::Notifications);
+        Some(self.notified)
     }
 
     fn active(&self) -> bool {
@@ -274,10 +301,29 @@ impl Server {
         self.hub.lock().unwrap().transcription = Some((transcriber.into(), provider));
     }
 
-    /// Offer a notification to the HUD, numbered and timed: the newest of
-    /// the last [`NOTIFICATIONS`], read through `notifications`.
-    pub(crate) fn notify(&self, notice: Value) {
-        notify(&self.hub, notice);
+    /// Offer a notification to the HUD and the plugins that read them,
+    /// through `notifications`; its id, while any connection subscribes.
+    pub(crate) fn notify(&self, notice: Value) -> Option<u64> {
+        self.hub.lock().unwrap().notify(notice)
+    }
+
+    /// Whether any connection reads notifications, such as the HUD or ntfy.
+    pub(crate) fn notifications_wanted(&self) -> bool {
+        self.hub.lock().unwrap().notifications_wanted()
+    }
+
+    /// The alert of notification `id` is due: plugins that deliver alerts
+    /// push it now. Gone from the newest [`NOTIFICATIONS`], it is not sent.
+    pub(crate) fn push(&self, id: u64, push: Value) {
+        let mut hub = self.hub.lock().unwrap();
+        if let Some(notice) = hub
+            .notifications
+            .iter_mut()
+            .find(|notice| notice["id"] == json!(id))
+        {
+            notice["push"] = push;
+            hub.publish(&Event::Notifications);
+        }
     }
 
     /// Whether a plugin that shows agents' replies has shown this
@@ -315,9 +361,7 @@ impl Server {
                     locked.alerts.fire(now);
                     locked.publish(&Event::Alerts);
                 }
-                drop(locked);
-                notify(
-                    &hub,
+                locked.notify(
                     json!({"agent": title, "project": "", "pane": "", "provider": "",
                         "event": "error", "text": text}),
                 );
@@ -887,13 +931,12 @@ fn serve(
                     hub.lock().unwrap().publish(&Event::TailscaleTargets);
                     Ok(json!({}))
                 }
-                "test_notification" => {
-                    notify(
-                        hub,
-                        json!({"agent": "Muxscope", "project": "", "pane": "", "provider": "",
-                            "event": "test", "text": "Notification delivery is working."}),
-                    );
-                    Ok(json!({}))
+                "test_notification" => Ok(test_notification(hub, stop)),
+                "deliver_notifications" => {
+                    deliver_notifications(hub, supervision.plugin(peer_pid), connection)
+                }
+                "notification_delivered" => {
+                    notification_delivered(hub, supervision.plugin(peer_pid), params)
                 }
                 "notifications" => Ok(
                     json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
@@ -952,6 +995,7 @@ fn serve(
     if declared_services && crate::services::forget(connection) {
         hub.publish(&Event::Services);
     }
+    hub.deliverers.remove(&connection);
     if declared_providers && crate::connections::forget(connection) {
         crate::connections::plumb(
             &muxscope_protocol::state_directory(),
@@ -1233,17 +1277,93 @@ fn actions(hub: &Mutex<Hub>) -> Value {
     json!({"actions": listed})
 }
 
-/// The latest dictation and how long ago it was reported.
-/// Offer `notice` to the HUD, numbered and timed: the newest of the last
-/// [`NOTIFICATIONS`].
-fn notify(hub: &Mutex<Hub>, mut notice: Value) {
-    let mut hub = hub.lock().unwrap();
-    hub.notified += 1;
-    notice["id"] = json!(hub.notified);
-    notice["at_ms"] = json!(chrono::Utc::now().timestamp_millis());
-    hub.notifications.push_front(notice);
-    hub.notifications.truncate(NOTIFICATIONS);
-    hub.publish(&Event::Notifications);
+/// A test alert, `muxscope notify test`'s: shown in the HUD, pushed by every
+/// plugin that delivers alerts, waiting up to [`crate::notifications::TEST_WAIT`]
+/// for each to say whether it delivered it. One that never says failed.
+fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> Value {
+    let wait = crate::notifications::TEST_WAIT;
+    let deadline = Instant::now() + wait;
+    // Plugins give up first, so their answer arrives within the wait.
+    let expires_ms = chrono::Utc::now().timestamp_millis()
+        + i64::try_from(wait.saturating_sub(Duration::from_secs(5)).as_millis()).unwrap_or(0);
+    let id = {
+        let mut hub = hub.lock().unwrap();
+        let deliverers: std::collections::BTreeMap<String, Option<bool>> = hub
+            .deliverers
+            .values()
+            .map(|plugin| (plugin.clone(), None))
+            .collect();
+        let id = hub.notify(json!({"agent": "Muxscope", "project": "", "pane": "",
+            "provider": "", "event": "test", "text": "Notification delivery is working.",
+            "push": {"title": "Muxscope · Test notification",
+                "body": "Notification delivery is working.", "chat": null,
+                "expires_ms": expires_ms, "test": true}}));
+        if let Some(id) = id {
+            hub.tests.insert(id, deliverers);
+        }
+        id
+    };
+    let Some(id) = id else {
+        return json!({"deliveries": []});
+    };
+    loop {
+        let mut locked = hub.lock().unwrap();
+        let answered = locked
+            .tests
+            .get(&id)
+            .is_none_or(|deliveries| deliveries.values().all(Option::is_some));
+        if answered || Instant::now() >= deadline || stop.load(Ordering::Acquire) {
+            let deliveries = locked.tests.remove(&id).unwrap_or_default();
+            return json!({"deliveries": deliveries
+                .into_iter()
+                .map(|(plugin, delivered)| json!({"plugin": plugin,
+                    "delivered": delivered == Some(true)}))
+                .collect::<Vec<_>>()});
+        }
+        drop(locked);
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A supervised plugin delivers alerts, such as ntfy: each test waits for
+/// its answer while its connection lasts.
+fn deliver_notifications(
+    hub: &Mutex<Hub>,
+    plugin: Option<String>,
+    connection: u64,
+) -> Result<Value> {
+    let plugin = plugin.context("deliver_notifications is only available to supervised plugins")?;
+    hub.lock().unwrap().deliverers.insert(connection, plugin);
+    Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delivered {
+    id: u64,
+    delivered: bool,
+}
+
+/// A plugin that delivers alerts says whether notification `id` reached its
+/// service; a waiting test reads it, and any other is only acknowledged.
+fn notification_delivered(
+    hub: &Mutex<Hub>,
+    plugin: Option<String>,
+    params: Value,
+) -> Result<Value> {
+    let plugin =
+        plugin.context("notification_delivered is only available to supervised plugins")?;
+    let report: Delivered = serde_json::from_value(params)?;
+    if let Some(delivered) = hub
+        .lock()
+        .unwrap()
+        .tests
+        .get_mut(&report.id)
+        .and_then(|deliveries| deliveries.get_mut(&plugin))
+    {
+        *delivered = Some(report.delivered);
+    }
+    Ok(json!({}))
 }
 
 #[derive(Deserialize)]
@@ -2466,12 +2586,16 @@ mod tests {
     #[test]
     fn notifications_reach_the_hud_newest_first_and_bounded() {
         let directory = crate::test_support::tempdir().unwrap();
+        let supervision = Supervision::default();
         let server = Server::bind(
             directory.path().join("control/test.sock"),
             directory.path().join("no-tmux"),
-            Supervision::default(),
+            supervision.clone(),
         )
         .unwrap();
+        // Nothing is kept while nobody reads them.
+        assert_eq!(server.notify(json!({"agent": "Unread", "text": "x"})), None);
+        assert!(!server.notifications_wanted());
         let display = Client::connect(server.path(), "hud").unwrap();
         display.subscribe(&[Topic::Notifications]).unwrap();
         assert_eq!(
@@ -2493,11 +2617,34 @@ mod tests {
         assert!(list[0]["id"].as_u64() > list[1]["id"].as_u64());
         assert!(list[0]["at_ms"].as_i64().unwrap() > 0);
         assert!(list.iter().all(|notice| notice["agent"] != "Fix the build"));
-        // `muxscope notify test` shows one in the HUD.
+        // A due alert gains what plugins push.
+        let id = list[0]["id"].as_u64().unwrap();
+        display.drain_events().unwrap();
+        server.push(
+            id,
+            json!({"title": "t", "body": "b", "chat": null, "expires_ms": 1}),
+        );
+        assert_eq!(
+            display.next_event(Duration::from_secs(5)).unwrap(),
+            Some(Event::Notifications)
+        );
+        let read = display.call("notifications", json!({})).unwrap();
+        assert_eq!(read["notifications"][0]["push"]["title"], "t");
+        // Only supervised plugins deliver alerts and report them.
+        assert!(display.call("deliver_notifications", json!({})).is_err());
+        assert!(
+            display
+                .call(
+                    "notification_delivered",
+                    json!({"id": id, "delivered": true})
+                )
+                .is_err()
+        );
+        // `muxscope notify test` shows one in the HUD, with nobody to push it.
         let tester = Client::connect(server.path(), "notify-test").unwrap();
         assert_eq!(
             tester.call("test_notification", json!({})).unwrap(),
-            json!({})
+            json!({"deliveries": []})
         );
         let read = display.call("notifications", json!({})).unwrap();
         let test = &read["notifications"][0];
@@ -2505,6 +2652,34 @@ mod tests {
             (test["agent"].as_str(), test["event"].as_str()),
             (Some("Muxscope"), Some("test"))
         );
+        assert_eq!(test["push"]["test"], true);
+        let first_test = test["id"].as_u64().unwrap();
+        // A plugin that delivers alerts answers each test; its failure is the test's.
+        let pid = std::process::id();
+        supervision.trust("ntfy", pid, crate::codex::process_start(pid));
+        let ntfy = Client::connect(server.path(), "ntfy").unwrap();
+        ntfy.subscribe(&[Topic::Notifications]).unwrap();
+        ntfy.call("deliver_notifications", json!({})).unwrap();
+        let answering = std::thread::spawn(move || {
+            loop {
+                let read = ntfy.call("notifications", json!({})).unwrap();
+                let newest = &read["notifications"][0];
+                if newest["event"] == "test" && newest["id"].as_u64() != Some(first_test) {
+                    ntfy.call(
+                        "notification_delivered",
+                        json!({"id": newest["id"], "delivered": false}),
+                    )
+                    .unwrap();
+                    return;
+                }
+                ntfy.next_event(Duration::from_secs(5)).unwrap();
+            }
+        });
+        assert_eq!(
+            tester.call("test_notification", json!({})).unwrap(),
+            json!({"deliveries": [{"plugin": "ntfy", "delivered": false}]})
+        );
+        answering.join().unwrap();
     }
 
     #[test]
