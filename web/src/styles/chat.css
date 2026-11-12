@@ -1,0 +1,620 @@
+/* MARK: Chat */
+
+.chat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--q-paper);
+}
+.chat--empty {
+  justify-content: center;
+}
+.chat__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 var(--space-xs) 0 var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.chat__title {
+  flex: 1;
+  min-width: 0;
+}
+.chat__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chat__busy {
+  flex: none;
+  color: var(--color-muted);
+}
+.chat__title h1 {
+  font: 600 var(--q-row-title) / 1.3 var(--font-body);
+  color: var(--q-ink);
+  text-transform: none;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* One meta line: the state, then the project and what else is known, joined by middots. */
+.chat__title p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--q-muted);
+  font: 400 var(--q-meta) / 1.4 var(--font-body);
+  white-space: nowrap;
+}
+.chat__state {
+  color: var(--q-ink-2);
+}
+.chat__title p > :is(.chat__project, .chat__deletes, .chat__shared)::before {
+  content: "·";
+  display: inline;
+  width: auto;
+  height: auto;
+  margin: 0 6px 0 0;
+  background: none;
+  color: var(--q-faint);
+}
+.chat__chip {
+  display: inline-flex;
+  flex: none;
+}
+.chat__actions {
+  display: flex;
+  gap: var(--space-3xs);
+}
+.chat__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+.chat__column {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: var(--space-md) var(--space-lg) var(--space-lg);
+  display: flex;
+  flex-direction: column;
+}
+.chat__bottom {
+  display: flex;
+  flex-direction: column;
+  border-top: var(--rule-hair) solid var(--q-rule);
+  background: var(--q-paper);
+}
+.chat__bottom > * {
+  width: 100%;
+  max-width: calc(var(--measure) + 48px);
+  margin-inline: auto;
+}
+.earlier {
+  align-self: center;
+  margin: var(--space-xs) 0 var(--space-md);
+}
+.day {
+  display: flex;
+  justify-content: center;
+  margin: var(--space-lg) 0 var(--space-xs);
+  align-items: center;
+  gap: var(--space-sm);
+}
+.day::before,
+.day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--q-rule);
+}
+.day span {
+  font: 500 var(--q-meta) / 1 var(--font-body);
+  color: var(--q-muted);
+}
+.jump {
+  position: absolute;
+  right: var(--space-lg);
+  bottom: 120px;
+  z-index: var(--z-raised);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  animation: rise var(--dur-short) var(--ease-out);
+}
+.jump .badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+}
+.chat.is-dropping .chat__scroll {
+  opacity: 0.4;
+}
+.drop-hint {
+  position: absolute;
+  inset: 70px var(--space-lg) 110px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--color-accent);
+  border-radius: var(--radius-card);
+  color: var(--color-accent);
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.message {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: 3px 0;
+  /* Scrolled to, as a reference's reply is, it keeps a little room above. */
+  scroll-margin-block: var(--space-md);
+}
+.message.is-first {
+  margin-top: var(--space-md);
+}
+.message--owner {
+  flex-direction: row;
+}
+.message__stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.message__stack > * {
+  max-width: 100%;
+}
+.message__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  color: var(--q-faint);
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.message__listening {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 6px;
+  color: var(--color-ink);
+}
+.message__actions {
+  position: absolute;
+  top: -8px;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  gap: 1px;
+  padding: 1px;
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+.message__actions .icon-button {
+  width: 24px;
+  height: 24px;
+}
+:root.js .message__actions {
+  opacity: 0;
+  pointer-events: none;
+}
+:root.js .message:hover .message__actions,
+:root.js .message__actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.bubble {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Answers sit on the page at reading width; only the owner's prompts get a neutral surface. */
+.bubble--agent {
+  color: var(--q-ink-2);
+}
+.bubble--owner {
+  position: relative;
+  padding: var(--q-inset-pad) var(--space-sm);
+  border-radius: var(--q-inset-radius);
+  background: var(--q-paper-2);
+  color: var(--q-ink);
+}
+
+/* A prompt someone else sent in the owner's place: a compact card labeled with its sender, never the owner's band. */
+.bubble--origin {
+  display: grid;
+  gap: var(--space-3xs);
+  max-width: 640px;
+  padding: 8px var(--space-sm);
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}
+.origin__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-muted);
+  font: 500 var(--text-2xs) / 1.4 var(--font-mono);
+}
+.origin__label svg {
+  flex: none;
+}
+.origin__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+a.origin__name {
+  text-decoration: underline;
+  text-decoration-color: var(--color-muted);
+  text-underline-offset: 0.18em;
+}
+/* About four lines until opened. */
+.origin__body.is-clamped {
+  max-height: calc(4em * var(--line));
+  overflow: hidden;
+}
+.origin__body.is-faded {
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+.bubble--bare {
+  padding: 0;
+  background: transparent;
+}
+.bubble--bare::before {
+  content: none;
+}
+.bubble--progress {
+  color: var(--color-ink-2);
+}
+/* The final reply, the one that notifies, matters most: on the page in full ink, never a card. */
+.bubble--final {
+  color: var(--q-ink);
+}
+/* A run of in-between responses, folded: one quiet line under the turn's rule. */
+.folded {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: 100%;
+  margin-top: var(--space-xs);
+  padding: 4px 8px 4px var(--space-sm);
+  border: 0;
+  border-left: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: transparent;
+  color: var(--q-muted);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease);
+}
+.folded:hover {
+  background: var(--q-paper-2);
+}
+.folded__text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.folded__count {
+  font: 500 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-ink-2);
+}
+.folded.is-active .folded__count {
+  color: var(--tone-live);
+}
+.folded__line {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: var(--text-xs);
+}
+/* The agent's thinking: set apart from what it says, quiet, and short until opened. */
+.thinking {
+  display: grid;
+  gap: var(--space-3xs);
+  justify-items: start;
+  padding: var(--space-3xs) 0 var(--space-3xs) var(--space-sm);
+  /* Purple, so thinking reads apart from the responses between at a glance. */
+  border-left: 2px solid var(--tone-think);
+}
+.thinking__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--tone-think);
+}
+.thinking__text {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-style: italic;
+  line-height: 1.5;
+  color: var(--q-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.thinking__text.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.thinking.is-toggle {
+  cursor: pointer;
+}
+button.thinking__label {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.folded__line.is-thinking {
+  font-style: italic;
+}
+.folded__chevron {
+  flex: none;
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.folded__chevron.is-open {
+  transform: rotate(180deg);
+}
+/* The reply a reference opened: ringed in ink a moment, then as before. */
+.message.is-referenced .message__stack {
+  border-radius: var(--radius-card);
+  animation: referenced 2.4s var(--ease-out) both;
+}
+@keyframes referenced {
+  0%,
+  50% {
+    box-shadow: 0 0 0 2px var(--color-ink), 0 0 0 7px var(--color-selected);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent, 0 0 0 7px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message.is-referenced .message__stack {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--color-ink);
+  }
+}
+.bubble.is-found,
+.asked.is-found,
+.answered.is-found,
+.message.is-found .question {
+  outline: 2px solid var(--tone-ask);
+  outline-offset: 2px;
+}
+.content {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.plain {
+  white-space: pre-wrap;
+  max-width: none;
+}
+.transcript {
+  display: grid;
+  gap: var(--space-3xs);
+  max-width: 100%;
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+}
+.reply-quote {
+  display: grid;
+  gap: 1px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 0;
+  border-left: 2px solid var(--color-rule-2);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.reply-quote:disabled {
+  cursor: default;
+}
+.reply-quote__who {
+  font-weight: 600;
+  color: var(--color-ink-2);
+}
+.reply-quote__text {
+  color: var(--color-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.reply-prompt {
+  align-self: flex-start;
+}
+.failed-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  border: 0;
+  background: transparent;
+  color: var(--color-error);
+  font: inherit;
+  cursor: pointer;
+}
+.failed-mark.is-refused {
+  cursor: default;
+}
+/* A prompt's receipt: waiting and read in the meta's quiet ink, dropped in the error color. */
+.receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+}
+.receipt--dropped {
+  color: var(--color-error);
+}
+.receipt__resend {
+  margin-left: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.receipt__resend:disabled {
+  color: var(--color-muted);
+  text-decoration: none;
+  cursor: default;
+}
+.failed-mark__retry {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* A refused message's mark, and why above it, in sans as the bubble reads. */
+.refused {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.refused__mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-error);
+  font: inherit;
+  cursor: pointer;
+}
+.refused__retry {
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.refused__mark:focus-visible {
+  border-radius: 4px;
+}
+.refused__why {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: var(--z-dropdown);
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 8px 10px;
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  box-shadow: var(--shadow-card);
+  color: var(--color-ink);
+  font: 400 var(--text-sm) / 1.4 var(--font-body);
+  white-space: pre-line;
+  text-align: left;
+  animation: rise var(--dur-micro) var(--ease-out);
+}
+.refused__title {
+  color: var(--color-error);
+  font: 500 var(--text-xs) / 1.4 var(--font-body);
+}
+.more-button {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: var(--space-3xs) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-2);
+  font: 500 var(--text-xs) / 1.4 var(--font-body);
+  cursor: pointer;
+}
+.more-button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.progress {
+  display: grid;
+  gap: var(--space-xs);
+}
+.progress__label {
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-muted);
+}
+.progress__label.is-active {
+  color: var(--tone-live);
+}
+.progress__footer {
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+
+.eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: var(--space-3xs);
+  height: 14px;
+}
+.eq span {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: bottom;
+  animation: eq 0.9s var(--ease-in-out) infinite;
+}
+.eq span:nth-child(2) {
+  animation-delay: -0.3s;
+}
+.eq span:nth-child(3) {
+  animation-delay: -0.6s;
+}
+.eq.is-paused span {
+  animation-play-state: paused;
+  transform: scaleY(0.4);
+}
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}

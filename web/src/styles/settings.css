@@ -1,0 +1,401 @@
+/* Settings and pins: quiet sections, each setting a plain row under a hairline. */
+.settings {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 var(--space-lg) var(--space-2xl);
+  display: grid;
+}
+.settings > .panel {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+/* A panel another screen draws here (People's Claude login) reads as a section label too. */
+.settings > .panel > h2 {
+  margin-top: var(--q-section-above);
+  padding-bottom: var(--q-section-below);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+  font-size: var(--q-section);
+  font-weight: 600;
+  color: var(--q-muted);
+}
+.settings > .panel > .setting,
+.settings > .panel > .login-targets {
+  padding: 10px 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.settings > .panel > .setting:last-child {
+  border-bottom: 0;
+}
+.settings > .panel > p {
+  padding: 10px 0;
+}
+.settings > .panel > .setting > svg {
+  color: var(--q-muted);
+}
+.settings .setting__text strong {
+  font-weight: 500;
+}
+.settings .setting__text .muted {
+  color: var(--q-muted);
+}
+.settings .q-ruled {
+  padding-top: 2px;
+}
+.setting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}
+.setting__select {
+  width: auto;
+  min-width: 5.5rem;
+}
+.setting--toggle {
+  cursor: pointer;
+}
+.setting--stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.swatch {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: oklch(from var(--accent-base) var(--accent-l) c h);
+  color: var(--color-accent-ink);
+  box-shadow: 0 0 0 2px var(--color-paper), 0 0 0 3px transparent;
+  cursor: pointer;
+  transition: box-shadow var(--dur-micro) var(--ease-out);
+}
+.swatch--default {
+  background: var(--color-ink);
+}
+.swatch:hover {
+  box-shadow: 0 0 0 2px var(--color-paper), 0 0 0 3px var(--color-rule-2);
+}
+.swatch.is-selected {
+  box-shadow: 0 0 0 2px var(--color-paper), 0 0 0 4px var(--color-ink-2);
+}
+.swatch--custom {
+  background: var(--color-paper-3);
+  color: var(--color-ink-2);
+}
+.swatch--custom.is-selected {
+  color: var(--color-accent-ink);
+  background: oklch(from var(--accent-base) var(--accent-l) c h);
+}
+.swatch--custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.swatch--custom:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.setting__text {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+}
+.shortcuts dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  justify-content: flex-end;
+}
+.pins {
+  display: grid;
+  gap: var(--space-xs);
+}
+.pins ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3xs);
+}
+.pins__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-2xs) var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+.pins__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.project-picker {
+  display: grid;
+  gap: var(--space-3xs);
+  max-height: 46vh;
+  overflow-y: auto;
+  margin: 0 calc(-1 * var(--space-xs));
+}
+.project-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  padding: 6px var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+.project-option:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.project-option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  color: var(--color-muted);
+}
+.project-option svg {
+  color: var(--color-muted);
+  flex: none;
+}
+.project-option__text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.project-option__text .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-option.is-active {
+  background: var(--color-hover);
+}
+.project-option.is-chosen {
+  background: var(--color-selected);
+}
+.project-option__live {
+  flex: none;
+}
+/*
+ * The new-agent dialog: the fields keep their height, and the project list takes
+ * the rest, scrolling on its own, so its search never scrolls away.
+ */
+.dialog--create {
+  max-height: min(92vh, 900px);
+}
+.dialog--create .dialog__body {
+  display: flex;
+  flex-direction: column;
+}
+/* What a new agent runs as: each choice on one line, its name beside it. */
+.launch-choices {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-xs) var(--space-md);
+}
+.launch-choices__label {
+  padding-top: 7px;
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+  font-weight: 500;
+}
+.launch-choices .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.launch-choices__note {
+  grid-column: 2;
+  margin: 0;
+}
+.launch-choices__text {
+  margin: 0;
+  padding-top: 6px;
+}
+.launch-choices textarea {
+  width: 100%;
+  resize: vertical;
+}
+.launch-choices__model {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+/* A typed model's field, with Set beside it where a pick saves at once. */
+.launch-choices__typed {
+  display: flex;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.launch-choices__typed input {
+  flex: 1;
+  min-width: 0;
+}
+.segmented__option:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+/* Team model & effort: one section per provider, a rule between them. */
+.team-choices__intro {
+  margin: 0;
+}
+.team-choices__provider {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+/* Each provider under a quiet section label: muted, a hairline beneath. */
+.team-choices__provider h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0 var(--space-3xs);
+  padding-bottom: var(--q-section-below);
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+  font: 600 var(--q-section) / 1.2 var(--font-body);
+  color: var(--q-muted);
+}
+.team-choices__provider .field__help {
+  margin: 0;
+}
+.dialog--create .dialog__body > * {
+  flex: none;
+}
+.dialog--create .project-picker {
+  flex: 0 1 auto;
+  align-content: start;
+  min-height: 132px;
+  max-height: 420px;
+  margin: calc(-1 * var(--space-xs)) calc(-1 * var(--space-xs)) 0;
+  padding: var(--space-2xs) 0;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  scroll-padding-block: var(--space-2xs);
+}
+.dialog--create .project-option {
+  gap: 10px;
+  padding: 5px var(--space-xs);
+}
+.project-option__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-picker__none {
+  padding: var(--space-xs);
+}
+.project-option svg.project-option__check {
+  color: var(--color-ink);
+}
+.team-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3xs);
+}
+.team-list__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 2px var(--space-2xs) 2px var(--space-xs);
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+.team-list__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.team-list__project {
+  font-size: var(--text-2xs);
+}
+.dialog__note {
+  margin-right: auto;
+  align-self: center;
+}
+.reader {
+  max-width: 72ch;
+}
+
+.pairing {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: var(--space-xl) var(--space-md);
+}
+.pairing__card {
+  width: min(440px, 100%);
+  display: grid;
+  gap: var(--space-md);
+}
+.pairing__card h1 {
+  font-size: var(--text-3xl);
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font: 600 var(--text-xl) / 1 var(--font-mono);
+  letter-spacing: -0.02em;
+}
+.pairing__steps {
+  margin: 0;
+  padding-left: var(--space-md);
+  display: grid;
+  gap: var(--space-2xs);
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+}
+.pairing__or {
+  text-align: center;
+}
+.person__policy pre {
+  margin: var(--space-2xs) 0;
+  padding: var(--space-xs);
+  overflow-x: auto;
+  background: var(--color-paper-3);
+  border-radius: 3px;
+  white-space: pre;
+}
+.pairing__other {
+  justify-self: start;
+}
+.pairing__error {
+  color: var(--color-error);
+  font-size: var(--text-sm);
+}
+.pairing code,
+.settings code {
+  font-size: 0.84em;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--color-paper-3);
+}

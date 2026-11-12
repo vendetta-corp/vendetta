@@ -1,0 +1,384 @@
+/* Composer */
+.composer {
+  display: grid;
+  /* Its rows never grow wider than the chat, however much a recording shows. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-md) var(--space-sm);
+}
+.mentions {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-3xs);
+  max-height: 260px;
+  overflow-y: auto;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+}
+.mentions--empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+}
+.mention {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-height: 32px;
+  padding: 4px var(--space-xs);
+  border-radius: var(--radius-tag);
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+.mention.is-active {
+  background: var(--color-selected);
+}
+.mention__icon {
+  flex: none;
+  align-self: center;
+  color: var(--color-muted);
+}
+.mention__name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mention__detail {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+/* An agent's slash commands: five and a half rows at most, the half row saying there are more. */
+.commands {
+  --command-row: 44px;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-3xs);
+  max-height: calc(5.5 * var(--command-row) + 2 * var(--space-3xs));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+}
+.commands--loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+}
+.command {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  min-height: var(--command-row);
+  padding: 4px var(--space-xs);
+  border-radius: var(--radius-tag);
+  cursor: pointer;
+}
+.command:hover {
+  background: var(--color-hover);
+}
+.command.is-active {
+  background: var(--color-selected);
+}
+.command__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.command__name {
+  flex: none;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 var(--text-xs) / 1.4 var(--font-mono);
+  color: var(--color-ink-2);
+}
+.command__name b {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.command__hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 var(--text-2xs) / 1.4 var(--font-mono);
+  color: var(--color-muted);
+}
+.command__source {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: var(--radius-tag);
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+  color: var(--color-ink-2);
+  font: 400 var(--text-2xs) / 16px var(--font-mono);
+}
+.command__description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--color-muted);
+}
+.composer__reply {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.composer__reply .reply-quote {
+  flex: 1;
+  max-width: none;
+}
+.composer__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2xs);
+  padding: 4px;
+  border-radius: var(--radius-card);
+  border: var(--rule-hair) solid var(--q-rule-2);
+  background: var(--q-paper-2);
+  transition: border-color var(--q-dur) var(--q-ease);
+}
+.composer__row:focus-within {
+  border-color: var(--q-muted);
+}
+.composer__attach {
+  flex: none;
+}
+.composer__field {
+  flex: 1;
+  min-height: var(--control) !important;
+  max-height: 220px;
+  padding: 6px 6px !important;
+  border: 0 !important;
+  background: transparent !important;
+  resize: none !important;
+  font-size: var(--text-body) !important;
+  line-height: 1.4 !important;
+  outline: none !important;
+}
+.composer .modes {
+  align-self: center;
+}
+.send-button {
+  display: grid;
+  place-items: center;
+  width: var(--control);
+  height: var(--control);
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  cursor: pointer;
+}
+/* Held for its menu: no text selection or system callout on a long press. */
+.send-button {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.send-button.is-queue {
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+/* Nothing to send yet, where no voice note stands in: quiet until something is typed. */
+.send-button:disabled {
+  background: var(--color-paper-3);
+  color: var(--color-muted);
+  cursor: default;
+}
+.tray {
+  display: flex;
+  gap: var(--space-xs);
+  overflow-x: auto;
+  padding: var(--space-2xs) var(--space-3xs);
+}
+.tray__item {
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  background: var(--color-paper-3);
+}
+.tray__item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tray__file {
+  display: grid;
+  place-items: center;
+  gap: var(--space-3xs);
+  height: 100%;
+  padding: 6px;
+  font-size: 0.65rem;
+  text-align: center;
+  color: var(--color-muted);
+  overflow: hidden;
+}
+.tray__file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.tray__remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: var(--color-photo-scrim);
+  color: var(--color-photo-ink);
+  cursor: pointer;
+}
+
+.voice-button {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control);
+  height: var(--control);
+}
+.voice-button__core {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--control);
+  height: var(--control);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  cursor: pointer;
+  touch-action: none;
+  transition: transform var(--dur-short) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+}
+.voice-button.is-holding .voice-button__core {
+  transform: scale(1.35);
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+.voice-button.is-cancelling .voice-button__core {
+  background: var(--color-accent-2);
+}
+.voice-button__halo {
+  position: absolute;
+  inset: -14px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--color-ink) 12%, transparent);
+  transition: transform 100ms linear;
+}
+.voice-button.is-cancelling .voice-button__halo {
+  background: color-mix(in oklab, var(--color-accent-2) 20%, transparent);
+}
+.lock-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 62px;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3xs);
+  width: 34px;
+  padding: 9px 0;
+  border-radius: var(--radius-card);
+  background: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  color: var(--color-muted);
+  box-shadow: var(--shadow-card);
+  animation: lift-in var(--dur-short) var(--ease-out);
+  transition: transform 60ms linear;
+}
+@keyframes lift-in {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+.lock-hint__chevron {
+  animation: nudge 0.9s var(--ease-in-out) infinite alternate;
+}
+@keyframes nudge {
+  to {
+    transform: translateY(-3px);
+  }
+}
+.recording {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 36px;
+  padding: 0 var(--space-xs);
+}
+.recording__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent-2);
+  animation: pulse 1s steps(2) infinite;
+}
+.recording__time {
+  font-size: var(--text-xs);
+  min-width: 36px;
+  font-family: var(--font-mono);
+}
+/* The last minute: what is left before the note is sent. Meaning, so in the ask tone. */
+.recording__left {
+  flex: none;
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--tone-ask);
+}
+.recording__wave {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  height: 22px;
+  min-width: 0;
+  overflow: hidden;
+}
+.recording__wave span {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 1px;
+  background: var(--color-ink);
+}
+.recording.is-cancelling .recording__wave span {
+  background: var(--color-accent-2);
+}
+.recording__cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.recording.is-cancelling .recording__cancel {
+  color: var(--color-accent-2);
+}

@@ -1,0 +1,257 @@
+/* Markdown */
+.md {
+  display: grid;
+  gap: 0.65em;
+  min-width: 0;
+}
+.md p {
+  max-width: none;
+}
+.md code,
+.plain code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--color-ink) 9%, transparent);
+  font-size: 0.84em;
+}
+.bubble--owner .md code {
+  background: color-mix(in oklab, var(--color-ink) 10%, transparent);
+}
+.md a,
+.plain a {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--color-muted);
+  text-underline-offset: 0.18em;
+}
+.md a:hover {
+  text-decoration-color: currentColor;
+}
+.md-heading {
+  margin: 0.5em 0 0;
+  font-family: var(--font-body);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-ink);
+}
+.md-h1 {
+  font-size: var(--text-lg);
+}
+.md-h2 {
+  font-size: var(--text-body);
+}
+.md-h3 {
+  font-size: var(--text-body);
+}
+.md blockquote {
+  margin: 0;
+  padding-left: var(--space-sm);
+  border-left: 2px solid var(--color-rule-2);
+  color: var(--color-ink-2);
+  white-space: pre-wrap;
+}
+.md blockquote.is-dim {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  font-style: italic;
+}
+.md hr {
+  border: 0;
+  height: 1px;
+  width: 100%;
+  background: var(--color-rule);
+}
+.md-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+}
+.md-list li {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: baseline;
+}
+.md-marker {
+  flex: none;
+  min-width: 1em;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.md-item {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.md-check {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  border: 1.5px solid var(--color-rule-2);
+  transform: translateY(2px);
+}
+.md-check.is-done {
+  border-color: var(--color-live);
+  background: var(--color-live);
+  color: var(--color-paper);
+}
+.md-table {
+  overflow-x: auto;
+  max-width: 100%;
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+.md-table table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  min-width: 100%;
+}
+.md-table th,
+.md-table td {
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  white-space: nowrap;
+}
+.md-table th {
+  font-weight: 500;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.md-table tr:last-child td {
+  border-bottom: 0;
+}
+.code {
+  margin: 0;
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-code);
+  overflow: hidden;
+  min-width: 0;
+}
+.code figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 2px 10px;
+  font: 400 var(--text-2xs) / 1.4 var(--font-mono);
+  color: var(--color-muted);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.code__copy {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.code__copy:hover {
+  background: var(--color-hover);
+  color: var(--color-ink);
+}
+.code pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+  border-radius: 0;
+}
+.code pre {
+  margin: 0;
+  padding: 10px var(--space-sm);
+  overflow-x: auto;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  tab-size: 4;
+}
+.tok-keyword {
+  color: var(--tok-keyword);
+}
+.tok-string {
+  color: var(--tok-string);
+}
+.tok-number {
+  color: var(--tok-number);
+}
+.tok-type {
+  color: var(--tok-type);
+}
+.tok-comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+.tool-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  font: 400 var(--text-xs) / 1.5 var(--font-mono);
+}
+.tool-line__dot {
+  flex: none;
+  align-self: center;
+  color: var(--color-live);
+}
+.tool-line__name {
+  flex: none;
+  font-weight: 600;
+}
+.tool-line__name + .tool-line__detail {
+  margin-left: -6px;
+}
+.tool-line__detail {
+  font-family: var(--font-mono);
+  font-size: inherit;
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.tool-line__more {
+  flex: none;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--color-muted);
+}
+/* A turn's tool lines in a reply: under a hairline rule, the verb in ink and its argument in mono. */
+.md > .tool-line {
+  /* The reply's own size, so pulling up by the block gap joins the rule. */
+  font-size: inherit;
+  line-height: 1.4;
+  padding: 3px 0 3px var(--space-sm);
+  border-left: var(--rule-hair) solid var(--q-rule-2);
+  color: var(--q-muted);
+}
+.md > .tool-line .tool-line__detail {
+  font-size: var(--text-xs);
+}
+.md > .tool-line + .tool-line {
+  margin-top: -0.65em;
+}
+/* Each call's dot in the running tone, as the chooser draws it. */
+.md > .tool-line .tool-line__dot {
+  color: var(--tone-live);
+}
+.md > .tool-line .tool-line__name {
+  font: 500 var(--text-sm) / 1.5 var(--font-body);
+  color: var(--q-ink);
+}
+.md > .tool-line .tool-line__name + .tool-line__detail {
+  margin-left: -4px;
+}
+/* The last call made, while the agent thinks before the next: "last did", not "doing now". */
+.tool-line.is-done :is(.tool-line__dot, .tool-line__name) {
+  color: var(--color-muted);
+}
+.tool-line.is-done .tool-line__name {
+  font-weight: 400;
+}

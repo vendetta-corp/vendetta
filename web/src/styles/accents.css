@@ -1,0 +1,66 @@
+/* App colors, motion, and the boot screen. */
+
+/* App colors (Settings > Color): each preset is a base hue; the theme sets the lightness. */
+:root[data-accent="teal"], .swatch--teal { --accent-base: var(--accent-teal); }
+:root[data-accent="blue"], .swatch--blue { --accent-base: var(--accent-blue); }
+:root[data-accent="indigo"], .swatch--indigo { --accent-base: var(--accent-indigo); }
+:root[data-accent="purple"], .swatch--purple { --accent-base: var(--accent-purple); }
+:root[data-accent="pink"], .swatch--pink { --accent-base: var(--accent-pink); }
+:root[data-accent="red"], .swatch--red { --accent-base: var(--accent-red); }
+:root[data-accent="orange"], .swatch--orange { --accent-base: var(--accent-orange); }
+:root[data-accent="green"], .swatch--green { --accent-base: var(--accent-green); }
+:root[data-accent="graphite"], .swatch--graphite { --accent-base: var(--accent-graphite); }
+:root[data-accent] {
+  --color-accent: oklch(from var(--accent-base) var(--accent-l) c h);
+  --color-focus: var(--color-accent);
+  --color-owner: oklch(from var(--accent-base) var(--owner-l) calc(c * var(--owner-c)) h);
+  --color-owner-edge: oklch(from var(--accent-base) var(--owner-edge-l) calc(c * var(--owner-c) * 1.4) h);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+.mono {
+  font-size: 0.85em;
+}
+.muted {
+  color: var(--color-muted);
+}
+.small {
+  font-size: var(--text-sm);
+}
+.center {
+  display: grid;
+  place-items: center;
+  padding: var(--space-xl);
+}
+.tone-live-text {
+  color: var(--tone-live);
+}
+.tone-alarm-text {
+  color: var(--tone-alarm);
+}
+.tone-ask-text {
+  color: var(--tone-ask);
+}
+mark {
+  background: color-mix(in oklab, var(--tone-ask) 32%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.boot {
+  height: 100%;
+  background: var(--color-paper);
+}

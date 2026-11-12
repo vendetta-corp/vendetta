@@ -1,0 +1,882 @@
+/* MARK: Sidebar */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--q-paper);
+}
+.sidebar__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 48px;
+  padding: 0 var(--space-xs) 0 var(--space-md);
+}
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font: 600 var(--text-sm) / 1 var(--font-mono);
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.link-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone-quiet);
+}
+.link-dot.link-online {
+  background: var(--tone-live);
+}
+.link-dot.link-refused {
+  background: var(--tone-alarm);
+}
+.link-dot.link-connecting,
+.link-dot.link-waiting {
+  background: var(--tone-ask);
+}
+.sidebar__actions {
+  margin-left: auto;
+  display: flex;
+}
+.sidebar__actions .btn--icon {
+  width: var(--control-sm);
+  min-height: var(--control-sm);
+}
+/* What needs the owner, in one line under the name: tinted words, no fills. */
+.sidebar__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: -6px 0 0;
+  padding: 0 var(--space-md) var(--space-xs);
+  font-size: var(--q-row-secondary);
+}
+.sidebar__summary .q-status {
+  flex: none;
+}
+.sidebar__late {
+  color: var(--q-muted);
+}
+/* The screens, as quiet as the dock: grey icons, the current one on a raised ground. */
+.sidebar__nav {
+  display: grid;
+  gap: 1px;
+  padding: 0 var(--space-xs) var(--space-xs);
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--control-sm);
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--q-muted);
+  font: 500 var(--text-sm) / 1 var(--font-body);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease), color var(--q-dur) var(--q-ease);
+}
+.nav-item svg {
+  flex: none;
+  color: var(--q-faint);
+}
+.nav-item:hover {
+  background: color-mix(in oklab, var(--q-paper-2) 55%, var(--q-paper));
+  color: var(--q-ink);
+}
+.nav-item[aria-current="page"] {
+  background: var(--q-paper-2);
+  color: var(--q-ink);
+}
+.nav-item[aria-current="page"] svg {
+  color: var(--q-ink-2);
+}
+.nav-item__count {
+  margin-left: auto;
+  color: var(--q-faint);
+  font: 400 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.sidebar__search {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-xs);
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+.sidebar__search .segmented {
+  width: 100%;
+}
+/* Chats or History, and beside them how the chats are laid out. */
+.sidebar__views {
+  display: flex;
+  gap: var(--space-xs);
+}
+.sidebar__views .segmented:last-child:not(:first-child) {
+  width: auto;
+  flex: none;
+}
+
+/* A project's agents by state: each count and its glyph in the state's tone; exited stays grey. */
+.state-counts {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 6px;
+  flex: none;
+  position: relative;
+  font: 600 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-muted);
+}
+.state-count.is-running {
+  color: var(--tone-live);
+}
+.state-count.is-idle {
+  color: var(--tone-ready);
+}
+.state-count.is-question {
+  color: var(--tone-ask);
+}
+.state-count.is-approval {
+  color: var(--tone-alarm);
+}
+/* A count a narrow place gives up: out of the way, still measured. */
+.state-count.is-dropped {
+  position: absolute;
+  visibility: hidden;
+}
+.state-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.state-count--exited {
+  color: var(--q-faint);
+}
+/* The name keeps its room: the counts give up whole counts, exited first, then all but what needs the owner. */
+.project__counts {
+  margin-left: 0;
+}
+.project__name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* The projects view: a project per row, opening to its agents. */
+.project-row__icon:not(.has-pc) {
+  color: var(--q-muted);
+}
+.project-row.needs-you .project-row__icon:not(.has-pc) {
+  color: var(--q-ink-2);
+}
+.project-row__counts {
+  flex: 1;
+  min-width: 0;
+}
+.project-row__new {
+  align-self: center;
+}
+.project--entered {
+  margin-top: var(--space-xs);
+  margin-bottom: var(--space-2xs);
+}
+.sidebar__list {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--space-md);
+}
+.list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.list__label {
+  padding: var(--space-sm) var(--space-md) var(--space-2xs);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+/*
+ * A chat row on Linear's inbox pattern: the mark, then the title line and a grey
+ * second line ending in its age. Unread rows are bright, read ones dim.
+ * `--row-ground` is what the mark's state ring sits on.
+ */
+.row {
+  --row-ground: var(--q-paper);
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 var(--space-2xs);
+  border-radius: var(--radius-control);
+  background: var(--row-ground);
+  color: var(--q-muted);
+  transition: background-color var(--q-dur) var(--q-ease);
+}
+.row .q-mark__state {
+  background: var(--row-ground);
+  transition: background-color var(--q-dur) var(--q-ease);
+}
+/* A held press opens a chat's actions, so it is not also the browser's link preview. */
+.row,
+.overview__item,
+.canvas-window {
+  -webkit-touch-callout: none;
+}
+.row:hover {
+  --row-ground: color-mix(in oklab, var(--q-paper-2) 55%, var(--q-paper));
+}
+.row.is-selected {
+  --row-ground: var(--q-paper-2);
+}
+.row.is-selected .q-mark:not(.is-plain) {
+  background: var(--q-paper-3);
+}
+
+.row__link {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--q-mark-gap);
+  flex: 1;
+  min-width: 0;
+  min-height: var(--q-row-2);
+  padding: var(--q-row-pad) var(--space-xs);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-control);
+}
+.row__link:disabled {
+  cursor: default;
+}
+.row__body {
+  display: grid;
+  gap: var(--q-line-gap);
+  flex: 1;
+  min-width: 0;
+}
+.row__top,
+.row__bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.row__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  font-size: var(--q-row-title);
+  line-height: 1.35;
+  color: var(--q-muted);
+}
+.row.is-unread .row__title,
+.row.is-selected .row__title,
+.row--master .row__title {
+  color: var(--q-ink);
+}
+.row.is-unread .row__title {
+  font-weight: 600;
+}
+.row__time {
+  flex: none;
+  margin-left: auto;
+  font: 400 var(--q-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--q-faint);
+}
+/* Unread: the dot before the title says it; a count follows only past one. */
+.row .q-unread-dot {
+  align-self: center;
+}
+/* Unread messages, past one: a small filled count. */
+.row .badge {
+  min-width: 0;
+  height: auto;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: var(--q-chip-radius);
+  background: var(--q-paper-3);
+  box-shadow: none;
+  color: var(--q-ink);
+  font: 600 var(--q-count) / 1.3 var(--font-mono);
+}
+.row .badge.is-muted {
+  color: var(--q-muted);
+}
+.row .badge[data-count="1"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.row__pin,
+.row__busy {
+  color: var(--color-muted);
+  flex: none;
+}
+/* A muted agent: a bell struck through, in the quiet ink, beside its name wherever it shows. */
+/* A kept conversation: a bookmark, in the same quiet ink, which auto-delete never removes. */
+/* A chat whose session reloads for new tools once idle: a quiet glyph, never a state; in words in Simple's row. */
+.muted-mark,
+.kept-mark,
+.reload-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-muted);
+  vertical-align: -1px;
+}
+.inspector__who h2 .muted-mark,
+.overview__text strong .muted-mark,
+.inspector__who h2 .kept-mark,
+.overview__text strong .kept-mark {
+  margin-left: 6px;
+}
+/* A project machine's agent: the machine's name as data; a machine that takes no input is dimmed, with its state. */
+.machine-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  white-space: nowrap;
+}
+.machine-mark svg {
+  flex: none;
+}
+.machine-mark__name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.machine-mark.is-down {
+  opacity: 0.6;
+}
+.machine-mark__state::before {
+  content: "· ";
+}
+.inspector__who h2 .machine-mark {
+  margin-left: 6px;
+}
+.overview__text .machine-mark {
+  vertical-align: -1px;
+}
+.reload-mark--words {
+  align-items: center;
+  gap: 4px;
+  font: 400 var(--text-2xs) / 1 var(--font-body);
+  white-space: nowrap;
+  vertical-align: 0;
+}
+/* When auto-delete removes a stopped conversation: data, in the quiet ink. */
+.deletes-in {
+  flex: none;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  white-space: nowrap;
+}
+.row__state {
+  font-size: var(--text-2xs);
+  color: var(--color-muted);
+  flex: none;
+  margin-left: auto;
+}
+.row__subtitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--q-row-secondary);
+  color: var(--q-faint);
+  line-height: 1.4;
+}
+.row.is-unread .row__subtitle,
+.row.is-selected .row__subtitle {
+  color: var(--q-ink-2);
+}
+.row__bottom {
+  align-items: baseline;
+}
+.row__bottom > .row__status {
+  flex: 1;
+  line-height: 1.4;
+}
+/* What a row needing the owner waits on, when the client has it: the question, or the call to approve. */
+.row__ask {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 4px 0 2px;
+  font-size: var(--q-row-secondary);
+  line-height: 1.45;
+  color: var(--q-ink-2);
+  overflow-wrap: anywhere;
+}
+/* It opens in place as the row comes to need the owner: opacity only, 150 ms. */
+.row__ask {
+  animation: q-open var(--q-dur) var(--q-ease);
+}
+.row__ask.is-call {
+  font: 400 var(--q-meta) / 1.5 var(--font-mono);
+}
+.row.is-selected .row__ask {
+  background: var(--q-paper-3);
+}
+.row__draft {
+  color: var(--color-accent-2);
+}
+.row__provider::before,
+.row__subtitle .row__lead::before {
+  content: "·";
+  margin: 0 6px;
+  color: var(--q-faint);
+}
+/* A row's metadata line: the project gives way first, then a member's manager; the provider stays. */
+.row__meta {
+  display: flex;
+  align-items: baseline;
+}
+.row__project {
+  flex: 0 1000 auto;
+  min-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row__meta .row__provider {
+  flex: none;
+}
+/* A member's manager on a row's second line, after its provider. */
+.row__subtitle .row__lead {
+  flex: 0 1 auto;
+  max-width: none;
+}
+.row__resume {
+  color: var(--color-muted);
+  flex: none;
+}
+.row__delete {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--color-paper-3);
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+span.row__delete {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-control);
+  color: var(--color-muted);
+}
+:root.js .row__delete {
+  opacity: 0;
+}
+.row:hover .row__delete,
+.row.is-deleting .row__delete,
+.row .row__delete:focus-visible {
+  opacity: 1;
+}
+.row__more,
+.row__voice {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--color-paper-3);
+  transition: opacity var(--dur-micro) var(--ease-out);
+  width: 24px;
+  height: 24px;
+}
+.row__voice,
+.row--history .row__delete {
+  right: 32px;
+}
+:root.js .row__more,
+:root.js .row__voice {
+  opacity: 0;
+}
+.row:hover .row__more,
+.row:hover .row__voice,
+.row__more:focus-visible,
+.row__voice:focus-visible,
+.row__more[aria-expanded="true"] {
+  opacity: 1;
+}
+.quick-voice__to {
+  margin-bottom: var(--space-sm);
+}
+.quick-voice .recording {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+}
+.row--master {
+  margin-bottom: 0;
+}
+.row--master .row__title {
+  font-weight: 600;
+}
+.row.is-exited .row__title {
+  color: var(--q-muted);
+}
+.row--launch .row__link {
+  cursor: default;
+}
+/*
+ * Team tags after a name: a manager's hairline chip, and a member's manager in
+ * secondary text. A role is meaning, kept quiet: no colour, and the name gives
+ * way before a tag does.
+ */
+.team-tag {
+  flex: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font: 500 var(--text-2xs) / 1 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
+  vertical-align: 1px;
+}
+.team-tag--manager {
+  padding: 2px 5px;
+  border-radius: var(--radius-tag);
+  color: var(--color-ink-2);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+}
+.team-tag--member {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  /* In a narrow row the name keeps half: both clip, the tag after the name has. */
+  max-width: 55%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-muted);
+  font-weight: 400;
+  line-height: 1.2;
+  text-decoration: none;
+}
+a.team-tag--member:hover {
+  color: var(--color-ink-2);
+  text-decoration: underline;
+}
+/* Leading a row's second line, so the name keeps the first: "Manager  Approval required". */
+.team-tag.line-tag {
+  margin-left: 0;
+  margin-right: var(--space-xs);
+  vertical-align: 1px;
+}
+.row__bottom .line-tag,
+.row__meta .line-tag,
+.chat__title p .line-tag {
+  align-self: center;
+}
+/* Those lines space their parts already. */
+.row__bottom > .team-tag.line-tag,
+.chat__title p > .team-tag.line-tag {
+  margin-right: 0;
+}
+/* Inline beside a name in running text. */
+:is(.overview__text strong, .inspector__who h2, .voice-pill__text strong, .voice-panel__who, .schedule-agent__tag, .canvas-prompt__to) .team-tag,
+.schedule-agent__tag {
+  margin-left: 6px;
+}
+.hit__chat,
+.preview__title,
+.team-list__who,
+.pins__who,
+.project-option__who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.team-list__who,
+.pins__who {
+  flex: 1;
+}
+:is(.hit__name, .preview__name, .project-option__title) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-list__name,
+.pins__name {
+  flex: 0 1 auto;
+}
+/* A member sits one level in per manager above it, on a hairline down from each of their folds. */
+.row--member {
+  --team-step: 22px;
+  margin-left: calc(var(--space-2xs) + var(--team-step) * var(--depth, 1));
+}
+/* Each manager's rail, 2px in its colour, down the gutter its fold sits in; grey while its colour is unknown. */
+.team-rail {
+  --team-step: 22px;
+  position: absolute;
+  left: calc(var(--team-step) / 2 - 1px - var(--team-step) * (var(--depth, 1) - var(--level, 0)));
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--q-rule-2);
+  pointer-events: none;
+}
+.team-rail.has-pc {
+  background: var(--pc);
+}
+/* An open manager's rail starts under its fold. */
+.team-rail.is-start {
+  left: calc(var(--team-step) / 2 - 1px);
+  top: calc(50% + 16px);
+}
+/* A manager's fold, in the gutter its members are indented by, so its avatar lines up with theirs. */
+.row__fold {
+  flex: none;
+  width: 22px;
+  height: 32px;
+  color: var(--color-muted);
+}
+.row__fold:hover:not(:disabled) {
+  color: var(--color-ink);
+}
+.row__fold:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.fold-chevron {
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.fold-chevron.is-folded {
+  transform: rotate(-90deg);
+}
+/* What a folded team hides: a count, and the most urgent glyph of members needing the owner. */
+.row__folded {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-mono);
+  white-space: nowrap;
+}
+.row.is-checked {
+  background: var(--color-selected);
+}
+.check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-tag);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+  color: var(--color-paper);
+}
+.check.is-on {
+  background: var(--color-ink);
+  box-shadow: none;
+}
+
+.selection-bar {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-xs) var(--space-sm);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper);
+}
+.selection-bar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: var(--space-2xs);
+}
+.selection-bar__count {
+  font: 500 var(--text-xs) / 1 var(--font-mono);
+  color: var(--color-ink-2);
+}
+.selection-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* A project as a quiet section label: room above, a small semibold name, counts, and a hairline beneath. */
+.project {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: var(--q-section-above) var(--space-xs) var(--space-2xs);
+  padding-bottom: 2px;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.project__fold {
+  flex: none;
+  width: 20px;
+  height: 26px;
+  margin-left: -6px;
+  margin-right: -4px;
+  color: var(--q-faint);
+}
+.project__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: transparent;
+  color: var(--q-muted);
+  font: 600 var(--q-section) / 1 var(--font-body);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.project__toggle:hover {
+  color: var(--q-ink);
+}
+.project__chevron {
+  transition: transform var(--q-dur) var(--q-ease);
+}
+.project__chevron.is-folded {
+  transform: rotate(-90deg);
+}
+.project__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project__pin {
+  color: var(--color-muted);
+}
+.project__more,
+.project__new,
+.project__back {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--q-faint);
+}
+.project__back {
+  margin-right: 2px;
+}
+:root.js .project__more {
+  opacity: 0;
+}
+.project__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius-tag);
+  color: var(--q-faint);
+  text-decoration: none;
+  font: 400 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.project__link:hover {
+  background: var(--color-hover);
+  color: var(--color-ink);
+}
+.project__link:active {
+  background: var(--color-press);
+}
+:root.js .project:hover .project__more,
+:root.js .project__more:focus-visible {
+  opacity: 1;
+}
+
+.hit {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0 var(--space-2xs);
+  padding: 6px var(--space-xs);
+  border-radius: var(--radius-control);
+  text-decoration: none;
+  color: inherit;
+}
+.hit:hover {
+  background: var(--color-hover);
+}
+.hit__top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  font-size: var(--text-xs);
+}
+.hit__chat {
+  font-weight: 600;
+  min-width: 0;
+}
+.hit__text {
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.preview {
+  width: 360px;
+  height: min(480px, 70vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--color-paper);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  box-shadow: var(--shadow-card);
+}
+.preview__title {
+  padding: 8px var(--space-sm);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+}
+.preview__body {
+  flex: 1;
+  overflow: hidden;
+  padding: var(--space-xs) var(--space-sm) var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  font-size: 0.92em;
+}
+.preview__body > :first-child {
+  margin-top: auto;
+}
