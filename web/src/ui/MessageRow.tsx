@@ -160,8 +160,8 @@ function RejectedMark({ message }: { message: Message }) {
         onClick={() => setOpen((was) => !was)}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label="Rejected"
-        title="Why it was refused"
+        aria-label="Not taken"
+        title="Shows why"
       >
         <CircleX size={13} aria-hidden />
         {voice && "Refused"}
@@ -174,8 +174,22 @@ function RejectedMark({ message }: { message: Message }) {
       )}
       {open && (
         <span id={id} className="refused__why" role="note">
-          <span className="refused__title">Refused</span>
-          {message.reason?.trim() || REFUSED}
+          <span className="refused__title">Not taken</span>
+          <span className="refused__reason">{message.reason?.trim() || REFUSED}</span>
+          {/* Any refusal can go again, as on iOS; one refused for its machine says why instead. */}
+          {!message.refusal && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<RotateCw size={14} />}
+              onClick={() => {
+                setOpen(false);
+                void store.resend(message);
+              }}
+            >
+              Send again
+            </Button>
+          )}
         </span>
       )}
     </span>

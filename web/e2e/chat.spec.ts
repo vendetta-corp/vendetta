@@ -116,7 +116,7 @@ test("a refused message's mark shows why, and Escape closes it", async ({ page }
   await page.getByLabel("Message", { exact: true }).fill("Ship it");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Ship it" });
-  const mark = mine.getByRole("button", { name: "Rejected" });
+  const mark = mine.getByRole("button", { name: "Not taken" });
   await expect(mark).toBeVisible();
   await expect(mark).toHaveAttribute("aria-expanded", "false");
   await mark.click();
@@ -134,6 +134,24 @@ test("a refused message's mark shows why, and Escape closes it", async ({ page }
   await page.keyboard.press("Escape");
   await expect(why).toHaveCount(0);
   await fetch(`${MOCK}/fail?request=prompt&clear`);
+});
+
+test("a refused message's mark says Not taken and sends it again from there", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/fail?request=prompt&message=${encodeURIComponent("The agent is busy.")}`);
+  await page.getByLabel("Message", { exact: true }).fill("Try later");
+  await page.keyboard.press("Enter");
+  const mine = page.locator(".message--owner", { hasText: "Try later" });
+  await mine.getByRole("button", { name: "Not taken" }).click();
+  const why = mine.getByRole("note");
+  await expect(why.getByText("Not taken", { exact: true })).toBeVisible();
+  await expect(why).toContainText("The agent is busy.");
+  await fetch(`${MOCK}/fail?request=prompt&clear`);
+  await why.getByRole("button", { name: "Send again" }).click();
+  await expect(why).toHaveCount(0);
+  await expect(mine).toHaveCount(2);
+  await expect(mine.last().getByLabel("Not taken")).toHaveCount(0);
+  await expect(page.getByRole("main").getByText("Here is my answer to Try later.")).toBeVisible();
 });
 
 /** The `create` arguments the mock took, in order. */
