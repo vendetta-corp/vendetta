@@ -8,7 +8,6 @@ Needs only Python's standard library and openssl. Nothing is retried: a failed u
 is reported, and Apple refuses the same build number twice.
 """
 import base64
-import hashlib
 import json
 import os
 import plistlib
@@ -109,10 +108,8 @@ def main():
         "relationships": {"buildUpload": {"data": {"type": "buildUploads", "id": upload}}}}})["data"]
     print(f"uploading {bundle} {version} ({build}), {size} bytes, in {len(file['attributes']['uploadOperations'])} parts")
 
-    md5 = hashlib.md5()
     with open(ipa, "rb") as f:
         whole = f.read()
-    md5.update(whole)
     for op in file["attributes"]["uploadOperations"]:
         part = whole[op["offset"]:op["offset"] + op["length"]]
         req = urllib.request.Request(op["url"], method=op["method"], data=part)
@@ -126,8 +123,8 @@ def main():
 
     asc.call("PATCH", f"/v1/buildUploadFiles/{file['id']}", {"data": {
         "type": "buildUploadFiles", "id": file["id"],
-        "attributes": {"uploaded": True,
-                       "sourceFileChecksums": {"file": {"hash": md5.hexdigest(), "algorithm": "MD5"}}}}})
+        # Apple computes the checksums; sending ours fails with HTTP 500.
+        "attributes": {"uploaded": True}}})
 
     deadline = time.time() + WAIT
     state = None
