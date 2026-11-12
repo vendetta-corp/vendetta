@@ -278,7 +278,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.messaging.app.apns]
 # team_id = "ABCDE12345"
 # key_id = "KEY1234567"
-# topic = "dev.example.muxscope" # The app's bundle identifier.
+# topics = ["dev.example.muxscope"] # The apps' bundle identifiers; a device without one gets the first.
 # key = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/note"] }
 # preview = true # Include up to 150 characters of each message.
 # Web Push for browsers that turn it on in their Settings; on by default.

@@ -253,7 +253,7 @@ the client sends).
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
-| `push_token {token, sandbox}` | `push_registered` |
+| `push_token {token, sandbox, bundle?}` | `push_registered`; `bundle` is the app's bundle identifier, the APNs topic its pushes use |
 | `web_push_subscribe {key, subscription}` | `web_push_registered` (see [Web Push](#web-push)) |
 | `web_push_unsubscribe` | `web_push_unregistered` |
 | `tasks` | `tasks {available, tasks, timezone, as_of, pending}` (Master personal hub) |
