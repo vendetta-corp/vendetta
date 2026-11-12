@@ -17,6 +17,8 @@ import termios
 import threading
 import time
 
+import owned_worker
+
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 PLUGIN = BINARY.with_name('muxscope-hud-kitty')
 SERVER = f'codex-tui-muxscope-hud-kitty-{os.getpid()}'
@@ -168,7 +170,7 @@ while True:
             stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no client')
         socket = tmux('display-message', '-p', '#{socket_path}')
-        command = [str(BINARY), '--socket', socket, '--config', str(config), 'hud-kitty']
+        command = [str(PLUGIN), '--config', str(config)]
         notify = [str(BINARY), '--socket', socket, '--config', str(config), 'notify']
         write_config()
         tmux('set-option', '-g', 'status-right', 'KEEP #{session_name} ')
@@ -176,7 +178,7 @@ while True:
         tmux('set-option', '-g', 'status-position', 'bottom')
         original_options = options()
         before = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
-        tmux('set-option', '-g', '@muxscope-hud-kitty-enabled', '1')
+        subprocess.check_call([*command, 'start'], env=ENV)
         worker_binary = temp / 'muxscope'
         plugin_binary = temp / 'muxscope-hud-kitty'
         shutil.copy2(BINARY, worker_binary)
@@ -229,6 +231,21 @@ while True:
         assert len(commands('panel')) == 1 and len(panels()) == 1
         assert len(tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines()) == 4
         print('PASS running-first recency, rectangular geometry, singleton, preserved bar/panes/focus/typing')
+
+        # Desktop keys reach the panel through the actions the plugin offers.
+        control = owned_worker.Control(ENV)
+        offered = {action['name']: action for action in control.call('actions')['actions']
+                   if action['plugin'] == 'hud-kitty'}
+        control.close()
+        assert sorted(offered) == ['hud-kitty:start', 'hud-kitty:stop', 'hud-kitty:toggle'], offered
+        assert offered['hud-kitty:toggle']['run'][1:] == ['toggle'], offered
+        assert Path(offered['hud-kitty:toggle']['run'][0]).name == 'muxscope-hud-kitty', offered
+        toggle = [offered['hud-kitty:toggle']['run'][0], '--config', str(config), 'toggle']
+        subprocess.check_call(toggle, env=ENV)
+        wait_for(lambda: not panels(), 'the toggle action did not close the panel')
+        subprocess.check_call(toggle, env=ENV)
+        wait_for(panels, 'the toggle action did not show the panel again')
+        print('PASS hud-kitty actions offered for desktop keys toggle the panel')
 
         # Replacing the installed binary must not break a long-lived worker's
         # next panel launch. Exercise the exact executable passed to Kitty.
@@ -382,7 +399,7 @@ while True:
         print('PASS zoom preservation, unchanged status options, panel/renderer cleanup')
         # An enabled flag or leftover lock file is not a running monitor.
         stop_worker(worker)
-        tmux('set-option', '-g', '@muxscope-hud-kitty-enabled', '1')
+        subprocess.check_call([*command, 'start'], env=ENV)
         stopped = subprocess.run([*command, 'start'], env=remote, capture_output=True, text=True)
         assert stopped.returncode != 0, 'stopped HUD incorrectly accepted headless startup'
         assert not panels() and not data.exists()
@@ -400,7 +417,7 @@ while True:
         print('Panel commands:', commands('panel'))
         raise
     finally:
-        subprocess.run(['tmux', '-L', SERVER, 'set-option', '-g', '@muxscope-hud-kitty-enabled', '0'], env=ENV, capture_output=True, timeout=5)
+        subprocess.run([str(PLUGIN), '--config', str(config), 'stop'], env=ENV, capture_output=True, timeout=5)
         if worker:
             subprocess.run([*notify, 'stop'], env=ENV, capture_output=True, timeout=45)
             worker.wait(timeout=10)

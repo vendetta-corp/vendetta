@@ -28,8 +28,7 @@ messaging is explicitly configured.
 - `src/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `sessions.rs` finds a conversation's session file and the provider executable; `mod.rs` dispatches by `Provider` and exposes capabilities.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
-- `src/hud_kitty.rs`: the `hud-kitty` start, stop, and toggle commands; they set the tmux option the plugin watches.
-- `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, and the `view` renderer.
+- `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry, the `view` renderer, and `toggle.rs`, its `start`, `stop`, and `toggle` commands and the `hud-kitty:` actions that run them.
 - `crates/ui-common`: glyphs and icon fallbacks, agent ranking, chooser visibility records, Hyprland access (`desktop.rs`, and `hyprland.rs`, its request socket), runtime files, and the plugin feed shared by the chooser and presentation plugins.
 - `src/notifications.rs`: existing resident worker, desktop/ntfy delivery, plugin lifetime and status.
 - `src/control_server.rs`: the worker's private control socket, change events, and supervised-plugin authorization.

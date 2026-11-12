@@ -49,7 +49,7 @@ struct File {
 #[serde(default)]
 struct Plugins {
     #[serde(rename = "hud-kitty")]
-    hud: Hud,
+    hud: Option<Hud>,
     #[serde(rename = "host-tmux")]
     tmux: HostTmux,
     #[serde(flatten)]
@@ -60,11 +60,14 @@ pub struct Loaded {
     pub icons: Icons,
     pub socket: PathBuf,
     pub hud: Hud,
+    /// Whether the config has a `[plugins.hud-kitty]` table.
+    pub configured: bool,
 }
 
 pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
     let file: File = load_config(explicit)?;
-    let hud = file.plugins.hud;
+    let configured = file.plugins.hud.is_some();
+    let hud = file.plugins.hud.unwrap_or_default();
     ensure!(
         (1..=20).contains(&hud.max_agents),
         "plugins.hud-kitty.max_agents must be 1..20"
@@ -98,5 +101,6 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         icons: file.icons.unwrap_or(Icons::Auto),
         socket,
         hud,
+        configured,
     })
 }

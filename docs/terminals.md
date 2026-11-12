@@ -165,6 +165,7 @@ with their keys:
 | `muxscope:chooser`, `history`, `overview`, `master`, `previous`, `agents`, `layout` | Muxscope | Act where you are |
 | `kitty:` and the same seven | The Kitty host | Always in Kitty |
 | `dictation:toggle`, `master`, `cancel`, `retry` | [Dictation](voice.md#dictation) | `cancel` only while recording, `retry` while a failed dictation is kept |
+| `hud-kitty:toggle`, `start`, `stop` | [Kitty HUD](hud.md#kitty-hud-hyprland) | Show or close the panel |
 
 A `muxscope:` key does what the focused window would do with it. In a Kitty with its host
 plugin, it is Kitty's own key: the chooser opens over the terminal, and a connection to

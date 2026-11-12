@@ -21,7 +21,6 @@ mod harnesses;
 mod history;
 mod hooks;
 mod host;
-mod hud_kitty;
 mod instances;
 pub(crate) use muxscope_ui_common::icons;
 mod interactive;
@@ -197,11 +196,6 @@ enum Action {
     Schedule {
         #[command(subcommand)]
         command: Box<scheduling::Command>,
-    },
-    /// Control the top-right agent panel in Kitty on Hyprland.
-    HudKitty {
-        #[command(subcommand)]
-        command: hud_kitty::Command,
     },
     /// Tools for the pages agents write for the Muxscope app.
     Page {
@@ -514,9 +508,6 @@ fn main() -> Result<()> {
         }
         Some(Action::AgentsLayout) => {
             navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
-        }
-        Some(Action::HudKitty { command }) => {
-            hud_kitty::command(host::Host::socket(hosts.as_ref()), cli.config, command)
         }
         _ => {
             let mut config = config;

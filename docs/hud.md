@@ -28,14 +28,22 @@ min_height = 24
 ```
 
 ```sh
-muxscope hud-kitty start   # also: stop, toggle
+muxscope-hud-kitty start   # also: stop, toggle
 ```
 
-To start it automatically, add these hooks. Slot 100 keeps other hooks intact.
+It stays on until you stop it. The plugin also offers `hud-kitty:toggle`, `start`, and
+`stop` for [desktop keys](terminals.md#anywhere-on-the-desktop):
+
+```toml
+[plugins.shortcuts.keys]
+"hud-kitty:toggle" = "super+h"
+```
+
+To start it automatically from tmux, add these hooks. Slot 100 keeps other hooks intact.
 
 ```tmux
-set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud-kitty start' }
-set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope" --socket #{q:socket_path} hud-kitty start' }
+set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-kitty" start' }
+set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-kitty" start' }
 ```
 
 The panel needs `kitten panel` on a local Hyprland desktop. If you run several

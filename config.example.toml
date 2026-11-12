@@ -86,6 +86,7 @@ keep_finished = 20
 # "dictation:master" = "super+shift+d"
 # "dictation:cancel" = "escape" # bound only while recording or transcribing
 # "dictation:retry" = "super+shift+r" # bound only while a failed dictation is kept
+# "hud-kitty:toggle" = "super+h"
 
 [harnesses]
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
@@ -417,7 +418,7 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 
 # Optional presentation plugins, supervised by the same `muxscope notify start` worker
-# and shown with `muxscope hud-kitty start`. They read agents from the worker's control
+# and shown with `muxscope-hud-kitty start`. They read agents from the worker's control
 # socket, so each needs the [plugins.<name>] table; restart notify after enabling one.
 # [plugins.hud-kitty]
 # Optional top-right rectangle on Kitty/Hyprland.

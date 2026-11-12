@@ -31,7 +31,7 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 /// The plugins that ship with Muxscope, found beside the core executable
 /// without a configured command.
 pub(crate) const MESSAGING: &str = "messaging";
-pub(crate) const HUD_KITTY: &str = "hud-kitty";
+const HUD_KITTY: &str = "hud-kitty";
 const DICTATION: &str = "dictation";
 const HUD: &str = "hud";
 const HOST_KITTY: &str = "host-kitty";
@@ -109,25 +109,6 @@ pub(crate) fn sibling(name: &str) -> Result<PathBuf> {
 
 pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String, &Plugin)> {
     config.plugins.iter().filter(|(_, plugin)| plugin.enabled)
-}
-
-/// Why `name` cannot run for the tmux server at `socket`, if it cannot: the
-/// worker supervises it only when it is enabled and the worker serves that
-/// server.
-pub(crate) fn require(config: &Config, name: &str, socket: &Path) -> Result<()> {
-    let plugin = config.plugins.get(name).with_context(|| {
-        format!("Add [plugins.{name}] to your config and restart the notification worker")
-    })?;
-    ensure!(
-        plugin.enabled,
-        "The {name} plugin is disabled by plugins.{name}.enabled in your config"
-    );
-    let served = muxscope_host::canonical_socket(&config.tmux_socket())?;
-    ensure!(
-        served == socket,
-        "The notification worker serves plugins only for its tmux server (plugins.host-tmux.socket, or tmux's default); run this against that server"
-    );
-    Ok(())
 }
 
 pub fn validate(config: &Config) -> Result<()> {
