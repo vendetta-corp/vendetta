@@ -258,7 +258,7 @@ impl Plugin {
 
 /// The plugin's schedules as the scheduler records them.
 fn own_records(control: &Client) -> Result<Vec<Value>> {
-    let snapshot = control.call("schedule_snapshot", json!({}))?;
+    let snapshot = control.request(&muxscope_protocol::rpc::schedules::ScheduleSnapshot {})?;
     Ok(snapshot["records"]
         .as_array()
         .context("schedule_snapshot lists records")?
