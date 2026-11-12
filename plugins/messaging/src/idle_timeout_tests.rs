@@ -174,13 +174,8 @@ fn idle_timeout_unsafe_observation_discards_previously_elapsed_grace() {
     assert!(idle_close_calls(&harness).is_empty());
 }
 
-fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+fn reopen_idle(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
+    let mut router = reopen(directory, harness);
     router.configure_idle_timeout(super::super::IdleTimeoutSettings {
         enabled: true,
         timeout_secs: 10,
@@ -194,7 +189,7 @@ fn idle_timeout_restart_keeps_elapsed_inactivity() {
     age_idle(&mut router);
     router.save().unwrap();
     drop(router);
-    let mut router = reopen(&directory, &harness);
+    let mut router = reopen_idle(&directory, &harness);
     router.check_idle_timeouts().unwrap();
     assert_eq!(
         idle_close_calls(&harness),
@@ -222,7 +217,7 @@ fn idle_timeout_activity_or_a_new_process_during_downtime_restarts_grace() {
             "process" => harness.lock().agents[0]["process_key"] = json!("process-b"),
             _ => {}
         }
-        let mut router = reopen(&directory, &harness);
+        let mut router = reopen_idle(&directory, &harness);
         if change == "process" {
             // Process promotion rebinds the topic; the observation keeps the old process.
             router.state.topics[0].process_key = "process-b".into();
@@ -289,12 +284,7 @@ fn idle_timeout_uncertain_signal_survives_restart_without_resignaling() {
     assert!(router.check_idle_timeouts().is_err());
     assert!(router.idle_exit_unconfirmed("conversation-a", "process-a"));
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness.lock().fail_close = false;
     router.check_idle_timeouts().unwrap();
     assert_eq!(idle_close_calls(&harness).len(), 1);
@@ -328,12 +318,7 @@ fn idle_timeout_is_invisible_through_archive_and_restart() {
     router.tick().unwrap();
     assert!(router.state.topics[0].closed);
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(harness.lock().sent, sent);
     assert_eq!(harness.lock().renamed, renamed);
@@ -354,12 +339,7 @@ fn idle_timeout_stop_restart_normal_prompts_resume_same_conversation_once_in_ord
     age_idle(&mut router);
     router.check_idle_timeouts().unwrap();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness.lock().resumed_agents = Some(vec![resumed]);
     update(&mut router, &harness, 1, "original after timeout", false);
     update(&mut router, &harness, 1, "original after timeout", false);
@@ -427,12 +407,7 @@ fn idle_timeout_held_prompts_lost_on_restart_are_explained_not_replayed() {
     update(&mut router, &harness, 2, "held second", false);
     let _ = router.tick();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness.lock().agents[0]["state"] = json!("idle");
     let _ = router.tick();
     let _ = router.tick();
@@ -795,12 +770,7 @@ fn a_spoken_send_a_restart_interrupts_is_rejected_and_its_held_input_reported() 
     assert!(stored.contains("\"spoken\"") && !stored.contains("slow down"), "{stored}");
     // The router is rebuilt, as on a worker or plugin restart.
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     let _ = router.tick();
     let _ = router.tick();
     assert!(mutations(&harness).is_empty());

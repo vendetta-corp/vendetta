@@ -51,21 +51,11 @@ fn pending_delivery_timeout_survives_restart_without_replaying_partial_reply() {
     let (directory, harness, mut router) = uncertain_delivery_fixture();
     age_pending_delivery(&mut router);
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
     drop(resumed);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
 }
@@ -88,12 +78,7 @@ fn pending_delivery_timeout_initializes_undated_receipt_once() {
         panic!("undated delivery must receive a durable start time");
     };
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     assert!(resumed.tick().is_err());
     assert!(
         matches!(resumed.state.topics[0].pending, Some(Pending::Reply { started_ms: Some(saved), .. }) if saved == start)
@@ -138,12 +123,7 @@ fn pending_delivery_timeout_boundary_persists_skip_before_next_send() {
             false,
         ),
     );
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
 }
@@ -164,12 +144,7 @@ fn pending_delivery_timeout_allows_transcript_reset_and_future_replies_after_res
         Some("rewritten".into()),
         batch("finished", &[("new", "AFTER REWRITE")], false),
     );
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     resumed.tick().unwrap();
     assert_eq!(replies(&harness), ["first", "AFTER REWRITE"]);
@@ -201,12 +176,7 @@ fn transcript_reset_still_preserves_incomplete_delivery_checkpoint() {
     reset["reset"] = json!(true);
     harness.lock().batches.insert(Some("baseline".into()), reset);
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     assert!(resumed.tick().is_err());
     assert_eq!(replies(&harness), ["first"]);
     assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("baseline"));
@@ -283,12 +253,7 @@ fn refused_chunk_is_skipped_once_and_later_replies_continue() {
     assert!(router.state.topics[0].pending.is_none());
     assert_eq!(replies(&harness), ["first", "remainder", "NEXT REPLY"]);
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     assert_eq!(replies(&harness), ["first", "remainder", "NEXT REPLY"]);
 }

@@ -1867,12 +1867,7 @@ fn input_behind_a_voice_note_is_described_truly_when_full_and_after_a_restart() 
     }));
     // A restart reports what waited behind the voice note as unsent.
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     let _ = resumed.tick();
     let texts = sent_texts(&harness);
     let notice = texts
@@ -2531,12 +2526,7 @@ fn uncertain_voice_echo_never_resubmits_or_persists_the_transcript() {
     let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
     assert!(!checkpoint.contains("private echo"));
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     let _ = tick_voice(&mut resumed);
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(harness.lock().send_attempts, attempts);
@@ -2564,12 +2554,7 @@ fn uncertain_voice_input_preserves_checkpoint_without_audio_text_or_replay() {
     }
     drop(router);
     harness.lock().fail_input = false;
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.transcriber = Some(Arc::new(FakeTranscriber {
         harness: harness.clone(),
         text: "must not replay".into(),
@@ -2667,12 +2652,7 @@ fn delete_rejects_wrong_destination_message_owner_and_restart() {
     assert!(harness.lock().lifecycle.is_empty());
     assert!(harness.lock().cleared_keyboards.is_empty());
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.handle(&valid).unwrap();
     assert!(harness.lock().lifecycle.is_empty());
     assert!(harness.lock().cleared_keyboards.is_empty());
@@ -2793,12 +2773,7 @@ fn telegram_stop_blocks_approval_questions_and_uncertain_retry() {
         assert!(harness.lock().deleted_topics.is_empty());
         if blocked == "uncertain" {
             drop(router);
-            let mut router = open(
-                directory.path().join("state.json"),
-                harness.clone(),
-                "",
-                Arc::new(AtomicBool::new(false)),
-            );
+            let mut router = reopen(&directory, &harness);
             update(&mut router, &harness, 2, "/stop", false);
             let _ = router.tick();
             assert_eq!(
@@ -2928,12 +2903,7 @@ fn local_deletion_survives_worker_downtime_and_only_removes_selected_topic() {
     let request = local_request(&mut router, &harness, DeletionState::Ready);
     harness.lock().agents = vec![other];
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(harness.lock().deleted_topics, [selected]);
     assert!(router.state.topics[0].deleted);
@@ -2966,12 +2936,7 @@ fn local_uncertain_topic_deletion_never_replays_after_restart() {
     assert_eq!(harness.lock().deletions[0].state, DeletionState::Uncertain);
     drop(router);
     harness.lock().fail_delete = false;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     let _ = router.tick();
     assert_eq!(harness.lock().deleted_topics.len(), 1);
     assert!(
@@ -3139,12 +3104,7 @@ fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
     drop(router);
     // Even rediscovery of this conversation must not recreate the topic.
     harness.lock().agents = vec![agent("idle")];
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     update(&mut router, &harness, 2, "/help", false);
     let sent = harness.lock().send_attempts;
@@ -3191,12 +3151,7 @@ fn deletion_does_not_replay_uncertain_termination_or_topic_removal() {
             usize::from(!fail_close)
         );
         drop(router);
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         let _ = router.tick();
         update(&mut router, &harness, 2, "/delete", false);
         let _ = router.tick();
@@ -3437,12 +3392,7 @@ fn topic_rename_compares_visible_name_and_survives_restart() {
     router.tick().unwrap();
     assert_eq!(harness.lock().renamed.len(), 1);
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness.lock().agents[0]["title"] = json!("New title ");
     router.tick().unwrap();
     assert_eq!(harness.lock().renamed.len(), 1);
@@ -3469,12 +3419,7 @@ fn uncertain_rename_routes_input_and_final_replies_once_across_restart() {
     assert_eq!(router.state.topics[0].name, confirmed);
     assert!(router.state.topics[0].pending.is_none());
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     resumed.state.topics[0].rename_after_ms = Some(0);
     resumed.tick().unwrap();
@@ -3499,12 +3444,7 @@ fn unknown_rename_target_never_reads_or_replays_and_lifecycle_continues() {
     router.state.topics[0].rename = Some(RenameIntent { name: None });
     router.save().unwrap();
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     {
         let mut harness = harness.lock();
         harness.agents[0]["id"] = json!("replacement");
@@ -3567,12 +3507,7 @@ fn failed_rename_confirmation_is_throttled_without_blocking_delivery() {
     router.tick().unwrap();
     router.tick().unwrap();
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     update(&mut resumed, &harness, 2, "second input", false);
     resumed.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 2);
@@ -3605,12 +3540,7 @@ fn deferred_rename_routes_and_uses_latest_name_after_durable_cooldown() {
     assert_eq!(replies(&harness), ["rate limited final"]);
     assert_eq!(mutations(&harness).len(), 1);
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     harness.lock().agents[0]["title"] = json!("Latest title");
     resumed.tick().unwrap();
     assert_eq!(harness.lock().renamed, ["✓ project / Rejected title"]);
@@ -3767,12 +3697,7 @@ fn unrepresentable_rename_deferral_never_retries_early() {
         .push_back(RenameOutcome::Deferred(Duration::MAX));
     router.tick().unwrap();
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     harness.lock().agents[0]["title"] = json!("Latest title");
     update(
         &mut resumed,
@@ -3831,12 +3756,7 @@ fn every_provider_routes_to_its_exact_topic_and_survives_restart() {
             && args["text"] == format!("prompt for {provider}")));
     }
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), providers.len());
     assert_eq!(harness.lock().creates, providers.len());
@@ -3916,12 +3836,7 @@ fn terminal_providers_deliver_observed_completion_once_without_startup_replay() 
                 .contains("not a parsed assistant reply")
         );
         drop(router);
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         router.tick().unwrap();
         assert_eq!(snapshots(&harness), delivered);
         // A resumed process establishes its own baseline, not a completion.
@@ -4442,6 +4357,16 @@ fn open_with(
     Router::open(path, backend, transport, master.into(), stop, None).unwrap()
 }
 
+/// The router on the state file in `directory`, as the plugin opens it at each start.
+fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
+    open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
 fn fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
     platform_fixture(state, false)
 }
@@ -4454,12 +4379,7 @@ fn platform_fixture(state: &str, telegram: bool) -> (TempDir, Arc<Mutex<Harness>
         telegram,
         ..Harness::default()
     }));
-    let router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let router = reopen(&directory, &harness);
     (directory, harness, router)
 }
 
@@ -4527,12 +4447,7 @@ fn rejected_input_display_failure_never_replays_or_blocks_later_acceptance_and_f
     assert!(router.state.topics[0].pending.is_none());
     assert!(router.state.notices.is_empty());
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(
@@ -4589,12 +4504,7 @@ fn rejection_receipts_require_exact_id_and_explicit_false_submission() {
         ));
         assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
         drop(router);
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         let _ = router.tick();
         assert_eq!(mutations(&harness).len(), 1, "{receipt}");
         assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
@@ -4755,12 +4665,7 @@ fn accepted_input_reaction_failure_never_replays_or_blocks_replies() {
     router.tick().unwrap();
     assert_eq!(replies(&harness), ["completed answer"]);
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(harness.lock().acknowledgments.len(), 1);
@@ -4990,12 +4895,7 @@ fn typed_question_reacts_only_after_confirmed_outcome() {
         };
         assert_eq!(harness.lock().acknowledgments, expected, "{outcome}");
         drop(router);
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         let _ = router.tick();
         assert_eq!(native_answers(&harness).len(), 1, "{outcome}");
         assert_eq!(harness.lock().acknowledgments, expected, "{outcome}");
@@ -5153,12 +5053,7 @@ fn worker_reset_uncertainty_blocks_replay_not_other_workers_in_the_project() {
     assert!(router.tick().is_err());
     drop(router);
     harness.lock().fail_input = false;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     let mut other = reset_agent(&harness);
     other["process_key"] = json!("other-process");
     other["pane"] = json!("%2");
@@ -5766,12 +5661,7 @@ fn uncertain_status_creates_survive_restart_without_blocking_input() {
     let attempts = harness.lock().status_creates.len();
     let destination = router.state.topics[0].destination.clone().unwrap();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness
         .lock()
         .updates
@@ -5794,12 +5684,7 @@ fn known_status_receipts_are_read_after_restart_and_missing_only_recreates() {
     router.tick().unwrap();
     let attempts = harness.lock().status_creates.len();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness.lock().status_reads.clear();
     router.tick().unwrap();
     assert_eq!(harness.lock().status_creates.len(), attempts);
@@ -6001,12 +5886,7 @@ fn rejected_status_create_persists_full_deadline_and_recovers_after_it() {
     let calls = harness.lock().status_creates.len();
     drop(router);
     harness.lock().defer_status_create = None;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(harness.lock().status_creates.len(), calls);
     assert_eq!(
@@ -6087,12 +5967,7 @@ fn overflowing_status_retry_deadline_freezes_without_replaying_after_restart() {
     let attempts = harness.lock().status_creates.len();
     drop(router);
     harness.lock().defer_status_create = None;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(harness.lock().status_creates.len(), attempts);
     assert!(!router.state.topics[0].card.as_ref().unwrap().creating);
@@ -6125,12 +6000,7 @@ fn status_intents_are_durable_before_io_and_uncertain_interrupt_is_not_repeated(
         1
     );
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     assert!(router.status_callback(&update).is_err());
     assert_eq!(
         harness
@@ -6251,12 +6121,7 @@ fn retained_dashboard_pages_reconcile_independently_after_restart() {
         .map(|page| page.receipt.message_id.clone().unwrap())
         .collect();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     for _ in 0..pages {
         router.sync_status(Some(&agents)).unwrap();
     }
@@ -6364,12 +6229,7 @@ fn project_categories_and_conversation_bindings_survive_restart() {
         harness.agents[0]["project"] = json!("renamed-project");
         harness.agents.push(project_agent("project", "b"));
     }
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(router.state.topics[0].destination.as_ref(), Some(&bound));
     assert_eq!(
@@ -6390,12 +6250,7 @@ fn confirmed_category_receipt_survives_shutdown_before_channel_creation() {
     assert_eq!(harness.lock().creates, 0);
     drop(router);
     harness.lock().stop_after_group = None;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(harness.lock().group_creates, ["project"]);
     assert_eq!(harness.lock().creates, 1);
@@ -6425,12 +6280,7 @@ fn uncertain_category_never_replays_and_other_projects_keep_routing() {
     let healthy = router.state.topics[0].destination.clone().unwrap();
     drop(router);
     harness.lock().fail_group = None;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness
         .lock()
         .rich_updates
@@ -6451,12 +6301,7 @@ fn interrupted_category_intent_blocks_its_project_after_restart() {
     });
     router.save().unwrap();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     assert!(router.tick().is_err());
     assert!(harness.lock().group_creates.is_empty());
     assert_eq!(harness.lock().creates, 0);
@@ -6481,12 +6326,7 @@ fn invalid_category_receipts_remain_uncertain_without_creating_channels() {
         assert!(router.state.projects[1].id.is_none());
         drop(router);
         harness.lock().group_receipt = None;
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         assert!(router.tick().is_err());
         assert_eq!(harness.lock().group_creates, ["project", "other"]);
         assert_eq!(harness.lock().creates, 1);
@@ -6501,12 +6341,7 @@ fn mismatched_channel_group_receipt_is_never_bound_or_replayed() {
     assert!(router.state.topics[0].destination.is_none());
     drop(router);
     harness.lock().destination_group = None;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     assert!(router.tick().is_err());
     assert_eq!(harness.lock().group_creates, ["project"]);
     assert_eq!(harness.lock().creates, 1);
@@ -6671,12 +6506,7 @@ fn history_receipts_deduplicate_after_restart_without_skipping_new_input() {
     router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness.lock().rich_updates = vec![historical_update(
         2,
         destination.clone(),
@@ -6731,12 +6561,7 @@ fn rejected_history_input_does_not_block_new_prompts_or_replay_after_restart() {
         historical_update(2, destination.clone(), 101, "rejected private input"),
         historical_update(3, destination, 102, "new private input"),
     ];
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     let calls = mutations(&harness);
     assert_eq!(
@@ -6800,12 +6625,7 @@ fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
         historical_update(2, destination.clone(), 101, "uncertain private prompt"),
         historical_update(3, destination, 102, "new independent prompt"),
     ];
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     let calls = mutations(&harness);
     assert_eq!(calls.len(), 2);
@@ -6877,12 +6697,7 @@ fn uncertain_history_submission_never_replays_or_unblocks_on_restart() {
         historical_update(2, destination.clone(), 101, "uncertain private input"),
         historical_update(3, destination, 102, "must not bypass uncertainty"),
     ];
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     assert!(router.tick().is_err());
     assert_eq!(mutations(&harness).len(), 1);
     assert!(matches!(
@@ -6916,12 +6731,7 @@ fn claimed_history_message_is_not_replayed_after_interrupted_delivery() {
         101,
         "must never replay interrupted input",
     ));
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     assert!(router.tick().is_err());
     router.tick().unwrap();
     assert!(mutations(&harness).is_empty());
@@ -6980,12 +6790,7 @@ fn successful_chunk_is_checkpointed_during_cooperative_shutdown() {
     assert_eq!(replies(&harness), ["first"]);
     drop(router);
     harness.lock().stop_after_send = None;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(replies(&harness), ["first", "second"]);
 }
@@ -7011,12 +6816,7 @@ fn uncertain_root_notice_does_not_block_other_destinations() {
         "uncertain notice replayed"
     );
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     update(
         &mut router,
         &harness,
@@ -7499,12 +7299,7 @@ fn input_is_deduplicated_across_router_and_control_lifetimes() {
     assert!(!raw.contains("live-a"));
     drop(router);
     harness.lock().agents[0]["id"] = json!("new-control-handle");
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     update(&mut resumed, &harness, 43, "next input", false);
@@ -7525,12 +7320,7 @@ fn uncertain_input_survives_restart_without_replay_or_intent_overwrite() {
     ));
     drop(router);
     harness.lock().fail_input = false;
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     update(&mut resumed, &harness, 2, "another message", false);
     let _ = resumed.tick();
     assert_eq!(mutations(&harness).len(), 1);
@@ -7599,12 +7389,7 @@ fn partial_chunk_delivery_resumes_exactly_without_replaying_sent_chunks() {
     router.tick().unwrap();
     assert_eq!(replies(&harness).len(), CHUNKS_PER_DRAIN);
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     assert_eq!(
         replies(&harness),
@@ -7635,12 +7420,7 @@ fn uncertain_reply_and_create_are_never_replayed() {
     ));
     let attempts = harness.lock().send_attempts;
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     let _ = resumed.tick();
     assert_eq!(harness.lock().send_attempts, attempts);
     assert!(
@@ -7654,12 +7434,7 @@ fn uncertain_reply_and_create_are_never_replayed() {
     assert!(router.tick().is_err());
     drop(router);
     harness.lock().fail_create = false;
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     let _ = resumed.tick();
     assert_eq!(harness.lock().creates, 1);
     assert!(matches!(
@@ -7891,12 +7666,7 @@ fn uncertain_native_queue_never_replays_or_persists_the_prompt() {
     );
     drop(router);
     harness.lock().fail_input = false;
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     update(&mut resumed, &harness, 2, "/queue another prompt", false);
     let _ = resumed.tick();
     assert_eq!(mutations(&harness).len(), 1);
@@ -8560,12 +8330,7 @@ fn archived_albums_keep_replacement_uncertainty_and_restart_guards() {
             harness.lock().agents[0]["state"] = json!("idle");
         } else if boundary == "held-restart" {
             drop(router);
-            router = open(
-                directory.path().join("state.json"),
-                harness.clone(),
-                "",
-                Arc::new(AtomicBool::new(false)),
-            );
+            router = reopen(&directory, &harness);
             harness.lock().agents[0]["state"] = json!("idle");
         }
         router.retry_held_prompts().unwrap();
@@ -9029,12 +8794,7 @@ fn interrupted_and_uncertain_albums_are_never_replayed_after_restart() {
         let count = mutations(&harness).len();
         assert_eq!(count, usize::from(uncertain));
         drop(router);
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         harness
             .lock()
             .rich_updates
@@ -9095,12 +8855,7 @@ fn deferred_input_stays_between_albums_and_is_discarded_on_restart() {
         assert!(mutations(&harness).is_empty());
         if restart {
             drop(router);
-            let mut router = open(
-                directory.path().join("state.json"),
-                harness.clone(),
-                "",
-                Arc::new(AtomicBool::new(false)),
-            );
+            let mut router = reopen(&directory, &harness);
             let _ = router.tick();
             assert!(mutations(&harness).is_empty());
             assert!(router.deferred_inputs.is_empty());
@@ -9549,12 +9304,7 @@ fn uncertain_document_submission_is_not_replayed_or_persisted_as_text() {
     assert!(!state.contains("secret-document"));
     assert!(!state.contains("secret document caption"));
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     let _ = router.tick();
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(harness.lock().document_downloads, 1);
@@ -9800,12 +9550,7 @@ fn custom_question_replies_require_exact_prompt_and_never_fall_through() {
         "private custom sentinel"
     );
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     reply.sequence = 4;
     harness.lock().rich_updates.push(reply);
     router.tick().unwrap();
@@ -9860,12 +9605,7 @@ fn question_menu_receipts_survive_restart_and_clear_on_cancel_or_local_answer() 
         let data = button(&harness, "Cancel");
         let menus = harness.lock().tracked.clone();
         drop(router);
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         if cancel {
             click(&harness, 1, destination, &data);
         } else {
@@ -9896,12 +9636,7 @@ fn an_open_question_whose_card_a_restart_lost_is_shown_again_once() {
                 .map(|(_, id)| id.clone())
                 .collect()
         });
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         router.tick().unwrap();
         router.tick().unwrap();
         let tracked = harness.lock().tracked.len();
@@ -9925,12 +9660,7 @@ fn uncertain_keyboard_cleanup_never_replays_accepted_answer_or_edit() {
     assert_eq!(native_answers(&harness).len(), 1);
     assert_eq!(harness.lock().cleared_keyboards, menus);
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     harness.lock().fail_edit = false;
     click(&harness, 2, destination, &data);
     router.tick().unwrap();
@@ -9957,12 +9687,7 @@ fn uncertain_answer_receipt_never_resubmits_or_persists_choices() {
     assert!(!checkpoint.contains("sentinel"));
     let attempts = harness.lock().send_attempts;
     drop(router);
-    let mut resumed = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut resumed = reopen(&directory, &harness);
     let _ = resumed.tick();
     assert_eq!(native_answers(&harness).len(), 1);
     assert_eq!(harness.lock().send_attempts, attempts);
@@ -9990,12 +9715,7 @@ fn uncertain_question_answer_survives_restart_without_replay() {
     ));
     drop(router);
     harness.lock().fail_input = false;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     click(&harness, 2, destination, &data);
     assert!(router.tick().is_err());
     assert_eq!(native_answers(&harness).len(), 1);
@@ -10300,12 +10020,7 @@ fn final_image_delivery_checkpoints_and_never_replays_uncertain_uploads() {
         }
         drop(router);
         harness.lock().fail_send_at = None;
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         assert_eq!(router.tick().is_err(), fail);
         assert_eq!(harness.lock().send_attempts, attempts);
         assert_eq!(harness.lock().sent_images.len(), usize::from(!fail));
@@ -10423,12 +10138,7 @@ fn todo_pages_grow_shrink_and_reuse_receipts_after_restart() {
     assert!(!saved.contains("Private plan") && !saved.contains("Only remaining task"));
     let edits = harness.lock().edits.len();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     commentary(&harness, "turn-1", "");
     router.tick().unwrap();
     assert_eq!(harness.lock().edits.len(), edits);
@@ -10510,12 +10220,7 @@ fn todo_partial_page_mutations_checkpoint_and_never_replay_uncertainty() {
             h.fail_send_at = None;
             h.fail_edit_at = None;
         }
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         let running = router.state.topics[0].running.as_ref().unwrap();
         assert!(running.uncertain);
         assert_eq!(running.message_id.as_ref(), Some(&receipts[0].1));
@@ -10744,12 +10449,7 @@ fn todo_restart_and_uncertain_send_never_replay_native_plan() {
         let attempts = harness.lock().send_attempts;
         drop(router);
         harness.lock().fail_send_at = None;
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         commentary(&harness, "turn-1", "");
         assert_eq!(router.tick().is_err(), fail);
         assert_eq!(harness.lock().send_attempts, attempts);
@@ -11067,12 +10767,7 @@ fn restart_baselines_commentary_without_repeating_running_message() {
     router.tick().unwrap();
     let id = harness.lock().tracked[0].1.clone();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     commentary(&harness, "turn-1", "");
     router.tick().unwrap();
     commentary(&harness, "turn-1", "After restart");
@@ -11103,12 +10798,7 @@ fn uncertain_progress_edit_is_not_replayed_and_does_not_block_final_reply() {
         Some("baseline".into()),
         batch("finished", &[("final", "Still deliver the final")], false),
     );
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     assert!(router.tick().is_err());
     // The turn is over: the receipt retires without replay and routing recovers.
     router.tick().unwrap();
@@ -11139,12 +10829,7 @@ fn private_topic_survives_quit_restart_and_resume_without_lifecycle_rpc() {
     resumed_agent["id"] = json!("resumed");
     resumed_agent["process_key"] = json!("new-process");
     harness.lock().agents = vec![resumed_agent];
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert!(!router.state.topics[0].closed);
     assert!(!router.state.topics[0].closing);
@@ -11338,12 +11023,7 @@ fn uncertain_resume_is_never_relaunched_or_replayed_across_restart() {
     update(&mut router, &harness, 1, "consumed original", false);
     let _ = router.tick();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     update(&mut router, &harness, 1, "consumed original", false);
     update(&mut router, &harness, 2, "must not relaunch", false);
     let _ = router.tick();
@@ -11429,12 +11109,7 @@ fn observed_exact_resume_recovers_after_restart_without_replaying_input() {
                 h.agents.push(duplicate);
             }
         }
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         let _ = router.tick();
         assert!(mutations(&harness).is_empty(), "{guard}");
         assert!(resume_calls(&harness).is_empty(), "{guard}");
@@ -11642,12 +11317,7 @@ fn resumed_input_uncertainty_survives_restart_without_resubmission() {
     ));
     drop(router);
     harness.lock().fail_input = false;
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     update(&mut router, &harness, 1, "uncertain input", false);
     update(
         &mut router,
@@ -12903,12 +12573,7 @@ fn auto_session_restart_and_uncertain_submission_never_replay() {
         }
         let before = mutations(&harness);
         drop(router);
-        let mut router = open(
-            directory.path().join("state.json"),
-            harness.clone(),
-            "",
-            Arc::new(AtomicBool::new(false)),
-        );
+        let mut router = reopen(&directory, &harness);
         router.handle(&click).unwrap();
         assert_eq!(mutations(&harness), before);
         assert!(
@@ -13286,12 +12951,7 @@ fn session_wizard_unknown_launch_and_restart_never_replay() {
     assert!(router.handle(&start).is_err());
     router.handle(&start).unwrap();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.handle(&start).unwrap();
     wizard_begin(&mut router, dest);
     router.tick().unwrap();
@@ -13372,12 +13032,7 @@ fn session_wizard_restart_draft_and_retired_replies_never_become_prompts() {
         Backend::script(|_, _| bail!("replaced")),
     );
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     router.control = control;
     let mut text = rich_update(2, dest);
     text.text = Some(directory.path().to_str().unwrap().into());
@@ -13436,12 +13091,7 @@ fn session_wizard_paginated_projects_and_snapshot_survive_launch_restart() {
         .handle(&wizard_click(&harness, dest, "Start"))
         .unwrap();
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     let shared = harness.clone();
     let backend = std::mem::replace(
         &mut router.control,
@@ -13679,12 +13329,7 @@ fn session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_c
             .any(|r| r["id"] == "retired-0")
     );
     drop(router);
-    let mut router = open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    let mut router = reopen(&directory, &harness);
     for target in [dest, destination(None)] {
         let mut stale = rich_update(5, target);
         stale.text = Some("evicted wizard reply must not become a prompt".into());
@@ -14182,12 +13827,7 @@ fn uncertain_topic_deletion_expires_as_deleted_without_another_request() {
     );
     // The checkpoint stays valid for the next process.
     drop(router);
-    open(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        Arc::new(AtomicBool::new(false)),
-    );
+    reopen(&directory, &harness);
 }
 
 #[test]
