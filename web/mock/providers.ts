@@ -6,6 +6,7 @@
 // this person, listed read-only beneath their provider (`items`).
 //   /providers/authorize?id=acme     the person entered the code (or was connected already): Acme Code connects
 //   /providers/reset                 every provider as it started
+//   /providers/failList[?on]         refuse the list while on
 type J = any;
 
 export interface ProvidersDeps {
@@ -173,5 +174,9 @@ export function createProviders(d: ProvidersDeps) {
     return undefined;
   }
 
-  return { handle, route, reset: () => (providers = initial()) };
+  const reset = () => {
+    providers = initial();
+    failList = false;
+  };
+  return { handle, route, reset };
 }
