@@ -12,6 +12,9 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
   only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
   (shared entries merged into listings, calls forwarded, `people` and share methods),
   and `cli.rs` (`muxscope share`).
+- `src/remote.rs`: what `peers/route.rs` and `machines/route.rs` share: handles, wrapping
+  answers (keys wrapped, unwrappable ones dropped, paths removed), bounded call times, and
+  merging listings and the overview. Who may call what stays in each route.
 - `src/voice_share.rs`: voice for people: the admin's worker serves its speech plugin over the
   instance link to people who take it, checking and bounding each call and forwarding it on their
   behalf (`services::call_as_worker`); a person's worker routes its plugins' `speech` calls there

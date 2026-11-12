@@ -14,10 +14,11 @@ use super::{
     shares::{self, Share},
 };
 use crate::mcp_control::Control;
+use crate::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::{Event, machine_identity, peer_identity, peer_key};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 /// What a handle for another person's agent or conversation names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -29,114 +30,45 @@ pub struct Target {
     pub history: bool,
 }
 
-const MAX_HANDLES: usize = 8192;
+impl crate::remote::Target for Target {
+    const PREFIX: &'static str = "peer";
+}
 
 /// Each connection's handles for other people's agents and entries.
-#[derive(Default)]
-pub struct Handles {
-    by_id: HashMap<String, Target>,
-    by_target: HashMap<Target, String>,
-    next: u64,
-}
+pub type Handles = crate::remote::Handles<Target>;
 
-impl Handles {
-    pub fn handle(&mut self, namespace: &str, target: Target) -> String {
-        if let Some(id) = self.by_target.get(&target) {
-            return id.clone();
-        }
-        if self.by_id.len() >= MAX_HANDLES {
-            self.by_id.clear();
-            self.by_target.clear();
-        }
-        self.next += 1;
-        let id = format!("peer-{namespace}-{}", self.next);
-        self.by_id.insert(id.clone(), target.clone());
-        self.by_target.insert(target, id.clone());
-        id
-    }
-
-    pub fn get(&self, id: &str) -> Option<&Target> {
-        self.by_id.get(id)
-    }
-}
-
-/// Fields that hold keys in what a person's worker returns.
-const KEY_FIELDS: [&str; 6] = [
-    "process_key",
-    "conversation_key",
-    "managed_by",
-    "manager",
-    "previous",
-    "current",
-];
+/// How a person's worker's answers are made safe to hand on.
+const WRAPPING: Wrapping = Wrapping {
+    key: peer_key,
+    marker: "peer",
+    removed: &["image_refs", "local_root", "cwd", "share", "shares"],
+    emptied: &[],
+};
 
 /// Makes what a person's worker returned safe to hand on: every key wrapped
 /// with their name (one that cannot be is dropped), their paths removed, and
 /// final references marked as theirs.
 pub fn wrap(person: &str, value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            for field in ["image_refs", "local_root", "cwd", "share", "shares"] {
-                map.remove(field);
-            }
-            for (field, item) in map.iter_mut() {
-                match item {
-                    Value::String(key) if KEY_FIELDS.contains(&field.as_str()) => {
-                        *item = peer_key(person, key).map_or(Value::Null, Value::String);
-                    }
-                    Value::Array(keys) if field == "members" || field == "agents" => {
-                        keys.retain_mut(|key| match key {
-                            Value::String(text) => match peer_key(person, text) {
-                                Some(wrapped) => {
-                                    *text = wrapped;
-                                    true
-                                }
-                                None => false,
-                            },
-                            other => {
-                                wrap(person, other);
-                                true
-                            }
-                        });
-                    }
-                    other => wrap(person, other),
-                }
-            }
-            if map.contains_key("record_id")
-                && map.contains_key("digest")
-                && map.contains_key("inode")
-            {
-                map.insert("peer".into(), json!(person));
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| wrap(person, item)),
-        _ => {}
-    }
+    WRAPPING.wrap(person, value);
 }
 
-fn text<'a>(value: &'a Value, field: &str) -> &'a str {
-    value[field].as_str().unwrap_or_default()
-}
+/// How long a forwarded method may take: waits and launches long, the rest short.
+const BOUNDS: Bounds = Bounds {
+    wait_max: 30,
+    slow: &["create_agent", "resume_agent"],
+    long: Duration::from_secs(200),
+    short: Duration::from_secs(70),
+};
 
 fn timeout(method: &str, args: &Value) -> Duration {
-    match method {
-        "wait_for_agent" => {
-            Duration::from_secs(args["timeout_seconds"].as_u64().unwrap_or(10).clamp(1, 30) + 30)
-        }
-        "create_agent" | "resume_agent" => Duration::from_secs(200),
-        _ => Duration::from_secs(70),
-    }
+    BOUNDS.timeout(method, args)
 }
 
 /// Whether any key in `fields` of `args` names another person's agent.
 fn names_peer(args: &Value, fields: &[&str]) -> bool {
-    fields.iter().any(|field| match &args[*field] {
-        Value::String(key) => peer_identity(key).is_some(),
-        Value::Array(keys) => keys
-            .iter()
-            .any(|key| key.as_str().and_then(peer_identity).is_some()),
-        _ => false,
-    })
+    crate::remote::keys_in(args, fields)
+        .into_iter()
+        .any(|key| peer_identity(key).is_some())
 }
 
 /// Routes one call, or `None` for the rest of the worker to answer.
@@ -158,16 +90,12 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     };
     match name {
         "read_final" => {
-            let Some(person) = args["reference"]["peer"].as_str() else {
+            let Some((person, args)) = WRAPPING.final_reference(args) else {
                 return Ok(None);
             };
-            let mut args = args.clone();
-            if let Some(reference) = args["reference"].as_object_mut() {
-                reference.remove("peer");
-            }
-            let link = link_of(&peers, person)?;
+            let link = link_of(&peers, &person)?;
             let mut result = link.call(&peers, "read_final", args, timeout(name, &Value::Null))?;
-            wrap(person, &mut result);
+            wrap(&person, &mut result);
             Ok(Some(result))
         }
         "create_agent" if args["person"].is_string() => create(control, &peers, args).map(Some),
@@ -299,9 +227,7 @@ fn forward(
         client.call_timeout(method, forwarded.clone(), timeout(method, &forwarded))
     })?;
     wrap(&target.person, &mut result);
-    if result.get("id").is_some() {
-        result["id"] = host_id;
-    }
+    crate::remote::restore_id(&mut result, host_id);
     if matches!(
         method,
         "send_message" | "send_image" | "resume_agent" | "interrupt_agent"
@@ -447,9 +373,7 @@ fn listing(
     if let Some(key) = args["conversation_key"].as_str() {
         added.retain(|entry| entry["conversation_key"] == key);
     }
-    if let Some(entries) = listing[list].as_array_mut() {
-        entries.extend(added);
-    }
+    crate::remote::extend(&mut listing, list, added);
     Ok(listing)
 }
 
@@ -483,7 +407,7 @@ pub(crate) fn shared_entries(control: &mut Control, history: bool) -> Vec<Value>
 
 fn overview(control: &mut Control, args: &Value) -> Result<Value> {
     let mut board = control.call_local("overview", args.clone())?;
-    for section in ["attention", "running", "ready", "ended"] {
+    for section in crate::remote::SECTIONS {
         if let Some(entries) = board[section].as_array_mut() {
             annotate_given(entries);
         }
@@ -501,7 +425,7 @@ fn overview(control: &mut Control, args: &Value) -> Result<Value> {
         let Some(theirs) = snapshot.overview else {
             continue;
         };
-        for section in ["attention", "running", "ready", "ended"] {
+        for section in crate::remote::SECTIONS {
             for entry in theirs[section].as_array().cloned().unwrap_or_default() {
                 let history = section == "ended";
                 if let Some(entry) =
@@ -514,15 +438,7 @@ fn overview(control: &mut Control, args: &Value) -> Result<Value> {
         }
     }
     shared_projects(&mut board);
-    let by = |entry: &Value| entry["updated_ms"].as_i64().unwrap_or_default();
-    if let Some(list) = board["attention"].as_array_mut() {
-        list.sort_by_key(by);
-    }
-    for section in ["running", "ready", "ended"] {
-        if let Some(list) = board[section].as_array_mut() {
-            list.sort_by_key(|entry| std::cmp::Reverse(by(entry)));
-        }
-    }
+    crate::remote::sort_overview(&mut board);
     Ok(board)
 }
 

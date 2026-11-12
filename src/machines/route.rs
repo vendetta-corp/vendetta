@@ -8,10 +8,11 @@
 
 use super::link::{Lease, Link, Links};
 use crate::mcp_control::Control;
+use crate::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::{MachineState, machine_identity, machine_key, process_identity};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 /// What a host handle for a machine agent or history entry names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -23,49 +24,20 @@ pub struct Target {
     pub history: bool,
 }
 
-/// The most handles for machines' agents and entries a connection keeps.
-const MAX_HANDLES: usize = 8192;
+impl crate::remote::Target for Target {
+    const PREFIX: &'static str = "machine";
+}
 
 /// Each connection's handles for machine agents, alongside its own.
-#[derive(Default)]
-pub struct Handles {
-    by_id: HashMap<String, Target>,
-    by_target: HashMap<Target, String>,
-    next: u64,
-}
+pub type Handles = crate::remote::Handles<Target>;
 
-impl Handles {
-    pub fn handle(&mut self, namespace: &str, target: Target) -> String {
-        if let Some(id) = self.by_target.get(&target) {
-            return id.clone();
-        }
-        // A machine chooses its keys; a connection keeps a bounded number of
-        // handles for them. Listing again names them afresh.
-        if self.by_id.len() >= MAX_HANDLES {
-            self.by_id.clear();
-            self.by_target.clear();
-        }
-        self.next += 1;
-        let id = format!("machine-{namespace}-{}", self.next);
-        self.by_id.insert(id.clone(), target.clone());
-        self.by_target.insert(target, id.clone());
-        id
-    }
-
-    pub fn get(&self, id: &str) -> Option<&Target> {
-        self.by_id.get(id)
-    }
-}
-
-/// Fields that hold keys in what a machine returns, wrapped on the way out.
-const KEY_FIELDS: [&str; 6] = [
-    "process_key",
-    "conversation_key",
-    "managed_by",
-    "manager",
-    "previous",
-    "current",
-];
+/// How a machine's answers are made safe to hand on.
+const WRAPPING: Wrapping = Wrapping {
+    key: machine_key,
+    marker: "machine",
+    removed: &["image_refs", "local_root"],
+    emptied: &["cwd"],
+};
 
 /// Makes what a machine returned safe to hand on: every key it reported is
 /// wrapped with its name, and one that cannot be (another machine's, or not
@@ -73,46 +45,7 @@ const KEY_FIELDS: [&str; 6] = [
 /// side (`image_refs`, `local_root`, `cwd`) are removed: nothing on the host
 /// may open them. Final references are marked as this machine's.
 pub fn wrap(name: &str, value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            map.remove("image_refs");
-            map.remove("local_root");
-            if map.contains_key("cwd") {
-                map.insert("cwd".into(), json!(""));
-            }
-            for (field, item) in map.iter_mut() {
-                match item {
-                    Value::String(key) if KEY_FIELDS.contains(&field.as_str()) => {
-                        *item = machine_key(name, key).map_or(Value::Null, Value::String);
-                    }
-                    Value::Array(keys) if field == "members" || field == "agents" => {
-                        keys.retain_mut(|key| match key {
-                            Value::String(text) => match machine_key(name, text) {
-                                Some(wrapped) => {
-                                    *text = wrapped;
-                                    true
-                                }
-                                None => false,
-                            },
-                            other => {
-                                wrap(name, other);
-                                true
-                            }
-                        });
-                    }
-                    other => wrap(name, other),
-                }
-            }
-            if map.contains_key("record_id")
-                && map.contains_key("digest")
-                && map.contains_key("inode")
-            {
-                map.insert("machine".into(), json!(name));
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| wrap(name, item)),
-        _ => {}
-    }
+    WRAPPING.wrap(name, value);
 }
 
 /// The machine's own key, for a key of this machine; refused for another's.
@@ -126,21 +59,22 @@ fn unwrap_key<'a>(machine: &str, key: &'a str) -> Result<&'a str> {
     Ok(inner)
 }
 
-fn text<'a>(value: &'a Value, field: &str) -> &'a str {
-    value[field].as_str().unwrap_or_default()
-}
-
 /// How long a forwarded method may take: waits and launches long, the rest short.
+const BOUNDS: Bounds = Bounds {
+    wait_max: 600,
+    slow: &[
+        "create_agent",
+        "resume_agent",
+        "delete_member",
+        "close_agent",
+        "close_idle_agent",
+    ],
+    long: Duration::from_secs(180),
+    short: Duration::from_secs(60),
+};
+
 fn timeout(method: &str, args: &Value) -> Duration {
-    match method {
-        "wait_for_agent" => {
-            Duration::from_secs(args["timeout_seconds"].as_u64().unwrap_or(10).clamp(1, 600) + 30)
-        }
-        "create_agent" | "resume_agent" | "delete_member" | "close_agent" | "close_idle_agent" => {
-            Duration::from_secs(180)
-        }
-        _ => Duration::from_secs(60),
-    }
+    BOUNDS.timeout(method, args)
 }
 
 /// Routes one call, or `None` for the host to answer alone.
@@ -305,9 +239,7 @@ fn forward_raw(links: &Links, target: &Target, method: &str, mut args: Value) ->
     let host_id = args["id"].clone();
     args["id"] = json!(id);
     let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
-    if result.get("id").is_some() {
-        result["id"] = host_id;
-    }
+    crate::remote::restore_id(&mut result, host_id);
     Ok(result)
 }
 
@@ -445,14 +377,7 @@ fn keys_call(
     args: &Value,
     fields: &[&str],
 ) -> Result<Option<Value>> {
-    let mut keys: Vec<&str> = Vec::new();
-    for field in fields {
-        match &args[*field] {
-            Value::String(key) => keys.push(key),
-            Value::Array(items) => keys.extend(items.iter().filter_map(Value::as_str)),
-            _ => {}
-        }
-    }
+    let keys = crate::remote::keys_in(args, fields);
     let machines: std::collections::BTreeSet<&str> = keys
         .iter()
         .filter_map(|key| machine_identity(key).map(|(name, _)| name))
@@ -494,15 +419,11 @@ fn keys_call(
 }
 
 fn read_final(links: &Links, args: &Value) -> Result<Option<Value>> {
-    let Some(name) = args["reference"]["machine"].as_str() else {
+    let Some((name, args)) = WRAPPING.final_reference(args) else {
         return Ok(None);
     };
-    let mut args = args.clone();
-    if let Some(reference) = args["reference"].as_object_mut() {
-        reference.remove("machine");
-    }
-    let mut result = link(links, name)?.call("read_final", args, Duration::from_secs(60))?;
-    wrap(name, &mut result);
+    let mut result = link(links, &name)?.call("read_final", args, Duration::from_secs(60))?;
+    wrap(&name, &mut result);
     Ok(Some(result))
 }
 
@@ -733,9 +654,7 @@ fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resul
             }
         }
     }
-    if let Some(agents) = listing["agents"].as_array_mut() {
-        agents.extend(added);
-    }
+    crate::remote::extend(&mut listing, "agents", added);
     Ok(listing)
 }
 
@@ -861,9 +780,7 @@ fn list_history(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resu
             }
         }
     }
-    if let Some(entries) = listing["entries"].as_array_mut() {
-        entries.extend(added);
-    }
+    crate::remote::extend(&mut listing, "entries", added);
     Ok(listing)
 }
 
@@ -926,7 +843,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
             continue;
         };
         let host_pane = attach_pane(control, &link).map(|pane| pane.id);
-        for section in ["attention", "running", "ready", "ended"] {
+        for section in crate::remote::SECTIONS {
             for entry in theirs[section].as_array().cloned().unwrap_or_default() {
                 let mut entry = entry;
                 if section == "ended" {
@@ -970,15 +887,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
             }
         }
     }
-    let by = |entry: &Value| entry["updated_ms"].as_i64().unwrap_or_default();
-    if let Some(list) = board["attention"].as_array_mut() {
-        list.sort_by_key(by);
-    }
-    for section in ["running", "ready", "ended"] {
-        if let Some(list) = board[section].as_array_mut() {
-            list.sort_by_key(|entry| std::cmp::Reverse(by(entry)));
-        }
-    }
+    crate::remote::sort_overview(&mut board);
     Ok(board)
 }
 
@@ -1293,24 +1202,6 @@ mod tests {
                 .starts_with("machine_unsupported")
         );
         assert!(unwrap_key("groceries", &process).is_err());
-    }
-
-    #[test]
-    fn handles_are_stable_per_target() {
-        let mut handles = Handles::default();
-        let target = Target {
-            machine: "g".into(),
-            key: "k".into(),
-            history: false,
-        };
-        let id = handles.handle("ns", target.clone());
-        assert_eq!(handles.handle("ns", target.clone()), id);
-        let history = Target {
-            history: true,
-            ..target.clone()
-        };
-        assert_ne!(handles.handle("ns", history), id);
-        assert_eq!(handles.get(&id), Some(&target));
     }
 
     #[test]
