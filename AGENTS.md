@@ -14,7 +14,7 @@ messaging is explicitly configured.
 - `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `muxscope` skills (`skills/`), prompts, and units.
 - `web/` and `ios/`: the apps, clients of the messaging plugin's app transport.
-- `docs/`: user docs; `docs/dev/`: area rules for flat `src/`. `tests/`: integration tests.
+- `docs/`: user docs; `docs/dev/`: area rules for flat `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
 
 ## Read before you change an area
 
@@ -73,6 +73,10 @@ Run checks relevant to the change. Rust changes use `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 Extension changes use `bun install --frozen-lockfile --ignore-scripts` followed by
 `bun test tests/omp.test.ts tests/opencode.test.ts`.
+
+`python3 tests/run.py --changed [BASE]` lists every check a diff needs, from
+`tests/map.toml`, with what each needs first; `--run` runs them through the slot runner
+when there is one. A new test gets an entry in the map.
 
 Live tests must use their own sessions and clients, preserve user sessions, and
 detach their client before removing the owned session. Wait for rendered state
