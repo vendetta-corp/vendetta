@@ -325,7 +325,9 @@ def main():
         for person in ('ana', '_machines'):
             georgi.call('instance_share_item', {'name': person, 'item': 'mcp:broken', 'on': True})
         wait(lambda: 'broken' in (mcp_of(ana_plugin) or {}), 'the server never reached ana\'s plugin', timeout=15)
-        broken = Bridge(mcp_of(ana_plugin)['broken']['args'][1], envs['ana'])
+        broken_socket = inside(ana_shop, mcp_of(ana_plugin)['broken']['args'][1])
+        wait(lambda: broken_socket.is_socket(), 'the broken server\'s socket in ana\'s target')
+        broken = Bridge(broken_socket, ana_env)
         bridges.append(broken)
         assert 'result' in broken.start(), 'the handshake was not answered'
         assert broken.tools() == []
