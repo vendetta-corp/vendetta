@@ -22,7 +22,6 @@ import {
   jobSteps,
   shareable,
   sharedWith,
-  stepLabel,
   until,
   validDisplayName,
   validPersonName,
@@ -98,7 +97,7 @@ const STEP_GLYPH = {
 export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: () => void; retrying?: boolean }) {
   const simple = useApp((s) => s.simple);
   return (
-    <div className={cx("job", `is-${job.state}`)} aria-label={`${stepLabel(job.step, job.kind)}: ${job.state}`}>
+    <div className={cx("job", `is-${job.state}`)} aria-label={`${job.step_label ?? "Starting"}: ${job.state}`}>
       <ol className="job__steps">
         {job.state === "running" && !job.step && (
           <li className="job__step is-running">
@@ -106,10 +105,10 @@ export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: ()
             <span>Starting…</span>
           </li>
         )}
-        {jobSteps(job).map(({ step, state }) => (
+        {jobSteps(job).map(({ step, label, state }) => (
           <li key={step} className={cx("job__step", `is-${state}`)}>
             <span className="job__glyph">{STEP_GLYPH[state]}</span>
-            <span>{stepLabel(step, job.kind)}</span>
+            <span>{label}</span>
           </li>
         ))}
       </ol>

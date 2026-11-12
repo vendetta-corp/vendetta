@@ -306,17 +306,19 @@ fn jobs(value: &Value) -> Value {
             }
             job
         })
-        .filter_map(|job| match serde_json::from_value(job.clone()) {
-            Ok(job) => Some(job),
-            Err(_) => {
-                eprintln!(
-                    "app: left out a job the app cannot read: kind {}, id {}",
-                    job["kind"].as_str().unwrap_or("?"),
-                    job["id"].as_str().unwrap_or("?"),
-                );
-                None
-            }
-        })
+        .filter_map(
+            |job| match serde_json::from_value::<wire::Job>(job.clone()) {
+                Ok(job) => Some(job.labelled()),
+                Err(_) => {
+                    eprintln!(
+                        "app: left out a job the app cannot read: kind {}, id {}",
+                        job["kind"].as_str().unwrap_or("?"),
+                        job["id"].as_str().unwrap_or("?"),
+                    );
+                    None
+                }
+            },
+        )
         .collect();
     json!({"jobs": jobs})
 }

@@ -836,6 +836,10 @@ public struct WireJob: Codable, Equatable, Sendable {
 	/// first step starts.
 	public let step: String?
 	public let steps: [String]
+	/// Each of `steps` in words, as this job means it.
+	public let labels: [String]?
+	/// `step` in words, or "Starting" before the first.
+	public let step_label: String?
 	public let state: WireJobState
 	/// Why it failed: the step's command and output, for people.
 	public let error: String?
@@ -845,13 +849,15 @@ public struct WireJob: Codable, Equatable, Sendable {
 	/// done and their Muxscope linked; `pair` makes a new one.
 	public let pairing: WirePairing?
 
-	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?, pairing: WirePairing?) {
+	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], labels: [String]?, step_label: String?, state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?, pairing: WirePairing?) {
 		self.id = id
 		self.kind = kind
 		self.instance = instance
 		self.target = target
 		self.step = step
 		self.steps = steps
+		self.labels = labels
+		self.step_label = step_label
 		self.state = state
 		self.error = error
 		self.started_ms = started_ms

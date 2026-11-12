@@ -118,6 +118,7 @@ export function parseJobs(value: unknown): Job[] {
     // No instance: the admin's own machine. No step: starting.
     const instance = str(j.instance);
     const step = str(j.step);
+    const labels = arr(j.labels).filter((s): s is string => typeof s === "string");
     return [
       {
         id,
@@ -126,6 +127,8 @@ export function parseJobs(value: unknown): Job[] {
         target: str(j.target) ?? "",
         ...(step ? { step } : {}),
         steps,
+        labels,
+        step_label: str(j.step_label) ?? "Starting",
         state,
         ...(error ? { error } : {}),
         started_ms: num(j.started_ms) ?? 0,
@@ -139,68 +142,19 @@ export function parseJobs(value: unknown): Job[] {
 export type StepState = "done" | "running" | "failed" | "waiting";
 
 /**
- * Each step of a job with how far it got: those before `step` done, `step` itself as the job is, the rest waiting.
+ * Each step of a job, in the words the server sent, with how far it got: those before `step` done, `step` itself as the job is, the rest waiting.
  * A job with no step yet is starting: every step waits.
  */
-export function jobSteps(job: Job): { step: string; state: StepState }[] {
+export function jobSteps(job: Job): { step: string; label: string; state: StepState }[] {
   const at = job.step ? job.steps.indexOf(job.step) : -1;
   return job.steps.map((step, index) => {
-    if (job.state === "done") return { step, state: "done" };
-    if (at < 0 || index > at) return { step, state: "waiting" };
-    if (index < at) return { step, state: "done" };
-    return { step, state: job.state === "failed" ? "failed" : "running" };
+    const label = job.labels?.[index] ?? step;
+    if (job.state === "done") return { step, label, state: "done" };
+    if (at < 0 || index > at) return { step, label, state: "waiting" };
+    if (index < at) return { step, label, state: "done" };
+    return { step, label, state: job.state === "failed" ? "failed" : "running" };
   });
 }
-
-/** What people read for a step's name: the worker's instance and container project steps (src/instances, src/machines/container.rs). */
-export const STEP_LABEL: Record<string, string> = {
-  // Adding or updating a person (`instance add`, `instance update`).
-  record: "Record them",
-  units: "Set up the services that run their Muxscope",
-  folder: "Write their folder and settings",
-  worker: "Start their Muxscope",
-  serve: "Give them their address",
-  master: "Make their Master",
-  restart: "Restart their Muxscope",
-  machines: "Move their stopped machines to the new image",
-  // Removing a person.
-  removing: "Mark them as leaving",
-  targets: "Remove their Claude and git access",
-  forget: "Forget it",
-  // A container project.
-  config: "Configuration",
-  image: "Build the machine image",
-  clone: "Clone the repository",
-  claude: "Connect its Claude login",
-  create: "Create the machine",
-  restart_enabled: "Start with the computer",
-  shares: "End its shares",
-  container: "Remove the container",
-  volumes: "Remove its volumes",
-  recreate: "Recreate the machine",
-  // Every job.
-  ready: "Ready",
-};
-
-/** Steps whose name means something else in one kind of job. */
-const STEP_LABEL_BY_KIND: Partial<Record<Wire.JobKind, Record<string, string>>> = {
-  instance_add: { ready: "Mark them ready" },
-  project_create: { restart: "Start with the computer" },
-  // Removing a person undoes what adding them did.
-  instance_remove: {
-    serve: "Take away their address",
-    machines: "Remove their containers and volumes",
-    worker: "Stop their Muxscope",
-    folder: "Remove their folder",
-    forget: "Forget them",
-  },
-  project_remove: { folder: "Delete its folder", forget: "Forget the project" },
-};
-
-export const stepLabel = (step: string | undefined, kind?: Wire.JobKind): string =>
-  step === undefined
-    ? "Starting"
-    : (kind && STEP_LABEL_BY_KIND[kind]?.[step]) ?? STEP_LABEL[step] ?? step.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 export function parseInstances(value: unknown): Instance[] {
   return arr(obj(value).instances).flatMap((item): Instance[] => {
@@ -446,19 +400,6 @@ export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
   if (names.length === 2) return `Shared with ${names[0]} and ${names[1]}`;
   return `Shared with ${names[0]} and ${names.length - 1} others`;
 }
-
-/** A refusal reason's sentence when the worker's own message is missing. */
-export const REFUSAL_TEXT: Partial<Record<Wire.Refusal, string>> = {
-  machine_busy: "Their machine is busy with other requests. Nothing was sent; try again in a moment.",
-  share_none: "This isn’t shared with you.",
-  sharer_only: "Only the person who shares this project can do that.",
-  share_revoked: "This share ended.",
-  peer_unreachable: "Their Muxscope is not reachable.",
-  peer_unsupported: "That can’t be done across a share.",
-  not_container: ONLY_CONTAINERS,
-  not_git: "That folder isn’t a git repository.",
-  admin_only: "Only the admin can do that.",
-};
 
 /**
  * The machine name a typed project name becomes, as the worker folds it

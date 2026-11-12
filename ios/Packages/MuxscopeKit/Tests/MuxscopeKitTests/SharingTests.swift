@@ -190,7 +190,9 @@ final class SharingTests: XCTestCase {
     func job(_ step: String, _ state: String, error: JSON = nil) -> JSON {
         [
             "id": "j1", "kind": "project_create", "instance": "georgi", "target": "groceries", "step": .string(step),
-            "steps": ["config", "image", "create", "ready"], "state": .string(state), "error": error,
+            "steps": ["config", "image", "create", "ready"],
+            "labels": ["Write the configuration", "Build the image", "Create the machine", "Ready"],
+            "state": .string(state), "error": error,
             "started_ms": 10,
         ]
     }
@@ -204,7 +206,6 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(failed.progress.map(\.status), [.done, .done, .failed, .waiting])
         let done = try job("ready", "done").decode(WireJob.self)
         XCTAssertEqual(done.progress.map(\.status), [.done, .done, .done, .done])
-        XCTAssertEqual(WireJob.stepTitle("some_new_step"), "Some new step")
     }
 
     /// As the worker gives an `instance_add` just started on the admin's own machine.
@@ -237,39 +238,6 @@ final class SharingTests: XCTestCase {
         let done = state.apply(["type": "jobs_result", "request": "r1", "action": "list", "ok": true, "value": ["jobs": []]])
         guard case .result(let result) = done.first else { return XCTFail("not settled: \(done)") }
         XCTAssertTrue(result.ok)
-    }
-
-    /// Every step the worker names (src/instances, src/machines/container.rs) has its own title.
-    func testEveryWorkerStepHasATitleForItsJob() {
-        let jobs: [(WireJobKind, [String])] = [
-            (.projectCreate, ["config", "image", "clone", "claude", "create", "restart", "ready"]),
-            (.projectRemove, ["shares", "container", "forget"]),
-            (.machineRecreate, ["recreate"]),
-            (.instanceAdd, ["record", "units", "folder", "worker", "serve", "ready", "image", "master"]),
-            (.instanceUpdate, ["image", "units", "folder", "restart", "machines"]),
-            (.instanceRemove, ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]),
-        ]
-        for (kind, steps) in jobs {
-            for step in steps {
-                let title = WireJob.stepTitle(step, kind: kind)
-                let fallback = step.prefix(1).uppercased() + step.dropFirst()
-                // "Ready" is its own word already.
-                if step != "ready" || kind == .instanceAdd {
-                    XCTAssertNotEqual(title, fallback, "\(kind) \(step) falls back to its name")
-                }
-            }
-        }
-        XCTAssertEqual(WireJob.stepTitle("restart", kind: .projectCreate), "Start it after a reboot")
-        XCTAssertEqual(WireJob.stepTitle("restart", kind: .instanceUpdate), "Restart their Muxscope")
-        XCTAssertEqual(WireJob.stepTitle("units", kind: .instanceAdd), "Set up the services that run their Muxscope")
-        XCTAssertEqual(WireJob.stepTitle("master", kind: .instanceAdd), "Make their Master")
-        XCTAssertEqual(WireJob.stepTitle("ready", kind: .instanceAdd), "Mark them ready")
-        XCTAssertEqual(WireJob.stepTitle("machines", kind: .instanceUpdate), "Move their stopped machines to the new image")
-        XCTAssertEqual(WireJob.stepTitle("forget", kind: .projectRemove), "Forget the project")
-        // A person's removal says what goes, never an add step.
-        for step in ["serve", "machines", "worker", "folder"] {
-            XCTAssertNotEqual(WireJob.stepTitle(step, kind: .instanceRemove), WireJob.stepTitle(step, kind: .instanceAdd), step)
-        }
     }
 
     func testJobsListNewestFirstAndFindTheirTarget() {

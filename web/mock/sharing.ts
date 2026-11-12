@@ -347,7 +347,7 @@ export function createSharing(d: SharingDeps) {
   const projectChats = (name: string) => Object.keys(d.machines).filter((id) => d.machines[id].name === name && d.topics[id] && !sharedTopics[id]);
   const announceShares = () => d.emit({ type: "shares", ...sharesValue() });
   const announcePeople = () => d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
-  const announceJobs = () => d.emit({ type: "jobs", jobs: jobs.map((j) => ({ ...j, steps: [...j.steps] })) });
+  const announceJobs = () => d.emit({ type: "jobs", jobs: jobs.map(labelled) });
   const toastAll = (text: string) => {
     for (const ws of d.sockets) if (ws.data.authed) d.out(ws, JSON.stringify({ type: "toast", text }));
   };
@@ -428,7 +428,7 @@ export function createSharing(d: SharingDeps) {
     const instanceOf = (name: string) => instances.find((i) => i.name === name);
     switch (frame.type) {
       case "jobs":
-        if (frame.action === "list") return ok({ jobs: jobs.map((j) => ({ ...j, steps: [...j.steps] })) }), true;
+        if (frame.action === "list") return ok({ jobs: jobs.map(labelled) }), true;
         return fail("invalid", "Unsupported jobs action"), true;
       case "people": {
         if (frame.action === "list") return ok({ people: people.map((p) => ({ ...p })) }), true;
@@ -869,3 +869,39 @@ export function createSharing(d: SharingDeps) {
 }
 
 const mealPlanPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meal plan</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}li{padding:4px 0}</style></head><body><h1>Meal plan</h1><ol><li>Monday: lentil curry</li><li>Tuesday: pasta e fagioli</li><li>Wednesday: shakshuka</li><li>Thursday: tofu stir-fry</li><li>Friday: pizza</li></ol></body></html>`;
+
+/** A step in words, as the server's `Job::step_title` (plugins/messaging/src/app_wire.rs) says it. */
+function stepTitle(step: string, kind: string): string {
+  const removing = kind === "instance_remove" || kind === "project_remove";
+  const person = kind === "instance_add" || kind === "instance_update" || kind === "instance_remove";
+  const titles: Record<string, string> = {
+    config: "Write the configuration",
+    image: "Build the image",
+    clone: "Clone the repository",
+    claude: "Connect Claude",
+    create: "Create the machine",
+    recreate: "Recreate the machine",
+    restart: person ? "Restart their Muxscope" : "Start it after a reboot",
+    ready: kind === "instance_add" ? "Mark them ready" : "Ready",
+    record: "Record them",
+    removing: "Mark them as leaving",
+    units: "Set up the services that run their Muxscope",
+    folder: removing ? "Remove or keep their folder" : "Write their folder and settings",
+    worker: removing ? "Stop their Muxscope" : "Start their Muxscope",
+    serve: removing ? "Take back their address" : "Give them their address",
+    master: "Make their Master",
+    machines: removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image",
+    targets: "Remove their Claude and git access",
+    shares: "End the shares",
+    container: "Remove the container",
+    volumes: "Delete the volumes",
+    forget: kind === "project_remove" ? "Forget the project" : "Forget them",
+  };
+  const words = step.replace(/_/g, " ");
+  return titles[step] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A job as the server sends it: its steps in words beside their names. */
+function labelled(job: { kind: string; step?: string; steps: string[] }) {
+  return { ...job, steps: [...job.steps], labels: job.steps.map((step) => stepTitle(step, job.kind)), step_label: job.step ? stepTitle(job.step, job.kind) : "Starting" };
+}
