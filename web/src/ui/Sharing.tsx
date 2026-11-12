@@ -496,8 +496,18 @@ function SharedPicker({ provider, name, their, everyone }: { provider: Provider;
     await store.refreshInstances();
     setPending(undefined);
   };
+  const [confirm, setConfirm] = useState<Confirmation>();
   const change = (entry: ProviderEntry, on: boolean, all: boolean) => {
-    if (on && needsReload(entry)) setAsking({ entry, on, everyone: all });
+    // Everyone's switch asks first, as on iOS, and never about a reload.
+    if (all)
+      setConfirm({
+        title: on ? `Share ${entry.title} with everyone?` : `Stop sharing ${entry.title} with everyone?`,
+        message: on ? "Everyone has it, now and people you add later, until you stop it here." : "Each person keeps it only where you turned it on for them.",
+        confirm: on ? "Share with everyone" : "Stop sharing with everyone",
+        danger: !on,
+        onConfirm: () => void send(entry, on, true, false),
+      });
+    else if (on && needsReload(entry)) setAsking({ entry, on, everyone: false });
     else void send(entry, on, all, false);
   };
   const reload = async () => {
@@ -559,11 +569,12 @@ function SharedPicker({ provider, name, their, everyone }: { provider: Provider;
           }
         >
           <p>
-            {asking.everyone ? "Everyone’s" : their} running conversations get it after a reload. Reload them now?
+            {their} running conversations get it after a reload. Reload them now?
           </p>
           <p className="small muted">Each reloads once idle; nothing working, asking, or waiting for approval is interrupted.</p>
         </Dialog>
       )}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
       {reloading && (
         <Dialog
           title="Reload their sessions"

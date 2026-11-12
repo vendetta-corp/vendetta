@@ -26,7 +26,7 @@ import {
 } from "../kit/providers";
 import { relative } from "../kit/time";
 import { type RequestOutcome, store, useApp } from "../model/store";
-import { Button, SectionLabel, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, SectionLabel, Spinner, Switch, cx } from "./common";
 
 const SYMBOLS: Record<ProviderSymbol, ComponentType<{ size?: number; "aria-hidden"?: boolean }>> = {
   code: Code,
@@ -107,6 +107,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
   const simple = useApp((s) => s.simple);
   const busy = useApp((s) => s.providerBusy);
   const [refusal, setRefusal] = useState<string>();
+  const [confirm, setConfirm] = useState<Confirmation>();
   const flow = flowOf(provider);
   const call = async (action: string, args?: Record<string, unknown>) => {
     setRefusal(undefined);
@@ -127,7 +128,23 @@ function ProviderRow({ provider }: { provider: Provider }) {
           <span className={cx("small", TONE_CLASS[statusTone(provider)])}>{statusLine(provider)}</span>
         </div>
         {shown.map((action) => (
-          <Button key={action} size="sm" variant={action === "connect" ? "primary" : "secondary"} busy={busy.has(`${provider.id}:${action}`)} onClick={() => void call(action)}>
+          <Button
+            key={action}
+            size="sm"
+            variant={action === "connect" ? "primary" : "secondary"}
+            busy={busy.has(`${provider.id}:${action}`)}
+            onClick={() =>
+              action === "disconnect"
+                ? setConfirm({
+                    title: `Disconnect ${provider.name}?`,
+                    message: "Muxscope forgets this connection. Projects that use it stop reaching it until you connect again.",
+                    confirm: "Disconnect",
+                    danger: true,
+                    onConfirm: () => void call("disconnect"),
+                  })
+                : void call(action)
+            }
+          >
             {ACTION_LABEL[action]}
           </Button>
         ))}
@@ -139,6 +156,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
           {refusal}
         </p>
       )}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </div>
   );
 }

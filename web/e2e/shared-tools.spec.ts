@@ -127,19 +127,28 @@ test.describe("shared tools on People", () => {
     const sundials = entry(ana, "sundials").getByRole("button", { name: "Share sundials with everyone" });
     await expect(sundials).toHaveAttribute("aria-pressed", "false");
     await sundials.click();
+    // Everyone's switch asks first.
+    const ask = page.locator(".dialog--confirm");
+    await expect(ask.getByRole("heading", { name: "Share sundials with everyone?" })).toBeVisible();
+    await expect(ask.getByText("Everyone has it, now and people you add later, until you stop it here.")).toBeVisible();
+    await expect(sundials).toHaveAttribute("aria-pressed", "false");
+    await ask.getByRole("button", { name: "Share with everyone" }).click();
     await expect(sundials).toHaveAttribute("aria-pressed", "true");
     await expect(entry(ana, "sundials").getByRole("switch")).toBeDisabled();
     await expect(entry(boris, "sundials").getByRole("switch")).toBeChecked();
     expect((await picks()).everyone).toContain("skill:sundials");
     await entry(boris, "sundials").getByRole("button", { name: "Share sundials with everyone" }).click();
+    await expect(ask.getByRole("heading", { name: "Stop sharing sundials with everyone?" })).toBeVisible();
+    await expect(ask.getByText("Each person keeps it only where you turned it on for them.")).toBeVisible();
+    await ask.getByRole("button", { name: "Stop sharing with everyone" }).click();
     await expect(entry(ana, "sundials").getByRole("switch")).not.toBeChecked();
     await expect(entry(ana, "sundials").getByRole("switch")).toBeEnabled();
     expect((await picks()).everyone).not.toContain("skill:sundials");
-    // A server for everyone asks about everyone's conversations.
+    // A server for everyone asks only about everyone, never about a reload, as on iOS.
     await entry(ana, "switchboard").getByRole("button", { name: "Share switchboard with everyone" }).click();
-    await expect(page.getByRole("dialog").getByText("Everyone’s running conversations get it after a reload. Reload them now?")).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", { name: "Later" }).click();
+    await ask.getByRole("button", { name: "Share with everyone" }).click();
     await expect(entry(boris, "switchboard").getByRole("switch")).toBeChecked();
+    await expect(page.getByText("Everyone’s running conversations get it after a reload. Reload them now?")).toHaveCount(0);
   });
 
   test("your container projects: above the people, picked the same way, with no everyone", async ({ page }) => {
