@@ -2,13 +2,13 @@
 
 ## Transcription
 
-The worker offers one speech-to-text service to its plugins. Messaging uses it
-for Telegram, Discord, app, and web voice notes, and [dictation](#dictation) for
-everything you say into a shortcut. Pick a provider in
-`[transcription]`; each provider's other keys are its own:
+The speech plugin (`muxscope-speech`) offers one speech-to-text service to the other
+plugins. Messaging uses it for Telegram, Discord, app, and web voice notes, and
+[dictation](#dictation) for everything you say into a shortcut. Pick a provider in
+`[plugins.speech.transcription]`; each provider's other keys are its own:
 
 ```toml
-[transcription]
+[plugins.speech.transcription]
 provider = "chatgpt"   # chatgpt | codex-lb | elevenlabs | command
 token = { command = ["omp", "token", "openai-codex"] }  # any command that prints it
 # language = "en"      # omit for automatic detection; codex-lb has no such key
@@ -27,17 +27,17 @@ A recording can be up to 32 MiB of Ogg or WebM Opus, M4A, MP3, or WAV, and up to
 refused. It goes to the service in parts of about two minutes, each ending at a
 pause, one after another, all within ten minutes; if any part fails, the whole
 recording does. Formats other than 16-bit mono WAV are converted with `ffmpeg` on
-Linux and refused elsewhere. Nothing is retried, and the worker keeps neither audio nor
-transcripts; dictation keeps a recording only until its text is delivered
+Linux and refused elsewhere. Nothing is retried, and neither the plugin nor the worker
+keeps audio or transcripts; dictation keeps a recording only until its text is delivered
 ([kept dictations](#kept-dictations)).
 
 ### For people
 
-A person's Muxscope ([instance](instances.md)) with no `[transcription]` or narration of
-its own uses yours, through your worker over its link to yours: your keys and tokens
+A person's Muxscope ([instance](instances.md)) whose own speech plugin lacks
+transcription or narration, or who runs none, uses yours, through your worker over its link to yours: your keys and tokens
 never leave your account. That is on unless you turn it off for them (`muxscope instance
 update NAME --voice own`, or the switch on the apps' People screen); their own
-`[transcription]` or `[plugins.messaging.narration]`, if they set one, wins. Their voice notes
+`[plugins.speech]` transcription or narration, if they set one, wins. Their voice notes
 are transcribed by your service, and replies are read aloud in your narration voice,
 piece by piece. A rewrite for listening that you set as a preset (`provider` and `model`)
 runs on their side, with their own CLI (their Claude uses your login through the
@@ -51,13 +51,35 @@ their voice notes are refused, as they would be without a service. Their Muxscop
 again every 10 seconds, so voice turns on for their apps once their link to you is up,
 whichever worker started first, and off when you stop giving it, with no restart.
 
+## Reading aloud
+
+The app's Listen and voice mode read replies with the speech plugin's voice; without
+one, the phone reads them with its own. The key is read at the start of each reading.
+
+```toml
+[plugins.speech.narration]
+provider = "elevenlabs"
+token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
+# model = "eleven_multilingual_v2"
+# timeout_seconds = 60           # 5–300, for each piece
+
+# A small model first rewrites each reply for listening; the messaging plugin runs it.
+# Presets run the provider's CLI without your hooks, plugins, MCP servers, rules, or
+# sessions: provider = "claude" | "codex" | "omp", or command = [...] reading stdin.
+[plugins.speech.narration.rewrite]
+provider = "claude"
+model = "haiku"
+effort = "low"
+```
+
 ## Dictation
 
 Press a shortcut and talk; press it again and the transcript goes to the agent
 in the window you were in, submitted as a prompt, or with no terminal focused, to
 the agent you used last. A terminal without an agent gets it pasted. Either way it
 is also on the clipboard. The `dictation` plugin records
-the microphone, transcribes through the worker's [transcription](#transcription),
+the microphone, transcribes through the speech plugin's [transcription](#transcription),
 and submits through the worker with the same input checks as messaging; a desktop
 frontend copies and pastes. Muxscope ships a Hyprland frontend, and
 [a macOS app](../plugins/dictation-macos/README.md) that transcribes on the Mac and

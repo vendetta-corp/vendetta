@@ -171,7 +171,7 @@ socket = {json.dumps(self.socket)}
 [master]
 project = "{MASTER}"
 
-[transcription]
+[plugins.speech.transcription]
 provider = "command"
 command = ["python3", {json.dumps(str(root / 'transcribe.py'))}, {json.dumps(str(self.failing))}]
 

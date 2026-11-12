@@ -274,20 +274,6 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # tool_calls = true # The app's progress shows tool calls like Claude Code; overrides [plugins.messaging.progress].
 # The same port serves the web client; install.sh builds it into ~/.local/share/muxscope/web.
 # web = "~/.local/share/muxscope/web"
-# Listen and voice mode in the app read replies with a voice service; without
-# this section the app uses the phone's own voice. The key is read on each use.
-# [plugins.messaging.narration]
-# provider = "elevenlabs"
-# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
-# voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID
-# model = "eleven_multilingual_v2"
-# A small model first rewrites each reply for listening. Presets run the
-# provider's CLI without user hooks, plugins, MCP servers, rules, or sessions:
-# provider = "claude" | "codex" | "omp", or command = [...] reading stdin.
-# [plugins.messaging.narration.rewrite]
-# provider = "claude"
-# model = "haiku"
-# effort = "low"
 # Optional push through APNs (requires curl with HTTP/2). The .p8 key is read on demand.
 # [plugins.messaging.app.apns]
 # team_id = "ABCDE12345"
@@ -302,7 +288,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # subject = "mailto:you@example.com" # VAPID contact; default the public_url's origin.
 # Confirmed voice submissions echo their transcription into the originating history.
 # Replies to same-chat/topic voice notes include their transcription as context.
-# Voice notes are transcribed by the worker's [transcription] service (below).
+# Voice notes are transcribed by [plugins.speech.transcription] (below).
 # Optional Telegram text-to-speech: /transcribe reads the latest fully delivered
 # OMP/Codex/Claude final as a WAV attachment, including an exact saved final after restart.
 # Uses subscription GPT-Live WebRTC, never the paid Audio API. No paid fallback.
@@ -337,10 +323,10 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 # processes are not an OS security boundary; context/change tools expose project knowledge only.
 # Adapter uses literal argv, a 15-second deadline and 8 MiB request/response bounds.
 
-# Optional speech to text, offered by the worker to its plugins: messaging voice
-# notes and dictation. provider picks the adapter; the other keys are its own.
-# Nothing is retried; audio and transcripts are never stored.
-# [transcription]
+# Optional speech plugin: speech to text for the other plugins (messaging voice
+# notes and dictation), and the voice the app reads replies in. provider picks the
+# adapter; the other keys are its own. Nothing is retried; audio and text are never stored.
+# [plugins.speech.transcription]
 # provider = "chatgpt" # ChatGPT subscription (Codex's dictation endpoint), never the paid API
 # token = { command = ["omp", "token", "openai-codex", "--account", "1"] } # read per recording
 # language = "en" # Omit for automatic language detection.
@@ -358,10 +344,25 @@ poll_seconds = 3 # 1–3600, scan/debounce and reconcile in `muxscope schedule r
 #
 # provider = "command" # Reads one 16-bit mono WAV on stdin, prints the transcript.
 # command = ["/path/to/transcribe"] # MUXSCOPE_TRANSCRIPTION_LANGUAGE carries language.
+#
+# Listen and voice mode in the app read replies with this voice; without it the
+# app uses the phone's own voice. The key is read on each use.
+# [plugins.speech.narration]
+# provider = "elevenlabs"
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+# voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID
+# model = "eleven_multilingual_v2"
+# A small model first rewrites each reply for listening; the messaging plugin runs it.
+# Presets run the provider's CLI without user hooks, plugins, MCP servers, rules, or
+# sessions: provider = "claude" | "codex" | "omp", or command = [...] reading stdin.
+# [plugins.speech.narration.rewrite]
+# provider = "claude"
+# model = "haiku"
+# effort = "low"
 
 # Optional push-to-talk dictation: it offers dictation:toggle, dictation:master,
 # dictation:cancel, and dictation:retry, which [plugins.shortcuts] gives keys; the
-# frontend shows the recording. The transcript comes from [transcription] above and is
+# frontend shows the recording. The transcript comes from [plugins.speech.transcription] above and is
 # always copied. A dictation that fails is kept; `muxscope-dictation retry` sends it again.
 # [plugins.dictation]
 # delivery = "agent" # Prompt the focused terminal's agent, else paste; "paste" always pastes.

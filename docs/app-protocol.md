@@ -506,7 +506,7 @@ voice notes, with `duration` in seconds):
   check it before offering to record.
 
 Before the prompt goes, the server transcribes the clips with the configured
-`[transcription]`, two at a time across every chat, with the same checks of the
+`[plugins.speech.transcription]`, two at a time across every chat, with the same checks of the
 audio and its text as a voice note. Other chats are served meanwhile; the same
 chat's later messages wait and go after it, in order. A restart meanwhile rejects
 the send with a notice, and reports the messages waiting behind it as unsent. Each clip keeps the transcriber's own deadline,
@@ -789,7 +789,7 @@ agent has run and stopped running again, however its turn ended. A refused messa
 ### Narration
 
 `welcome` and `snapshot` carry `narration: true` when a voice service is
-configured (`[plugins.messaging.narration]`). `narrate` reads up to 20,000
+configured (`[plugins.speech.narration]`). `narrate` reads up to 20,000
 characters aloud in pieces, so playback starts after the first: a sentence or
 two, then longer ones. Each piece arrives as soon as it is ready as
 `narration_part` with its `index` from 0 and its own complete recording, base64
