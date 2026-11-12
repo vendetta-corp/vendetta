@@ -216,3 +216,13 @@ test("a phone opens the calendar from the More menu, as on iOS", async ({ page }
   await expect(page).toHaveURL(/#\/tasks$/);
   await expect(page.locator(".calendar")).toBeVisible();
 });
+
+test("a phone's attach menu offers the camera, as on iOS", async ({ page }) => {
+  await open(page, "reset", "#/topic/t4");
+  await page.getByRole("button", { name: "Attach" }).tap();
+  await expect(page.getByRole("menuitem")).toHaveText(["Photos", "Camera", "File"]);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Camera" }).tap();
+  const picked = await chooser;
+  expect(await picked.element().getAttribute("capture")).toBe("environment");
+});

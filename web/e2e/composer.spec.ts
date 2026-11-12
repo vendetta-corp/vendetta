@@ -118,3 +118,9 @@ for (const size of [
     });
   });
 }
+
+test("a mouse's attach menu has no camera entry", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.getByRole("button", { name: "Attach" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Photos", "File"]);
+});

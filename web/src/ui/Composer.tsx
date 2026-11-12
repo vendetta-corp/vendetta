@@ -1,5 +1,5 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
-import { ArrowUp, AudioLines, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
@@ -11,6 +11,7 @@ import { Recorder, type VoiceNote } from "../model/recorder";
 import { type Outgoing, store, useApp } from "../model/store";
 import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
+import { finePointer } from "./viewport";
 import { ReplyQuote } from "./MessageRow";
 import { press } from "./press";
 
@@ -416,6 +417,7 @@ export function Composer({
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const attachMenu = useMenu();
   const sendMenu = useMenu();
   // Agents and tasks picked with @, referenced when the message goes.
@@ -716,6 +718,20 @@ export function Composer({
           event.target.value = "";
         }}
       />
+      {/* A phone's camera, as iOS offers it: `capture` asks the browser for the camera instead of the library. */}
+      <input
+        ref={camera}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        aria-label="Take a photo"
+        onChange={async (event) => {
+          const prepared = await prepareFiles([...(event.target.files ?? [])], attachments.length);
+          setAttachments((a) => [...a, ...prepared]);
+          event.target.value = "";
+        }}
+      />
       <input
         ref={files}
         type="file"
@@ -733,6 +749,8 @@ export function Composer({
           onClose={attachMenu.close}
           items={[
             { label: "Photos", icon: <ImagePlus size={15} />, onSelect: () => photos.current?.click() },
+            // Only a touch device has a camera the browser opens; elsewhere `capture` would be a second file picker.
+            ...(finePointer() ? [] : [{ label: "Camera", icon: <Camera size={15} />, onSelect: () => camera.current?.click() }]),
             { label: "File", icon: <Paperclip size={15} />, onSelect: () => files.current?.click() },
           ]}
         />
