@@ -78,7 +78,8 @@ def main():
             'elif operation == "acknowledge-reminder": print(json.dumps({"ok": True}))\n'
             'else: print(json.dumps({"complete": True, "errors": [], "generation": "g", "enabled": True,\n'
             '    "reminders": [{"key": "fixture-key", "at": "2033-01-01T09:00:00Z", "task_id": "t1"}],\n'
-            '    "pending": [], "tasks": [{"id": "private-fixture-task"}]}))\n'
+            '    "pending": [], "tasks": [{"id": "private-fixture-task",\n'
+            '        "capture_source": {"kind": "messaging-app", "text": "made in the app"}}]}))\n'
         )
         backend.chmod(0o700)
         (root / 'config.toml').write_text(
@@ -150,7 +151,7 @@ def main():
             result = call('master')
             assert result['code'] == 0, (result, public_processes())
             payload = json.loads(result['stdout'])
-            assert payload['tasks'] == [{'id': 'private-fixture-task'}], payload
+            assert [task['id'] for task in payload['tasks']] == ['private-fixture-task'], payload
             # The plugin's reminder is its Master schedule, guarded by its service.
             schedules = root / 'state/muxscope/schedules/state.json'
             def reminder():

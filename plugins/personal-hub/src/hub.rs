@@ -132,7 +132,13 @@ pub fn captures(snapshot: &Value) -> Result<Vec<(String, Value)>> {
         captures.insert(key, capture.clone());
     }
     for task in tasks {
-        if let Some(source) = task.get("capture_source").filter(|value| value.is_object()) {
+        // Only a vault capture links back with its id, path, and hash; a task
+        // made elsewhere, as through the app, says where with only a `kind`.
+        if let Some(source) = task.get("capture_source").filter(|source| {
+            ["id", "path", "hash"]
+                .iter()
+                .all(|key| source[*key].as_str().is_some_and(|value| !value.is_empty()))
+        }) {
             let key = format!("{}:{}", field(source, "id")?, field(source, "hash")?);
             captures.entry(key).or_insert_with(|| json!({
                 "id": source["id"], "source_hash": source["hash"], "source_path": source["path"],
@@ -622,6 +628,26 @@ mod tests {
             schedule_id(Path::new("/vault-a"), "capture", "same"),
             schedule_id(Path::new("/vault-b"), "capture", "same")
         );
+    }
+
+    #[test]
+    fn tasks_made_outside_the_vault_are_no_captures() {
+        // As the real hub answers for a task the app created through `mutate`.
+        let snapshot = json!({"complete": true, "errors": [], "generation": "g", "pending": [],
+        "tasks": [
+            {"id": "app-task", "title": "Call", "status": "open",
+                "capture_source": {"kind": "messaging-app", "text": "Call the bank"}},
+            {"id": "plain", "title": "Pay", "status": "open"},
+            {"id": "captured", "title": "Book", "status": "open",
+                "capture_source": {"id": "c1", "path": "Inbox.md", "hash": "h1",
+                    "observed_at": "2026-11-12T10:00:00Z"}},
+        ]});
+        let found = captures(&snapshot).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "c1:h1");
+        let wanted = wanted(&snapshot, &reminders(&[]), &binding()).unwrap();
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[0].intent.kind, "capture");
     }
 
     #[test]
