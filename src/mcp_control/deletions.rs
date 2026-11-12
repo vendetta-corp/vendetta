@@ -1,6 +1,7 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
 use super::*;
+use muxscope_protocol::rpc::deletions::{DeleteHistory, DeleteSelection, DeletionsTransition};
 
 pub(super) const METHODS: &[Method] = &[
     ("deletions_list", deletions_list),
@@ -32,7 +33,7 @@ fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result
 
 fn deletions_transition(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
-    let args: DeletionTransition = serde_json::from_value(arguments)?;
+    let args: DeletionsTransition = serde_json::from_value(arguments)?;
     crate::lifecycle::transition(
         &crate::lifecycle::directory(),
         &args.id,
@@ -64,7 +65,7 @@ fn deletions_recover_prepared(
 /// and its ancestors are never closed.
 fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: DeleteSelection = serde_json::from_value(arguments)?;
+    let args: DeleteSelection<crate::deletion::Deletion> = serde_json::from_value(arguments)?;
     crate::deletion::Deletion::carry_out(&args.plan, &control.host, control.caller())?;
     Ok(json!({}))
 }
@@ -102,7 +103,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
 /// still exited and its plan, topics and chats included, is unchanged.
 fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: DeleteHistory = serde_json::from_value(arguments)?;
+    let args: DeleteHistory<crate::deletion::Deletion> = serde_json::from_value(arguments)?;
     ensure!(
         args.plan.only_one_conversation(),
         "A history deletion deletes one exited conversation"
@@ -123,24 +124,4 @@ fn auto_delete_plan(control: &mut Control, _name: &str, arguments: Value) -> Res
     empty(&arguments)?;
     let (entries, master, _) = control.auto_delete_view()?;
     crate::auto_delete::plan(&entries, master, chrono::Utc::now().timestamp_millis())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeletionTransition {
-    id: String,
-    expected: muxscope_protocol::DeletionState,
-    next: muxscope_protocol::DeletionState,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeleteSelection {
-    plan: crate::deletion::Deletion,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeleteHistory {
-    plan: crate::deletion::Deletion,
 }

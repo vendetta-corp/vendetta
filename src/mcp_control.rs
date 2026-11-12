@@ -10,10 +10,10 @@ use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use muxscope_protocol::Provider;
 use muxscope_protocol::rpc::Id;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -388,15 +388,6 @@ fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<&str>> {
         "name must be 1 to {MAX_AGENT_NAME} characters on one line"
     );
     Ok(vec!["--name", name])
-}
-
-/// Where a new agent starts: a tmux Agents window, or a new terminal window.
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum Placement {
-    #[default]
-    Tmux,
-    Terminal,
 }
 
 impl Control {

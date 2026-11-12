@@ -1,7 +1,7 @@
 //! Process-local overrides for managed native launches, never running agents.
 use anyhow::{Result, bail};
 use muxscope_protocol::Provider;
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, OnceLock};
 
@@ -18,21 +18,7 @@ pub(crate) struct Harness {
     team: Choice,
 }
 
-/// A launch's model and effort; `None` leaves the provider's own default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Choice {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-}
-
-impl Choice {
-    pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.effort.is_none()
-    }
-}
+pub use muxscope_protocol::rpc::launch::Choice;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

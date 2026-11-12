@@ -13,6 +13,8 @@ use muxscope_protocol::rpc::{
     conversation::{
         InterruptAgent, ReadAgentHistory, ReadAgentMessages, ReadAgentQuestion, ReadAgentTodos,
     },
+    deletions::AutoDeletePlan,
+    launch::ResumeAgent,
     teams::{
         AssignAgents, DeleteMember, KeepAgents, MuteAgents, ReleaseAgents, SetTeamChoice, Team,
     },
@@ -697,15 +699,14 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             agents,
             kept: false,
         })?,
-        Command::AutoDelete { dry_run: _ } => ("auto_delete_plan", json!({})),
+        Command::AutoDelete { dry_run: _ } => typed(AutoDeletePlan {})?,
         Command::Delete { agent } => typed(DeleteMember {
             agent: conversation(client, &agent)?,
         })?,
         Command::Options => typed(LaunchOptions {})?,
-        Command::Resume { conversation } => (
-            "resume_agent",
-            json!({"id": resolve(client, &conversation, Scope::Exited)?}),
-        ),
+        Command::Resume { conversation } => typed(ResumeAgent {
+            id: resolve_id(client, &conversation, Scope::Exited)?,
+        })?,
         Command::Rename { agent, name } => typed(RenameAgent {
             id: Some(resolve_id(client, &agent, Scope::Conversation)?),
             conversation_key: None,
