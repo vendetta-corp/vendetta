@@ -13,8 +13,10 @@ test("queues messages for after the turn, edits and reorders them", async ({ pag
   await expect(field).toHaveValue("");
   await field.fill("second queued");
   await page.keyboard.press("Control+Enter");
-  await expect(page.locator(".queue-bar")).toContainText("2 queued");
-  await page.locator(".queue-bar").click();
+  // While the turn runs, the working line counts the queue, as on iOS: no separate bar.
+  await expect(page.locator(".working__queue")).toHaveAccessibleName("2 queued");
+  await expect(page.locator(".queue-bar")).toHaveCount(0);
+  await page.locator(".working__queue").click();
   const dialog = page.getByRole("dialog");
   await dialog.locator(".queue-item", { hasText: "second queued" }).getByRole("button", { name: "Move up" }).click();
   await expect(dialog.locator(".queue-item__text").first()).toHaveText("second queued");
