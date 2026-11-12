@@ -1,7 +1,7 @@
 // A video's or sound's timeline in the marks editor and viewer: frames or a
 // waveform, the play head, and each mark as a tick or a segment's range.
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { type DraftMark, frameMs } from "../kit/marks";
+import { type DraftMark } from "../kit/marks";
 import { cx } from "./common";
 import { MARK_INK } from "./markDrawing";
 
@@ -218,9 +218,4 @@ export function peaksOf(buffer: AudioBuffer, buckets = 240): number[] {
   }
   const top = Math.max(...loudest);
   return loudest.map((v) => (top > 0 ? v / top : 0));
-}
-
-/** Where a mark goes on the timeline, in seconds. */
-export function markSeconds(mark: DraftMark): number | undefined {
-  return mark.time ? frameMs(mark.time) / 1000 : undefined;
 }

@@ -4,8 +4,6 @@
 
 /** A message replies once dragged this far right (iOS `MessageRow`'s 60 pt). */
 export const REPLY_DISTANCE = 60;
-/** A drag starts counting toward a reply only this far from where it went down. */
-export const REPLY_START = 30;
 /** And stays a reply only while it has gone less than this far up or down. */
 export const REPLY_DRIFT = 40;
 

@@ -250,5 +250,3 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     ),
   };
 }
-
-export type ChatActions = ReturnType<typeof useChatActions>;

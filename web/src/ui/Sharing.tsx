@@ -1,9 +1,9 @@
 // People, container projects, and shares: the admin's People screen, the
 // machine panel, new container projects with their jobs, the share sheet, the
 // Claude login, and the marks shared chats carry (docs/app-protocol.md).
-import { ArrowLeftRight, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, KeyRound, LogOut, Play, Plus, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { ArrowLeftRight, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, KeyRound, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
 import qrcode from "qrcode-generator";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
 import { shortPath } from "../kit/launch";
 import {
@@ -1464,19 +1464,6 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
       {panel && <MachinePanel project={project} onClose={() => setPanel(false)} />}
       {sheet && <ShareSheet project={project} shareable onClose={() => setSheet(false)} />}
       {container && <ContainerDialog existing={project} folder={folder} onClose={() => setContainer(false)} />}
-    </>
-  );
-}
-
-/** The chat list's "New container project" button. */
-export function NewContainerButton({ compact = false }: { compact?: boolean }): ReactNode {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button size="sm" variant="ghost" icon={<Plus size={14} />} label={compact ? "New container project" : undefined} onClick={() => setOpen(true)}>
-        {compact ? undefined : "New container project"}
-      </Button>
-      {open && <ContainerDialog onClose={() => setOpen(false)} />}
     </>
   );
 }
