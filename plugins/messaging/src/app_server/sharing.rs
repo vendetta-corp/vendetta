@@ -642,9 +642,13 @@ mod tests {
             listed,
             json!({"jobs": [
                 {"id": "j-1", "kind": "instance_add", "target": "mira",
-                 "steps": ["user", "home", "worker"], "state": "running", "started_ms": 5},
+                 "steps": ["user", "home", "worker"],
+                 "labels": ["User", "Home", "Start their Muxscope"], "step_label": "Starting",
+                 "state": "running", "started_ms": 5},
                 {"id": "j-2", "kind": "instance_add", "target": "ana", "step": "worker",
-                 "steps": ["user", "worker"], "state": "done", "started_ms": 1, "ended_ms": 4},
+                 "steps": ["user", "worker"], "labels": ["User", "Start their Muxscope"],
+                 "step_label": "Start their Muxscope", "state": "done", "started_ms": 1,
+                 "ended_ms": 4},
             ]})
         );
         assert_eq!(call("jobs", "list", &json!({}), false).unwrap().0, "jobs");
