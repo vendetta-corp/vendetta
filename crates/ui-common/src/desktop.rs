@@ -1,4 +1,4 @@
-use crate::{runtime::runtime_file, tmux::Tmux};
+use crate::runtime::runtime_file;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -54,8 +54,8 @@ fn connection(
 }
 
 /// Where `muxscope-hud-kitty start` leaves the desktop it resolved for the panel.
-pub fn record_path(tmux: &Tmux) -> Result<PathBuf> {
-    runtime_file(tmux, "desktop.json")
+pub fn record_path(socket: &Path) -> Result<PathBuf> {
+    runtime_file(socket, "desktop.json")
 }
 
 /// Privately record the resolved desktop for the panel plugin to use.

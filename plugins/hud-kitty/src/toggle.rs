@@ -4,8 +4,12 @@
 use crate::config::Loaded;
 use anyhow::{Result, ensure};
 use muxscope_protocol::Action;
-use muxscope_ui_common::{desktop, runtime::runtime_file, tmux::Tmux};
-use std::{fs::File, io::ErrorKind, path::PathBuf};
+use muxscope_ui_common::{desktop, runtime::runtime_file};
+use std::{
+    fs::File,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, clap::Subcommand)]
 pub enum Command {
@@ -17,27 +21,27 @@ pub enum Command {
     Toggle,
 }
 
-fn flag(tmux: &Tmux) -> Result<PathBuf> {
-    runtime_file(tmux, "hud-kitty.enabled")
+fn flag(socket: &Path) -> Result<PathBuf> {
+    runtime_file(socket, "hud-kitty.enabled")
 }
 
-pub fn enabled(tmux: &Tmux) -> bool {
-    flag(tmux).is_ok_and(|path| path.exists())
+pub fn enabled(socket: &Path) -> bool {
+    flag(socket).is_ok_and(|path| path.exists())
 }
 
 pub fn command(loaded: &Loaded, command: Command) -> Result<()> {
-    let tmux = Tmux::new(&loaded.socket);
+    let socket = loaded.socket.as_path();
     match command {
-        Command::Stop => match std::fs::remove_file(flag(&tmux)?) {
+        Command::Stop => match std::fs::remove_file(flag(socket)?) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         },
-        Command::Toggle if enabled(&tmux) => self::command(loaded, Command::Stop),
-        Command::Start | Command::Toggle => start(loaded, &tmux),
+        Command::Toggle if enabled(socket) => self::command(loaded, Command::Stop),
+        Command::Start | Command::Toggle => start(loaded, socket),
     }
 }
 
-fn start(loaded: &Loaded, tmux: &Tmux) -> Result<()> {
+fn start(loaded: &Loaded, socket: &Path) -> Result<()> {
     ensure!(
         loaded.configured,
         "Add [plugins.hud-kitty] to your config and restart the notification worker"
@@ -48,25 +52,25 @@ fn start(loaded: &Loaded, tmux: &Tmux) -> Result<()> {
     );
     // A live panel already owns its desktop connection. In particular, an SSH
     // client must not need desktop credentials to start it again.
-    if enabled(tmux) && monitor_live(tmux)? {
+    if enabled(socket) && monitor_live(socket)? {
         return Ok(());
     }
     // Record the desktop this local terminal resolved, including a live
     // compositor instance when its shell kept a stale signature.
     let connection = desktop::check()?;
-    desktop::save(&desktop::record_path(tmux)?, &connection)?;
-    File::create(flag(tmux)?)?;
+    desktop::save(&desktop::record_path(socket)?, &connection)?;
+    File::create(flag(socket)?)?;
     Ok(())
 }
 
 /// The plugin holds this lock while it shows the panel for the current server.
-fn monitor_live(tmux: &Tmux) -> Result<bool> {
+fn monitor_live(socket: &Path) -> Result<bool> {
     let lock = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(runtime_file(tmux, "lock")?)?;
+        .open(runtime_file(socket, "lock")?)?;
     match lock.try_lock() {
         Ok(()) => Ok(false),
         Err(std::fs::TryLockError::WouldBlock) => Ok(true),
