@@ -552,6 +552,10 @@ button.thinking__label {
   color: var(--color-error);
   font: 500 var(--text-xs) / 1.4 var(--font-body);
 }
+.refused__why .btn {
+  justify-self: start;
+  margin-top: var(--space-2xs);
+}
 .more-button {
   justify-self: start;
   display: inline-flex;
