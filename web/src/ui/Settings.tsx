@@ -138,7 +138,20 @@ function AccentPicker() {
   );
 }
 
-export function Settings() {
+export function Settings({ section }: { section?: "connections" | "claude-login" }) {
+  // `#/connections` and `#/claude-login` open here, at that panel, as iOS opens their screens.
+  useEffect(() => {
+    if (!section) return;
+    const label = section === "connections" ? "Connections" : "Claude login";
+    let tries = 0;
+    const find = () => {
+      const panel = document.querySelector<HTMLElement>(`.settings section[aria-label="${label}"]`);
+      if (panel) panel.scrollIntoView({ block: "start" });
+      else if (++tries < 40) timer = setTimeout(find, 100);
+    };
+    let timer = setTimeout(find, 0);
+    return () => clearTimeout(timer);
+  }, [section]);
   const server = useApp((s) => s.server);
   const link = useApp((s) => s.link);
   const device = useApp((s) => s.state.device);

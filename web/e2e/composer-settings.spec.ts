@@ -358,6 +358,23 @@ test("voice links start voice mode with Master or a chat", async ({ page }) => {
   await expect(page.locator(".chat .voice-panel")).toBeVisible();
 });
 
+test("muxscope:// links in a reply open this app's screens, as on iOS", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("Talk at muxscope://voice/t4 or see [your shares](muxscope://sharing).")}`);
+  const reply = page.locator(".message", { hasText: "Talk at" });
+  await expect(reply.getByRole("link", { name: "muxscope://voice/t4" })).toHaveAttribute("href", "#/voice/t4");
+  await reply.getByRole("link", { name: "your shares" }).click();
+  await expect(page).toHaveURL(/#\/sharing$/);
+  await expect(page.getByRole("heading", { name: "Sharing" })).toBeVisible();
+});
+
+test("#/connections opens Settings at Connections", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 500 });
+  await open(page, "#/connections");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeAttached();
+  await expect(page.getByRole("region", { name: "Connections" })).toBeInViewport();
+});
+
 test("names its version and build in settings", async ({ page }) => {
   await open(page, "#/settings");
   await expect(page.locator(".q-ruled", { hasText: "Version" })).toContainText("1.0.0");

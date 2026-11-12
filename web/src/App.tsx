@@ -153,7 +153,7 @@ export function App() {
       screen = <Schedules key={route.project} selected={route.id} project={route.project} />;
       break;
     case "settings":
-      screen = <Settings />;
+      screen = <Settings key={route.section ?? ""} section={route.section} />;
       break;
     case "people":
       screen = <People />;
