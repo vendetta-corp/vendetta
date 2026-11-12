@@ -352,6 +352,11 @@ test.describe("shares", () => {
     await expect(page.getByText("Shared groceries with Boris")).toBeVisible();
     await expect(list.locator("li", { hasText: "Boris" })).toBeVisible();
     await list.getByRole("button", { name: "Stop sharing with Boris" }).click();
+    const ask = page.locator(".dialog--confirm");
+    await expect(ask.getByRole("heading", { name: "Stop sharing groceries with Boris?" })).toBeVisible();
+    await expect(ask.getByText("Its chats go from their devices at once. A turn they started runs on.")).toBeVisible();
+    await ask.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByText("groceries is no longer shared with Boris")).toBeVisible();
     await expect(list.locator("li", { hasText: "Boris" })).toHaveCount(0);
   });
 
@@ -433,10 +438,48 @@ test.describe("shares", () => {
   test("leaving a received share removes it, with no toast that it was stopped", async ({ page }) => {
     await open(page, "#/topic/ts1");
     await page.locator(".chat__head").getByRole("button", { name: "Leave Ana’s project" }).click();
+    const ask = page.locator(".dialog--confirm");
+    await expect(ask.getByRole("heading", { name: "Leave recipes?" })).toBeVisible();
+    await expect(ask.getByText("Its chats go from your devices. Ana can share it again.")).toBeVisible();
+    // Nothing goes until it is confirmed.
+    await expect(row(page, "Meal plan").first()).toBeVisible();
+    await ask.getByRole("button", { name: "Leave" }).click();
     await expect(row(page, "Meal plan")).toHaveCount(0);
     await expect(page.getByText("Left Ana’s recipes")).toBeVisible();
     await page.waitForTimeout(2000);
     await expect(page.getByText(/stopped sharing/)).toHaveCount(0);
+  });
+
+  test("Settings → Sharing lists what is shared with you and by you, and asks before Leave and Remove", async ({ page }) => {
+    await open(page, "#/settings");
+    await page.locator(".setting", { hasText: "Projects shared with you" }).getByRole("button", { name: "Open" }).click();
+    await expect(page).toHaveURL(/#\/sharing$/);
+    const mine = page.getByRole("region", { name: "Shared with me" });
+    const recipes = mine.locator("li", { hasText: "recipes" });
+    await expect(recipes.getByText("Shared by Ana")).toBeVisible();
+    await expect(mine.locator("li")).toHaveCount(3);
+    const theirs = page.getByRole("region", { name: "Shared by me" });
+    await expect(theirs.locator("li", { hasText: "garden" })).toBeVisible();
+    await recipes.getByRole("button", { name: "Leave" }).click();
+    const ask = page.locator(".dialog--confirm");
+    await expect(ask.getByRole("heading", { name: "Leave recipes?" })).toBeVisible();
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(recipes).toBeVisible();
+    const garden = theirs.locator("li", { hasText: "garden" });
+    await garden.getByRole("button", { name: "Remove" }).click();
+    await expect(ask.getByRole("heading", { name: "Stop sharing garden with Boris?" })).toBeVisible();
+    await ask.getByRole("button", { name: "Remove" }).click();
+    await expect(garden).toHaveCount(0);
+    await recipes.getByRole("button", { name: "Leave" }).click();
+    await ask.getByRole("button", { name: "Leave" }).click();
+    await expect(recipes).toHaveCount(0);
+    await expect(mine.locator("li")).toHaveCount(2);
+  });
+
+  test("Settings → Sharing says when nothing is shared either way", async ({ page }) => {
+    await open(page, "#/sharing", ["/empty"]);
+    await expect(page.getByRole("region", { name: "Shared by me" }).getByText("Share a container project from its menu.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Shared with me" }).getByText("Nobody shares a project with you yet.")).toBeVisible();
   });
 
   test("a revoked project is said once, by the app itself", async ({ page }) => {

@@ -15,7 +15,7 @@ import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
 import { Pairing, Settings } from "./ui/Settings";
-import { People } from "./ui/Sharing";
+import { People, Shares } from "./ui/Sharing";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
@@ -157,6 +157,9 @@ export function App() {
       break;
     case "people":
       screen = <People />;
+      break;
+    case "sharing":
+      screen = <Shares />;
       break;
     default:
       // Simple mode has no overview: the desktop's main area waits for a chat.

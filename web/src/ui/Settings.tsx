@@ -6,7 +6,7 @@ import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } 
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ConnectionsPanel } from "./Connections";
-import { ClaudeLoginPanel, PeopleRow } from "./Sharing";
+import { ClaudeLoginPanel, PeopleRow, SharingRow } from "./Sharing";
 
 function deviceName(): string {
   const ua = navigator.userAgent;
@@ -203,6 +203,10 @@ export function Settings() {
             )}
           </section>
           <ConnectionsPanel />
+          <section className="panel">
+            <SectionLabel title="Sharing" />
+            <SharingRow />
+          </section>
           {admin && (
             <section className="panel">
               <SectionLabel title="People" />
