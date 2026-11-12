@@ -255,7 +255,7 @@ export class AppStore {
   projectsLoading = false;
   /** What a new agent can start with, read once a connection needs it. */
   launchOptions?: LaunchOptions;
-  private launchOptionsPending = false;
+  private launchOptionsPending: Promise<void> | undefined;
   history?: HistoryEntry[];
   historyError?: string;
   historyLoading = false;
@@ -2240,13 +2240,16 @@ export class AppStore {
 
   /** Reads the providers' models and efforts a new agent can take; a request still out is not repeated. */
   async refreshLaunchOptions(): Promise<void> {
-    if (this.launchOptionsPending) return;
-    this.launchOptionsPending = true;
-    const outcome = await this.call("agents", "options");
-    this.launchOptionsPending = false;
-    // Without them, new agents start on their providers' defaults.
-    if (outcome.kind === "done") this.launchOptions = parseLaunchOptions(outcome.value);
-    this.changed();
+    // A second caller waits for the request already out.
+    if (this.launchOptionsPending) return this.launchOptionsPending;
+    this.launchOptionsPending = (async () => {
+      const outcome = await this.call("agents", "options");
+      // Without them, new agents start on their providers' defaults.
+      if (outcome.kind === "done") this.launchOptions = parseLaunchOptions(outcome.value);
+      this.launchOptionsPending = undefined;
+      this.changed();
+    })();
+    return this.launchOptionsPending;
   }
 
   /** Rereads the overview; a request still out is not repeated. */
