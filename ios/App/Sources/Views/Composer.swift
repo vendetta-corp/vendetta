@@ -22,7 +22,7 @@ struct Composer: View {
     @State private var recordingSlide: CGFloat = 0
     /// Agents and tasks picked with @, referenced when the message goes.
     @State private var mentioned: [Mention] = []
-    @FocusState private var focused: Bool
+    @State private var focused = false
     /// The agent's turn runs: Stop ends it, and Queue keeps what is typed for after it.
     var running = false
     /// The modes row shows above the field unless the working line carries it.
@@ -100,10 +100,8 @@ struct Composer: View {
                     }
                     .accessibilityLabel("Attach")
                     .accessibilityIdentifier("attach")
-                    TextField(placeholder, text: $text, axis: .vertical)
-                        .lineLimit(1...8)
+                    ComposerField(text: $text, focused: $focused, placeholder: placeholder, pastedImages: attach)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .focused($focused)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -236,6 +234,21 @@ struct Composer: View {
         mentioned = []
         attachments = []
         replyTo = nil
+    }
+
+    /// Pasted images join the attachments as picked photos do, within the same ten.
+    private func attach(_ images: [UIImage]) {
+        let room = max(0, 10 - attachments.count)
+        for image in images.prefix(room) {
+            do {
+                attachments.append(try PhotoPreparation.jpeg(from: image))
+            } catch {
+                model.toast = .init(text: error.localizedDescription, isError: true)
+            }
+        }
+        if images.count > room {
+            model.toast = .init(text: "A message takes at most 10 attachments.", isError: true)
+        }
     }
 
     private func load(_ items: [PhotosPickerItem]) {
@@ -935,5 +948,170 @@ struct ComposerModes: View {
                 .frame(minHeight: 32)
                 .contentShape(Rectangle())
         }
+    }
+}
+
+
+/// The composer's message field: a growing text view that also takes pasted
+/// images. Paste from the edit menu or Cmd+V attaches each copied image as a
+/// photo and pastes any text as text. The pasteboard is read only in the
+/// paste the person chose, so iOS asks no more than it does for any paste.
+struct ComposerField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    var placeholder: String
+    var maxLines = 8
+    /// Called with the images a paste carried, in pasteboard order.
+    var pastedImages: ([UIImage]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> PastingTextView {
+        let view = PastingTextView()
+        view.delegate = context.coordinator
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = .label
+        view.backgroundColor = .clear
+        view.accessibilityIdentifier = "composer"
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = false
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultHigh, for: .vertical)
+        view.pastedImages = { context.coordinator.parent.pastedImages($0) }
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ view: PastingTextView, context: Context) {
+        context.coordinator.parent = self
+        if view.text != text {
+            view.text = text
+            view.updatePlaceholder()
+        }
+        view.placeholder = placeholder
+        view.accessibilityLabel = placeholder
+        // Focus follows the binding; the next layout pass takes the first responder.
+        if focused, !view.isFirstResponder {
+            DispatchQueue.main.async { if view.window != nil { view.becomeFirstResponder() } }
+        } else if !focused, view.isFirstResponder {
+            DispatchQueue.main.async { view.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PastingTextView, context: Context) -> CGSize? {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? UIScreen.main.bounds.width
+        let line = (view.font ?? .preferredFont(forTextStyle: .body)).lineHeight
+        let fitted = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let limit = ceil(line * CGFloat(maxLines))
+        let scrolls = fitted > limit
+        if view.isScrollEnabled != scrolls {
+            DispatchQueue.main.async { view.isScrollEnabled = scrolls }
+        }
+        return CGSize(width: width, height: max(ceil(line), min(fitted, limit)))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: ComposerField
+        init(_ parent: ComposerField) { self.parent = parent }
+
+        func textViewDidChange(_ view: UITextView) {
+            (view as? PastingTextView)?.updatePlaceholder()
+            if parent.text != view.text { parent.text = view.text }
+            view.invalidateIntrinsicContentSize()
+        }
+
+        func textViewDidBeginEditing(_ view: UITextView) {
+            if !parent.focused { parent.focused = true }
+        }
+
+        func textViewDidEndEditing(_ view: UITextView) {
+            if parent.focused { parent.focused = false }
+        }
+    }
+}
+
+/// A text view whose Paste also accepts images.
+final class PastingTextView: UITextView {
+    var pastedImages: (([UIImage]) -> Void)?
+    var placeholder = "" {
+        didSet { placeholderLabel.text = placeholder }
+    }
+    private let placeholderLabel = UILabel()
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        placeholderLabel.font = .preferredFont(forTextStyle: .body)
+        placeholderLabel.adjustsFontForContentSizeCategory = true
+        placeholderLabel.textColor = .placeholderText
+        placeholderLabel.isAccessibilityElement = false
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(placeholderLabel)
+        NSLayoutConstraint.activate([
+            placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            placeholderLabel.topAnchor.constraint(equalTo: topAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func updatePlaceholder() {
+        placeholderLabel.isHidden = !text.isEmpty
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        // `hasImages` only detects types: it reads nothing and asks nothing.
+        if action == #selector(paste(_:)), isEditable, UIPasteboard.general.hasImages { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        let board = UIPasteboard.general
+        guard board.hasImages else { return super.paste(sender) }
+        let split = PastedItems(board.items)
+        if !split.text.isEmpty { insertText(split.text) }
+        if !split.images.isEmpty { pastedImages?(split.images) }
+    }
+}
+
+/// A paste's items split into images and text: an item with an image is
+/// that image alone (a picture copied from Safari also carries its address),
+/// and the text of the others is joined by line, in pasteboard order.
+struct PastedItems {
+    var images: [UIImage] = []
+    var text = ""
+
+    init(_ items: [[String: Any]]) {
+        var texts: [String] = []
+        for item in items {
+            if let image = Self.image(in: item) {
+                images.append(image)
+            } else if let string = Self.text(in: item) {
+                texts.append(string)
+            }
+        }
+        text = texts.joined(separator: "\n")
+    }
+
+    private static func image(in item: [String: Any]) -> UIImage? {
+        for (type, value) in item where UTType(type)?.conforms(to: .image) == true {
+            if let image = value as? UIImage { return image }
+            if let data = value as? Data, let image = UIImage(data: data) { return image }
+        }
+        return nil
+    }
+
+    private static func text(in item: [String: Any]) -> String? {
+        for type in [UTType.utf8PlainText, .plainText, .text] {
+            if let string = item[type.identifier] as? String { return string }
+            if let data = item[type.identifier] as? Data, let string = String(data: data, encoding: .utf8) { return string }
+        }
+        for (type, value) in item where UTType(type)?.conforms(to: .text) == true {
+            if let string = value as? String { return string }
+        }
+        if let url = item[UTType.url.identifier] as? URL { return url.absoluteString }
+        return nil
     }
 }
