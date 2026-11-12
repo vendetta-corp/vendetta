@@ -32,8 +32,8 @@ def load():
 
 def pattern(glob):
     """A glob as a regex: `*` within a folder, `**` across, `{a,b}` either. A module's
-    glob (`x.rs`) also matches its folder of submodules and tests (`x/`)."""
-    if glob.endswith('.rs'):
+    glob with no wildcard (`x.rs`) also matches its folder of submodules and tests (`x/`)."""
+    if glob.endswith('.rs') and not any(c in glob for c in '*?{'):
         return re.compile(f'(?:{source(glob)}|{source(glob[:-3])}/.*)\\Z')
     return re.compile(source(glob) + r'(?:/.*)?\Z')
 
