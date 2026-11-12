@@ -61,6 +61,8 @@ pub struct AgentInfo {
     pub title: String,
     #[serde(default)]
     pub state: State,
+    /// 0 for a machine's or another person's agent.
+    #[serde(default)]
     pub pid: u32,
     #[serde(default)]
     pub process_key: String,

@@ -1295,6 +1295,16 @@ pub struct Declared {
 }
 
 impl Declared {
+    /// A listing's `declared`.
+    pub(crate) fn from_info(declared: &muxscope_protocol::Declared) -> Self {
+        Self {
+            folder: declared.folder.clone(),
+            id: declared.id.clone(),
+            paused: declared.paused,
+            failed: declared.failed.clone(),
+        }
+    }
+
     /// A worker entry's `declared`.
     pub(crate) fn from_entry(entry: &serde_json::Value) -> Option<Self> {
         let declared = entry.get("declared")?;
@@ -1449,6 +1459,19 @@ pub struct AgentMachine {
 }
 
 impl AgentMachine {
+    /// A listing's `machine`, when it names a valid machine.
+    pub(crate) fn from_info(machine: &muxscope_protocol::Machine) -> Option<Self> {
+        muxscope_protocol::valid_machine_name(&machine.name).then(|| Self {
+            name: machine.name.clone(),
+            state: match machine.state {
+                muxscope_protocol::MachineState::Running => MachineState::Running,
+                muxscope_protocol::MachineState::Stopped => MachineState::Stopped,
+                muxscope_protocol::MachineState::Unreachable => MachineState::Unreachable,
+                muxscope_protocol::MachineState::Unavailable => MachineState::Unavailable,
+            },
+        })
+    }
+
     /// A worker entry's `machine`, when it names a valid machine.
     pub(crate) fn from_entry(entry: &serde_json::Value) -> Option<Self> {
         let machine = entry.get("machine")?;

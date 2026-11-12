@@ -5,6 +5,7 @@
 //! clients cannot open `muxscope://` links.
 
 use super::{Agent, Router, Topic, bounded};
+use crate::app_wire::{AgentMachine, Declared};
 use crate::{Chat, Destination};
 use anyhow::Result;
 use muxscope_protocol::reference::{self, Reference};
@@ -191,8 +192,8 @@ impl Router {
                     muted: agent.muted,
                     kept: agent.kept,
                     deletes_ms: agent.deletes_ms,
-                    machine: agent.machine.clone(),
-                    declared: agent.declared.clone(),
+                    machine: agent.machine.as_ref().and_then(AgentMachine::from_info),
+                    declared: agent.declared.as_ref().map(Declared::from_info),
                     shared: agent
                         .shared
                         .as_ref()
