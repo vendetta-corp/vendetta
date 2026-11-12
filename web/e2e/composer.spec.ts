@@ -36,6 +36,7 @@ for (const size of [
       // The mic's slot (its wrapper), which Send takes.
       const micBox = (await row(page).locator(".voice-button").boundingBox())!;
       const empty = (await row(page).locator("textarea").boundingBox())!;
+      await expect(page.locator(".composer").getByRole("button", { name: "Voice", exact: true })).toHaveCount(0);
       await shot(page, `running-empty-${size.name}`);
 
       const field = page.getByLabel("Message", { exact: true });
@@ -102,6 +103,14 @@ for (const size of [
     test(`an idle chat is as before: Send with a menu to send now or queue (${size.name})`, async ({ page }) => {
       await open(page, "#/topic/t4");
       await expect(row(page).getByRole("button", { name: "Stop" })).toHaveCount(0);
+      // Voice is a chip above the field, at its left, not a button inside it.
+      const voice = page.locator(".composer").getByRole("button", { name: "Voice", exact: true });
+      await expect(voice).toBeVisible();
+      expect(await buttons(page)).toEqual(["Attach", "Record a voice message"]);
+      const chip = (await voice.boundingBox())!;
+      const box = (await row(page).boundingBox())!;
+      expect(chip.y + chip.height).toBeLessThanOrEqual(box.y);
+      expect(Math.abs(chip.x - box.x)).toBeLessThanOrEqual(1);
       await shot(page, `idle-${size.name}`);
       await page.getByLabel("Message", { exact: true }).fill("hello");
       await row(page).getByRole("button", { name: "Send", exact: true }).click({ button: "right" });

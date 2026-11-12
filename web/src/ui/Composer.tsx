@@ -585,6 +585,15 @@ export function Composer({
       {term !== undefined && <MentionPicker term={term} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
       {showsCommands && <CommandPicker matches={commandMatches} loading={!chatCommands || chatCommands.loading} active={highlighted} pick={pickCommand} />}
       {attachments.length > 0 && <AttachmentTray attachments={attachments} onRemove={(i) => setAttachments((a) => a.filter((_, j) => j !== i))} />}
+      {/* Voice mode, a chip above the field, leaving the field its width; while a turn runs it is on the working line. */}
+      {!running && !simple && !recording && voiceOn && (
+        <div className="modes composer__modes">
+          <button type="button" className="q-chip composer__voice" onClick={() => store.startVoiceMode(topic)} title="Talk with the agent and hear its replies">
+            <AudioLines size={13} aria-hidden />
+            Voice
+          </button>
+        </div>
+      )}
       <div className="composer__row">
         {recording ? (
           <RecordingBar recorder={recorder} cancelling={cancelling} />
@@ -665,7 +674,6 @@ export function Composer({
                 if (event.key === "Escape" && replyTo) setReplyTo(undefined);
               }}
             />
-            {!running && !simple && <ComposerModes topic={topic} />}
           </>
         )}
         {/* While the turn runs with nothing typed: Stop beside the mic. Once something is typed or attached: Send alone, whose menu queues or stops. */}
