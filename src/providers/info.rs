@@ -175,8 +175,7 @@ pub(crate) fn read(
         provider: provider.to_owned(),
         ..Info::default()
     };
-    let Some(parsed) =
-        Provider::parse(provider).filter(|provider| super::supports_transcripts(*provider))
+    let Some(parsed) = Provider::parse(provider).filter(|provider| provider.has_transcripts())
     else {
         return Ok((info, None));
     };

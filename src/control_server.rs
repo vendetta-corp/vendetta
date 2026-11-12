@@ -1791,7 +1791,7 @@ fn scan_agents(
             continue;
         };
         let Some(provider) = muxscope_protocol::Provider::parse(provider)
-            .filter(|provider| crate::providers::supports_transcripts(*provider))
+            .filter(|provider| provider.has_transcripts())
         else {
             continue;
         };

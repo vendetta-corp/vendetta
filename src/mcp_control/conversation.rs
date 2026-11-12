@@ -187,7 +187,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     let mut tools = result.tools;
     // A Claude session's subagents run apart from its transcript; its
     // Mod tells their calls. Progress never waits on them.
-    if Provider::parse(&provider) == Some(Provider::Claude)
+    if Provider::parse(&provider).is_some_and(Provider::has_mod)
         && let Ok((_, agent)) = control.resolve(&args.id)
         && let Some(identity) = control.agents.get(&args.id)
     {
@@ -444,7 +444,7 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
     }
     // A native bridge ends the turn as Escape does, with or without
     // a terminal; others take Ctrl+C in their pinned pane.
-    if crate::providers::supports_native_interaction(agent.provider) {
+    if agent.provider.has_native_interaction() {
         let start = &control
             .agents
             .get(&args.id)

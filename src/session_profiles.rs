@@ -217,7 +217,7 @@ impl Store {
     ) -> Result<Profile> {
         ensure!(
             muxscope_protocol::Provider::parse(provider)
-                .is_some_and(crate::providers::supports_session_profiles)
+                .is_some_and(muxscope_protocol::Provider::has_session_profiles)
                 && token_valid(token)
                 && crate::providers::safe_session_id(session),
             "Invalid session profile binding identity"

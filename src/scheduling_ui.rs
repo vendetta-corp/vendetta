@@ -578,9 +578,7 @@ impl Manager {
                 "Only resuming one conversation takes a session ID or file".into(),
             ));
         }
-        if f[3] == "reuse"
-            && !Provider::parse(&f[2]).is_some_and(crate::schedule_dispatch::resumable)
-        {
+        if f[3] == "reuse" && !Provider::parse(&f[2]).is_some_and(Provider::has_transcripts) {
             return Err((
                 2,
                 "The same agent each time needs omp, Codex, or Claude Code".into(),
@@ -680,7 +678,7 @@ impl Manager {
             2 => {
                 let reusable: Vec<Provider> = crate::providers::LAUNCHABLE
                     .into_iter()
-                    .filter(|provider| crate::schedule_dispatch::resumable(*provider))
+                    .filter(|provider| provider.has_transcripts())
                     .collect();
                 let choices: &[Provider] = match self.fields[3].as_str() {
                     "new" => &crate::providers::LAUNCHABLE,

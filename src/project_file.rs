@@ -187,7 +187,7 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
         None => crate::harnesses::default_provider(),
     };
     ensure!(
-        crate::schedule_dispatch::resumable(provider),
+        provider.has_transcripts(),
         "{what}: {provider} cannot be declared; use omp, codex, or claude, which Muxscope resumes"
     );
     Ok(provider)

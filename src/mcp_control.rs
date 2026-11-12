@@ -409,7 +409,7 @@ fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<&str>> {
         return Ok(Vec::new());
     };
     ensure!(
-        provider == Provider::Claude,
+        provider.names_at_launch(),
         "Only Claude sessions take a name at launch"
     );
     ensure!(
@@ -1030,7 +1030,7 @@ impl Control {
                 Ok(())
             });
         }
-        if provider != Provider::Claude
+        if !provider.has_mod()
             && let crate::claude_bridge::Naming::From(text) = &named.naming
         {
             let text = muxscope_protocol::sharing::without_sender(text);
@@ -1916,7 +1916,7 @@ impl Control {
             .filter(|pane| !pane.dead)
             .flat_map(|pane| pane.agents.iter().map(move |other| (Some(pane), other)))
             .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
-            .filter(|(_, other)| other.provider == Provider::Claude && Some(other.pid) != except);
+            .filter(|(_, other)| other.provider.has_mod() && Some(other.pid) != except);
         for (pane, other) in others {
             let start = Self::identity(pane, other).start;
             if let Ok(Some((usage, Some(theirs)))) = crate::interactive::read_usage(other, &start)
@@ -2178,7 +2178,7 @@ impl Control {
         {
             return Err(InputBlockReason::QuestionPending);
         }
-        if agent.provider == Provider::Claude
+        if agent.provider.has_mod()
             && !inspection
                 .as_ref()
                 .is_some_and(|inspection| inspection.can_submit == Some(true))
@@ -2187,7 +2187,7 @@ impl Control {
         }
         // Pin the terminal, then repeat identity, foreground and state guards.
         // Native bridges queue text themselves; other agents need a terminal.
-        let native = agent.provider == Provider::Claude
+        let native = agent.provider.has_mod()
             || (!command
                 && inspection
                     .as_ref()
@@ -2284,13 +2284,7 @@ impl Control {
             crate::master_start::project(self.host.socket())? != Some(pane.project()),
             "protected master"
         );
-        ensure!(
-            matches!(
-                agent.provider,
-                Provider::Omp | Provider::Codex | Provider::Claude
-            ),
-            "unsupported provider"
-        );
+        ensure!(agent.provider.has_transcripts(), "unsupported provider");
         ensure!(
             matches!(agent.state, State::Idle | State::Input),
             "agent is not safely idle"
@@ -2325,7 +2319,7 @@ impl Control {
             "native question pending"
         );
         ensure!(
-            agent.provider != Provider::Claude
+            !agent.provider.has_mod()
                 || inspection
                     .as_ref()
                     .is_some_and(|inspection| inspection.can_submit == Some(true)),
@@ -2447,12 +2441,11 @@ impl Control {
         match crate::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
-                    || (inspected.provider == Provider::Claude
-                        && inspection.can_submit != Some(true)) =>
+                    || (inspected.provider.has_mod() && inspection.can_submit != Some(true)) =>
             {
                 return Ok(rejected());
             }
-            Ok(None) if inspected.provider == Provider::Claude => return Ok(rejected()),
+            Ok(None) if inspected.provider.has_mod() => return Ok(rejected()),
             Err(_) => return Ok(rejected()),
             _ => {}
         }

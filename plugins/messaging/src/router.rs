@@ -1256,7 +1256,7 @@ impl State {
                     candidate,
                 }) => ensure!(
                     crate::owner_chat(&self.platform)
-                        && topic.provider == Provider::Omp
+                        && Provider::parse(&topic.provider).is_some_and(Provider::resets_from_chat)
                         && topic.session_known
                         && !topic.closed
                         && !topic.closing
@@ -1269,7 +1269,7 @@ impl State {
                         && bounded(window, 256)
                         && bounded(pane, 256)
                         && muxscope_protocol::key_provider(&topic.process_key)
-                            == Some(Provider::Omp)
+                            .is_some_and(Provider::resets_from_chat)
                         && candidate.as_deref().is_none_or(|key| {
                             bounded(key, 8192)
                                 && key != topic.conversation_key
@@ -4774,7 +4774,10 @@ impl Router {
                     agent.conversation_key == key && agent.project == self.master_project
                 }) || (!self.master_project.is_empty()
                     && self.state.topics[index].project == self.master_project);
-            if targets_master || self.state.topics[index].provider == Provider::Omp {
+            if targets_master
+                || Provider::parse(&self.state.topics[index].provider)
+                    .is_some_and(Provider::resets_from_chat)
+            {
                 if text.trim() != "/new" {
                     self.input_outcome(update, InputOutcome::Rejected)?;
                     bail!("Conversation reset requires /new without arguments");
@@ -4853,7 +4856,7 @@ impl Router {
                 "Initial prompt agent was replaced"
             );
         }
-        if queue && agent.provider != Provider::Omp {
+        if queue && !Provider::parse(&agent.provider).is_some_and(Provider::queues_prompts) {
             return self.rejected_input(
                 update,
                 "/queue is an OMP command. Use it inside a live OMP agent topic; nothing was sent.",
@@ -6203,8 +6206,8 @@ impl Router {
                     && !topic.deleted
                     && !topic.superseded
                     && topic.destination.is_some()
-                    && topic.provider == Provider::Omp
-                    && agent.provider == Provider::Omp
+                    && Provider::parse(&topic.provider).is_some_and(Provider::resets_from_chat)
+                    && Provider::parse(&agent.provider).is_some_and(Provider::resets_from_chat)
                     && topic.process_key == agent.process_key
                     && topic.conversation_key == agent.conversation_key
                     && !agent.session_id.is_empty()
@@ -6214,7 +6217,8 @@ impl Router {
                     && bounded(&agent.tmux_session_id, 256)
                     && bounded(&agent.window, 256)
                     && bounded(&agent.pane, 256)
-                    && muxscope_protocol::key_provider(&agent.process_key) == Some(Provider::Omp)
+                    && muxscope_protocol::key_provider(&agent.process_key)
+                        .is_some_and(Provider::resets_from_chat)
                     // A reset reopens the agent's own host pane; a machine
                     // agent has none.
                     && agent.machine.is_none()
