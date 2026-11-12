@@ -70,3 +70,33 @@ export function glideSpeed(g: Glide, t: number): number {
   if (t >= g.duration) return 0;
   return Math.hypot(g.velocity.x, g.velocity.y) * g.rate ** Math.max(0, t);
 }
+
+/** How much of the view the content keeps filling, across and down, as a glide carries it toward an edge (iOS's `CanvasGlide.kept`). */
+export const GLIDE_KEPT = 0.5;
+
+/**
+ * How far the view may move each way before the content (`shown`, in viewport
+ * pixels) fills less than `GLIDE_KEPT` of the viewport across or down, or, when
+ * it is smaller than that, before any of it leaves the view: iOS's `CanvasGlide.room`.
+ */
+export function glideRoom(shown: { x: number; y: number; w: number; h: number }, viewport: { w: number; h: number }): { left: number; right: number; up: number; down: number } {
+  const across = Math.min(shown.w, viewport.w * GLIDE_KEPT);
+  const down = Math.min(shown.h, viewport.h * GLIDE_KEPT);
+  return {
+    left: Math.max(0, shown.x + shown.w - across),
+    right: Math.max(0, viewport.w - across - shown.x),
+    up: Math.max(0, shown.y + shown.h - down),
+    down: Math.max(0, viewport.h - down - shown.y),
+  };
+}
+
+/**
+ * A velocity (pixels per millisecond) slowed so the glide it starts stops
+ * before the content leaves the view, each direction on its own, as iOS does:
+ * a glide from speed `v` goes at most `v / -ln(rate)`.
+ */
+export function boundedVelocity(at: Point, room: { left: number; right: number; up: number; down: number }, rate = DECELERATION): Point {
+  const decay = -Math.log(rate);
+  const cap = (v: number, space: number) => Math.sign(v) * Math.min(Math.abs(v), Math.max(0, space) * decay + STOP_SPEED);
+  return { x: cap(at.x, at.x > 0 ? room.right : room.left), y: cap(at.y, at.y > 0 ? room.down : room.up) };
+}

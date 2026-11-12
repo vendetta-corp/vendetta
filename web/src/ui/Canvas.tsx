@@ -3,7 +3,7 @@
 // a tree under the Master's, lines from each agent to those it launched, and
 // the overview's lists beside it. The owner pans, zooms, drags windows and
 // frames (saved on the server), and prompts the selected window.
-import { CalendarClock, Check, Clock, History, Maximize, MessageSquareText, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, SquareArrowOutUpRight, Undo2, WandSparkles } from "lucide-react";
+import { CalendarClock, Check, CircleX, Clock, History, Maximize, MessageSquareText, Minus, MoreHorizontal, PanelRightOpen, Plus, Redo2, RotateCcw, Undo2, WandSparkles } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CELL_H,
@@ -24,6 +24,8 @@ import {
   LAYOUT_WAIT_MS,
   ZOOM_STEP,
   anchorMoved,
+  atMostZoom,
+  between,
   cellDelta,
   centreOn,
   change,
@@ -45,8 +47,10 @@ import {
   pollOrder,
   positions,
   projectColor,
+  reading,
   record,
   redo,
+  toBoard,
   toScreen,
   treeLines,
   undo,
@@ -54,9 +58,10 @@ import {
   windowFrameState,
   withMoves,
   zoomAt,
+  zoomedBy,
 } from "../kit/canvas";
 import { SharedMark } from "./Sharing";
-import { type Glide, MIN_SPEED, type Sample, glide, glideOffset, glideSpeed, keep, velocity } from "../kit/inertia";
+import { type Glide, MIN_SPEED, type Sample, boundedVelocity, glide, glideOffset, glideRoom, glideSpeed, keep, velocity } from "../kit/inertia";
 import { type AgentMachine, type Message, type Topic, inFlight, machineDown, stateLabel } from "../kit/models";
 import { belowButton, menuKey } from "../kit/press";
 import { PALETTES, type Screen, type TermPalette, fontFor, runStyle } from "../kit/screen";
@@ -238,6 +243,21 @@ type MenuRequest = { key: string; at: Point };
 /** The ⋯ button of a window that has an actions menu. */
 const menuButton = (element: Element | null | undefined) => element?.closest("[data-window]")?.querySelector<HTMLElement>(".canvas-window__more") ?? undefined;
 
+/** Room kept at the board's bottom for its toolbar when fitting or bringing a window close (iOS's 64 pt). */
+const TOOLBAR_ROOM = 64;
+/** What Fit All keeps clear around the windows (iOS's 16 pt). */
+const FIT_PADDING = 16;
+/** How long an animated camera move takes. */
+const FLIGHT_MS = 300;
+/** A second tap within this long, and 30 px, is a double tap (iOS's 0.4 s). */
+const DOUBLE_TAP_MS = 400;
+/** Two fingers down and up within this long, barely moving, are a tap. */
+const TWO_FINGER_TAP_MS = 300;
+/** How long a mouse click waits for a second click before it brings its window close. */
+const DOUBLE_CLICK_MS = 250;
+/** Whether the board kept everything in view when it was left, for coming back from a chat. */
+let boardFitting = true;
+
 function Board({ canvas }: { canvas: Canvas }) {
   const viewport = useRef<HTMLDivElement>(null);
   const board = useRef<HTMLDivElement>(null);
@@ -249,6 +269,15 @@ function Board({ canvas }: { canvas: Canvas }) {
   const exited = useApp((s) => s.canvasExited);
   // Back from a chat, the board is as it was; otherwise a view the owner made is kept for this browser, or everything shows.
   const [view, setViewState] = useState<View | undefined>(() => store.canvasView ?? readLocal<View | undefined>("canvasView", undefined));
+  /**
+   * Until the owner moves the board, it keeps everything in view, as on iOS:
+   * it fits again when its content or width changes. A view the owner made
+   * (kept for this browser) is theirs until Fit All.
+   */
+  const fitting = useRef(store.canvasView ? boardFitting : !view);
+  /** A selection a menu, a drag, or coming back from a chat made: the board does not move for it. */
+  const still = useRef(!!store.canvasSelected);
+  useEffect(() => () => void (boardFitting = fitting.current), []);
   const [selected, setSelected] = useState<string | undefined>(() => store.canvasSelected);
   useEffect(() => {
     store.canvasView = view;
@@ -366,7 +395,10 @@ function Board({ canvas }: { canvas: Canvas }) {
   }, []);
   const startGlide = useCallback(
     (at: Point) => {
-      const g = glide(at);
+      // It stops before the board's content leaves the view, as on iOS.
+      const { canvas, view, size } = latest.current;
+      const content = contentBounds(canvas);
+      const g = glide(content && view ? boundedVelocity(at, glideRoom(toScreen(view, content), size)) : at);
       if (!g || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const start = performance.now();
       let gone: Point = { x: 0, y: 0 };
@@ -381,13 +413,42 @@ function Board({ canvas }: { canvas: Canvas }) {
     },
     [moveView],
   );
-  /** Moves the view as the owner asks, which stops a glide. */
+  // Animated moves: a tap bringing a window close, a double tap, two fingers' tap, as iOS flies its camera.
+  const flight = useRef<{ frame: number; target: View }>(undefined);
+  const stopFlight = useCallback(() => {
+    if (!flight.current) return;
+    cancelAnimationFrame(flight.current.frame);
+    flight.current = undefined;
+  }, []);
+  /**
+   * Moves the view to `target` over 0.3 s, easing out, keeping the board point
+   * under `anchor` on a straight course; a gesture or a button stops it where it is.
+   */
+  const fly = useCallback(
+    (target: View, anchor: Point) => {
+      stopFlight();
+      stopGlide();
+      const from = latest.current.view;
+      if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) return moveView(target, false);
+      const start = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - start) / FLIGHT_MS);
+        moveView(between(from, target, anchor, 1 - (1 - t) ** 3), false);
+        flight.current = t < 1 ? { frame: requestAnimationFrame(step), target } : undefined;
+      };
+      flight.current = { frame: requestAnimationFrame(step), target };
+    },
+    [moveView, stopFlight, stopGlide],
+  );
+  /** Moves the view as the owner asks, which stops a glide or a flight, and ends keeping everything in view. */
   const setView = useCallback(
     (next: View | ((view: View) => View), keep = true) => {
       stopGlide();
+      stopFlight();
+      if (keep) fitting.current = false;
       moveView(next, keep);
     },
-    [stopGlide, moveView],
+    [stopGlide, stopFlight, moveView],
   );
   // Two fingers zoom around the point between them and pan with it, as on iOS.
   const pinching = usePinch(viewport, ({ scale, at, by }) => {
@@ -404,13 +465,17 @@ function Board({ canvas }: { canvas: Canvas }) {
     if (!el) return;
     let before = false;
     const down = (event: PointerEvent) => {
+      // A second press stops a click's zoom still waiting for a double click.
+      clearTimeout(clickZoom.current);
+      clickZoom.current = undefined;
       before = caught.current;
       // The toolbar, the minimap, and the prompt act as ever; only the board's own presses just catch it.
       caught.current = stopGlide() && !(event.target as Element).closest(".canvas__overlay");
     };
     // Its click presses nothing, and a double click it begins or ends opens nothing; the keyboard's clicks are the owner's.
     const swallow = (event: MouseEvent) => {
-      if (event.detail && (caught.current || (event.type === "dblclick" && before))) {
+      // A finger's double tap zooms; it never opens a chat or a project.
+      if (event.detail && (caught.current || (event.type === "dblclick" && (before || touching.current)))) {
         event.stopPropagation();
         event.preventDefault();
       }
@@ -426,19 +491,171 @@ function Board({ canvas }: { canvas: Canvas }) {
     };
   }, [stopGlide]);
 
-  const fitAll = useCallback(
-    (keep = true) => {
-      const { canvas, size } = latest.current;
-      const content = contentBounds(canvas);
-      if (!size.w || !size.h) return;
-      setView(content ? fit(content, size) : centreOn({ x: 0, y: 0 }, size, 1), keep);
-    },
-    [setView],
-  );
-  // Fitted to the board as it shows, laid out, before it is drawn.
+  /** The view that shows every window, above the toolbar. */
+  const fitView = useCallback((): View | undefined => {
+    const { canvas, size } = latest.current;
+    if (!size.w || size.h <= TOOLBAR_ROOM) return undefined;
+    const room = { w: size.w, h: size.h - TOOLBAR_ROOM };
+    const content = contentBounds(canvas);
+    return content ? fit(content, room, FIT_PADDING) : centreOn({ x: 0, y: 0 }, room, 1);
+  }, []);
+  /** Shows every window and keeps them in view until the owner moves the board; the view kept for this browser goes. */
+  const fitAll = useCallback(() => {
+    const next = fitView();
+    if (!next) return;
+    stopGlide();
+    stopFlight();
+    fitting.current = true;
+    writeLocal("canvasView", undefined);
+    moveView(next, false);
+  }, [fitView, stopGlide, stopFlight, moveView]);
+  // Fitted as it shows, laid out, before it is drawn; and again whenever its content or width changes while it keeps everything in view.
+  const bounds = contentBounds(canvas);
+  const boundsKey = bounds ? `${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}` : "";
+  const sized = useRef(size);
   useLayoutEffect(() => {
-    if (!view && shows && size.w && size.h) fitAll(false);
-  }, [view, shows, size, fitAll]);
+    const before = sized.current;
+    sized.current = size;
+    if (!shows || !size.w || !size.h) return;
+    if (focusing.current) return focusOn(focusing.current);
+    if (!view || (fitting.current && (size.w !== before.w || !latest.current.selected))) return fitAll();
+    // Shorter, as when the prompt box docks: the selected window moves up into view.
+    if (size.h < before.h) reveal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shows, size.w, size.h]);
+  useLayoutEffect(() => {
+    if (shows && view && fitting.current && !flight.current) fitAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boundsKey]);
+
+  /** The window being brought close once the prompt box has made room. */
+  const focusing = useRef<string>(undefined);
+  /** Brings a window close enough to read, above the toolbar: as wide as the area, its top in view (iOS's `CanvasCamera.reading`). */
+  const focusOn = useCallback(
+    (key: string) => {
+      focusing.current = undefined;
+      const { canvas, size } = latest.current;
+      const w = canvas.windows.find((x) => x.key === key);
+      if (!w || !size.w || size.h <= TOOLBAR_ROOM) return;
+      const area = { x: 0, y: 0, w: size.w, h: size.h - TOOLBAR_ROOM };
+      fly(reading(pixels(w), area), { x: area.w / 2, y: area.h / 2 });
+    },
+    [fly],
+  );
+  /**
+   * Selects a tapped or clicked window and brings it close to read. With the
+   * prompt box already up, at once; else once it has docked and made the board
+   * shorter, or after a moment if the board's size never changes.
+   */
+  /** A mouse click's zoom, held back for a double click's second press, which opens the chat or the menu instead. */
+  const clickZoom = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const select = useCallback(
+    (key: string, mouse = false) => {
+      still.current = false;
+      const promptShows = !!latest.current.selected;
+      setSelected(key);
+      fitting.current = false;
+      const bring = () => {
+        if (promptShows || latest.current.selected !== key) return focusOn(key);
+        focusing.current = key;
+        setTimeout(() => {
+          if (focusing.current === key) focusOn(key);
+        }, 350);
+      };
+      clearTimeout(clickZoom.current);
+      if (!mouse) return bring();
+      // The prompt box docks at once; the window comes close unless a second press follows.
+      clickZoom.current = setTimeout(() => {
+        clickZoom.current = undefined;
+        if (latest.current.selected === key) focusOn(key);
+      }, DOUBLE_CLICK_MS);
+    },
+    [focusOn],
+  );
+
+  const deselect = useCallback(() => {
+    focusing.current = undefined;
+    setSelected(undefined);
+  }, []);
+  /** Pans the selected window up into view when the docked prompt box covers it, keeping its title bar on screen. */
+  const reveal = useCallback(() => {
+    if (still.current) return;
+    const { canvas, view, size, selected } = latest.current;
+    const w = selected ? canvas.windows.find((x) => x.key === selected) : undefined;
+    if (!view || !w || flight.current) return;
+    const rect = toScreen(view, pixels(w));
+    const bottom = size.h - TOOLBAR_ROOM;
+    if (rect.y + rect.h <= bottom) return;
+    const lift = Math.min(rect.y + rect.h - bottom, Math.max(0, rect.y - 8));
+    if (lift > 0) moveView((v) => ({ ...v, y: v.y - lift }), false);
+  }, [moveView]);
+  /** Twice as close where the finger is, from where a move under way lands; at the closest, back to everything. */
+  const zoomIn = useCallback(
+    (at: Point) => {
+      const current = latest.current.view;
+      if (!current) return;
+      focusing.current = undefined;
+      const base = flight.current?.target ?? current;
+      if (atMostZoom(base)) {
+        const all = fitView();
+        if (!all) return;
+        fitting.current = true;
+        writeLocal("canvasView", undefined);
+        return fly(all, { x: latest.current.size.w / 2, y: latest.current.size.h / 2 });
+      }
+      fitting.current = false;
+      fly(zoomedBy(base, 2, toBoard(current, at), at), at);
+    },
+    [fitView, fly],
+  );
+  /** Half as close around two fingers' midpoint. */
+  const zoomOut = useCallback(
+    (at: Point) => {
+      const current = latest.current.view;
+      if (!current) return;
+      focusing.current = undefined;
+      fitting.current = false;
+      fly(zoomedBy(flight.current?.target ?? current, 0.5, toBoard(current, at), at), at);
+    },
+    [fly],
+  );
+  // Two fingers tapped together, not pinched, zoom out, as on iOS.
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    let tap: { t: number; points: Point[]; moved: number } | undefined;
+    const points = (event: TouchEvent) => [...event.touches].map((t) => ({ x: t.clientX, y: t.clientY }));
+    const start = (event: TouchEvent) => {
+      if (event.touches.length === 2 && !tap) tap = { t: event.timeStamp, points: points(event), moved: 0 };
+      else if (event.touches.length > 2) tap = undefined;
+    };
+    const move = (event: TouchEvent) => {
+      if (!tap || event.touches.length !== 2) return;
+      const now = points(event);
+      tap.moved = Math.max(tap.moved, ...now.map((p, i) => Math.hypot(p.x - tap!.points[i].x, p.y - tap!.points[i].y)));
+    };
+    const end = (event: TouchEvent) => {
+      if (!tap || event.touches.length) return;
+      const done = tap;
+      tap = undefined;
+      if (event.timeStamp - done.t > TWO_FINGER_TAP_MS || done.moved > 12 || !latest.current.shows) return;
+      const rect = el.getBoundingClientRect();
+      zoomOut({ x: (done.points[0].x + done.points[1].x) / 2 - rect.left, y: (done.points[0].y + done.points[1].y) / 2 - rect.top });
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: true });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", () => void (tap = undefined));
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+    };
+  }, [zoomOut]);
+  /** The last finger tap on the board, for a double tap. */
+  const lastTap = useRef<{ t: number; x: number; y: number }>(undefined);
+  /** Whether the last press was a finger's: its double tap zooms, and opens nothing. */
+  const touching = useRef(false);
 
   /** How far, in board pixels, the view has panned with the board laid out anew, so a minimap drag carries on from there. */
   const [panned, setPanned] = useState<Point>({ x: 0, y: 0 });
@@ -451,6 +668,8 @@ function Board({ canvas }: { canvas: Canvas }) {
     const before = laidOutAs.current;
     laidOutAs.current = canvas;
     const { view, size, selected, shows } = latest.current;
+    // While it keeps everything in view, it fits again instead.
+    if (fitting.current) return;
     const by = view && shows ? anchorMoved(view, before, canvas, size, selected) : undefined;
     if (!by) return;
     moveView((v) => panWith(v, by), false);
@@ -509,6 +728,8 @@ function Board({ canvas }: { canvas: Canvas }) {
 
   /** Selects a window and opens its actions menu at a point on screen, as its ⋯ button would. */
   const openMenu = useCallback((key: string, at: Point) => {
+    // The menu opens where it was asked: the board stays still beneath it, even as the prompt box docks.
+    still.current = true;
     setSelected(key);
     setMenu({ key, at });
   }, []);
@@ -536,7 +757,14 @@ function Board({ canvas }: { canvas: Canvas }) {
           setDrag(undefined);
           if (!moved && stopped) return;
           if (!moved) click?.();
-          if (selecting) setSelected(selecting);
+          if (selecting) {
+            // A window dragged is selected where it was dropped: the view stays as the owner left it.
+            if (moved) {
+              still.current = true;
+              setSelected(selecting);
+            }
+            else if (!tapTwice(event)) select(selecting, event.pointerType === "mouse");
+          }
           const d = cellDelta(dx, dy, zoom);
           if (!moved || (!d.x && !d.y)) return;
           const set = new Set(keys);
@@ -545,7 +773,7 @@ function Board({ canvas }: { canvas: Canvas }) {
         hold: menuFor ? (at) => openMenu(menuFor, at) : held,
       });
     },
-    [commit, openMenu],
+    [commit, openMenu, select],
   );
   const grabWindow = useCallback((event: React.PointerEvent, key: string) => grab(event, [key], { selecting: key }), [grab]);
   /** A frame's colors, chosen from its header: a right-click or a held press opens them. */
@@ -581,7 +809,25 @@ function Board({ canvas }: { canvas: Canvas }) {
    * selects that window or none, and a press held anywhere on a window opens
    * its menu.
    */
+  /**
+   * A finger's second tap within 0.4 s and 30 px of its first zooms in 2× there,
+   * as on iOS; whether this press was that second tap.
+   */
+  const tapTwice = (event: React.PointerEvent): boolean => {
+    if (event.pointerType !== "touch") return false;
+    const rect = viewport.current!.getBoundingClientRect();
+    const at = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const last = lastTap.current;
+    if (last && event.timeStamp - last.t < DOUBLE_TAP_MS && Math.hypot(at.x - last.x, at.y - last.y) < 30) {
+      lastTap.current = undefined;
+      zoomIn(at);
+      return true;
+    }
+    lastTap.current = { t: event.timeStamp, ...at };
+    return false;
+  };
   const onPointerDown = (event: React.PointerEvent) => {
+    touching.current = event.pointerType === "touch";
     // A second finger pinches; the first one's press stops panning meanwhile.
     if (event.button !== 0 || !event.isPrimary || !view || !shows || !within(event)) return;
     const target = event.target as HTMLElement;
@@ -606,7 +852,10 @@ function Board({ canvas }: { canvas: Canvas }) {
         if (pinched || pinching.current) return;
         if (moved) {
           if (glides && e.type === "pointerup") startGlide(velocity(keep(samples, { t: e.timeStamp, x: dx, y: dy })));
-        } else if (!stopped) setSelected(key);
+        } else if (!stopped && !tapTwice(event)) {
+          if (key) select(key, event.pointerType === "mouse");
+          else deselect();
+        }
       },
       hold: key && menuButton(target) ? (at) => openMenu(key, at) : undefined,
     });
@@ -656,11 +905,11 @@ function Board({ canvas }: { canvas: Canvas }) {
         if (!button) return;
         event.preventDefault();
         openMenu(selected, belowButton(button.getBoundingClientRect()));
-      } else if (event.key === "Escape" && latest.current.selected) setSelected(undefined);
+      } else if (event.key === "Escape" && latest.current.selected) deselect();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [undoMove, redoMove, openMenu]);
+  }, [undoMove, redoMove, openMenu, deselect]);
 
   // The screens of the windows in view, about once a second, while windows show their terminals.
   useEffect(() => {
@@ -693,6 +942,7 @@ function Board({ canvas }: { canvas: Canvas }) {
   } as React.CSSProperties;
 
   return (
+    <div className="canvas__area">
     <div className="canvas__viewport" ref={viewport} style={style} data-loading={shows ? undefined : ""} onPointerDown={onPointerDown}>
       <div className="canvas__board" ref={board} style={view ? ({ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`, "--px": 1 / view.zoom } as React.CSSProperties) : { visibility: "hidden" }}>
         <Frames frames={shown.frames} dark={dark} />
@@ -728,10 +978,9 @@ function Board({ canvas }: { canvas: Canvas }) {
           </div>
         )
       )}
-      {selectedWindow && view && shows && <Prompt key={selectedWindow.key} window={selectedWindow} rect={toScreen(view, pixels(selectedWindow))} size={size} onConfirm={setConfirm} />}
       {view && shows && (
         <>
-          <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} exited={exited} onExited={(on) => store.setCanvasExited(on)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={() => fitAll()} onTidy={() => setConfirm({ title: "Tidy the board?", message: "Lays every window out again in its project’s frame, for every app. Undo puts them back.", confirm: "Tidy", onConfirm: () => void tidy() })} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
+          <Toolbar mode={mode} onMode={(next) => store.setCanvasMode(next)} exited={exited} onExited={(on) => store.setCanvasExited(on)} zoom={view.zoom} onZoom={zoomBy} onReset={() => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1))} onFit={fitAll} onTidy={() => setConfirm({ title: "Tidy the board?", message: "Lays every window out again in its project’s frame, for every app. Undo puts them back.", confirm: "Tidy", onConfirm: () => void tidy() })} tidying={tidying} onUndo={undoMove} onRedo={redoMove} canUndo={moves.done.length > 0} canRedo={moves.undone.length > 0} empty={!live.size} />
           <Minimap canvas={shown} view={view} size={size} dark={dark} panned={panned} onCentre={(point) => setView((v) => centreOn(point, size, v.zoom))} />
         </>
       )}
@@ -739,6 +988,9 @@ function Board({ canvas }: { canvas: Canvas }) {
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
       {noteMenu && <Menu items={[{ label: "Open schedule", icon: <CalendarClock size={15} />, onSelect: () => openSchedule(noteMenu.id) }]} at={noteMenu.at} onClose={closeNoteMenu} />}
       {colors && <ColorMenu frame={canvas.frames.find((f) => f.project === colors.project)} at={colors.at} dark={dark} onClose={closeColors} />}
+    </div>
+    {/* Docked under the board, as on iOS: the board gets shorter and the selected window moves up into view. */}
+    {selectedWindow && view && shows && <Prompt key={selectedWindow.key} window={selectedWindow} onConfirm={setConfirm} onClose={deselect} onOpen={open} />}
     </div>
   );
 }
@@ -1171,8 +1423,13 @@ function PeekBody({ window: w, machine }: { window: CanvasWindow; machine?: Agen
 
 // MARK: The prompt
 
-/** The selected window's prompt box, just below it on screen; it sends the way the chat does. */
-function Prompt({ window: w, rect, size, onConfirm }: { window: CanvasWindow; rect: Rect; size: Size; onConfirm: (confirmation: Confirmation) => void }) {
+/**
+ * The selected window's prompt box, docked under the board as on iOS: its
+ * picture, name and marks, its state and project with its team tags, how its
+ * last message from here went, Open, its actions, and ✕; then the composer,
+ * which sends the way the chat does.
+ */
+function Prompt({ window: w, onConfirm, onClose, onOpen }: { window: CanvasWindow; onConfirm: (confirmation: Confirmation) => void; onClose: () => void; onOpen: (w: CanvasWindow) => void }) {
   const topic = useApp((s) => (w.topic ? s.view.topics[w.topic] : undefined));
   // An ended conversation resumes from here, when history has it, as from its window's menu.
   const entry = useApp((s) => (w.exited ? s.history?.find((e) => e.exited && e.conversationKey === w.conversation_key) : undefined));
@@ -1181,31 +1438,42 @@ function Prompt({ window: w, rect, size, onConfirm }: { window: CanvasWindow; re
   const sent = useApp((s) => (w.topic ? lastSent(s.state.messages[w.topic], opened.current) : undefined));
   const noReply = useCallback(() => {}, []);
   const clearPending = useCallback(() => {}, []);
-  const width = Math.min(Math.max(rect.w, 380), 620, size.w - 32);
-  const left = Math.max(16, Math.min(rect.x, size.w - width - 16));
-  // Below the window while it fits above the toolbar, else held just over the toolbar.
-  const below = rect.y + rect.h + 10;
-  const position = below + 150 < size.h - 72 ? { top: Math.max(16, below) } : { bottom: 72 };
-  const name = topic?.master ? "Master" : w.title;
+  const name = topic?.master ? "Master" : topic?.title ?? w.title;
+  const state = topic && topic.state !== "exited" && !w.exited ? topic.state : w.state;
+  const kept = topic ? topic.kept : !!w.kept;
+  const machine = topic ? topic.machine : w.machine;
   return (
-    <div className="canvas__overlay canvas-prompt" style={{ left, width, ...position }} role="group" aria-label={`Prompt ${name}`}>
+    <div className="canvas-prompt" role="group" aria-label={`Prompt ${name}`}>
       <div className="canvas-prompt__head">
-        <span className="canvas-prompt__to">
-          To <strong>{name}</strong>
-          <TeamTags topic={w.topic} className="canvas-prompt__tag" />
-          {topic && <span className="muted"> · {stateLabel[topic.state]}</span>}
-        </span>
-        {sent && (
-          <span className="canvas-prompt__sent">
-            <DeliveryMark message={sent} />
-            {sent.delivery === "delivered" || sent.delivery === "accepted" ? "Sent" : null}
+        <Avatar name={name} state={state} master={topic?.master} avatar={topic?.avatar} size={30} dim={machineDown(machine)} />
+        <div className="canvas-prompt__who">
+          <span className="canvas-prompt__name">
+            <strong>{name}</strong>
+            {topic?.muted && <MutedMark />}
+            {kept && <KeptMark />}
+            <MachineMark machine={machine} named={false} />
           </span>
+          <span className="canvas-prompt__meta small muted">
+            <TeamTags topic={w.topic} part="manager" className="canvas-prompt__tag" />
+            <span>{[w.exited ? "Ended" : stateLabel[state], w.project].filter(Boolean).join(" · ")}</span>
+            <TeamTags topic={w.topic} part="member" className="canvas-prompt__tag" />
+            {sent && (
+              <>
+                <span aria-hidden>·</span>
+                <DeliveryMark message={sent} />
+              </>
+            )}
+          </span>
+        </div>
+        {topic && (
+          <>
+            <Button size="sm" variant="secondary" onClick={() => onOpen(w)} label="Open chat">
+              Open
+            </Button>
+            <PromptActions topic={topic} title={name} onConfirm={onConfirm} onOpen={() => onOpen(w)} />
+          </>
         )}
-        {w.topic && (
-          <a className="canvas-prompt__open" href={`#/topic/${encodeURIComponent(w.topic)}`}>
-            Open chat <SquareArrowOutUpRight size={12} aria-hidden />
-          </a>
-        )}
+        <Button size="sm" variant="ghost" label="Deselect" icon={<CircleX size={18} />} onClick={onClose} />
       </div>
       {w.exited ? (
         <div className="canvas-prompt__ended">
@@ -1222,6 +1490,17 @@ function Prompt({ window: w, rect, size, onConfirm }: { window: CanvasWindow; re
         <p className="canvas-prompt__none muted small">{w.topic ? "This agent has exited." : "This agent has no chat yet, so it can’t take a prompt from here."}</p>
       )}
     </div>
+  );
+}
+
+/** The prompt box's ⋯: the selected chat's actions, as its window's menu has them. */
+function PromptActions({ topic, title, onConfirm, onOpen }: { topic: Topic; title: string; onConfirm: (c: Confirmation) => void; onOpen: () => void }) {
+  const actions = useChatActions(topic, title, onConfirm, { interrupt: true, open: onOpen });
+  return (
+    <>
+      {actions.more("canvas-prompt__more")}
+      {actions.layers}
+    </>
   );
 }
 

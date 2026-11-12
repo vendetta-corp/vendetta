@@ -80,7 +80,7 @@ test("a window shows its whole exchange: a long reply is never cut, its window g
   await page.getByRole("radio", { name: "Terminal", exact: true }).click();
   await expect.poll(() => reads.length).toBeGreaterThan(count);
   expect(reads.at(-1)!.sizes).toBeUndefined();
-  await expect.poll(async () => Math.round((await checkout.boundingBox())!.height - (await photos.boundingBox())!.height)).toBe(0);
+  await expect.poll(async () => Math.round((await checkout.boundingBox())!.height - (await photos.boundingBox())!.height) || 0).toBe(0);
 });
 
 /** One frame of the page as drawn: when, whether the board shows and its loader, where the board is, and where its windows are and how tall. */

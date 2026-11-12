@@ -182,3 +182,32 @@ export async function launched(): Promise<Record<string, unknown>[]> {
 }
 
 export const projectRow = (page: Page, name: string) => page.locator(".sidebar .project-row").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${name.replace(".", "\\.")}$`) }) });
+
+/** Waits for the board's camera to stop moving, as after a window is brought close to read. */
+export async function settled(page: Page) {
+  let last = "";
+  await expect
+    .poll(async () => {
+      const now = await page.locator(".canvas__board").evaluate((board) => (board as HTMLElement).style.transform);
+      const still = !!now && now === last;
+      last = now;
+      return still;
+    }, { intervals: [150] })
+    .toBe(true);
+}
+
+/** A point on the board's viewport with nothing on it: no window, frame header, note, or control. */
+export async function emptySpot(page: Page): Promise<{ x: number; y: number }> {
+  const spot = await page.locator(".canvas__viewport").evaluate((viewport) => {
+    const r = viewport.getBoundingClientRect();
+    for (let y = r.top + 30; y < r.bottom - 90; y += 23) {
+      for (let x = r.left + 20; x < r.right - 20; x += 31) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && viewport.contains(hit) && !hit.closest("[data-window], [data-handle], .canvas__overlay, .canvas-note, .canvas-label, button, a")) return { x, y };
+      }
+    }
+    return undefined;
+  });
+  expect(spot).toBeTruthy();
+  return spot!;
+}

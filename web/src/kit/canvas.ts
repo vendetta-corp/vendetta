@@ -281,6 +281,61 @@ export function zoomAt(view: View, at: Point, zoom: number): View {
   return { x: at.x - (at.x - view.x) * ratio, y: at.y - (at.y - view.y) * ratio, zoom: next };
 }
 
+/** What a window brought close to read keeps clear at the visible area's edges, in pixels (iOS's `readingMargin`). */
+export const READING_MARGIN = 16;
+/**
+ * The most a window brought close to read is enlarged. iOS lays a window's chat
+ * at a phone's reading width and allows 1.25× of that; here a window's chat is
+ * laid at the window's own width, so its text reads at its own size at 1.
+ */
+export const READING_MOST = 1;
+
+/**
+ * The view that brings `rect` (board pixels) close enough to read in `area`
+ * (viewport pixels), as iOS's `CanvasCamera.reading`: as wide as the area less
+ * its margins, never above `READING_MOST`; centred across, and down when it
+ * fits, else with its top at the top, to read on by panning.
+ */
+export function reading(rect: Rect, area: Rect): View {
+  const zoom = clampZoom(Math.min(READING_MOST, Math.max(1, area.w - 2 * READING_MARGIN) / Math.max(1, rect.w)));
+  const midX = area.x + area.w / 2;
+  const midY = area.y + area.h / 2;
+  const y = rect.h * zoom <= area.h - 2 * READING_MARGIN ? midY - (rect.y + rect.h / 2) * zoom : area.y + READING_MARGIN - rect.y * zoom;
+  return { x: midX - (rect.x + rect.w / 2) * zoom, y, zoom };
+}
+
+/** This view's zoom times `factor`, clamped, with the board point `kept` at the viewport point `at`: as a double tap zooms where the finger is. */
+export function zoomedBy(view: View, factor: number, kept: Point, at: Point): View {
+  const zoom = clampZoom(view.zoom * factor);
+  return { x: at.x - kept.x * zoom, y: at.y - kept.y * zoom, zoom };
+}
+
+/** Whether it is as close as the board goes. */
+export function atMostZoom(view: View): boolean {
+  return view.zoom >= MAX_ZOOM - 1e-9;
+}
+
+/**
+ * The view `progress` (0 to 1) of the way from one to another, as an animation
+ * shows it (iOS's `CanvasCamera.between`): the zoom changes evenly in scale,
+ * and the board point under `anchor` goes straight from where it was to where
+ * it lands, so a zoom about a point keeps that point still.
+ */
+export function between(from: View, to: View, anchor: Point, progress: number): View {
+  const t = Math.min(1, Math.max(0, progress));
+  if (t >= 1) return to;
+  const zoom = from.zoom * (to.zoom / from.zoom) ** t;
+  const start = toBoard(from, anchor);
+  const end = toBoard(to, anchor);
+  const kept = { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
+  return { x: anchor.x - kept.x * zoom, y: anchor.y - kept.y * zoom, zoom };
+}
+
+/** Whether two views differ by less than a pixel and a hair of zoom. */
+export function sameView(a: View | undefined, b: View | undefined): boolean {
+  return !!a && !!b && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.zoom - b.zoom) < 1e-6;
+}
+
 /** The board point under a viewport point. */
 export function toBoard(view: View, at: Point): Point {
   return { x: (at.x - view.x) / view.zoom, y: (at.y - view.y) / view.zoom };
