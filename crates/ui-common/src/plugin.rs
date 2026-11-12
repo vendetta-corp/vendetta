@@ -90,6 +90,16 @@ impl Feed {
         self.dirty
     }
 
+    /// Read the agents again on the next [`Feed::agents`], as for a new view.
+    pub fn refresh(&mut self) {
+        self.dirty = true;
+    }
+
+    /// The control connection, for calls beyond the agents.
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
     pub fn closed(&self) -> bool {
         self.client.closed()
     }

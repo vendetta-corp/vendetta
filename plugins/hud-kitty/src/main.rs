@@ -1,5 +1,6 @@
 mod config;
 mod desktop;
+mod toggle;
 mod view;
 
 use anyhow::{Result, ensure};
@@ -19,8 +20,6 @@ use std::{
 };
 use view::{Display, Row};
 
-/// Toggled by `muxscope hud-kitty start|stop|toggle`.
-const ENABLED: &str = "@muxscope-hud-kitty-enabled";
 const TICK: Duration = Duration::from_millis(200);
 const CONTROL: Duration = Duration::from_secs(1);
 
@@ -40,6 +39,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Toggle(toggle::Command),
     /// Draw the contents of an owned desktop panel.
     #[command(hide = true)]
     View {
@@ -64,13 +65,11 @@ fn run() -> Result<()> {
             parent,
             parent_start,
         }) => view::view(&data, parent, &parent_start),
+        Some(Command::Toggle(command)) => {
+            toggle::command(&config::load(cli.config.as_deref())?, command)
+        }
         None => serve(cli.config.as_deref()),
     }
-}
-
-fn enabled(tmux: &Tmux) -> bool {
-    tmux.call(&["show-options", "-gqv", ENABLED])
-        .is_ok_and(|value| value.trim() == "1")
 }
 
 /// A running panel for one tmux server lifetime. Dropping it closes the panel
@@ -114,7 +113,7 @@ impl Active {
         })
     }
 
-    /// The desktop that `muxscope hud-kitty start` recorded from a local terminal;
+    /// The desktop that `muxscope-hud-kitty start` recorded from a local terminal;
     /// otherwise the one this process's own environment resolves.
     fn connection(&mut self) -> Result<Connection> {
         if self.connection_read.elapsed() >= CONTROL {
@@ -179,6 +178,10 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
     let mut loaded = config::load(explicit)?;
     let tmux = Tmux::new(&loaded.socket);
     let mut feed = Feed::connect("hud-kitty")?;
+    feed.client().call(
+        "set_actions",
+        serde_json::json!({ "actions": toggle::actions(&program()?) }),
+    )?;
     let mut active: Option<Active> = None;
     let mut checked = Instant::now() - CONTROL;
     let heartbeat = muxscope_protocol::Heartbeat::new("HUD", Duration::from_secs(120));
@@ -193,9 +196,13 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
                 );
                 loaded = next;
             }
-            let wanted = loaded.hud.enabled && enabled(&tmux);
+            let wanted = loaded.hud.enabled && toggle::enabled(&tmux);
             match (wanted, active.is_some()) {
-                (true, false) => active = Active::open(&tmux),
+                (true, false) => {
+                    // A panel opened again lists the agents afresh.
+                    feed.refresh();
+                    active = Active::open(&tmux);
+                }
                 (false, true) => active = None,
                 _ => {}
             }
@@ -207,4 +214,13 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// This program, which the actions run.
+fn program() -> Result<String> {
+    let program = std::env::current_exe()?.to_string_lossy().into_owned();
+    // A replaced binary's /proc link names the file that was there.
+    Ok(program
+        .strip_suffix(" (deleted)")
+        .map_or(program.clone(), str::to_owned))
 }

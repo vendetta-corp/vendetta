@@ -12,7 +12,7 @@ plugin can ask but never decide.
 |---|---|---|---|
 | `messaging` | Telegram, Discord, and the endpoint the iPhone and web apps connect to | `[plugins.messaging]` and a `telegram`, `discord`, or `app` table | [Messaging](messaging.md), [apps](apps.md) |
 | `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Muxscope app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
-| `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
+| `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope-hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
 | `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
 | `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Muxscope and its plugins offer by name | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
