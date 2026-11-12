@@ -28,8 +28,9 @@ info['CFBundleIdentifier'] = app_id.removeprefix(team + '.')
 plistlib.dump(info, open(sys.argv[2], 'wb'), fmt=plistlib.FMT_BINARY)
 entitlements = {'application-identifier': app_id, 'com.apple.developer.team-identifier': team,
                 'get-task-allow': profile.get('get-task-allow', False), 'keychain-access-groups': [app_id]}
-if 'aps-environment' in profile:
-    entitlements['aps-environment'] = profile['aps-environment']
+for key in ('aps-environment', 'beta-reports-active'):
+    if key in profile:
+        entitlements[key] = profile[key]
 plistlib.dump(entitlements, open(sys.argv[3], 'wb'))
 print(f"Signing as {info['CFBundleIdentifier']} for team {team}")
 EOF
