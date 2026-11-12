@@ -1,6 +1,7 @@
 //! What keys, pastes, and mouse events do in the tree, and the actions they start.
 
 use super::*;
+use muxscope_protocol::rpc::teams::{AssignAgents, KeepAgents, MuteAgents, ReleaseAgents};
 
 /// What the loop does after an event.
 pub(super) enum Flow {
@@ -1691,24 +1692,24 @@ fn assign_team(
     let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
     std::thread::spawn(move || {
-        let keys: Vec<&str> = members.iter().map(|member| member.key.as_str()).collect();
+        let keys: Vec<String> = members.iter().map(|member| member.key.clone()).collect();
         let result = crate::server::shared(&socket)
             .and_then(|server| {
-                server.call(
-                    "assign_agents",
-                    serde_json::json!({"manager": manager.key, "members": keys}),
-                )
+                server.request(&AssignAgents {
+                    manager: Some(manager.key.clone()),
+                    members: keys,
+                })
             })
             .map(|value| {
-                let joined = value["members"].as_array().map_or(0, Vec::len);
+                let joined = value.members.len();
                 let notice = match joined {
                     0 => format!("The tagged agents were already {}'s team.", manager.name),
                     1 => format!("{} now manages 1 more agent.", manager.name),
                     n => format!("{} now manages {n} more agents.", manager.name),
                 };
-                let warning = value["notice_error"]
-                    .as_str()
-                    .filter(|_| value["notified"] != true)
+                let warning = value
+                    .notice_error
+                    .filter(|_| !value.notified)
                     .map(|reason| format!("It was not told: {reason}."));
                 (notice, warning)
             })
@@ -1730,20 +1731,12 @@ fn mute_agents(
     std::thread::spawn(move || {
         let result = crate::server::shared(&socket)
             .and_then(|server| {
-                server.call(
-                    "mute_agents",
-                    serde_json::json!({"agents": keys, "muted": muted}),
-                )
+                server.request(&MuteAgents {
+                    agents: keys,
+                    muted,
+                })
             })
-            .map(|value| {
-                let agents = value["agents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|key| key.as_str().map(str::to_owned))
-                    .collect();
-                (agents, value["muted"] == true)
-            })
+            .map(|value| (value.agents, value.muted))
             .map_err(|error| format!("Mute failed: {error:#}"));
         let _ = sender.send(result);
     });
@@ -1759,21 +1752,8 @@ fn keep_agents(
     let socket = socket.to_path_buf();
     std::thread::spawn(move || {
         let result = crate::server::shared(&socket)
-            .and_then(|server| {
-                server.call(
-                    "keep_agents",
-                    serde_json::json!({"agents": keys, "kept": kept}),
-                )
-            })
-            .map(|value| {
-                let agents = value["agents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|key| key.as_str().map(str::to_owned))
-                    .collect();
-                (agents, value["kept"] == true)
-            })
+            .and_then(|server| server.request(&KeepAgents { agents: keys, kept }))
+            .map(|value| (value.agents, value.kept))
             .map_err(|error| format!("Keep failed: {error:#}"));
         let _ = sender.send(result);
     });
@@ -1784,13 +1764,12 @@ fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Recei
     let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
     std::thread::spawn(move || {
-        let keys: Vec<&str> = agents.iter().map(|agent| agent.key.as_str()).collect();
+        let keys: Vec<String> = agents.iter().map(|agent| agent.key.clone()).collect();
         let result = crate::server::shared(&socket)
-            .and_then(|server| server.call("release_agents", serde_json::json!({"agents": keys})))
+            .and_then(|server| server.request(&ReleaseAgents { agents: keys }))
             .map(|value| {
-                let count = |name: &str| value[name].as_array().map_or(0, Vec::len);
                 let plural = |n: usize| if n == 1 { "" } else { "s" };
-                let (released, dismissed) = (count("released"), count("dismissed"));
+                let (released, dismissed) = (value.released.len(), value.dismissed.len());
                 let mut parts = Vec::new();
                 if dismissed > 0 {
                     parts.push(format!("Dissolved {dismissed} team{}", plural(dismissed)));
@@ -1804,9 +1783,9 @@ fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Recei
                     ));
                 }
                 let notice = format!("{}.", parts.join("; "));
-                let warning = value["notice_error"]
-                    .as_str()
-                    .filter(|_| value["notified"] != true)
+                let warning = value
+                    .notice_error
+                    .filter(|_| !value.notified)
                     .map(|reason| format!("A manager was not told: {reason}."));
                 (notice, warning)
             })

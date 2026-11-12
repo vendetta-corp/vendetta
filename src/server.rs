@@ -34,6 +34,14 @@ impl Server {
         self.0.call(method, params)
     }
 
+    /// Call a typed core method ([`muxscope_protocol::rpc`]), never retried here.
+    pub(crate) fn request<R: muxscope_protocol::rpc::Request>(
+        &self,
+        request: &R,
+    ) -> Result<R::Reply> {
+        self.0.request(request)
+    }
+
     pub(crate) fn closed(&self) -> bool {
         self.0.closed()
     }

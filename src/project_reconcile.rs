@@ -948,7 +948,9 @@ impl Reconciler {
                         })
                     {
                         let (control, _) = self.control()?;
-                        let _ = control.call("release_agents", json!({"agents": [key]}));
+                        let _ = control.request(&muxscope_protocol::rpc::teams::ReleaseAgents {
+                            agents: vec![key.clone()],
+                        });
                     }
                 }
                 _ => {}
@@ -1231,15 +1233,16 @@ fn await_agent(
 /// The one seam to teams: puts `member` in `manager`'s team and mutes it, as
 /// an agent a manager starts; a sub-manager joins as any member does.
 pub(crate) fn place_in_team(control: &mut Control, manager: &str, member: &str) -> Result<()> {
-    let assigned = control.call(
-        "assign_agents",
-        json!({"manager": manager, "members": [member]}),
-    )?;
-    if assigned["members"]
-        .as_array()
-        .is_some_and(|joined| !joined.is_empty())
-    {
-        control.call("mute_agents", json!({"agents": [member], "muted": true}))?;
+    use muxscope_protocol::rpc::teams::{AssignAgents, MuteAgents};
+    let assigned = control.request(&AssignAgents {
+        manager: Some(manager.to_owned()),
+        members: vec![member.to_owned()],
+    })?;
+    if !assigned.members.is_empty() {
+        control.request(&MuteAgents {
+            agents: vec![member.to_owned()],
+            muted: true,
+        })?;
     }
     Ok(())
 }

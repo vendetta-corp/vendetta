@@ -1,6 +1,9 @@
 //! Managers and their teams, mutes, and kept conversations.
 
 use super::*;
+use muxscope_protocol::rpc::teams::{
+    AssignAgents, DeleteMember, KeepAgents, MuteAgents, ReleaseAgents, SetTeamChoice, Team,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("teams", teams),
@@ -26,7 +29,7 @@ fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> 
 }
 
 fn team(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: TeamOf = serde_json::from_value(arguments)?;
+    let args: Team = serde_json::from_value(arguments)?;
     let manager = match args.manager {
         Some(key) => key,
         None => control
@@ -66,7 +69,7 @@ fn set_team_choice(control: &mut Control, _name: &str, arguments: Value) -> Resu
 }
 
 fn assign_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Assign = serde_json::from_value(arguments)?;
+    let args: AssignAgents = serde_json::from_value(arguments)?;
     let caller = control.launcher();
     let manager = match args.manager {
         Some(key) => key,
@@ -78,13 +81,13 @@ fn assign_agents(control: &mut Control, _name: &str, arguments: Value) -> Result
 }
 
 fn release_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Release = serde_json::from_value(arguments)?;
+    let args: ReleaseAgents = serde_json::from_value(arguments)?;
     let caller = control.launcher();
     control.release(&args.agents, caller.as_deref())
 }
 
 fn mute_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Mute = serde_json::from_value(arguments)?;
+    let args: MuteAgents = serde_json::from_value(arguments)?;
     control.mute(&args.agents, args.muted)
 }
 
@@ -94,59 +97,6 @@ fn delete_member(control: &mut Control, _name: &str, arguments: Value) -> Result
 }
 
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Keep = serde_json::from_value(arguments)?;
+    let args: KeepAgents = serde_json::from_value(arguments)?;
     control.keep(&args.agents, args.kept)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetTeamChoice {
-    /// The manager's conversation; the calling agent when omitted.
-    manager: Option<String>,
-    /// The configured default when omitted.
-    provider: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TeamOf {
-    /// The manager's conversation; the calling agent when omitted.
-    manager: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Assign {
-    /// The manager's conversation; the calling agent when omitted.
-    manager: Option<String>,
-    members: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Release {
-    agents: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeleteMember {
-    /// The member's conversation_key or process_key.
-    agent: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Mute {
-    agents: Vec<String>,
-    muted: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Keep {
-    agents: Vec<String>,
-    kept: bool,
 }

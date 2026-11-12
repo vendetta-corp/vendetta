@@ -1,0 +1,33 @@
+//! The worker's methods as types (docs/protocol.md): each request names its
+//! method and what it answers. The worker reads a request strictly, refusing a
+//! field it does not know; a client reads an answer leniently, so a field it
+//! cannot read, from a worker of another build, is left out.
+
+pub mod teams;
+
+use anyhow::Result;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+/// One worker method's arguments.
+pub trait Request: Serialize {
+    /// The method's name on the control socket.
+    const METHOD: &'static str;
+    /// What it answers: a typed reply, or [`Value`] where callers read it as JSON.
+    type Reply: DeserializeOwned;
+
+    /// The arguments as the control socket carries them.
+    fn params(&self) -> Result<Value> {
+        Ok(serde_json::to_value(self)?)
+    }
+}
+
+/// A field a client cannot read is left out, as its default.
+pub fn lenient<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let value = <Value as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}

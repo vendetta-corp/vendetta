@@ -6,6 +6,7 @@ use crate::app_devices::Store;
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use muxscope_protocol::rpc::teams::{KeepAgents, MuteAgents, Teams};
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},
@@ -404,7 +405,7 @@ fn watch_teams(shared: Arc<Shared>) -> Result<()> {
                 if read {
                     let Some(Ok(listed)) = events
                         .as_ref()
-                        .map(|client| client.call_timeout("teams", json!({}), CALL_TIMEOUT))
+                        .map(|client| client.request_timeout(&Teams {}, CALL_TIMEOUT))
                     else {
                         events = None;
                         continue;
@@ -1863,30 +1864,33 @@ fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
 }
 
 /// The worker's `mute_agents` for the conversation behind a chat.
-fn mute_args(shared: &Shared, args: &Value) -> Result<Value> {
+fn mute_args(shared: &Shared, args: &Value) -> Result<MuteAgents> {
     let topic = args["topic"].as_str().context("Missing chat")?;
     let muted = args["muted"].as_bool().context("Missing muted")?;
     let conversation = chat_binding(shared, topic)
         .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
         .context("That chat has no agent to mute")?;
-    Ok(json!({"agents": [conversation], "muted": muted}))
+    Ok(MuteAgents {
+        agents: vec![conversation],
+        muted,
+    })
 }
 
 /// Mutes or unmutes the agent behind a chat. The router hears of it from the
 /// worker, and every device gets the chat's `topic` event from there.
-fn mute(shared: &Shared, arguments: Value) -> Result<Value> {
-    let reply = client(shared)?.call_timeout("mute_agents", arguments, CALL_TIMEOUT)?;
-    let conversation = reply["agents"][0]
-        .as_str()
-        .context("Invalid mute receipt")?
-        .to_owned();
-    let muted = reply["muted"].as_bool().context("Invalid mute receipt")?;
-    Ok(json!({"conversation_key": conversation, "muted": muted}))
+fn mute(shared: &Shared, arguments: MuteAgents) -> Result<Value> {
+    let reply = client(shared)?.request_timeout(&arguments, CALL_TIMEOUT)?;
+    let conversation = reply
+        .agents
+        .into_iter()
+        .next()
+        .context("Invalid mute receipt")?;
+    Ok(json!({"conversation_key": conversation, "muted": reply.muted}))
 }
 
 /// The worker's `keep_agents` for the conversation behind a chat, or one
 /// `history` lists.
-fn keep_args(shared: &Shared, args: &Value) -> Result<Value> {
+fn keep_args(shared: &Shared, args: &Value) -> Result<KeepAgents> {
     let kept = args["kept"].as_bool().context("Missing kept")?;
     let conversation = match args["topic"].as_str() {
         Some(topic) => chat_binding(shared, topic)
@@ -1898,20 +1902,23 @@ fn keep_args(shared: &Shared, args: &Value) -> Result<Value> {
             .context("Missing chat")?
             .to_owned(),
     };
-    Ok(json!({"agents": [conversation], "kept": kept}))
+    Ok(KeepAgents {
+        agents: vec![conversation],
+        kept,
+    })
 }
 
 /// Keeps a conversation from auto-delete, or no longer. The router hears of
 /// it from the worker, and every device gets the chat's `topic` event from
 /// there.
-fn keep(shared: &Shared, arguments: Value) -> Result<Value> {
-    let reply = client(shared)?.call_timeout("keep_agents", arguments, CALL_TIMEOUT)?;
-    let conversation = reply["agents"][0]
-        .as_str()
-        .context("Invalid keep receipt")?
-        .to_owned();
-    let kept = reply["kept"].as_bool().context("Invalid keep receipt")?;
-    Ok(json!({"conversation_key": conversation, "kept": kept}))
+fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
+    let reply = client(shared)?.request_timeout(&arguments, CALL_TIMEOUT)?;
+    let conversation = reply
+        .agents
+        .into_iter()
+        .next()
+        .context("Invalid keep receipt")?;
+    Ok(json!({"conversation_key": conversation, "kept": reply.kept}))
 }
 
 /// The conversations behind app chats, in order, for the team actions.
