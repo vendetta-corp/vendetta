@@ -827,6 +827,9 @@ fn load_newest(dir: &Path, now: i64, journals: usize) -> Vec<Entry> {
         .iter()
         .flat_map(|entries| entries.iter().rev().cloned())
         .filter(|entry| entry.updated_ms >= now - MAX_AGE_MS)
+        // Without its start time an observation names no process; its
+        // process's own records hold the conversation.
+        .filter(|entry| !entry.process_start.is_empty())
         .filter(|entry| !removed.contains(&entry.agent_key()))
         .collect();
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
@@ -1174,12 +1177,17 @@ fn refresh_journals(
 }
 
 pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry> {
+    // A process whose start time cannot be read has exited since the scan:
+    // it is no live agent, and an identity without its start names nothing.
     let entry = |pane: Option<&Pane>, agent: &crate::codex::Agent| {
         let process_start = crate::codex::process_start(agent.pid);
+        if process_start.is_empty() {
+            return None;
+        }
         let session_profile_id = crate::providers::supports_session_profiles(agent.provider)
             .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
             .flatten();
-        Entry {
+        Some(Entry {
             boot: boot_id().to_owned(),
             server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),
             managed: pane.is_some_and(|pane| pane.managed_project.is_some()),
@@ -1215,12 +1223,16 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             tab: pane
                 .map(|pane| format!("{}: {}", pane.window_index, pane.window_name))
                 .unwrap_or_default(),
-        }
+        })
     };
     let mut entries: Vec<_> = ranked_agents(panes, usize::MAX)
         .into_iter()
-        .map(|item| entry(Some(item.pane), item.agent))
-        .chain(unplaced.iter().map(|found| entry(None, &found.agent)))
+        .filter_map(|item| entry(Some(item.pane), item.agent))
+        .chain(
+            unplaced
+                .iter()
+                .filter_map(|found| entry(None, &found.agent)),
+        )
         .collect();
     fn key(entry: &Entry) -> muxscope_ui_common::rank::Key<'_> {
         muxscope_ui_common::rank::Key {
@@ -1238,6 +1250,51 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
 mod tests {
     use super::*;
     use muxscope_protocol::Provider;
+
+    #[test]
+    fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let found = Discovered::outside_tmux(crate::codex::Agent {
+            provider: Provider::Claude,
+            title: String::new(),
+            pid: u32::MAX,
+            session_id: "gone".into(),
+            state: State::Unknown,
+            question_pending: false,
+            detail: "Native Claude integration is unavailable".into(),
+            updated_ms: 1,
+            source: "hook".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+        });
+        let now = chrono::Utc::now().timestamp_millis();
+        assert!(refresh_from(dir.path(), &[], &[found], 10, now).is_empty());
+        assert!(load(dir.path(), now).is_empty());
+    }
+
+    #[test]
+    fn an_observation_without_a_start_time_never_stands_for_its_conversation() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut exact = entry();
+        exact.state = State::Unknown;
+        append(dir.path(), "observed", &exact).unwrap();
+        // The same moment observed again once the process had gone, its
+        // journal newer.
+        let mut startless = exact.clone();
+        startless.process_start.clear();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        append(dir.path(), "observed", &startless).unwrap();
+        let listed = refresh_from(dir.path(), &[], &[], 10, exact.updated_ms);
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].exited);
+        assert_eq!(listed[0].process_start, "99");
+        let notifications = dir.path().join("notifications");
+        fs::create_dir(&notifications).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&notifications, fs::Permissions::from_mode(0o700)).unwrap();
+        let entries = [(listed[0].clone(), Vec::new())];
+        let requests = crate::lifecycle::prepare(&notifications, &entries).unwrap();
+        assert_eq!(requests.len(), 1);
+    }
 
     #[test]
     fn agents_outside_tmux_are_live_history_entries() {

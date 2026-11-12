@@ -448,6 +448,29 @@ def main():
             print('PASS a manager deletes its idle member, stopping it and removing its '
                   'conversation and team place; others, outsiders, and kept ones refuse')
 
+            # A member whose process exited as the history observed it: that observation
+            # read no start time, and its journal is the newest. The member reads exited
+            # with its process's whole identity, and its manager deletes it.
+            third_key = third['conversation_key']
+            os.kill(third['pid'], 9)
+            wait_for(lambda: third['pid'] not in agents(), 'The killed member is still listed')
+            observed = hooks / 'history' / f"observed-omp-{third['pid']}-{third['process_key'].rsplit(':', 1)[1]}.json"
+            startless = json.loads(observed.read_text())[-1]
+            startless['process_start'] = ''
+            time.sleep(0.05)
+            (hooks / 'history' / f"observed-omp-{third['pid']}-.json").write_text(json.dumps([startless]))
+            member = wait_for(lambda: next((m for m in rpc.call('team', {'manager': lead})['members']
+                                            if m['conversation_key'] == third_key and m.get('exited')),
+                                           None), 'The exited member did not read exited')
+            assert member['process_key'] == third['process_key'], member
+            deleted = run_as_manager('delete', third_key)
+            assert deleted['deleted'] is True, deleted
+            wait_for(lambda: third_key not in {entry['conversation_key'] for entry in
+                                               rpc.call('list_history', {'limit': 50})['entries']},
+                     'The exited member is still in the history')
+            print('PASS an observation with no start time never stands for an exited member, '
+                  'which its manager deletes')
+
             # No request: the brief names nothing, and the first prompt the owner sends does.
             bare = rpc.call('create_agent', {
                 'provider': 'omp', 'cwd': str(workdir), 'project': 'work', 'manager': True}, timeout=90)
