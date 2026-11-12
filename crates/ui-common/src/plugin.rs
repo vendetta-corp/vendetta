@@ -107,13 +107,10 @@ impl Feed {
     /// The live agents, rebuilt from the core. An error leaves the feed dirty
     /// so the next tick retries.
     pub fn agents(&mut self) -> Result<Vec<AgentInfo>> {
-        let listing = self.client.call("list_agents", serde_json::json!({}))?;
+        let listing = self
+            .client
+            .request(&muxscope_protocol::rpc::agents::ListAgents {})?;
         self.dirty = false;
-        Ok(listing["agents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|agent| serde_json::from_value(agent.clone()).ok())
-            .collect())
+        Ok(listing.agents)
     }
 }

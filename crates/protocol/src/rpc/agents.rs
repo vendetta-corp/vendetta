@@ -6,9 +6,35 @@ use crate::{Profile, State};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// The live agents.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListAgents {}
+
+impl Request for ListAgents {
+    const METHOD: &'static str = "list_agents";
+    type Reply = AgentList;
+}
+
+/// The live agents, each an entry this client can read; one it cannot, from
+/// a worker of another build or an unknown provider, is left out.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AgentList {
+    #[serde(default, deserialize_with = "readable")]
+    pub agents: Vec<crate::AgentInfo>,
+}
+
+fn readable<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<crate::AgentInfo>, D::Error> {
+    let entries = Vec::<Value>::deserialize(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
+}
+
 requests! {
-    /// The live agents.
-    ListAgents = "list_agents" {};
     /// What creating an agent offers: providers, models, and efforts.
     LaunchOptions = "launch_options" {};
     ListTmuxSessions = "list_tmux_sessions" {};
@@ -217,6 +243,26 @@ impl Request for ListHistory {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_listing_keeps_the_entries_it_can_read() {
+        let list: AgentList = serde_json::from_value(json!({"agents": [
+            {"provider": "claude", "pid": 1, "id": "a", "managed": false,
+                "shares": "odd", "machine": {"name": "m", "state": "later"}},
+            {"provider": "unknown", "pid": 2},
+            {"provider": "codex", "pid": 3, "declared": {"folder": 1}},
+        ]}))
+        .unwrap();
+        assert_eq!(list.agents.len(), 2);
+        let first = &list.agents[0];
+        assert!(!first.managed && first.shares.is_empty());
+        assert_eq!(
+            first.machine.as_ref().unwrap().state,
+            crate::MachineState::Unreachable
+        );
+        let second = &list.agents[1];
+        assert!(second.managed && second.declared.is_none());
+    }
 
     #[test]
     fn requests_carry_the_fields_the_worker_reads() {
