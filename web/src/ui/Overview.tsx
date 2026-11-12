@@ -9,7 +9,7 @@ import { type OverviewAgent, type OverviewMessage, type OverviewProject, ago, he
 import { type AppStore, store, useApp } from "../model/store";
 import type * as Wire from "../kit/wire";
 import { Button, ChatMark, type Confirmation, ConfirmDialog, DeclaredMark, DeletesIn, Empty, KeptMark, MachineMark, MutedMark, ProjectBar, ProviderIcon, SectionLabel, SkeletonRows, StateDot, StateGlyph, TeamTags, cx, stateTone } from "./common";
-import { resumeConfirmation, useChatActions } from "./Sidebar";
+import { resumeConfirmation, useChatActions } from "./chatActions";
 
 export const PROVIDERS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
 
