@@ -58,6 +58,7 @@ mod project_reconcile;
 mod prompts;
 mod providers;
 mod relay;
+mod remote;
 mod schedule_dispatch;
 mod scheduling;
 mod scheduling_ui;
