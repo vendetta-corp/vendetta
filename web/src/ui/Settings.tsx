@@ -2,7 +2,7 @@
 import { Bell, BellOff, BellRing, Brain, Check, FoldVertical, Layers, Link2, Palette, Monitor, Moon, RotateCw, Server, SlidersHorizontal, Sun, Unlink, Volume2, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
-import { pairing, parsePairingLink, sameOriginServer } from "../kit/support";
+import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ConnectionsPanel } from "./Connections";
@@ -18,34 +18,40 @@ function deviceName(): string {
 export function Pairing() {
   const error = useApp((s) => s.pairingError);
   const link = useApp((s) => s.link);
-  const [server, setServer] = useState(() => sameOriginServer(location));
-  const [code, setCode] = useState("");
-  const [paste, setPaste] = useState("");
-  /** The form whose pairing is underway. */
-  const [busy, setBusy] = useState<"link" | "code" | null>(null);
+  const here = sameOriginServer(location);
   // Served from a Muxscope endpoint, the page is its own server: only the code is asked.
   const servedHere = location.protocol === "https:" || location.protocol === "http:";
+  const [server, setServer] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
   const [otherServer, setOtherServer] = useState(!servedHere);
   useEffect(() => {
-    if (error) setBusy(null);
+    if (error) setBusy(false);
   }, [error]);
-  useEffect(() => {
-    // A pairing link opened in the browser: muxscope://pair?… pasted, or ?pair=… in the address.
-    const params = new URLSearchParams(location.search);
-    const fromUrl = params.get("pair");
-    const parsed = fromUrl ? parsePairingLink(fromUrl) : undefined;
-    if (parsed) {
-      setServer(parsed.url);
-      setCode(parsed.code);
-      if (parsed.url !== sameOriginServer(location)) setOtherServer(true);
+  const pair = (target: PairingLink | undefined) => {
+    if (!target) {
+      store.pairingError = "That isn’t a Muxscope pairing code.";
+      store.changed();
+      return;
     }
-  }, []);
-  const manual = pairing(server, code);
-  const pair = (target = manual, via: "link" | "code" = "code") => {
-    if (!target) return;
-    setBusy(via);
+    setBusy(true);
     store.pair(target.url, target.code, deviceName());
   };
+  useEffect(() => {
+    // A pairing link opened in the browser (?pair=muxscope://pair?…) pairs at once, as on iOS.
+    // The address drops it first, so a second render or a reload never spends the code again.
+    const params = new URLSearchParams(location.search);
+    const fromUrl = params.get("pair");
+    if (!fromUrl) return;
+    params.delete("pair");
+    const rest = params.toString();
+    history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
+    const parsed = parsePairingLink(fromUrl);
+    if (parsed) pair(parsed);
+    else setCode(fromUrl);
+  }, []);
+  const entered = enteredPairing(code, otherServer ? server : "", servedHere ? here : undefined);
+  const hostHere = servedHere ? location.host : undefined;
   return (
     <main className="pairing">
       <div className="pairing__card">
@@ -64,45 +70,24 @@ export function Pairing() {
           className="form"
           onSubmit={(e) => {
             e.preventDefault();
-            const parsed = parsePairingLink(paste);
-            if (parsed) pair(parsed, "link");
-            else store.pairingError = "That isn’t a Muxscope pairing link.";
-            store.changed();
+            pair(entered);
           }}
         >
           <label className="field">
-            <span className="field__label">Pairing link</span>
-            <span className="input-row">
-              <input value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="muxscope://pair?url=…&code=…" spellCheck={false} autoComplete="off" />
-              <Button type="submit" variant="primary" icon={<Link2 size={16} />} disabled={!paste.trim() || !!busy} busy={busy === "link" && link.kind !== "refused"}>
-                Pair
-              </Button>
-            </span>
-          </label>
-        </form>
-        <p className="pairing__or muted small">or enter it</p>
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            pair();
-          }}
-        >
-          <label className="field">
-            <span className="field__label">Pairing code</span>
+            <span className="field__label">Pairing code or link</span>
             <input className="mono" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCDE-FGHJK-LMNPQ-RSTUV" spellCheck={false} autoComplete="one-time-code" />
           </label>
           {otherServer ? (
             <label className="field">
               <span className="field__label">Server</span>
-              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="wss://muxscope.tailnet.ts.net/v1" spellCheck={false} autoComplete="url" inputMode="url" />
+              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="Server, e.g. muxscope.tailnet.ts.net" spellCheck={false} autoComplete="url" inputMode="url" />
             </label>
           ) : (
             <Button size="sm" variant="ghost" className="pairing__other" onClick={() => setOtherServer(true)}>
-              Another server…
+              {hostHere ? `Another server… (now ${hostHere})` : "Another server…"}
             </Button>
           )}
-          <Button type="submit" variant="primary" disabled={!manual || !!busy} busy={busy === "code" && link.kind !== "refused"}>
+          <Button type="submit" variant="primary" icon={<Link2 size={16} />} disabled={!code.trim() || busy} busy={busy && link.kind !== "refused"}>
             Pair
           </Button>
         </form>

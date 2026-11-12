@@ -46,6 +46,15 @@ export function pairing(server: string, code: string): PairingLink | undefined {
   return url && normalized.length === 20 ? { url, code: normalized } : undefined;
 }
 
+/** What the owner entered by hand: a whole pairing link in the code field (it carries its
+ * server), else the code with the server typed under "Another server", else with `last`. */
+export function enteredPairing(code: string, server: string, last: string | undefined): PairingLink | undefined {
+  const link = parsePairingLink(code);
+  if (link) return link;
+  if (server.trim()) return pairing(server, code);
+  return last ? pairing(last, code) : undefined;
+}
+
 /** The endpoint on this page's own origin, where the messaging plugin serves the app. */
 export function sameOriginServer(location: Location): string {
   return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1`;

@@ -6,7 +6,7 @@ import { type Message, currentTool, displayed, foldingResponses, fromWire, fromW
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
-import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, deletionTargets, launchedChat, launchesSeeing, pairing, parseDeletionPlan, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
+import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, deletionTargets, enteredPairing, launchedChat, launchesSeeing, pairing, parseDeletionPlan, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention, typingMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -409,6 +409,16 @@ describe("messages", () => {
     expect(rows.map((row) => row.id)).toEqual(["1", "responses-2~0", "3", "4", "responses-5"]);
     expect(rowMessages(rows[1]).map((m) => m.text)).toEqual(["First look", "Then a fix"]);
     expect(latestLine({ ...live, text: "Reading the **logs**\n\n> Checking `cache` keys\n>\n" })).toBe("Checking cache keys");
+  });
+
+  it("takes a pairing link or a code in one field, as iOS does", () => {
+    const link = "muxscope://pair?url=wss://a.example.ts.net/v1&code=ABCDE-FGHJK-LMNPQ-RSTUV";
+    expect(enteredPairing(link, "", undefined)).toEqual({ url: "wss://a.example.ts.net/v1", code: "ABCDEFGHJKLMNPQRSTUV" });
+    expect(enteredPairing(link, "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://a.example.ts.net/v1");
+    expect(enteredPairing("abcde fghjk lmnpq rstuv", "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://b.example.ts.net/v1");
+    expect(enteredPairing("abcde fghjk lmnpq rstuv", "", "wss://c.example.ts.net/v1")?.url).toBe("wss://c.example.ts.net/v1");
+    expect(enteredPairing("abcde fghjk lmnpq rstuv", "", undefined)).toBeUndefined();
+    expect(enteredPairing("short", "", "wss://c.example.ts.net/v1")).toBeUndefined();
   });
 
   it("parses pairing links", () => {
