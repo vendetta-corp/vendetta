@@ -13,6 +13,7 @@ pub mod process;
 mod provider;
 mod questions;
 pub mod reference;
+pub mod rpc;
 pub mod services;
 mod session;
 pub mod sharing;

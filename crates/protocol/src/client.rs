@@ -166,6 +166,21 @@ impl Client {
         self.call_inner(method, params, Some(timeout))
     }
 
+    /// Calls a typed worker method ([`crate::rpc`]).
+    pub fn request<R: crate::rpc::Request>(&self, request: &R) -> Result<R::Reply> {
+        let reply = self.call_inner(R::METHOD, request.params()?, None)?;
+        Ok(serde_json::from_value(reply)?)
+    }
+
+    pub fn request_timeout<R: crate::rpc::Request>(
+        &self,
+        request: &R,
+        timeout: Duration,
+    ) -> Result<R::Reply> {
+        let reply = self.call_inner(R::METHOD, request.params()?, Some(timeout))?;
+        Ok(serde_json::from_value(reply)?)
+    }
+
     fn call_inner(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value> {
         let id = self.shared.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();

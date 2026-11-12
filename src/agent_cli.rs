@@ -4,6 +4,12 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use muxscope_protocol::rpc::{
+    Request,
+    teams::{
+        AssignAgents, DeleteMember, KeepAgents, MuteAgents, ReleaseAgents, SetTeamChoice, Team,
+    },
+};
 use muxscope_protocol::{Client, reference};
 use serde_json::{Map, Value, json};
 use std::io::Read;
@@ -633,7 +639,9 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             let manager = manager
                 .map(|manager| conversation(client, &manager))
                 .transpose()?;
-            let team = client.call("team", object([("manager", json!(manager))]))?;
+            let team = client.request(&Team {
+                manager: manager.clone(),
+            })?;
             let provider =
                 provider.unwrap_or_else(|| crate::harnesses::default_provider().to_string());
             let current = &team["choices"][&provider];
@@ -647,60 +655,51 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             }
             // A part not named stays as it is; "default" clears it.
             let part = |given: Option<String>, name: &str| match given.as_deref() {
-                Some("default") => Value::Null,
-                Some(_) => json!(given),
-                None => current[name].clone(),
+                Some("default") => None,
+                Some(_) => given,
+                None => current[name].as_str().map(str::to_owned),
             };
-            (
-                "set_team_choice",
-                object([
-                    ("manager", json!(manager)),
-                    ("provider", json!(provider)),
-                    ("model", part(model, "model")),
-                    ("effort", part(effort, "effort")),
-                ]),
-            )
+            typed(SetTeamChoice {
+                manager,
+                provider: Some(provider),
+                model: part(model, "model"),
+                effort: part(effort, "effort"),
+            })?
         }
-        Command::Team { manager } => (
-            "team",
-            object([(
-                "manager",
-                json!(
-                    manager
-                        .map(|manager| conversation(client, &manager))
-                        .transpose()?
-                ),
-            )]),
-        ),
-        Command::Adopt { agents } => (
-            "assign_agents",
-            json!({"members": conversations(client, &agents)?}),
-        ),
-        Command::Assign { manager, agents } => (
-            "assign_agents",
-            json!({"manager": conversation(client, &manager)?,
-                "members": conversations(client, &agents)?}),
-        ),
-        Command::Release { agents } => (
-            "release_agents",
-            json!({"agents": conversations(client, &agents)?}),
-        ),
+        Command::Team { manager } => typed(Team {
+            manager: manager
+                .map(|manager| conversation(client, &manager))
+                .transpose()?,
+        })?,
+        Command::Adopt { agents } => typed(AssignAgents {
+            manager: None,
+            members: conversations(client, &agents)?,
+        })?,
+        Command::Assign { manager, agents } => typed(AssignAgents {
+            manager: Some(conversation(client, &manager)?),
+            members: conversations(client, &agents)?,
+        })?,
+        Command::Release { agents } => typed(ReleaseAgents {
+            agents: conversations(client, &agents)?,
+        })?,
         Command::Notify => ("notify_reply", json!({})),
-        Command::Mute { agents } => (
-            "mute_agents",
-            json!({"agents": conversations(client, &agents)?, "muted": true}),
-        ),
-        Command::Unmute { agents } => (
-            "mute_agents",
-            json!({"agents": conversations(client, &agents)?, "muted": false}),
-        ),
-        Command::Keep { agents } => ("keep_agents", json!({"agents": agents, "kept": true})),
-        Command::Unkeep { agents } => ("keep_agents", json!({"agents": agents, "kept": false})),
+        Command::Mute { agents } => typed(MuteAgents {
+            agents: conversations(client, &agents)?,
+            muted: true,
+        })?,
+        Command::Unmute { agents } => typed(MuteAgents {
+            agents: conversations(client, &agents)?,
+            muted: false,
+        })?,
+        Command::Keep { agents } => typed(KeepAgents { agents, kept: true })?,
+        Command::Unkeep { agents } => typed(KeepAgents {
+            agents,
+            kept: false,
+        })?,
         Command::AutoDelete { dry_run: _ } => ("auto_delete_plan", json!({})),
-        Command::Delete { agent } => (
-            "delete_member",
-            json!({"agent": conversation(client, &agent)?}),
-        ),
+        Command::Delete { agent } => typed(DeleteMember {
+            agent: conversation(client, &agent)?,
+        })?,
         Command::Options => ("launch_options", json!({})),
         Command::Resume { conversation } => (
             "resume_agent",
@@ -795,6 +794,11 @@ fn with_links(value: &mut Value, conversation: Option<&str>) {
         message["link"] = json!(reference::link(&hash, Some(&anchor)));
         message["anchor"] = json!(anchor);
     }
+}
+
+/// A typed request as this command's method and arguments.
+fn typed<R: Request>(request: R) -> Result<(&'static str, Value)> {
+    Ok((R::METHOD, request.params()?))
 }
 
 /// An object of the fields that are not null: the core takes absent

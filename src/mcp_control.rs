@@ -1451,7 +1451,12 @@ impl Control {
             }
         }
         crate::mutes::update(|mutes| crate::mutes::set(mutes, &conversations, muted))?;
-        Ok(json!({"agents": conversations, "muted": muted}))
+        Ok(serde_json::to_value(
+            muxscope_protocol::rpc::teams::Muted {
+                agents: conversations,
+                muted,
+            },
+        )?)
     }
 
     /// A manager deletes a member of its own team it no longer needs: stops
@@ -1600,7 +1605,10 @@ impl Control {
             }
             Ok(())
         })?;
-        Ok(json!({"agents": conversations, "kept": kept}))
+        Ok(serde_json::to_value(muxscope_protocol::rpc::teams::Kept {
+            agents: conversations,
+            kept,
+        })?)
     }
 
     /// The history as auto-delete judges it, the Master's project, and the
@@ -3019,6 +3027,15 @@ impl Control {
         json!({"target":format!("{}:{}.{}", pane.session, pane.window, pane.id),
             "tmux_session_id":pane.session, "window":pane.window, "pane":pane.id,
             "server_key":pane.server, "project":project, "created":created})
+    }
+
+    /// Calls a typed method ([`muxscope_protocol::rpc`]) as [`Self::call`] does.
+    pub(crate) fn request<R: muxscope_protocol::rpc::Request>(
+        &mut self,
+        request: &R,
+    ) -> Result<R::Reply> {
+        let reply = self.call(R::METHOD, request.params()?)?;
+        Ok(serde_json::from_value(reply)?)
     }
 
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
