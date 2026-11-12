@@ -5,7 +5,6 @@ Requires ImageMagick's magick for provider-normalized image-content checks.
 """
 import argparse
 import base64
-import http.server
 import json
 import os
 from pathlib import Path
@@ -15,23 +14,17 @@ import struct
 import subprocess
 import tempfile
 import threading
-import time
 import zlib
 
 import tmux_control
+from fixtures import openai_model, waiting  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def wait_for(predicate, description, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(.05)
-    raise AssertionError(description)
+    return waiting.wait(predicate, description, timeout, every=.05)
 
 
 def assert_model_image_batch(actual, expected):
@@ -72,48 +65,29 @@ def main():
     held = threading.Event()
     release = threading.Event()
 
-    class Model(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-        def do_POST(self):
-            assert self.path == '/v1/chat/completions', self.path
-            requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-            number = len(requests)
-            reply = '' if number == 10 else f'OWNED_SUBMISSION_CONFIRMED_{number}'
-            if number in (4, 6, 8, 11, 12, 13):
-                held.set()
-                assert release.wait(30), 'Running submission fixture was not released'
-                if number in (12, 13):
-                    return
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream')
-            self.end_headers()
-            delta = {'role': 'assistant', 'content': reply}
-            if number == 10:
-                delta['reasoning_content'] = 'Owned reasoning-only response.'
-            for delta, finish in [(delta, None), ({}, 'stop')]:
-                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
-                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
-                                                        'finish_reason': finish}]}
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-                self.wfile.flush()
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
+    def reply(request):
+        requests.append(request)
+        number = len(requests)
+        if number in (4, 6, 8, 11, 12, 13):
+            held.set()
+            assert release.wait(30), 'Running submission fixture was not released'
+            if number in (12, 13):
+                return None
+        if number == 10:
+            return openai_model.text('', reasoning='Owned reasoning-only response.')
+        return openai_model.text(f'OWNED_SUBMISSION_CONFIRMED_{number}')
 
     with tempfile.TemporaryDirectory(prefix='muxscope-omp-submit-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions'):
             (directory / name).mkdir()
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        server = openai_model.serve(reply)
         (directory / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         # Use OpenAI's native image budget; OMP caps unknown provider IDs at five.
         # All traffic still targets the owned loopback API with a synthetic key.
         (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
-            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'baseUrl': server.base_url, 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text', 'image'],
                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
@@ -366,7 +340,7 @@ def main():
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             server.shutdown()
             server.server_close()
-            thread.join(timeout=5)
+            server.thread.join(timeout=5)
 
 
 if __name__ == '__main__':

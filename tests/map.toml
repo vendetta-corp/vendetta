@@ -28,6 +28,9 @@ files = [
   "tests/machine_model.py",
   "tests/kitty_key.py",
   "tests/web_push_browser.ts",
+  "tests/fixtures/waiting.py",
+  "tests/fixtures/anthropic_model.py",
+  "tests/fixtures/openai_model.py",
 ]
 
 # Core checks
@@ -185,7 +188,7 @@ before = ["release"]
 needs = "omp"
 
 [[test]]
-run = "python3 tests/tmux_schedule_control.py"
+run = "python3 tests/tmux_schedule_control.py --binary target/release/muxscope"
 paths = ["src/scheduling.rs", "src/schedule_dispatch.rs", "src/agent_cli.rs"]
 before = ["release"]
 

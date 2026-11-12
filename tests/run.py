@@ -81,7 +81,9 @@ def importers(helper, tests):
     found = set()
     for path in sorted((ROOT / 'tests').glob('*.py')):
         text = path.read_text()
-        if re.search(rf'^\s*(?:import|from)\s+{re.escape(name)}\b', text, re.M) or f'{name}.py' in text or f'{name}.ts' in text:
+        imported = (rf'^\s*(?:import|from)\s+{re.escape(name)}\b',
+                    rf'^\s*from\s+fixtures(?:\.{re.escape(name)}\s+import|\s+import\s[^\n]*\b{re.escape(name)}\b)')
+        if any(re.search(form, text, re.M) for form in imported) or f'{name}.py' in text or f'{name}.ts' in text:
             found.add(f'tests/{path.name}')
     found.discard(helper)
     return found

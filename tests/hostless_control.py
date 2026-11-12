@@ -4,7 +4,6 @@ import contextlib
 import json
 import os
 from pathlib import Path
-import select
 import signal
 import subprocess
 import sys
@@ -12,6 +11,7 @@ import tempfile
 import time
 
 import owned_worker
+from fixtures import waiting  # noqa: E402
 
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
@@ -56,13 +56,7 @@ def cli(env, *arguments):
 
 
 def wait_for(predicate, message, timeout=10):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.05)
-    raise AssertionError(message)
+    return waiting.wait(predicate, message, timeout, every=.05)
 
 
 def main():

@@ -27,6 +27,7 @@ from tmux_message_resume import wait_for
 import plugin_smoke
 from tmux_telegram_lifecycle import tiny_png
 from tmux_omp_submit import assert_model_image_batch
+from fixtures import openai_model  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'router::lifecycle_smoke::telegram_owned_idle_timeout_smoke'
@@ -47,27 +48,13 @@ def main():
     release = threading.Event()
     photos = {f'owned-photo-{index}': tiny_png(index * 10) for index in range(1, 4)}
 
-    class Model(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-        def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            assert self.path == '/v1/chat/completions'
-            requests.append(request)
-            last = next(m for m in reversed(request['messages']) if m['role'] == 'user')
-            if 'OWNED_HOLD_RUNNING' in json.dumps(last):
-                if not release.wait(30):
-                    errors.append('Held model response was not released')
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream')
-            self.end_headers()
-            for delta, finish in [({'role': 'assistant', 'content': f'OWNED_REPLY_{len(requests)}'}, None), ({}, 'stop')]:
-                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
-                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]}
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
+    def reply(request):
+        requests.append(request)
+        last = next(m for m in reversed(request['messages']) if m['role'] == 'user')
+        if 'OWNED_HOLD_RUNNING' in json.dumps(last):
+            if not release.wait(30):
+                errors.append('Held model response was not released')
+        return openai_model.text(f'OWNED_REPLY_{len(requests)}')
 
     class Telegram(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -133,7 +120,8 @@ def main():
         root = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
-        servers = [http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) for handler in (Model, Telegram)]
+        servers = [http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+                   for handler in (openai_model.handler(reply), Telegram)]
         threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers]
         for thread in threads:
             thread.start()

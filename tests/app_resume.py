@@ -13,7 +13,6 @@ again and `muxscope agent send` to its conversation key resumes it the same
 way: one new process, the prompt once, the same chat.
 """
 import argparse
-import http.server
 import json
 import os
 from pathlib import Path
@@ -22,9 +21,9 @@ import shlex
 import shutil
 import subprocess
 import tempfile
-import threading
 
 from app_transport import Client as BaseClient, free_port, wait_for
+from fixtures import openai_model  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = 'OWNED_RESUMED_PROMPT'
@@ -61,25 +60,10 @@ def main():
     assert plugin.is_file(), 'Build muxscope-messaging beside muxscope'
     asked = []
 
-    class Model(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-        def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            prompt = text_of(next((m for m in reversed(request['messages']) if m['role'] == 'user'), {}))
-            asked.append(prompt)
-            reply = 'Owned resumed reply.' if MARK in prompt else 'Owned short reply.'
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream')
-            self.end_headers()
-            for delta, finish in (({'role': 'assistant', 'content': reply}, None), ({}, 'stop')):
-                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'fixture',
-                         'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]}
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-                self.wfile.flush()
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
+    def reply(request):
+        prompt = text_of(next((m for m in reversed(request['messages']) if m['role'] == 'user'), {}))
+        asked.append(prompt)
+        return openai_model.text('Owned resumed reply.' if MARK in prompt else 'Owned short reply.')
 
     with tempfile.TemporaryDirectory(prefix='muxscope-app-resume-', dir='/tmp') as temporary:
         root = Path(temporary)
@@ -94,12 +78,11 @@ def main():
         for name in ('agent', 'project', 'sessions', 'bin'):
             (root / name).mkdir()
         subprocess.run(['git', 'init', '-q', str(root / 'project')], check=True)
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        server = openai_model.serve(reply)
         (root / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         (root / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
-            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'baseUrl': server.base_url, 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text'],
                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},

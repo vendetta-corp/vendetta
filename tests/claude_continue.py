@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from fixtures.waiting import wait  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -81,16 +82,6 @@ class Model(http.server.BaseHTTPRequestHandler):
             event('message_stop', {'type': 'message_stop'}),
         ])
         self.reply('text/event-stream', start + block + delta + rest)
-
-
-def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message)
 
 
 def main():

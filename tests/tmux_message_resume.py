@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Exercise owned topic resume, steering, and General-chat Master startup."""
 import argparse
-import http.server
 import json
 import os
 from pathlib import Path
@@ -10,24 +9,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 import plugin_smoke
 import tmux_control
+from fixtures import openai_model, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'router::tests::router_resume_owned_control_smoke'
 
 
 def wait_for(predicate, description, timeout=40):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(.05)
-    raise AssertionError(description)
+    return waiting.wait(predicate, description, timeout, every=.05)
 
 
 def main():
@@ -43,67 +36,49 @@ def main():
     tmux_control.BINARY = args.binary.resolve()
     requests = []
 
-    class Model(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-        def do_POST(self):
-            assert self.path == '/v1/chat/completions', self.path
-            requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-            reply = f'OWNED_RESUME_CONFIRMED_{len(requests)}'
-            if len(requests) == 4:
-                (root / 'queue-held').write_text('ready')
-                wait_for(lambda: (root / 'queue-release').exists(), 'Queue was not submitted', timeout=30)
-                assert len(requests) == 4, 'Queue interrupted the held response'
-            number = len(requests)
-            if number == 6:
-                (root / 'progress-held').write_text('ready')
-                wait_for(lambda: (root / 'progress-start').exists(), 'Progress baseline was not checked')
-            elif number in (7, 8):
-                wait_for(lambda: (root / f'progress-release-{number - 6}').exists(),
-                         'Commentary was not delivered')
-            elif number in (10, 11):
-                wait_for(lambda: (root / f'steer-release-{number - 9}').exists(),
-                         'Steering commentary was not delivered')
-            elif number == 13:
-                wait_for(lambda: (root / 'master-progress-release').exists(),
-                         'First Master commentary was not delivered')
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream')
-            self.end_headers()
-            deltas = [({'role': 'assistant', 'content': reply}, None), ({}, 'stop')]
-            if number == 11:
-                deltas[0][0]['reasoning_content'] = 'Owned final reasoning 11.'
-            if number in (6, 7, 8, 9, 10, 12):
-                deltas = [({'role': 'assistant', 'content': f'Owned commentary {number}.',
-                            'reasoning_content': f'Owned reasoning {number}.',
-                            'tool_calls': [{'index': 0, 'id': f'owned-read-{number}',
-                                            'type': 'function', 'function': {
-                                                'name': 'read', 'arguments': json.dumps({
-                                                    'path': str(root / 'project/fixture.txt'),
-                                                    'i': 'Reading owned smoke input'})}}]}, None),
-                          ({}, 'tool_calls')]
-            for delta, finish in deltas:
-                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
-                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
-                                                         'finish_reason': finish}]}
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-                self.wfile.flush()
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
+    def reply(request):
+        requests.append(request)
+        reply = f'OWNED_RESUME_CONFIRMED_{len(requests)}'
+        if len(requests) == 4:
+            (root / 'queue-held').write_text('ready')
+            wait_for(lambda: (root / 'queue-release').exists(), 'Queue was not submitted', timeout=30)
+            assert len(requests) == 4, 'Queue interrupted the held response'
+        number = len(requests)
+        if number == 6:
+            (root / 'progress-held').write_text('ready')
+            wait_for(lambda: (root / 'progress-start').exists(), 'Progress baseline was not checked')
+        elif number in (7, 8):
+            wait_for(lambda: (root / f'progress-release-{number - 6}').exists(),
+                     'Commentary was not delivered')
+        elif number in (10, 11):
+            wait_for(lambda: (root / f'steer-release-{number - 9}').exists(),
+                     'Steering commentary was not delivered')
+        elif number == 13:
+            wait_for(lambda: (root / 'master-progress-release').exists(),
+                     'First Master commentary was not delivered')
+        if number in (6, 7, 8, 9, 10, 12):
+            return [({'role': 'assistant', 'content': f'Owned commentary {number}.',
+                      'reasoning_content': f'Owned reasoning {number}.',
+                      'tool_calls': [{'index': 0, 'id': f'owned-read-{number}',
+                                      'type': 'function', 'function': {
+                                          'name': 'read', 'arguments': json.dumps({
+                                              'path': str(root / 'project/fixture.txt'),
+                                              'i': 'Reading owned smoke input'})}}]}, None),
+                    ({}, 'tool_calls')]
+        if number == 11:
+            return openai_model.text(reply, reasoning='Owned final reasoning 11.')
+        return openai_model.text(reply)
 
     with tempfile.TemporaryDirectory(prefix='muxscope-message-resume-', dir='/tmp') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'master-project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
         (root / 'project/fixture.txt').write_text('Owned synthetic commentary fixture.\n')
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        server = openai_model.serve(reply)
         (root / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         (root / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
-            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'baseUrl': server.base_url, 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text'],
                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
@@ -323,7 +298,7 @@ def main():
             tmux_control.cleanup_servers(socket, env)
             server.shutdown()
             server.server_close()
-            thread.join(timeout=5)
+            server.thread.join(timeout=5)
 
 
 if __name__ == '__main__':

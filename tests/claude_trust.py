@@ -16,6 +16,7 @@ import threading
 import time
 
 import tmux_control
+from fixtures.waiting import wait  # noqa: E402
 
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -56,16 +57,6 @@ class Model(http.server.BaseHTTPRequestHandler):
         ]
         self.reply('text/event-stream',
                    ''.join(f'event: {name}\ndata: {json.dumps(data)}\n\n' for name, data in events).encode())
-
-
-def wait(predicate, message, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.2)
-    raise AssertionError(message)
 
 
 def main():

@@ -6,7 +6,6 @@ No provider credentials, Telegram, production sockets, or synthetic output proof
 """
 import argparse
 import fcntl
-import http.server
 import json
 import os
 from pathlib import Path
@@ -19,10 +18,10 @@ import subprocess
 import sys
 import tempfile
 import termios
-import threading
 import time
 
 import tmux_control
+from fixtures import openai_model
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,43 +37,20 @@ def main():
     requests, errors = [], []
     long_reply = '\n'.join(f'OWNED_OMP_SCROLL_{number:03d} real model response line.' for number in range(180))
 
-    class Model(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-        def do_POST(self):
-            try:
-                assert self.path == '/v1/chat/completions', self.path
-                request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                requests.append(request)
-                reply = long_reply if len(requests) == 1 else f'OWNED_BACKGROUND_REPLY_{len(requests)}'
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/event-stream')
-                self.end_headers()
-                for line in reply.splitlines(keepends=True):
-                    chunk = {'id': 'owned-native', 'object': 'chat.completion.chunk', 'created': 1,
-                             'model': 'fixture', 'choices': [{'index': 0, 'delta': {'content': line},
-                                                            'finish_reason': None}]}
-                    self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-                    self.wfile.flush()
-                    time.sleep(.01)
-                chunk['choices'] = [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n').encode())
-                self.wfile.flush()
-            except Exception as error:
-                errors.append(repr(error))
-                raise
+    def reply(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return openai_model.lines(long_reply)
+        return openai_model.lines(f'OWNED_BACKGROUND_REPLY_{len(requests)}')
 
     with tempfile.TemporaryDirectory(prefix='muxscope-native-') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        server = openai_model.serve(reply, 'owned-native', errors)
         (root / 'agent/config.yml').write_text('startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         (root / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
-            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'baseUrl': server.base_url, 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{'id': 'fixture', 'name': 'Owned native fixture',
                 'reasoning': False, 'input': ['text'],
                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
@@ -384,7 +360,7 @@ def main():
             tmux_control.cleanup_servers(socket, env)
             server.shutdown()
             server.server_close()
-            thread.join(timeout=5)
+            server.thread.join(timeout=5)
 
 
 if __name__ == '__main__':

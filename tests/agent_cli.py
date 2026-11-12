@@ -6,17 +6,16 @@ stands in for the agent that launched it and answers with the CLI, through an
 owned worker. Model traffic goes to an owned loopback fixture with a synthetic key.
 """
 import argparse
-import http.server
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import threading
 import time
 
 import tmux_control
+from fixtures import openai_model, waiting  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,13 +31,7 @@ QUESTIONS = [
 
 
 def wait_for(predicate, description, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(.05)
-    raise AssertionError(description)
+    return waiting.wait(predicate, description, timeout, every=.05)
 
 
 def text_of(message):
@@ -57,46 +50,22 @@ def main():
     tmux_control.BINARY = args.binary.resolve()
     requests = []
 
-    class Model(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-        def do_POST(self):
-            assert self.path == '/v1/chat/completions', self.path
-            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            requests.append(request)
-            last = request['messages'][-1]
-            if last['role'] == 'user' and any(p in text_of(last) for p in (ANSWER_PROMPT, CANCEL_PROMPT)):
-                deltas = [({'role': 'assistant', 'tool_calls': [{
-                    'index': 0, 'id': f'owned-ask-{len(requests)}', 'type': 'function',
-                    'function': {'name': 'ask', 'arguments': json.dumps({'questions': QUESTIONS})}}]}, None),
-                    ({}, 'tool_calls')]
-            else:
-                deltas = [({'role': 'assistant', 'content': f'OWNED_QUESTION_REPLY_{len(requests)}'}, None),
-                          ({}, 'stop')]
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream')
-            self.end_headers()
-            for delta, finish in deltas:
-                chunk = {'id': 'owned', 'object': 'chat.completion.chunk', 'created': 1,
-                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
-                                                        'finish_reason': finish}]}
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-                self.wfile.flush()
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
+    def reply(request):
+        requests.append(request)
+        last = request['messages'][-1]
+        if last['role'] == 'user' and any(p in text_of(last) for p in (ANSWER_PROMPT, CANCEL_PROMPT)):
+            return openai_model.tool_call(f'owned-ask-{len(requests)}', 'ask', {'questions': QUESTIONS})
+        return openai_model.text(f'OWNED_QUESTION_REPLY_{len(requests)}')
 
     with tempfile.TemporaryDirectory(prefix='muxscope-agent-cli-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions'):
             (directory / name).mkdir()
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        server = openai_model.serve(reply)
         (directory / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
-            'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
+            'baseUrl': server.base_url, 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text', 'image'],
                 'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
@@ -252,7 +221,7 @@ def main():
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             server.shutdown()
             server.server_close()
-            thread.join(timeout=5)
+            server.thread.join(timeout=5)
 
 
 if __name__ == '__main__':
