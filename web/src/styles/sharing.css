@@ -489,3 +489,14 @@
 .entry__everyone:not(.is-on) {
   color: var(--q-muted);
 }
+.provider-section {
+  margin: var(--space-sm) 0 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--q-muted);
+}
+.provider__error {
+  display: grid;
+  gap: var(--space-xs);
+  justify-items: start;
+}
