@@ -107,60 +107,7 @@ struct Composer: View {
                         .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .accessibilityIdentifier("composer")
                 }
-                // While the turn runs: what is typed can wait for after it, once.
-                if running, !model.simple, let topic, canSend, attachments.isEmpty, !recorder.active {
-                    Button(action: enqueue) {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: min(iconSize * 0.85, 34)))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Queue for after this turn")
-                    .accessibilityIdentifier("queue-\(topic)")
-                    .transition(.scale.combined(with: .opacity))
-                }
-                // And Stop ends it, as the chat menu's Interrupt.
-                if running, let topic, !recorder.active {
-                    Button { Task { await model.interrupt(topic: topic) } } label: {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: min(iconSize * 1.25, 50)))
-                            .symbolRenderingMode(.hierarchical)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(model.interrupting.contains(topic))
-                    .accessibilityLabel("Stop")
-                    .accessibilityHint("Ends the agent's turn; it keeps running")
-                    .accessibilityIdentifier("stop-turn")
-                    .transition(.scale.combined(with: .opacity))
-                }
-                // Where Muxscope transcribes nothing, Send stands in for the voice button.
-                if (canSend || !model.listing.transcription) && !recorder.active {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: min(iconSize * 1.25, 50)))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(!canSend)
-                    .accessibilityLabel("Send")
-                    .accessibilityIdentifier("send")
-                    .contextMenu {
-                        if topic != nil && attachments.isEmpty && running && !model.simple {
-                            Button(action: send) { Label("Send Now", systemImage: "arrow.up.circle") }
-                            Button(action: enqueue) {
-                                Label("Queue for After This Turn", systemImage: "clock.arrow.circlepath")
-                            }
-                        }
-                    }
-                    .transition(.scale.combined(with: .opacity))
-                } else {
-                    VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide) { note in
-                        model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
-                        replyTo = nil
-                    }
-                    .transition(.scale.combined(with: .opacity))
-                }
+                actionButtons
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -203,6 +150,63 @@ struct Composer: View {
             drafting?.cancel()
             model.setDraft(text, for: topic)
         }
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        // While the turn runs and nothing is typed or attached: Stop, beside the voice button.
+        // Once something is, Send alone, whose menu queues or stops.
+        if !recorder.active, running, let topic, !canSend {
+            Button { Task { await model.interrupt(topic: topic) } } label: {
+                Image(systemName: "stop.circle.fill")
+                    .font(.system(size: min(iconSize * 1.25, 50)))
+                    .symbolRenderingMode(.hierarchical)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(model.interrupting.contains(topic))
+            .accessibilityLabel("Stop")
+            .accessibilityHint("Ends the agent's turn; it keeps running")
+            .accessibilityIdentifier("stop-turn")
+            .transition(.scale.combined(with: .opacity))
+        }
+        // The voice button stays in one branch, so a recording's hold survives.
+        if !recorder.active && (canSend || (!model.listing.transcription && !(running && topic != nil))) {
+            // Where Muxscope transcribes nothing, Send stands in for the voice button.
+            Button(action: send) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: min(iconSize * 1.25, 50)))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+            .accessibilityIdentifier("send")
+            .contextMenu {
+                if running, let topic {
+                    if attachments.isEmpty && !model.simple {
+                        Button(action: enqueue) {
+                            Label("Queue for After This Turn", systemImage: "clock.arrow.circlepath")
+                        }
+                    }
+                    Button(role: .destructive) { Task { await model.interrupt(topic: topic) } } label: {
+                        Label("Stop", systemImage: "stop.circle")
+                    }
+                    .disabled(model.interrupting.contains(topic))
+                }
+            }
+            .transition(.scale.combined(with: .opacity))
+        } else if model.listing.transcription || recorder.active {
+            voiceButton
+        }
+    }
+
+    private var voiceButton: some View {
+        VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide) { note in
+            model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
+            replyTo = nil
+        }
+        .transition(.scale.combined(with: .opacity))
     }
 
     private var placeholder: String {
