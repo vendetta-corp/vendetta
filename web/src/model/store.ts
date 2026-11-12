@@ -68,7 +68,7 @@ export type Route =
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "overview" }
   | { kind: "history" }
-  | { kind: "settings" }
+  | { kind: "settings"; section?: "connections" | "claude-login" }
   | { kind: "people" }
   | { kind: "sharing" };
 
@@ -96,9 +96,21 @@ export function routePath(route: Route): string {
       return route.project ? `schedules/${encodeURIComponent(route.project)}` : "schedules";
     case "schedule":
       return route.project ? `schedules/${encodeURIComponent(route.project)}/${encodeURIComponent(route.id)}` : `schedule/${encodeURIComponent(route.id)}`;
+    case "settings":
+      return route.section ?? "settings";
     default:
       return route.kind;
   }
+}
+
+/** Routes an app link names: `muxscope://<route>` as iOS takes them, the voice links, and items. */
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "claude-login", "connections", "items", "overview", "voice"]);
+
+/** This client's own address for a `muxscope://` link to one of its screens; nothing for any other link. */
+export function appLink(href: string): string | undefined {
+  const match = /^muxscope:\/\/([^/?#]+)(\/[^?#]*)?$/i.exec(href.trim());
+  if (!match || !LINK_ROUTES.has(match[1].toLowerCase())) return undefined;
+  return `#/${match[1].toLowerCase()}${match[2] ?? ""}`;
 }
 
 export function parseRoute(hash: string): Route {
@@ -124,10 +136,17 @@ export function parseRoute(hash: string): Route {
       return tail ? { kind: "tasks", task: tail } : { kind: "tasks" };
     case "overview":
     case "history":
-    case "settings":
     case "people":
     case "sharing":
       return { kind: head };
+    case "settings":
+      return { kind: "settings" };
+    case "connections":
+    case "claude-login":
+      return { kind: "settings", section: head };
+    case "items":
+      // A provider's rows open from Connections (one's own) or People (a person's, the admin's machines).
+      return rest[1] ? { kind: "people" } : { kind: "settings", section: "connections" };
     case "schedule":
       return tail ? { kind: "schedule", id: tail } : { kind: "schedules" };
     default:

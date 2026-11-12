@@ -38,7 +38,7 @@ vi.mock("./storage", () => ({
 }));
 
 import { writeLocal } from "./storage";
-import { AppStore, UNCONFIRMED } from "./store";
+import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
 
 /** A store whose frames go to `sent` instead of a connection, and which takes frames as if from the server. */
 function connected() {
@@ -755,5 +755,28 @@ describe("a machine changing state", () => {
     receive({ type: "machines", seq: 1 });
     const lists = sent.filter((f) => f.type === "projects" && f.action === "list").map((f) => (f.args as { instance?: string } | undefined)?.instance ?? "");
     expect(lists.sort()).toEqual(["", "ana"]);
+  });
+});
+
+describe("routes", () => {
+  it("opens iOS's screens by their paths", () => {
+    expect(parseRoute("#/sharing")).toEqual({ kind: "sharing" });
+    expect(parseRoute("#/connections")).toEqual({ kind: "settings", section: "connections" });
+    expect(parseRoute("#/claude-login")).toEqual({ kind: "settings", section: "claude-login" });
+    expect(parseRoute("#/items/github")).toEqual({ kind: "settings", section: "connections" });
+    expect(parseRoute("#/items/github/ana")).toEqual({ kind: "people" });
+    expect(routePath({ kind: "settings", section: "connections" })).toBe("connections");
+    expect(routePath({ kind: "settings" })).toBe("settings");
+  });
+
+  it("takes muxscope:// links to this app's screens, and nothing else", () => {
+    expect(appLink("muxscope://voice")).toBe("#/voice");
+    expect(appLink("muxscope://voice/t4")).toBe("#/voice/t4");
+    expect(appLink("muxscope://topic/abc")).toBe("#/topic/abc");
+    expect(appLink("muxscope://sharing")).toBe("#/sharing");
+    expect(appLink("muxscope://claude-login")).toBe("#/claude-login");
+    expect(appLink("muxscope://pair?url=x&code=y")).toBeUndefined();
+    expect(appLink("muxscope://nowhere")).toBeUndefined();
+    expect(appLink("https://example.com")).toBeUndefined();
   });
 });
