@@ -55,6 +55,9 @@ pub(crate) struct PushToken {
     /// Hex APNs device token.
     pub token: String,
     pub sandbox: bool,
+    /// The app's bundle identifier, the APNs topic it is pushed under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

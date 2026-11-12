@@ -633,7 +633,7 @@ final class AppModel {
         case .online:
             commandLists = [:]
             sendPresence()
-            if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox)]) }
+            if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
         case .refused(let code, let message):
             if code == "pairing" || !hasCredentials {
                 pairingError = message
@@ -2527,7 +2527,7 @@ final class AppModel {
     func registerPush(token: Data, sandbox: Bool) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
         pushToken = (hex, sandbox)
-        if isOnline { send(["type": "push_token", "token": .string(hex), "sandbox": .bool(sandbox)]) }
+        if isOnline { send(["type": "push_token", "token": .string(hex), "sandbox": .bool(sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
     }
 
     func open(topic: String?) {

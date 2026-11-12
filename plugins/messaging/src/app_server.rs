@@ -1214,6 +1214,14 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     "Invalid push token"
                 );
                 let sandbox = value["sandbox"].as_bool().unwrap_or(false);
+                let bundle = value["bundle"]
+                    .as_str()
+                    .filter(|bundle| !bundle.is_empty())
+                    .map(str::to_owned);
+                ensure!(
+                    bundle.as_deref().is_none_or(crate::apns::valid_bundle),
+                    "Invalid bundle identifier"
+                );
                 shared.store.update(|devices| {
                     // A token belongs to exactly one paired device.
                     for record in devices.devices.iter_mut() {
@@ -1229,6 +1237,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     record.push = Some(crate::app_devices::PushToken {
                         token: token.clone(),
                         sandbox,
+                        bundle: bundle.clone(),
                     });
                     Ok(())
                 })?;

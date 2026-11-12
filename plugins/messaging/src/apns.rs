@@ -34,8 +34,9 @@ const REQUEST_TIMEOUT: &str = "15";
 pub struct ApnsSettings {
     pub team_id: String,
     pub key_id: String,
-    /// The app's bundle identifier.
-    pub topic: String,
+    /// The apps' bundle identifiers. A device pushes under the one it registered
+    /// from; a device that did not say gets the first.
+    pub topics: Vec<String>,
     /// The `.p8` provider key in PEM form.
     pub key: TokenSource,
     /// Include a short message preview; otherwise only the topic and kind.
@@ -58,15 +59,33 @@ pub(crate) fn validate(settings: &ApnsSettings) -> Result<()> {
         );
     }
     ensure!(
-        !settings.topic.is_empty()
-            && settings.topic.len() <= 155
-            && settings
-                .topic
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-'),
-        "plugins.messaging.app.apns.topic must be the app's bundle identifier"
+        !settings.topics.is_empty() && settings.topics.iter().all(|topic| valid_bundle(topic)),
+        "plugins.messaging.app.apns.topics must list the apps' bundle identifiers"
     );
     settings.key.validate()
+}
+
+pub(crate) fn valid_bundle(bundle: &str) -> bool {
+    !bundle.is_empty()
+        && bundle.len() <= 155
+        && bundle
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+}
+
+/// The APNs topic for a device: its app's bundle identifier when configured.
+fn topic_for<'a>(
+    settings: &'a ApnsSettings,
+    push: &crate::app_devices::PushToken,
+) -> Option<&'a str> {
+    match &push.bundle {
+        Some(bundle) => settings
+            .topics
+            .iter()
+            .find(|topic| *topic == bundle)
+            .map(String::as_str),
+        None => settings.topics.first().map(String::as_str),
+    }
 }
 
 /// One agent message, approval, or question to announce.
@@ -135,7 +154,11 @@ fn worker(
         };
         let payload = payload(&settings, &notice);
         for (device, push) in targets {
-            match deliver(&settings, &jwt, &push, &payload) {
+            let Some(topic) = topic_for(&settings, &push) else {
+                eprintln!("App push skipped: the device's app is not in apns.topics");
+                continue;
+            };
+            match deliver(topic, &jwt, &push, &payload) {
                 Ok(Delivery::Sent) => {}
                 Ok(Delivery::Unregistered) => {
                     let _ = store.update(|devices| {
@@ -278,7 +301,7 @@ fn quoted(value: &str) -> String {
 }
 
 fn deliver(
-    settings: &ApnsSettings,
+    topic: &str,
     jwt: &str,
     push: &crate::app_devices::PushToken,
     payload: &str,
@@ -301,10 +324,7 @@ fn deliver(
             "header = {}",
             quoted(&format!("authorization: bearer {jwt}"))
         ),
-        format!(
-            "header = {}",
-            quoted(&format!("apns-topic: {}", settings.topic))
-        ),
+        format!("header = {}", quoted(&format!("apns-topic: {topic}"))),
         format!("header = {}", quoted("apns-push-type: alert")),
         format!("header = {}", quoted("apns-priority: 10")),
         format!("data-binary = {}", quoted(payload)),
@@ -387,7 +407,7 @@ mod tests {
         let mut settings = ApnsSettings {
             team_id: "TEAM123456".into(),
             key_id: "KEY1234567".into(),
-            topic: "dev.example.muxscope".into(),
+            topics: vec!["dev.example.muxscope".into()],
             key: TokenSource::Env {
                 env: "UNUSED".into(),
             },
@@ -426,7 +446,7 @@ mod tests {
         let mut settings = ApnsSettings {
             team_id: "TEAM123456".into(),
             key_id: "KEY1234567".into(),
-            topic: "dev.example.muxscope".into(),
+            topics: vec!["dev.example.muxscope".into()],
             key: TokenSource::Env {
                 env: "UNUSED".into(),
             },
@@ -471,5 +491,50 @@ mod tests {
     #[test]
     fn curl_config_values_are_escaped() {
         assert_eq!(quoted("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+    }
+
+    #[test]
+    fn each_device_pushes_under_its_own_app() {
+        let settings = ApnsSettings {
+            team_id: "TEAM123456".into(),
+            key_id: "KEY1234567".into(),
+            topics: vec![
+                "dev.example.muxscope".into(),
+                "dev.example.muxscope.dev".into(),
+            ],
+            key: TokenSource::Env {
+                env: "UNUSED".into(),
+            },
+            preview: true,
+        };
+        validate(&settings).unwrap();
+        let push = |bundle: Option<&str>| crate::app_devices::PushToken {
+            token: "ab".repeat(32),
+            sandbox: false,
+            bundle: bundle.map(Into::into),
+        };
+        assert_eq!(
+            topic_for(&settings, &push(None)),
+            Some("dev.example.muxscope")
+        );
+        assert_eq!(
+            topic_for(&settings, &push(Some("dev.example.muxscope.dev"))),
+            Some("dev.example.muxscope.dev")
+        );
+        assert_eq!(topic_for(&settings, &push(Some("dev.other.app"))), None);
+        assert!(
+            validate(&ApnsSettings {
+                topics: Vec::new(),
+                ..settings.clone()
+            })
+            .is_err()
+        );
+        assert!(
+            validate(&ApnsSettings {
+                topics: vec!["bad topic".into()],
+                ..settings
+            })
+            .is_err()
+        );
     }
 }
