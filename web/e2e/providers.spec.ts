@@ -67,6 +67,10 @@ test.describe("connections", () => {
     await expect(acme.getByText("Connected as wile-e · Expires in 8 hours")).toBeVisible();
     await expect(acme.getByText("WDJB-MJHT")).toHaveCount(0);
     await acme.getByRole("button", { name: "Disconnect" }).click();
+    const ask = page.locator(".dialog--confirm");
+    await expect(ask.getByRole("heading", { name: "Disconnect Acme Code?" })).toBeVisible();
+    await expect(ask.getByText("Muxscope forgets this connection. Projects that use it stop reaching it until you connect again.")).toBeVisible();
+    await ask.getByRole("button", { name: "Disconnect" }).click();
     await expect(acme.getByText("Not connected · Acme Code keeps its grant until you revoke it there")).toBeVisible();
     await expect(acme.getByRole("button", { name: "Connect" })).toBeVisible();
   });
