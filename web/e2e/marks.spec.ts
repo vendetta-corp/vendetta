@@ -637,3 +637,42 @@ test("a dropped marked prompt is resent whole, inline and from its menu: marks, 
   await expect.poll(async () => (await sends()).length).toBe(3);
   expect(shape((await sends())[2])).toEqual(shape(first));
 });
+
+test("unpairing forgets the marked pictures: paired again, a reply reads its photo afresh", async ({ page }) => {
+  // The page's link, through a stand-in that, once told, holds every attachment fetch unanswered, noting it.
+  let holdFetches = false;
+  const held: string[] = [];
+  await page.routeWebSocket(/\/v1/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const frame = JSON.parse(String(message));
+      if (holdFetches && frame.type === "fetch") held.push(frame.blob);
+      else server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  const { chat } = await photoReply(page, 1);
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await note(page, "Here");
+  await editor.getByTestId("marks-send").click();
+  await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
+  await expect(chat.locator(".marked__picture").last().locator("canvas")).toBeVisible();
+
+  // Unpair and pair again in the same page, with nothing to fetch the photo from.
+  await page.goto("/#/settings");
+  await page.getByRole("button", { name: "Unpair" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Unpair" }).click();
+  await expect(page.getByLabel("Pairing code")).toBeVisible();
+  holdFetches = true;
+  await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByRole("button", { name: "Pair", exact: true }).last().click();
+  await page.goto("/#/topic/t4");
+  const marked = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Marks" }).last();
+  // Read again, not drawn from the last pairing's memory: it waits on its fetch.
+  await expect(marked.getByRole("img", { name: "Marked photo" }).getByRole("status", { name: "Loading" })).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expect(marked.locator(".marked__picture canvas")).toHaveCount(0);
+});

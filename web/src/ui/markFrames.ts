@@ -176,9 +176,11 @@ export async function grabFrames(url: string, times: number[], maxPixels = 2048)
   return out;
 }
 
-/** Forgets every picture, as unpairing does. */
-export function clearPictures() {
+/** Forgets every picture, as unpairing does: another server's blobs may share their IDs. */
+function clearPictures() {
   cache.clear();
+  reading.clear();
   goneBlobs.clear();
   opened.clear();
 }
+store.onUnpair(clearPictures);
