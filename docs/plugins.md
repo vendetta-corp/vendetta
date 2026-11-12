@@ -22,6 +22,7 @@ plugin can ask but never decide.
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 | `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
 | `github` | Your own GitHub account, connected from Settings → Connections (or `muxscope providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
+| `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD, and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`muxscope.TAILNET`, `muxscope-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 
 `./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
@@ -405,8 +406,8 @@ runs this example, and is a starting point for a test of your own.
 | Caller | Can call |
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
-| Supervised plugins and your chooser | The overview, the board, live terminal screens, schedule snapshots, confirmed deletions, Personal Hub tasks |
-| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, hub reminders, webhook runs |
+| Supervised plugins and your chooser | The overview, the board, live terminal screens, schedule snapshots, confirmed deletions |
+| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules |
 
 Being supervised keeps other clients from these methods by accident. It is not a
 security boundary, since anything running as you can do what you can.

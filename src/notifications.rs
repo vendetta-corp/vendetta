@@ -488,9 +488,6 @@ fn run(
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::shortcut::actions(config_path.as_deref())?);
-            if crate::personal_hub::configured(&config) {
-                server.watch_tasks(config.personal_hub.vault.clone());
-            }
             // Project machines: linked here, listed and reached through this socket.
             if std::env::var_os(crate::machines::INSIDE_ENV).is_none() {
                 crate::machines::link::start(config_path.clone(), server.publisher());

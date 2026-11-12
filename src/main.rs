@@ -48,7 +48,6 @@ mod overview;
 mod overview_ui;
 mod pages;
 mod person;
-mod personal_hub;
 mod plugins;
 mod preview;
 mod project_file;

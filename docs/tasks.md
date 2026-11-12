@@ -3,12 +3,11 @@
 ![The web client's tasks, grouped by project](images/web-tasks.png)
 
 [Personal Hub](https://git.example.com/gngeorgiev/personal-hub), a separate optional
-project, keeps personal tasks in an Obsidian vault. The scheduler worker watches the vault,
-and the Master receives reminders and clarification requests.
+project, keeps personal tasks in an Obsidian vault. The `personal-hub` plugin watches the
+vault, and the Master receives reminders and clarification requests.
 
 ```toml
-[personal_hub]
-enabled = true
+[plugins.personal-hub]
 executable = "/absolute/path/to/personal-hub/bin/personal-hub"
 vault = "/absolute/path/to/personal-hub/vault"
 poll_seconds = 3
@@ -18,7 +17,7 @@ Requirements:
 
 - Configure `[master]` and `[master.start]` first.
 - Set the vault's `Hub.yaml` timezone, and enable `reminders_enabled`.
-- Start the scheduler.
+- Start the scheduler, which runs the reminders.
 
 How it works:
 
@@ -32,6 +31,8 @@ How it works:
 - The [HUD's to-do section](hud.md#desktop-hud) keeps them on screen.
 - Only the Master can use `muxscope hub snapshot`, `mutate`, and `resolve`: the
   worker checks that the Master runs the command.
+- Reminders and captures are the plugin's schedules. The schedules screen shows them;
+  they can be paused, run now, or deleted, never edited.
 - A task's text never authorizes calls, messages, or doing the task.
 
 ## Tasks in the chooser
@@ -51,4 +52,4 @@ cancel, **n** new task. Dates take `today`, `tomorrow`, `fri`, `+3d`, `+2w`,
 Changes go through the same guarded hub edit as the app: each names the task's
 current version, so an edit made elsewhere conflicts instead of being
 overwritten, and a failed or uncertain change is never retried. Tasks appear
-only when the chooser runs on the Master's tmux socket.
+only when the chooser runs on the worker's tmux server.

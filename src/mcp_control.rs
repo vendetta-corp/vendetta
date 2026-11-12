@@ -170,6 +170,8 @@ impl SharedScan {
 /// How much history the canvas looks through for ended agents, how many
 /// ended ones it adds when asked, and the most windows it shows.
 const CANVAS_HISTORY: usize = 500;
+/// How long the overview waits for the Personal Hub's tasks.
+const OVERVIEW_TASKS: std::time::Duration = std::time::Duration::from_secs(20);
 const CANVAS_ENDED: usize = 100;
 const CANVAS_WINDOWS: usize = 500;
 
@@ -746,27 +748,6 @@ struct DeletionTransition {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReminderStatus {
-    provider: String,
-    session_id: String,
-    key: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReminderKey {
-    key: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MarkReminders {
-    keys: Vec<String>,
-    status: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ScheduleConfig {
     id: String,
     cron: Option<String>,
@@ -1012,8 +993,8 @@ impl Control {
         self
     }
 
-    /// Let the owner's chooser use owner methods: tasks, deletions, and hub
-    /// schedule reconciliation, as the owner's own UI.
+    /// Let the owner's chooser use owner methods: deletions and the
+    /// Master's schedules, as the owner's own UI.
     pub(crate) fn owner(
         mut self,
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
@@ -1169,22 +1150,6 @@ impl Control {
             "{name} is only available to plugins supervised by this worker"
         );
         Ok(())
-    }
-
-    /// The configured hub, scoped to this control's tmux server.
-    fn plugin_hub(&self, name: &str) -> Result<crate::config::Config> {
-        if matches!(name, "hub_projection" | "hub_task_mutate") {
-            self.require_owner(name)?;
-        } else {
-            self.require_supervised(name)?;
-        }
-        let config = crate::personal_hub::load_config()?;
-        ensure!(
-            crate::personal_hub::configured(&config),
-            "Personal hub is disabled"
-        );
-        crate::personal_hub::ensure_socket(&config, self.host.socket())?;
-        Ok(config)
     }
 
     fn snapshot(&mut self) -> Result<(String, Vec<Pane>)> {
@@ -3155,7 +3120,7 @@ impl Control {
                 entries.extend(shared);
             }
         }
-        let master = crate::personal_hub::load_config()
+        let master = crate::config::load_current()
             .map(|config| config.master.project)
             .unwrap_or_default();
         let entries = listing["agents"]
@@ -3395,6 +3360,7 @@ impl Control {
     /// Terminal-control guards reject a Master ancestor and so do not apply
     /// here; this authorizes the exact Master, not every pane's descendants.
     pub(crate) fn caller_is_master(&mut self, project: &str) -> Result<bool> {
+        ensure!(!project.is_empty(), "No configured master project");
         let id = self
             .master_handle(project)?
             .context("No exact configured master is running")?;
@@ -3475,34 +3441,6 @@ impl Control {
 
     fn call_host(&mut self, name: &str, arguments: Value) -> Result<Value> {
         match name {
-            "hub_snapshot"
-            | "hub_mutate"
-            | "hub_resolve"
-            | "hub_context"
-            | "hub_record_change"
-            | "hub_validate_reminder" => {
-                let config = crate::personal_hub::load_config()?;
-                ensure!(
-                    crate::personal_hub::configured(&config),
-                    "Personal hub is disabled"
-                );
-                if !matches!(name, "hub_context" | "hub_record_change") {
-                    crate::personal_hub::ensure_socket(&config, self.host.socket())?;
-                    ensure!(
-                        self.caller_is_master(&config.master.project)?,
-                        "Personal task tools require the configured master process ancestry; same-user processes are not a security boundary"
-                    );
-                }
-                let operation = match name {
-                    "hub_snapshot" => "snapshot",
-                    "hub_mutate" => "mutate",
-                    "hub_resolve" => "resolve",
-                    "hub_context" => "context",
-                    "hub_record_change" => "record-change",
-                    _ => "validate-reminder",
-                };
-                crate::personal_hub::call(&config, operation, &arguments)
-            }
             // What messaging and the apps read beside the agent calls.
             "read_final" => {
                 let args: ReadFinal = serde_json::from_value(arguments)?;
@@ -3583,39 +3521,6 @@ impl Control {
                     .find(|request| request.id == args.id)
                     .context("Unknown deletion request")?;
                 Ok(json!({"recovered":crate::lifecycle::recover_prepared(&directory, &request)?}))
-            }
-            "hub_projection" => {
-                let config = self.plugin_hub(name)?;
-                empty(&arguments)?;
-                crate::personal_hub::snapshot(&config)
-            }
-            "hub_task_mutate" => {
-                let config = self.plugin_hub(name)?;
-                let mutation = crate::personal_hub::plugin_mutation(&arguments)?;
-                crate::personal_hub::call(&config, "mutate", &mutation)
-            }
-            "hub_reminder_status" => {
-                let config = self.plugin_hub(name)?;
-                let args: ReminderStatus = serde_json::from_value(arguments)?;
-                let status = crate::personal_hub::reminder_status(
-                    &config,
-                    self.host.socket(),
-                    &args.provider,
-                    &args.session_id,
-                    &args.key,
-                )?;
-                Ok(json!({"status":status}))
-            }
-            "hub_validate_reminder_eligibility" => {
-                let config = self.plugin_hub(name)?;
-                let args: ReminderKey = serde_json::from_value(arguments)?;
-                crate::personal_hub::call(&config, "validate-reminder", &json!({"key":args.key}))
-            }
-            "hub_mark_reminders" => {
-                self.plugin_hub(name)?;
-                let args: MarkReminders = serde_json::from_value(arguments)?;
-                crate::personal_hub::mark_reminders(self.host.socket(), &args.keys, &args.status)?;
-                Ok(json!({}))
             }
             "start_master" => {
                 let request: crate::master_start::Request = serde_json::from_value(arguments)?;
@@ -3760,23 +3665,28 @@ impl Control {
                 })?;
                 let schedules = crate::scheduling::snapshot().ok();
                 let now = chrono::Utc::now();
-                let config = crate::personal_hub::load_config().ok();
-                let master = config
-                    .as_ref()
-                    .map(|config| config.master.project.clone())
+                let master = crate::config::load_current()
+                    .map(|config| config.master.project)
                     .unwrap_or_default();
-                let tasks = match config {
-                    Some(config) if crate::personal_hub::configured(&config) => {
-                        crate::personal_hub::ensure_socket(&config, self.host.socket())
-                            .and_then(|()| crate::personal_hub::snapshot(&config))
-                            .map_err(|error| error.to_string())
-                            .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot))
-                            .map_or_else(
-                                |error| crate::overview::no_tasks(Some(error)),
-                                |list| list.today(now),
-                            )
+                // The Personal Hub plugin's tasks, when it serves them.
+                let tasks = match crate::services::call_as_worker(
+                    muxscope_protocol::services::PERSONAL_HUB,
+                    "projection",
+                    json!({}),
+                    None,
+                    Some(OVERVIEW_TASKS),
+                    &std::sync::atomic::AtomicBool::new(false),
+                ) {
+                    Err(error) if error.to_string().starts_with("service_unknown") => {
+                        crate::overview::no_tasks(None)
                     }
-                    _ => crate::overview::no_tasks(None),
+                    result => result
+                        .map_err(|error| error.to_string())
+                        .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot))
+                        .map_or_else(
+                            |error| crate::overview::no_tasks(Some(error)),
+                            |list| list.today(now),
+                        ),
                 };
                 let mut overview = crate::overview::build(
                     &agents,
@@ -3871,8 +3781,8 @@ impl Control {
                 value["id"] = json!(args.id);
                 Ok(value)
             }
-            // The owner's view: every schedule, including personal hub
-            // reminders, whether the worker runs, and the newest runs.
+            // The owner's view: every schedule, including the Master's,
+            // whether the worker runs, and the newest runs.
             // A webhook's run of one enabled schedule, with its request body
             // passed on as untrusted data when the hook says so.
             "trigger_schedule" => {
@@ -3908,22 +3818,20 @@ impl Control {
                     .and_then(|args| args.remove("expected"))
                     .map(serde_json::from_value)
                     .transpose()?;
-                let hub_owned: std::collections::HashSet<String> = scheduling::snapshot()?
+                // Schedules that prompt the Master carry the owner's own
+                // matters: only the owner sees or touches them.
+                let private: std::collections::HashSet<String> = scheduling::snapshot()?
                     .records
                     .into_iter()
-                    .filter(|record| record.schedule.hub.is_some())
+                    .filter(|record| record.schedule.master)
                     .map(|record| record.schedule.id)
                     .collect();
-                // The owner may acknowledge a hub reminder's uncertain run, as
-                // the local CLI can; nothing else edits hub schedules here.
                 ensure!(
-                    !arguments["id"]
-                        .as_str()
-                        .is_some_and(|id| hub_owned.contains(id))
-                        || (owner
-                            && name == "enable_schedule"
-                            && arguments["acknowledge_uncertain"] == true),
-                    "Managed personal hub schedules require task tools; owner uncertainty reconciliation is local CLI only"
+                    owner
+                        || !arguments["id"]
+                            .as_str()
+                            .is_some_and(|id| private.contains(id)),
+                    "Schedule ID not found"
                 );
                 ensure!(
                     arguments
@@ -4011,20 +3919,18 @@ impl Control {
                     _ if owner => (),
                     "list_schedules" => {
                         if let Some(records) = value.as_array_mut() {
-                            records.retain(|record| record["schedule"]["hub"].is_null());
+                            records.retain(|record| record["schedule"]["master"] != true);
                         }
                     }
                     "scheduler_status" => {
                         if let Some(records) = value["schedules"].as_array_mut() {
-                            records.retain(|record| record["schedule"]["hub"].is_null());
+                            records.retain(|record| record["schedule"]["master"] != true);
                         }
                     }
                     "schedule_history" => {
                         if let Some(records) = value.as_array_mut() {
                             records.retain(|record| {
-                                !record["id"]
-                                    .as_str()
-                                    .is_some_and(|id| hub_owned.contains(id))
+                                !record["id"].as_str().is_some_and(|id| private.contains(id))
                             });
                         }
                     }
@@ -5699,20 +5605,6 @@ mod tests {
                 json!({"id":"1-2-3","expected":"prepared","next":"ready"}),
             ),
             ("deletions_recover_prepared", json!({"id":"1-2-3"})),
-            ("hub_projection", json!({})),
-            (
-                "hub_task_mutate",
-                json!({"mutation_id":"m","patch":{"title":"x","scheduled":null,"deadline":null}}),
-            ),
-            (
-                "hub_reminder_status",
-                json!({"provider":"omp","session_id":"s","key":"k"}),
-            ),
-            ("hub_validate_reminder_eligibility", json!({"key":"k"})),
-            (
-                "hub_mark_reminders",
-                json!({"keys":["k"],"status":"delivered"}),
-            ),
         ] {
             let error = control.call(name, arguments).unwrap_err().to_string();
             assert!(error.contains("supervised"), "{name}: {error}");

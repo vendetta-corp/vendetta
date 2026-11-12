@@ -189,7 +189,7 @@ impl Default for Agents {
     }
 }
 
-/// The Personal Hub's tasks; needs `[personal_hub]`.
+/// The Personal Hub's tasks; needs `[plugins.personal-hub]`.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Todo {

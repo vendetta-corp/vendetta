@@ -357,20 +357,24 @@ pub(crate) fn command(command: Command) -> Result<()> {
     finish(result)
 }
 
-/// `muxscope hub OPERATION [REQUEST]`: the Personal Hub through the worker,
-/// for the configured Master.
+/// `muxscope hub OPERATION [REQUEST]`: the Personal Hub plugin's service
+/// through the worker, which checks the caller is the configured Master.
 pub(crate) fn hub(operation: HubOperation, request: Option<String>) -> Result<()> {
     let method = match operation {
-        HubOperation::Snapshot => "hub_snapshot",
-        HubOperation::Mutate => "hub_mutate",
-        HubOperation::Resolve => "hub_resolve",
-        HubOperation::Context => "hub_context",
-        HubOperation::RecordChange => "hub_record_change",
-        HubOperation::ValidateReminder => "hub_validate_reminder",
+        HubOperation::Snapshot => "snapshot",
+        HubOperation::Mutate => "mutate",
+        HubOperation::Resolve => "resolve",
+        HubOperation::Context => "context",
+        HubOperation::RecordChange => "record_change",
+        HubOperation::ValidateReminder => "validate_reminder",
     };
     let result = json_argument(request.as_deref(), "{}").and_then(|request| {
         ensure!(request.is_object(), "The request must be a JSON object");
-        worker()?.call(method, request)
+        worker()?.call(
+            "service_call",
+            serde_json::json!({"service": muxscope_protocol::services::PERSONAL_HUB,
+                "method": method, "args": request}),
+        )
     });
     finish(result)
 }

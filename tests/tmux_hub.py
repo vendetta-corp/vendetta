@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise private Hub authorization from real `muxscope hub` children in isolated tmux panes."""
+"""Private Hub authorization from real `muxscope hub` children in isolated tmux panes:
+the owned worker supervises the real `muxscope-personal-hub` plugin, whose service
+only the configured Master's descendants may call."""
 import ctypes
 import json
 import os
@@ -71,13 +73,14 @@ def main():
             f'path = pathlib.Path({str(root / "backend-calls")!r})\n'
             'with path.open("a") as log: log.write(sys.argv[-1] + "\\n")\n'
             'json.load(sys.stdin)\n'
-            'print(json.dumps({"complete": True, "tasks": [{"id": "private-fixture-task"}]}))\n'
+            'print(json.dumps({"complete": True, "errors": [], "generation": "g", "enabled": False,\n'
+            '                  "reminders": [], "pending": [], "tasks": [{"id": "private-fixture-task"}]}))\n'
         )
         backend.chmod(0o700)
         (root / 'config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
             '[master]\nproject = "hub-master"\n'
-            '[personal_hub]\nenabled = true\n'
+            '[plugins.personal-hub]\n'
             f'executable = {json.dumps(str(backend))}\nvault = {json.dumps(str(vault))}\n'
         )
         (root / 'bin').mkdir()
@@ -132,6 +135,9 @@ def main():
             assert tmux_control.physical_tmux(placement)[-1] == socket
             assert tmux('display-message', '-p', '-t', placement['pane'], '#{session_name}:#{window_index}') == 'hub-master:0'
             wait_for(lambda: (root / 'master/ready').exists(), 'native Master ready')
+            wait_for(lambda: any(service['name'] == 'personal-hub' and service['plugin'] == 'personal-hub'
+                                 for service in control.call('services')['services']),
+                     'the personal-hub plugin serving')
             agents = control.call('list_agents')['agents']
             assert len(agents) == 1 and agents[0]['server_key'] == placement['server_key'], agents
             assert agents[0]['project'] == 'hub-master', agents
@@ -144,12 +150,14 @@ def main():
             launch('worker', 'hub-worker')
             denied = call('worker')
             assert denied['code'] == 1, denied
-            assert 'master process ancestry' in denied['stderr'].lower(), denied
+            assert 'service_refused' in denied['stderr'] and 'configured master' in denied['stderr'].lower(), denied
             launch('duplicate', 'hub-master', window=True)
             ambiguous = call('master')
             assert ambiguous['code'] == 1, ambiguous
             assert 'ambiguous' in ambiguous['stderr'].lower(), ambiguous
-            assert (root / 'backend-calls').read_text().splitlines() == ['snapshot']
+            # The plugin's own passes scan; only the Master's call took a snapshot.
+            calls = (root / 'backend-calls').read_text().splitlines()
+            assert calls.count('snapshot') == 1 and set(calls) <= {'snapshot', 'scan', 'reminders'}, calls
             print('PASS: Master-child Hub access; worker denied; duplicate Master denied; denied calls never reached backend')
         finally:
             if control:

@@ -1,0 +1,24 @@
+[package]
+name = "muxscope-personal-hub"
+version = "0.1.0"
+edition = "2024"
+description = "The Personal Hub's tasks, captures, and reminders for Muxscope"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "muxscope-personal-hub"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+muxscope-protocol = { path = "../../crates/protocol" }
+muxscope-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+tempfile.workspace = true

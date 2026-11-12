@@ -2164,7 +2164,8 @@ impl App {
             return;
         }
         let mut seed = crate::scheduling::Schedule {
-            hub: None,
+            master: false,
+            guard: None,
             source: None,
             plugin: None,
             id: String::new(),
@@ -2235,7 +2236,7 @@ impl App {
 
     fn open_tasks(&mut self, socket: &std::path::Path, calendar: bool) {
         if matches!(self.hub, crate::tasks_ui::Hub::Off) {
-            self.error = "Personal tasks need [personal_hub] enabled and the chooser on the Master's tmux socket.".into();
+            self.error = "Personal tasks need [plugins.personal-hub] and the chooser on the worker's tmux server.".into();
             return;
         }
         let mut screen = crate::tasks_ui::Screen::new(socket, self.hub_refresh.clone());
@@ -7573,7 +7574,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     app.file_open = load_file_open();
     // Personal tasks come from the worker, reread when it reports a change. The
     // worker serves the Master's tmux server, so other servers never read them.
-    if crate::personal_hub::configured(&hub_config) {
+    if hub_config.serves_personal_hub() {
         let (hub_sender, hub_results) = mpsc::sync_channel(1);
         let (refresh, refresh_requests) = mpsc::sync_channel::<()>(1);
         let hub_wake = wake_sender.clone();
@@ -7592,7 +7593,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         )?);
                     }
                     let watcher = watcher.as_ref().context("No worker connection")?;
-                    watcher.call("hub_projection", serde_json::json!({}))
+                    watcher.call(
+                        "service_call",
+                        serde_json::json!({"service": muxscope_protocol::services::PERSONAL_HUB,
+                            "method": "projection"}),
+                    )
                 })()
                 .map_err(|error| format!("{error:#}"))
                 .and_then(|snapshot| crate::tasks_ui::TaskList::parse(&snapshot));
@@ -12118,7 +12123,8 @@ mod tests {
                     cwd: "/tmp".into(),
                     tmux_session: "master".into(),
                     prompt: "prompt".into(),
-                    hub: None,
+                    master: false,
+                    guard: None,
                     source: None,
                     plugin: None,
                 },

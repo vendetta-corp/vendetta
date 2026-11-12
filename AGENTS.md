@@ -82,6 +82,10 @@ messaging is explicitly configured.
 - `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github.json`, 0600), their repositories as a project source, and github.com git from their token on their own sockets through `muxscope-claude-proxy`'s library (`git.rs`, `listen.rs`).
 - `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` switches a `public_url` to a name once it answers (`instances::follow_address` writes a person's config).
 - `plugins/ntfy`: the `muxscope-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `muxscope-credentials`, and reports each delivery (`notification_delivered`) so `muxscope notify test` fails with it.
+- `plugins/personal-hub`: the `muxscope-personal-hub` plugin: the Personal Hub as the `personal-hub` service
+  (`adapter.rs` runs the hub's executable; `mutation.rs` checks an owner's task edit), its reminders and
+  captures as Master schedules with a `guard` (`hub.rs`: binding, reconciliation, delivery, acknowledgement),
+  and `tasks` raised when the vault changes. The core's part is `src/schedule_dispatch.rs`'s `master`/`guard`.
 - `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 - `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 - `src/visibility.rs`: chooser registration and Master-key forwarding over the shared visibility records.
@@ -720,6 +724,9 @@ once to restart, a new or unshared skill told once before a Muxscope prompt, and
 ntfy or alert delivery changes also run `python3 tests/ntfy.py`, which has an owned worker supervise
 the real plugin against a loopback stand-in ntfy server: a post arrives with its token, a failing
 server fails `muxscope notify test`, and no token in any log.
+Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned worker supervise the real
+plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
+service, and `cargo test -p muxscope-personal-hub` for its reminders' reconciliation.
 Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
 plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
 schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.

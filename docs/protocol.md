@@ -58,7 +58,7 @@ connections always scan afresh.
 | `transcript {process_key}` | That agent's transcript grew or was replaced. |
 | `history` | The lifecycle history changed. |
 | `deletions` | A local deletion request changed. |
-| `tasks` | The personal hub's tasks or captures changed. |
+| `tasks` | The Personal Hub's tasks or captures changed; the [personal-hub](#personal-hub) plugin raises it. |
 | `dictation` | A dictation started, changed, or ended. |
 | `notifications` | An alert arrived, or one came due for plugins that push it. |
 | `alerts` | An agent's alert was set, came due, or was cancelled; read it through `alerts`. |
@@ -302,7 +302,6 @@ Additional methods, for any client:
 | `agent_info {id}` or `{conversation_key}` | What a live or recorded conversation's own records say, for a `list_agents` or `list_history` handle or a conversation key: `{id, conversation_key, provider, supported, as_of_ms, model:{id, name, provider, effort, detail}, context:{used, window}, session:{input, output, cache_read, cache_write, reasoning, cost_usd, responses}, limits:[{name, scope, used_percent, window_minutes, resets_at_ms, as_of_ms}], plan, credits:{balance, unlimited}}`. `context` is in tokens; `session` sums every recorded response, `input` uncached and `reasoning` part of `output`; `limits` are the account's windows that have not reset since. What the provider does not record is `null` (`limits` `[]`); nothing is estimated. Claude: root responses, the window from Claude Code's cached model catalog (or `[1m]`), and the plan; a live session's `cost_usd` comes from its Mod, and its limits from every reading there is, Claude Code's cache and each of the account's live sessions' Mod (read from every response): of a window's readings the highest, as of the newest, since use only grows until the window resets; a recorded one's `cost_usd` once it stopped, and the cached limits. Codex: turn settings and token counts, totals across resumes, limits, plan, and credits. OMP: model changes, thinking level, and per-response usage and cost; no window or limits. Other providers: `supported: false`. A transcript is read once, then only what it gains. |
 | `agent_commands {id}` or `{conversation_key}` | The slash commands a message can run in a live or recorded conversation, for the same handles as `agent_info`: `{id, conversation_key, provider, live, commands:[{name, description, hint, source}]}`, sorted by name. `name` is what follows the `/`; `hint` is the argument hint or `null`; `source` is `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or `prompt`. Built-ins that open a terminal picker or dialog, are terminal-only, quit, or sign in or out are left out, and so are aliases and Claude's `/new` and `/clear`. Claude: the session's own list from the Muxscope Mod (`live: true`), with argument hints from the vendored built-ins and the command and skill files; without a Mod to ask, the vendored built-ins and the files. OMP: the vendored built-ins, and with the Muxscope extension, its extension, prompt, and skill commands (`live: true`). Codex: the vendored built-ins. OMP and Codex take commands typed into their terminal, so an agent no tmux pane shows gets none; a recorded conversation resumes into one. Other providers: none. Read-only; nothing is kept. |
 | `start_master`, `confirm_master_start` | The configured Master's guarded launch. |
-| `hub_snapshot`, `hub_mutate`, `hub_resolve`, `hub_validate_reminder`, `hub_context`, `hub_record_change` | The Personal Hub operation of the same name with a JSON request, as `muxscope hub` runs them. All but the last two only for the configured Master: the caller must be it or its descendant. |
 | `alert {text, sound?, at_ms?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. It belongs to the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time, and goes to that conversation's chat; without one, to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key}`, `conversation_key` `null` for the root chat. `muxscope alert` and `muxscope timer` (an alert set its duration ahead) call it. |
 | `alerts` | `{alerts: [{id, text, sound, conversation_key, set_ms, at_ms, state, ended_ms?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. |
 | `prompts` | `{prompts: [{prompt, conversation_key, delivery?, changed_ms, origin, text_hash}]}`: what became of the prompts `send_message` accepted, every one still `waiting`, the newest 64 `read` or `dropped`, and the newest 64 without `delivery`, the most recently changed first. `origin` is `{kind, conversation_key?, name?}` as above; `text_hash` is the lowercase hex SHA-256 over the prompt's trimmed text, so a router can tell which prompt a transcript shows. Kept in memory only: ids, states, and origins, no text. |
@@ -326,14 +325,12 @@ Supervised plugins only:
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
-| `hub_reminder_status`, `hub_validate_reminder_eligibility`, `hub_mark_reminders` | Personal Hub reminders for the Master conversation. |
 
-Supervised plugins and the owner's chooser. They also see personal hub schedules in
-the schedule tools and may acknowledge their uncertain runs.
+Supervised plugins and the owner's chooser. They also see schedules that prompt the
+Master in the schedule tools, which other callers neither list nor touch.
 
 | Method | Notes |
 |---|---|
-| `hub_projection` | The Personal Hub's snapshot of tasks and captures. |
 | `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics, Discord channels, and app chats. The worker rebuilds the plan from its own state and refuses if anything changed; the chooser and its ancestors are never closed. |
 | `plan_history_deletion {id}` | What deleting an exited `list_history` entry deletes, for the owner to confirm: `{plan, title, provider, project, conversation_key, topics:[{platform, name}]}`, each topic's `platform` `telegram`, `discord`, or `app` and its `name` without status symbols. Refuses a live agent. |
 | `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. |
@@ -344,7 +341,6 @@ the schedule tools and may acknowledge their uncertain runs.
 | `canvas_tidy {exited?}` | Clears the offsets of the board's windows, notes, and projects, so it is its tree again. Publishes `canvas`. |
 | `canvas_color {project, color, person?}` | Gives a live project another of the 12 colors, 0 to 11, kept from then on; `person` names another person's shared project. Publishes `canvas`. |
 | `screen {id}` | The agent's visible terminal screen: `{id, cols, rows, lines, hash}`, `lines` rows of runs `{t, fg?, bg?, b?, d?, i?, u?, v?}` (text; colors `"0"` to `"15"` from the client's palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), at most 300 columns and 120 rows; `hash` changes with the screen. Rejects agents outside tmux (`no_terminal`). Untrusted terminal output, never kept. |
-| `hub_task_mutate {id?, expected_hash?, mutation_id, patch}` | An owner's task edit: title, status, priority, `scheduled`, `deadline`, or `snoozed_until` alone. Edits need the task's current hash; a title comes with explicit dates. |
 
 ## Project machines
 
@@ -809,12 +805,43 @@ A supervised plugin keeps schedules of its own, each id its plugin name, `-`, an
 
 | Method | Result |
 |---|---|
-| `schedule_upsert {schedule}` | Adds or replaces it, the schedule as `schedule_snapshot` records it (`id`, `cron` or `at`, `timezone?`, `enabled`, `provider`, `session_id`, `session_file`, `reuse?`, `cwd`, `tmux_session`, `prompt`); the worker sets `plugin`. `{id, schedule, last_claimed_at, recovery_needed, last_outcome}`, or `{id, retired: true}` for a one-off already run and pruned, which is not added. A one-off whose time has passed is added already spent; one already claimed at its `at`, or awaiting recovery, stays off. At most 256 per plugin. |
-| `schedule_remove {id}` | Removes it, and forgets a retired id: `{removed}`. |
+| `schedule_upsert {schedule}` | Adds or replaces it, the schedule as `schedule_snapshot` records it (`id`, `cron` or `at`, `timezone?`, `enabled`, `provider`, `session_id`, `session_file`, `reuse?`, `cwd`, `tmux_session`, `prompt`, `master?`, `guard?`); the worker sets `plugin`. `{id, schedule, last_claimed_at, recovery_needed, last_outcome}`, `last_outcome` `{at_ms, occurrence, status, finished}`, `finished` once the run ended. A one-off already due runs at the next tick; one already claimed at its `at`, or awaiting recovery, stays off. At most 256 per plugin. |
+| `schedule_remove {id}` | Removes it: `{removed}`. |
 
 Another plugin's id, or one not under the plugin's prefix, is refused (`schedule_taken`).
 The schedule tools list them with `plugin`; `update_schedule` refuses them (`read_only`),
 and pausing, running, and deleting them work as for any schedule.
+The worker never prunes a plugin's schedules: the plugin removes those it is done with.
+
+`master: true` makes it prompt the configured Master's exact conversation (`session_id`,
+with `tmux_session` the Master's project): the scheduler refuses it while another
+conversation is the Master, checks the Master again right before submitting, and resumes
+an exited Master from its transcript, in the cwd that records, through `[master.start]`;
+never a new conversation. `guard: {service, method, args?}` names a method of a service
+the same plugin serves, which the scheduler calls (as `any`) before launching and again
+right before submitting: `{eligible: false}` ends the run `suppressed`, and an error fails
+it. Schedules with `master` are listed and changed only for the owner's chooser and
+supervised plugins.
+
+### Personal Hub
+
+The `personal-hub` plugin serves the `personal-hub` service over a
+[Personal Hub](tasks.md) vault and raises `tasks`:
+
+| Method | Callers | Result |
+|---|---|---|
+| `snapshot`, `mutate`, `resolve`, `validate_reminder` | `master` | The hub operation of the same name (`validate_reminder` is `validate-reminder`) with `args` as its JSON request, as `muxscope hub` runs them. |
+| `context`, `record_change` | `any` | The same, for project knowledge only. |
+| `projection` | `owner`, `plugin` | The hub's snapshot of tasks and captures. |
+| `task_mutate {id?, expected_hash?, mutation_id, patch}` | `owner`, `plugin` | An owner's task edit: title, status, priority, `scheduled`, `deadline`, or `snoozed_until` alone. Edits need the task's current hash; a snooze changes nothing else. |
+| `reminder_status {provider, session_id, key}` | `plugin` | `{status}`: a reminder's delivery for that conversation (`submitted`, `suppressed`, `uncertain`, `delivered`), or `null`. |
+| `validate_reminder_eligibility {key}` | `plugin` | The hub's `validate-reminder`. |
+| `mark_reminders {keys, status}` | `plugin` | Messaging's receipt, `delivered`, `suppressed`, or `uncertain`, only for reminders now `submitted` or already so; the hub is told. |
+| `guard {kind, key}` | `any` | `{eligible}`: the scheduler's question before a reminder or capture prompts the Master. |
+
+Reminders and captures are its `master` schedules with this `guard`; it reads each
+finished run back from `schedule_snapshot`, tells the hub, and removes a schedule once
+settled. A run whose outcome is uncertain stays blocked, never replayed.
 
 ## Claude proxy
 

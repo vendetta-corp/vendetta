@@ -96,7 +96,7 @@ type = "agents"
 # max = 8            # rows, 1–50
 
 [[plugins.hud.sections]]
-type = "todo"        # needs [personal_hub]
+type = "todo"        # needs [plugins.personal-hub]
 # max = 10
 
 [[plugins.hud.sections]]

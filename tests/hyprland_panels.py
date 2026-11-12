@@ -186,8 +186,7 @@ socket = {json.dumps(self.socket)}
 [master]
 project = "panels-master"
 
-[personal_hub]
-enabled = true
+[plugins.personal-hub]
 executable = {json.dumps(str(hub))}
 vault = {json.dumps(str(root / 'vault'))}
 

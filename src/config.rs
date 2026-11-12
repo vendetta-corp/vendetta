@@ -25,7 +25,6 @@ pub struct Config {
     pub notifications: crate::notifications::Settings,
     pub master: muxscope_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
-    pub personal_hub: crate::personal_hub::Settings,
     pub schedules: Schedules,
     /// Deleting stopped conversations from Muxscope after a while.
     pub auto_delete: crate::auto_delete::Settings,
@@ -257,7 +256,6 @@ impl Default for Config {
             notifications: crate::notifications::Settings::default(),
             master: muxscope_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
-            personal_hub: crate::personal_hub::Settings::default(),
             schedules: Schedules::default(),
             auto_delete: crate::auto_delete::Settings::default(),
             harnesses: crate::harnesses::Settings::default(),
@@ -300,16 +298,6 @@ impl Config {
     /// The tmux server Muxscope uses: `[plugins.host-tmux] socket`, else tmux's default.
     pub fn tmux_socket(&self) -> PathBuf {
         self.host_tmux().tmux_socket()
-    }
-
-    /// For tests: `[plugins.host-tmux] socket`.
-    #[cfg(test)]
-    pub(crate) fn set_tmux_socket(&mut self, socket: &std::path::Path) {
-        let table = format!("socket = {:?}", socket.display().to_string());
-        self.plugins.insert(
-            muxscope_protocol::HOST_TMUX.into(),
-            toml::from_str(&table).unwrap(),
-        );
     }
 
     pub fn load(path: Option<PathBuf>) -> Result<Self> {
@@ -357,12 +345,25 @@ impl Config {
         }
         config.people.validate()?;
         crate::plugins::validate(&config)?;
-        crate::personal_hub::validate(&config)?;
         crate::terminal::validate(&config.launch)?;
         crate::auto_delete::validate(&config.auto_delete)?;
         crate::machines::validate(&config.machines, &config.master.project)?;
         Ok(config)
     }
+}
+
+impl Config {
+    /// Whether the Personal Hub plugin is configured to run.
+    pub(crate) fn serves_personal_hub(&self) -> bool {
+        self.plugins
+            .get(muxscope_protocol::services::PERSONAL_HUB)
+            .is_some_and(|plugin| plugin.enabled)
+    }
+}
+
+/// The configuration the worker and its commands run with now.
+pub(crate) fn load_current() -> Result<Config> {
+    Config::load(crate::master_start::config_path().map(ToOwned::to_owned))
 }
 
 #[cfg(test)]

@@ -1471,7 +1471,11 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                 } else {
                     ensure!(shared.personal_hub, "The personal hub is not configured");
                     ensure!(action == "mutate", "Unsupported task action");
-                    ("hub_task_mutate", value["args"].clone())
+                    (
+                        "service_call",
+                        json!({"service": muxscope_protocol::services::PERSONAL_HUB,
+                            "method": "task_mutate", "args": value["args"]}),
+                    )
                 };
                 spawn_call(
                     shared,
@@ -2992,14 +2996,24 @@ fn spawn_narration(
     Ok(())
 }
 
+/// A call to the Personal Hub plugin's service.
+pub(crate) fn hub_call(method: &str, args: Value) -> Value {
+    json!({"service": muxscope_protocol::services::PERSONAL_HUB, "method": method, "args": args})
+}
+
 /// The personal hub's active tasks for the Master's task view, with each
 /// task's hash so an edit conflicts instead of overwriting a newer version.
 fn tasks(shared: &Shared) -> Value {
     if !shared.personal_hub {
         return json!({"type":"tasks","available":false,"message":"The personal hub is not configured"});
     }
-    let result = client(shared)
-        .and_then(|client| client.call_timeout("hub_projection", json!({}), CALL_TIMEOUT));
+    let result = client(shared).and_then(|client| {
+        client.call_timeout(
+            "service_call",
+            hub_call("projection", json!({})),
+            CALL_TIMEOUT,
+        )
+    });
     match result {
         Ok(projection) if projection["complete"] == true => {
             const FIELDS: [&str; 13] = [

@@ -1667,7 +1667,10 @@ impl Router {
 
     fn personal_footer(&self) -> super::StyledText {
         assert!(self.personal_hub, "configured hub");
-        personal_projection(self.control.call("hub_projection", json!({})))
+        personal_projection(self.control.call(
+            "service_call",
+            crate::app_server::hub_call("projection", json!({})),
+        ))
     }
 
     fn reminder_eligible(&self, key: &str, agent: &Agent) -> Result<bool> {
@@ -1679,9 +1682,10 @@ impl Router {
             return Ok(false);
         }
         ensure!(status == "submitted", "Reminder intent is not submitted");
-        let value = self
-            .control
-            .call("hub_validate_reminder_eligibility", json!({"key":key}))?;
+        let value = self.control.call(
+            "service_call",
+            crate::app_server::hub_call("validate_reminder_eligibility", json!({"key":key})),
+        )?;
         value["eligible"]
             .as_bool()
             .context("Invalid reminder eligibility response")
@@ -1689,8 +1693,11 @@ impl Router {
 
     fn reminder_status(&self, key: &str, agent: &Agent) -> Result<Option<String>> {
         let reply = self.control.call(
-            "hub_reminder_status",
-            json!({"provider":agent.provider,"session_id":agent.session_id,"key":key}),
+            "service_call",
+            crate::app_server::hub_call(
+                "reminder_status",
+                json!({"provider":agent.provider,"session_id":agent.session_id,"key":key}),
+            ),
         )?;
         Ok(reply["status"].as_str().map(str::to_owned))
     }
@@ -1704,8 +1711,10 @@ impl Router {
             return Ok(());
         }
         ensure!(current == "submitted", "Reminder intent is not submitted");
-        self.control
-            .call("hub_mark_reminders", json!({"keys":[key],"status":status}))?;
+        self.control.call(
+            "service_call",
+            crate::app_server::hub_call("mark_reminders", json!({"keys":[key],"status":status})),
+        )?;
         Ok(())
     }
 
@@ -13004,7 +13013,7 @@ mod tests {
                 "read_final" => Ok(json!({"text":harness.finals
                     .get(args["reference"]["record_id"].as_str().unwrap())
                     .context("Exact final record is unavailable")?})),
-                "hub_projection" => {
+                "service_call" if args["method"] == "projection" => {
                     let path = harness
                         .hub_snapshot_path
                         .clone()
