@@ -1714,5 +1714,52 @@ pub(crate) fn row_label(record: &Record) -> String {
     )
 }
 
+impl crate::ui::Screen for Manager {
+    fn poll(&mut self) {
+        Manager::poll(self);
+    }
+
+    fn busy(&self) -> bool {
+        Manager::busy(self)
+    }
+
+    /// Abort leaves the chooser unless a change is still out.
+    fn key(
+        &mut self,
+        key: KeyEvent,
+        context: &crate::ui::ScreenContext,
+        _hosts: &crate::host::Hosts,
+    ) -> crate::ui::Keyed {
+        if context.keys.action(key) == Some(Action::Abort) && !Manager::busy(self) {
+            crate::ui::Keyed::Quit
+        } else if Manager::key(
+            self,
+            key,
+            context.keys,
+            context.schedules,
+            context.scheduler_running,
+        ) {
+            crate::ui::Keyed::Close
+        } else {
+            crate::ui::Keyed::Stay
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        Manager::paste(self, text);
+    }
+
+    fn draw(&self, frame: &mut Frame, context: &crate::ui::ScreenContext) {
+        Manager::draw(
+            self,
+            frame,
+            context.keys,
+            context.scheduler_running,
+            context.schedules,
+            context.runs,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

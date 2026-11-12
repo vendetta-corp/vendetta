@@ -1,0 +1,1233 @@
+//! Rebuilding the tree's rows and the history from what the worker lists.
+
+use super::*;
+
+impl App {
+    pub(super) fn update_history(&mut self, mut entries: Vec<crate::history::Entry>) {
+        let key = self.selected_history().map(|e| e.agent_key());
+        entries.retain(|entry| !self.deleted_history.contains(&entry.agent_key()));
+        let order: HashMap<_, _> = self
+            .history
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.agent_key(), index))
+            .collect();
+        // Preserve this chooser's row order while refreshing live data. Stable
+        // sorting appends new agents in the order supplied by the latest scan.
+        entries.sort_by_key(|entry| order.get(&entry.agent_key()).copied().unwrap_or(usize::MAX));
+        self.history = entries;
+        self.rebuild();
+        if let Some(index) = key.and_then(|key| {
+            self.history_rows
+                .iter()
+                .position(|i| self.history[*i].agent_key() == key)
+        }) {
+            self.history_selected = index;
+        }
+        self.keep_visible();
+    }
+
+    pub(super) fn history_label(&self, entry: &crate::history::Entry, compact: bool) -> String {
+        let (place, name, tail) = self.history_parts(entry, compact);
+        format!("{place}{name}{tail}")
+    }
+
+    /// A history row's label as its place, its name, and what follows it.
+    pub(super) fn history_parts(
+        &self,
+        entry: &crate::history::Entry,
+        compact: bool,
+    ) -> (String, String, String) {
+        if let Some(pane) = self.panes.iter().find(|p| entry.matches_pane(p)) {
+            let title = pane
+                .agents
+                .iter()
+                .find(|a| a.pid == entry.pid)
+                .map(|a| a.title.as_str())
+                .filter(|title| !title.is_empty())
+                .unwrap_or(if entry.title.is_empty() {
+                    &pane.window_name
+                } else {
+                    &entry.title
+                });
+            let place = if compact {
+                format!("{}:{} ", pane.project(), pane.window_index)
+            } else {
+                format!("{} / {}: ", pane.project(), pane.window_index)
+            };
+            (place, title.to_owned(), String::new())
+        } else if let Some(found) = self.unplaced.iter().find(|found| {
+            live_unplaced(entry)
+                && found.agent.pid == entry.pid
+                && found.agent.provider.as_str() == entry.provider
+        }) {
+            let title = if found.agent.title.is_empty() {
+                found.agent.provider.as_str()
+            } else {
+                &found.agent.title
+            };
+            let place = if compact {
+                format!("{} ", entry.project)
+            } else {
+                format!("{} / ", entry.project)
+            };
+            (place, title.to_owned(), String::new())
+        } else {
+            let (project, title) = if entry.project.is_empty() {
+                let project = std::path::Path::new(&entry.cwd)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&entry.pane);
+                (project, &entry.session_id)
+            } else {
+                (entry.project.as_str(), &entry.tab)
+            };
+            let recorded = entry.shown_title();
+            let title = if !recorded.is_empty() {
+                &recorded
+            } else if !title.is_empty() {
+                title
+            } else {
+                // Outside tmux there is no tab to name it by.
+                Provider::parse(&entry.provider)
+                    .map(crate::dialog::provider_name)
+                    .unwrap_or(&entry.provider)
+            };
+            // A narrow row keeps the name ahead of the marker that would push it off.
+            if compact {
+                (format!("{project} "), title.to_owned(), " (exited)".into())
+            } else {
+                (
+                    format!("{project} (exited) / "),
+                    title.to_owned(),
+                    String::new(),
+                )
+            }
+        }
+    }
+
+    pub(super) fn rebuild_history(&mut self) {
+        let query = self.query.to_lowercase();
+        self.history_rows = self
+            .history
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                let activity = entry.activity();
+                if !self.config.history.events.contains(&activity)
+                    || (self.attention_only && !activity.attention())
+                    || (self.hide_exited && entry.exited)
+                {
+                    return false;
+                }
+                if !self
+                    .agent_filter
+                    .matches_provider(Provider::parse(&entry.provider))
+                {
+                    return false;
+                }
+                let text = format!(
+                    "{} {} {} {} {}",
+                    self.history_label(entry, false),
+                    entry.pane,
+                    entry.provider,
+                    activity.label(),
+                    entry.detail
+                )
+                .to_lowercase();
+                query.split_whitespace().all(|word| text.contains(word))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        self.history_selected = self
+            .history_selected
+            .min(self.history_rows.len().saturating_sub(1));
+    }
+
+    /// A project's rows in the projects view: its schedules, then its live
+    /// agents, most recently active first, then its other tabs, then its
+    /// exited conversations, most recently active first. Each row keeps the
+    /// rows beneath it.
+    pub(super) fn by_recency(&self, rows: Vec<Row>, session: &str) -> Vec<Row> {
+        let mut units: Vec<Vec<Row>> = Vec::new();
+        for row in rows {
+            match units.last_mut() {
+                Some(unit) if row.parent.as_deref() != Some(session) => unit.push(row),
+                _ => units.push(vec![row]),
+            }
+        }
+        units.sort_by_cached_key(|unit| {
+            let row = &unit[0];
+            if row.key.starts_with(crate::project_file_ui::FILE_ROW_PREFIX) {
+                (-1, 0)
+            } else if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
+                (0, 0)
+            } else if let Some(archive) = row.archive {
+                (3, -self.history[archive].updated_ms)
+            } else if let Some(latest) = row_agents(row, &self.panes, &self.unplaced)
+                .map(|agent| agent.updated_ms)
+                .max()
+            {
+                (1, -latest)
+            } else {
+                (2, 0)
+            }
+        });
+        units.into_iter().flatten().collect()
+    }
+
+    pub(super) fn is_expanded(&self, key: &str) -> bool {
+        self.expanded_as(key, self.agent_windows.contains(key))
+    }
+
+    /// Whether a row is unfolded; `agent_window` is a tab of several
+    /// panes with an agent the chooser started, open by default with tabs.
+    pub(super) fn expanded_as(&self, key: &str, agent_window: bool) -> bool {
+        // Finished one-time schedules stay folded unless opened or searched.
+        if key.ends_with(PAST_SCHEDULES) {
+            return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(false);
+        }
+        // A project file's row, by its folder: open while searching, as the
+        // owner left it, or while the file needs them.
+        if let Some(folder) = key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX) {
+            return !self.query.is_empty()
+                || self.file_open.get(folder).copied().unwrap_or_else(|| {
+                    self.teams
+                        .files
+                        .iter()
+                        .find(|file| file.folder == folder)
+                        .is_some_and(|file| file.opens_by_default())
+                });
+        }
+        let session = !key.contains('\x1f');
+        // The projects view lists a project's agents apart from it.
+        if session && self.projects_view() {
+            return true;
+        }
+        if !self.query.is_empty() && (session || self.query.contains('%')) {
+            return true;
+        }
+        *self.expanded.get(key).unwrap_or(&match self.config.expand {
+            Expand::Sessions => false,
+            Expand::Tabs => session || agent_window,
+            Expand::Panes => true,
+        })
+    }
+
+    pub(super) fn rebuild(&mut self) {
+        let old = self.rows.get(self.selected).map(|r| r.key.clone());
+        self.agent_windows.clear();
+        let mut project_keys: HashMap<&str, String> = self
+            .panes
+            .iter()
+            .map(|pane| {
+                (
+                    pane.session_name.as_str(),
+                    format!("{:?}/{}", pane.server, pane.session),
+                )
+            })
+            .collect();
+        for pane in &self.panes {
+            project_keys
+                .entry(pane.project())
+                .or_insert_with(|| format!("archive-{}", pane.project()));
+        }
+        let group_key = |project: &str| {
+            project_keys
+                .get(project)
+                .cloned()
+                .unwrap_or_else(|| format!("archive-{project}"))
+        };
+        // Carry archive tree state into a restored native project session.
+        let migrations: Vec<_> = self
+            .rows
+            .iter()
+            .filter(|row| row.kind == Kind::Session)
+            .filter_map(|row| {
+                let next = group_key(&row.label);
+                (next != row.key).then(|| (row.key.clone(), next))
+            })
+            .collect();
+        let migrate = |key: String| {
+            for (previous, next) in &migrations {
+                if key == *previous {
+                    return next.clone();
+                }
+                if let Some(suffix) = key
+                    .strip_prefix(previous)
+                    .filter(|suffix| suffix.starts_with('\x1f'))
+                {
+                    return format!("{next}{suffix}");
+                }
+            }
+            key
+        };
+        let old = old.map(migrate);
+        self.tags = self.tags.drain().map(&migrate).collect();
+        self.expanded = self
+            .expanded
+            .drain()
+            .map(|(key, value)| (migrate(key), value))
+            .collect();
+        let query = self.query.to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        let scope = self.search_scope.clone();
+        // A row of `project` that `searchable` describes passes the search: in
+        // the projects view, by its project's name, or only within one project.
+        let passes = |project: &str, searchable: &str| match &scope {
+            Some(SearchScope::Projects) => {
+                let name = project.to_lowercase();
+                words.iter().all(|word| name.contains(word))
+            }
+            Some(SearchScope::Agents(only)) if project != only => true,
+            _ => words.iter().all(|word| searchable.contains(word)),
+        };
+        // Archives describe locations by name/index, never by live tmux IDs.
+        // Check occupancy before applying filters: a hidden process still owns its tab.
+        let mut archives: HashMap<String, Vec<(u32, usize)>> = HashMap::new();
+        for (i, entry) in self.history.iter().enumerate() {
+            let Some((session, index)) = archive_location(entry, &self.panes, &self.server) else {
+                continue;
+            };
+            if self.hide_exited
+                || !self
+                    .agent_filter
+                    .matches_provider(Provider::parse(&entry.provider))
+                || (self.attention_only && !entry.activity().attention())
+            {
+                continue;
+            }
+            let searchable = format!(
+                "{} {} {} {} {} {} {} {}",
+                entry.project,
+                entry.tab,
+                entry.title,
+                entry.provider,
+                entry.cwd,
+                entry.pane,
+                entry.detail,
+                entry.activity().label()
+            )
+            .to_lowercase();
+            if !passes(&entry.project, &searchable) {
+                continue;
+            }
+            archives.entry(session).or_default().push((index, i));
+        }
+        let mut sessions: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut hidden_match = false;
+        for (i, p) in self.panes.iter().enumerate() {
+            if p.managed_project.is_none()
+                && archives
+                    .get(&project_keys[p.project()])
+                    .is_some_and(|entries| {
+                        entries.iter().any(|(index, archive)| {
+                            *index == p.window_index && !self.history[*archive].managed
+                        })
+                    })
+            {
+                continue;
+            }
+            let searchable = format!(
+                "{} {} {} {} {} {} {}",
+                p.project(),
+                p.window_name,
+                p.command,
+                p.cwd,
+                p.id,
+                p.title,
+                p.agents
+                    .iter()
+                    .map(|a| format!(
+                        "{} {} {} {}",
+                        a.provider,
+                        a.state.label(),
+                        a.detail,
+                        a.title
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+            .to_lowercase();
+            if !passes(p.project(), &searchable) {
+                continue;
+            }
+            // A match the view or the needs-you filter hides, for the empty-list hint.
+            if (self.agent_filter != View::All
+                && !p
+                    .agents
+                    .iter()
+                    .any(|a| self.agent_filter.matches_provider(a.provider)))
+                || (self.attention_only
+                    && !p
+                        .agents
+                        .iter()
+                        .any(|a| matches!(a.state, State::Input | State::Approval)))
+            {
+                hidden_match = true;
+                continue;
+            }
+            sessions
+                .entry(project_keys[p.project()].clone())
+                .or_default()
+                .push(i);
+        }
+        for session in archives.keys() {
+            sessions.entry(session.clone()).or_default();
+        }
+        if let Some(project) = &self.origin_project
+            && (words.is_empty() || matches!(scope, Some(SearchScope::Agents(_))))
+            && self.panes.iter().any(|pane| pane.project() == project)
+        {
+            sessions.entry(group_key(project)).or_default();
+        }
+        // The project whose agents are searched stays, matching or not, and
+        // keeps its place among the projects: it sorts by all its panes.
+        let mut searched: Option<(String, Vec<usize>)> = None;
+        if let Some(SearchScope::Agents(project)) = &scope
+            && project_keys.contains_key(project.as_str())
+        {
+            let key = group_key(project);
+            sessions.entry(key.clone()).or_default();
+            let all = (0..self.panes.len())
+                .filter(|i| self.panes[*i].project() == project)
+                .collect();
+            searched = Some((key, all));
+        }
+        let mut crons: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, record) in self.schedules.iter().enumerate() {
+            let schedule = &record.schedule;
+            let searchable = format!(
+                "{} {} {} {} {} {}",
+                crate::scheduling_ui::row_label(record),
+                schedule.provider,
+                schedule.cwd,
+                schedule.tmux_session,
+                schedule.session_id.as_deref().unwrap_or("new"),
+                schedule.prompt
+            )
+            .to_lowercase();
+            if !self
+                .agent_filter
+                .matches_provider(Provider::parse(&schedule.provider))
+                || (self.attention_only && !record.recovery_needed)
+                || !passes(&schedule.tmux_session, &searchable)
+            {
+                continue;
+            }
+            let session = group_key(&schedule.tmux_session);
+            sessions.entry(session.clone()).or_default();
+            crons.entry(session).or_default().push(index);
+        }
+        // A project file that needs the owner, or declares agents not running
+        // yet, shows its project.
+        let mut file_projects: HashMap<String, String> = HashMap::new();
+        for file in &self.teams.files {
+            let searchable = format!("{} {}", file.project, file.folder).to_lowercase();
+            if (file.icon().is_none() && self.placeholders(file).next().is_none())
+                || (self.attention_only && file.icon().is_none())
+                || !passes(&file.project, &searchable)
+            {
+                continue;
+            }
+            let session = group_key(&file.project);
+            sessions.entry(session.clone()).or_default();
+            file_projects.insert(session, file.project.clone());
+        }
+        // Agents outside tmux join their git project, next to its tmux session.
+        let hostless_projects: Vec<_> = self
+            .unplaced
+            .iter()
+            .map(|found| self.unplaced_project(&found.agent))
+            .collect();
+        let mut hostless: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, found) in self.unplaced.iter().enumerate() {
+            let agent = &found.agent;
+            let searchable = format!(
+                "{} {} {} {} {} {}",
+                hostless_projects[index],
+                agent.provider,
+                agent.state.label(),
+                agent.detail,
+                agent.title,
+                agent.cwd
+            )
+            .to_lowercase();
+            if !self.agent_filter.matches_provider(agent.provider)
+                || (self.attention_only && !matches!(agent.state, State::Input | State::Approval))
+                || !passes(&hostless_projects[index], &searchable)
+            {
+                continue;
+            }
+            let session = group_key(&hostless_projects[index]);
+            sessions.entry(session.clone()).or_default();
+            hostless.entry(session).or_default().push(index);
+        }
+        let session_name = |session: &str, members: &[usize]| {
+            members
+                .first()
+                .map(|i| self.panes[*i].project())
+                .or_else(|| {
+                    archives
+                        .get(session)
+                        .map(|entries| self.history[entries[0].1].project.as_str())
+                })
+                .or_else(|| {
+                    crons
+                        .get(session)
+                        .map(|crons| self.schedules[crons[0]].schedule.tmux_session.as_str())
+                })
+                .or_else(|| {
+                    hostless
+                        .get(session)
+                        .map(|agents| hostless_projects[agents[0]].as_str())
+                })
+                .or_else(|| {
+                    self.panes
+                        .iter()
+                        .map(Pane::project)
+                        .find(|project| project_keys[project] == session)
+                })
+                .or_else(|| file_projects.get(session).map(String::as_str))
+                .unwrap_or_default()
+        };
+        let mut sessions: Vec<_> = sessions.into_iter().collect();
+        sessions.sort_by(|(sa, a), (sb, b)| {
+            let whole = |session: &str, members: &'_ Vec<usize>| match &searched {
+                Some((key, all)) if key == session => all.clone(),
+                _ => members.clone(),
+            };
+            let (a, b) = (&whole(sa, a), &whole(sb, b));
+            let name_a = session_name(sa, a);
+            let name_b = session_name(sb, b);
+            let master_order =
+                (name_b == self.config.master.project).cmp(&(name_a == self.config.master.project));
+            if !master_order.is_eq() {
+                return master_order;
+            }
+            let order = match self.config.sort {
+                Sort::Name => name_a.to_lowercase().cmp(&name_b.to_lowercase()),
+                Sort::Activity => {
+                    let activity = |members: &[usize]| {
+                        members
+                            .first()
+                            .map(|i| self.panes[*i].activity)
+                            .unwrap_or(0)
+                    };
+                    activity(b).cmp(&activity(a))
+                }
+                Sort::Status => {
+                    let rank = |session: &str, members: &[usize]| {
+                        members
+                            .iter()
+                            .flat_map(|i| self.panes[*i].agents.iter())
+                            .chain(
+                                hostless
+                                    .get(session)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|i| &self.unplaced[*i].agent),
+                            )
+                            .map(|a| a.state.priority())
+                            .min()
+                            .unwrap_or(5)
+                    };
+                    rank(sa, a).cmp(&rank(sb, b))
+                }
+            }
+            .then_with(|| name_a.cmp(name_b));
+            if self.reverse { order.reverse() } else { order }
+        });
+        let (nested, moved, moved_hostless) = self.teams_shown(&sessions, &hostless);
+        let mut rows = Vec::new();
+        for (session, mut members) in sessions {
+            members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
+            let representative = members
+                .iter()
+                .find(|i| self.panes[**i].window_active && self.panes[**i].active)
+                .or_else(|| members.first())
+                .copied()
+                .or_else(|| {
+                    // Archives replace shell rows, not the live project target.
+                    // Keep its active pane available even when no live members
+                    // survive the archive/provider/search filters.
+                    self.panes
+                        .iter()
+                        .position(|p| {
+                            project_keys[p.project()] == session && p.window_active && p.active
+                        })
+                        .or_else(|| {
+                            self.panes
+                                .iter()
+                                .position(|p| project_keys[p.project()] == session)
+                        })
+                });
+            rows.push(Row {
+                key: session.clone(),
+                parent: None,
+                kind: Kind::Session,
+                pane: representative,
+                archive: None,
+                label: session_name(&session, &members).to_owned(),
+                members: members.clone(),
+                agents: hostless.get(&session).cloned().unwrap_or_default(),
+            });
+            let first = rows.len();
+            if !self.is_expanded(&session) {
+                continue;
+            }
+            if let Some(indices) = crons.get(&session) {
+                let now = chrono::Utc::now();
+                let (past, current): (Vec<usize>, Vec<usize>) = indices
+                    .iter()
+                    .partition(|i| crate::scheduling_ui::finished(&self.schedules[**i], now));
+                let schedule_row = |index: usize, parent: &str, kind: Kind| {
+                    let record = &self.schedules[index];
+                    Row {
+                        key: format!("cron:{}", record.schedule.id),
+                        parent: Some(parent.to_owned()),
+                        kind,
+                        pane: None,
+                        archive: None,
+                        members: vec![],
+                        label: crate::scheduling_ui::row_label(record),
+                        agents: vec![],
+                    }
+                };
+                for index in current {
+                    rows.push(schedule_row(index, &session, Kind::Window));
+                }
+                if !past.is_empty() {
+                    let group = format!("{session}{PAST_SCHEDULES}");
+                    rows.push(Row {
+                        key: group.clone(),
+                        parent: Some(session.clone()),
+                        kind: Kind::Window,
+                        pane: None,
+                        archive: None,
+                        members: vec![],
+                        label: format!("Past schedules ({})", past.len()),
+                        agents: vec![],
+                    });
+                    if self.is_expanded(&group) {
+                        for index in past {
+                            rows.push(schedule_row(index, &group, Kind::Pane));
+                        }
+                    }
+                }
+            }
+            for &index in hostless.get(&session).into_iter().flatten() {
+                if moved_hostless.contains(&index) {
+                    continue;
+                }
+                let agent = &self.unplaced[index].agent;
+                let key = format!("hostless:{}:{}", agent.provider, agent.pid);
+                rows.push(Row {
+                    key: key.clone(),
+                    parent: Some(session.clone()),
+                    kind: Kind::Window,
+                    pane: None,
+                    archive: None,
+                    members: vec![],
+                    agents: vec![index],
+                    label: if agent.title.is_empty() {
+                        agent.provider.to_string()
+                    } else {
+                        agent.title.clone()
+                    },
+                });
+                if let Some(team) = nested.get(&Anchor::Hostless(index)) {
+                    rows.extend(self.member_rows(
+                        team,
+                        &key,
+                        &hostless_projects[index],
+                        &project_keys,
+                        &hostless_projects,
+                        &nested,
+                        0,
+                    ));
+                }
+            }
+            let mut windows: std::collections::BTreeMap<(u32, String), Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for i in members {
+                windows
+                    .entry((
+                        self.panes[i].window_index,
+                        format!("{:?}/{}", self.panes[i].server, self.panes[i].window),
+                    ))
+                    .or_default()
+                    .push(i);
+            }
+            if let Some(entries) = archives.get(&session) {
+                for (index, _) in entries {
+                    windows.entry((*index, String::new())).or_default();
+                }
+            }
+            for ((index, window_id), window) in windows {
+                if let Some(entries) = archives.get(&session).filter(|_| window_id.is_empty()) {
+                    for (_, archive) in entries.iter().filter(|(location, _)| *location == index) {
+                        let entry = &self.history[*archive];
+                        rows.push(Row {
+                            key: format!("archive:{:?}", entry.agent_key()),
+                            parent: Some(session.clone()),
+                            kind: Kind::Window,
+                            pane: None,
+                            archive: Some(*archive),
+                            members: vec![],
+                            label: if entry.title.is_empty() {
+                                entry.tab.clone()
+                            } else {
+                                format!("{index}: {}", entry.shown_title())
+                            },
+                            agents: vec![],
+                        });
+                    }
+                }
+                // Members listed beneath their manager leave their own tab.
+                let shown: Vec<usize> = window
+                    .iter()
+                    .copied()
+                    .filter(|i| !moved.contains(i))
+                    .collect();
+                let Some(representative) = shown
+                    .iter()
+                    .find(|i| self.panes[**i].active)
+                    .or_else(|| shown.first())
+                    .copied()
+                else {
+                    continue;
+                };
+                let p = &self.panes[representative];
+                let key = format!("{}\x1f{:?}/{}", session, p.server, p.window);
+                // A single native agent is already exactly targeted by its tab row.
+                if window.len() > 1
+                    && window
+                        .iter()
+                        .any(|i| self.panes[*i].managed_project.is_some())
+                {
+                    self.agent_windows.insert(key.clone());
+                }
+                // Listed children carry their own agent titles; the tab keeps its name.
+                let listed = window.len() > 1 && self.is_expanded(&key);
+                let title = if listed {
+                    String::new()
+                } else {
+                    titles(shown.iter().flat_map(|i| &self.panes[*i].agents))
+                };
+                rows.push(Row {
+                    key: key.clone(),
+                    parent: Some(session.clone()),
+                    kind: Kind::Window,
+                    pane: Some(representative),
+                    archive: None,
+                    label: format!(
+                        "{}: {}{}",
+                        p.window_index,
+                        if title.is_empty() {
+                            &p.window_name
+                        } else {
+                            &title
+                        },
+                        if p.window_active {
+                            format!(" {}", self.icons.get(Icon::Active))
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    members: shown.clone(),
+                    agents: vec![],
+                });
+                if !self.is_expanded(&key) {
+                    // Folded, the tab is the row of the one manager it shows.
+                    for &i in &shown {
+                        if let Some(team) = nested.get(&Anchor::Pane(i)) {
+                            rows.extend(self.member_rows(
+                                team,
+                                &key,
+                                self.panes[i].project(),
+                                &project_keys,
+                                &hostless_projects,
+                                &nested,
+                                0,
+                            ));
+                        }
+                    }
+                    continue;
+                }
+                for i in shown {
+                    let p = &self.panes[i];
+                    let title = titles(p.agents.iter());
+                    let pane_key = format!("{key}.{}", p.id);
+                    rows.push(Row {
+                        key: pane_key.clone(),
+                        parent: Some(key.clone()),
+                        kind: Kind::Pane,
+                        pane: Some(i),
+                        archive: None,
+                        // An agent pane is identified by its agent; other panes
+                        // by their tmux index, ID and command.
+                        label: if title.is_empty() {
+                            format!(
+                                "{} {}{}  {}",
+                                p.index,
+                                p.id,
+                                if p.active {
+                                    format!(" {}", self.icons.get(Icon::Active))
+                                } else {
+                                    String::new()
+                                },
+                                p.command
+                            )
+                        } else if p.active {
+                            format!("{title} {}", self.icons.get(Icon::Active))
+                        } else {
+                            title
+                        },
+                        members: vec![i],
+                        agents: vec![],
+                    });
+                    if let Some(team) = nested.get(&Anchor::Pane(i)) {
+                        rows.extend(self.member_rows(
+                            team,
+                            &pane_key,
+                            p.project(),
+                            &project_keys,
+                            &hostless_projects,
+                            &nested,
+                            0,
+                        ));
+                    }
+                }
+            }
+            let label = rows[first - 1].label.clone();
+            for file in self.teams.files.iter().filter(|file| file.project == label) {
+                // The file's own row, first in its project, holding its
+                // schedules and the declared agents not running at its top.
+                let file_key = crate::project_file_ui::file_row_key(&file.folder);
+                let searchable = format!(
+                    "muxscope.toml {} {} {}",
+                    file.project,
+                    file.folder,
+                    file.summary()
+                )
+                .to_lowercase();
+                let listed = !(self.attention_only && file.icon().is_none())
+                    && passes(&file.project, &searchable);
+                let open = listed && self.is_expanded(&file_key);
+                let mut schedules = Vec::new();
+                let mut at = first;
+                while at < rows.len() {
+                    let declared = rows[at].parent.as_ref() == Some(&session)
+                        && rows[at].key.strip_prefix("cron:").is_some_and(|id| {
+                            self.schedules.iter().any(|record| {
+                                record.schedule.id == id
+                                    && record
+                                        .schedule
+                                        .source
+                                        .as_ref()
+                                        .is_some_and(|source| source.folder == file.folder)
+                            })
+                        });
+                    if declared && listed {
+                        schedules.push(rows.remove(at));
+                    } else {
+                        at += 1;
+                    }
+                }
+                if listed {
+                    rows.insert(
+                        first,
+                        Row {
+                            key: file_key.clone(),
+                            parent: Some(session.clone()),
+                            kind: Kind::Window,
+                            pane: None,
+                            archive: None,
+                            members: vec![],
+                            agents: vec![],
+                            label: "muxscope.toml".into(),
+                        },
+                    );
+                }
+                if open {
+                    for (index, mut row) in schedules.into_iter().enumerate() {
+                        row.parent = Some(file_key.clone());
+                        row.kind = Kind::Pane;
+                        rows.insert(first + 1 + index, row);
+                    }
+                }
+                for agent in self.placeholders(file) {
+                    let searchable = format!(
+                        "{} {} {} {}",
+                        agent.shown_name(),
+                        agent.id,
+                        agent.state,
+                        agent.reason.as_deref().unwrap_or_default()
+                    )
+                    .to_lowercase();
+                    let provider = agent.provider_kind();
+                    if !provider.map_or(self.agent_filter == View::All, |provider| {
+                        self.agent_filter.matches_provider(provider)
+                    }) || (self.attention_only
+                        && !matches!(agent.state, "failed" | "awaiting_approval"))
+                        || !passes(&file.project, &searchable)
+                    {
+                        continue;
+                    }
+                    // Shown already: its conversation's own row.
+                    if let Some(key) = &agent.conversation_key
+                        && rows[first..]
+                            .iter()
+                            .any(|row| self.row_conversation(row).as_ref() == Some(key))
+                    {
+                        continue;
+                    }
+                    // Beneath its declared manager's row: one not running
+                    // yet, else the manager's own conversation.
+                    let manager = agent.manager.clone().and_then(|manager| {
+                        let key = crate::project_file_ui::row_key(&file.folder, &manager);
+                        let conversation = file
+                            .agents
+                            .iter()
+                            .find(|other| other.id == manager)
+                            .and_then(|other| other.conversation_key.clone());
+                        rows[first..]
+                            .iter()
+                            .position(|row| row.key == key)
+                            .or_else(|| {
+                                let conversation = conversation?;
+                                rows[first..].iter().position(|row| {
+                                    self.row_conversation(row).as_ref() == Some(&conversation)
+                                })
+                            })
+                            .map(|index| first + index)
+                    });
+                    let (parent, at, kind) = match manager {
+                        Some(index) => {
+                            // After the rows already beneath it.
+                            let mut inside = HashSet::from([rows[index].key.clone()]);
+                            let mut end = index + 1;
+                            while let Some(row) = rows.get(end)
+                                && row.parent.as_ref().is_some_and(|p| inside.contains(p))
+                            {
+                                inside.insert(row.key.clone());
+                                end += 1;
+                            }
+                            (rows[index].key.clone(), end, Kind::Pane)
+                        }
+                        // At the top: beneath the file's row, while it is open.
+                        None if listed => {
+                            if !open {
+                                continue;
+                            }
+                            let mut inside = HashSet::from([file_key.clone()]);
+                            let mut end = first + 1;
+                            while let Some(row) = rows.get(end)
+                                && row.parent.as_ref().is_some_and(|p| inside.contains(p))
+                            {
+                                inside.insert(row.key.clone());
+                                end += 1;
+                            }
+                            (file_key.clone(), end, Kind::Pane)
+                        }
+                        None => (session.clone(), rows.len(), Kind::Window),
+                    };
+                    rows.insert(
+                        at,
+                        Row {
+                            key: crate::project_file_ui::row_key(&file.folder, &agent.id),
+                            parent: Some(parent),
+                            kind,
+                            pane: None,
+                            archive: None,
+                            members: vec![],
+                            agents: vec![],
+                            label: agent.shown_name().to_owned(),
+                        },
+                    );
+                }
+            }
+            if self.projects_view() {
+                let project = rows.split_off(first);
+                rows.extend(self.by_recency(project, &session));
+            }
+        }
+        self.hidden_matches = hidden_match;
+        self.rows = rows;
+        self.rebuild_history();
+        self.selected = old
+            .and_then(|key| self.rows.iter().position(|r| r.key == key))
+            .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
+        // Searching a project's agents never leaves the project: with no match
+        // left, its row is selected.
+        if let Some(SearchScope::Agents(project)) = &self.search_scope
+            && self
+                .current_project()
+                .is_none_or(|current| &self.rows[current].label != project)
+            && let Some(row) = self
+                .rows
+                .iter()
+                .position(|row| row.kind == Kind::Session && &row.label == project)
+        {
+            self.selected = row;
+        }
+        self.keep_visible();
+    }
+
+    /// Which members show beneath their manager, by its row, and so leave
+    /// their own place. A manager's row is shown when its project is
+    /// unfolded: its pane's row, or, folded, its tab's when every other
+    /// agent there is its member; or its row outside tmux. Members show
+    /// beneath it wherever they run, in the tree's order; the rest stay where
+    /// they are.
+    #[allow(clippy::type_complexity)]
+    fn teams_shown(
+        &self,
+        sessions: &[(String, Vec<usize>)],
+        hostless: &HashMap<String, Vec<usize>>,
+    ) -> (
+        HashMap<Anchor, (Vec<usize>, Vec<usize>)>,
+        HashSet<usize>,
+        HashSet<usize>,
+    ) {
+        let mut nested: HashMap<Anchor, (Vec<usize>, Vec<usize>)> = HashMap::new();
+        let (mut moved, mut moved_hostless) = (HashSet::new(), HashSet::new());
+        if self.teams.managed_by.is_empty() {
+            return (nested, moved, moved_hostless);
+        }
+        let mut anchors: HashMap<String, Anchor> = HashMap::new();
+        for (session, members) in sessions {
+            if !self.is_expanded(session) {
+                continue;
+            }
+            let mut windows: std::collections::BTreeMap<(String, String), Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for &i in members {
+                let pane = &self.panes[i];
+                windows
+                    .entry((pane.server.clone(), pane.window.clone()))
+                    .or_default()
+                    .push(i);
+            }
+            for ((server, window), panes) in windows {
+                // As the tree lays the tab out, with every pane it holds.
+                let key = format!("{session}\x1f{server:?}/{window}");
+                let expanded = self.expanded_as(
+                    &key,
+                    panes.len() > 1
+                        && panes
+                            .iter()
+                            .any(|i| self.panes[*i].managed_project.is_some()),
+                );
+                for &i in &panes {
+                    for agent in &self.panes[i].agents {
+                        let Some(manager) = self
+                            .teams
+                            .key(agent)
+                            .filter(|key| self.teams.managers.contains(*key))
+                        else {
+                            continue;
+                        };
+                        let alone = panes.iter().filter(|other| **other != i).all(|other| {
+                            self.panes[*other].agents.iter().all(|agent| {
+                                self.teams
+                                    .key(agent)
+                                    .is_some_and(|key| self.teams.under(key, manager))
+                            })
+                        });
+                        if expanded || alone {
+                            anchors.entry(manager.to_owned()).or_insert(Anchor::Pane(i));
+                        }
+                    }
+                }
+            }
+            for &index in hostless.get(session).into_iter().flatten() {
+                if let Some(manager) = self
+                    .teams
+                    .key(&self.unplaced[index].agent)
+                    .filter(|key| self.teams.managers.contains(*key))
+                {
+                    anchors
+                        .entry(manager.to_owned())
+                        .or_insert(Anchor::Hostless(index));
+                }
+            }
+        }
+        if anchors.is_empty() {
+            return (nested, moved, moved_hostless);
+        }
+        // A manager listed beneath its own manager is the row its members
+        // go beneath, at any depth.
+        loop {
+            let mut added = false;
+            let mut anchor = |key: Option<&str>, manager: Option<&str>, at: Anchor| {
+                if let (Some(key), Some(manager)) = (key, manager)
+                    && self.teams.managers.contains(key)
+                    && !anchors.contains_key(key)
+                    && anchors.contains_key(manager)
+                {
+                    anchors.insert(key.to_owned(), at);
+                    added = true;
+                }
+            };
+            for (session, members) in sessions {
+                for &i in members {
+                    for agent in &self.panes[i].agents {
+                        anchor(
+                            self.teams.key(agent),
+                            self.teams.manager_of(agent),
+                            Anchor::Pane(i),
+                        );
+                    }
+                }
+                for &index in hostless.get(session).into_iter().flatten() {
+                    let agent = &self.unplaced[index].agent;
+                    anchor(
+                        self.teams.key(agent),
+                        self.teams.manager_of(agent),
+                        Anchor::Hostless(index),
+                    );
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        let mut seen = HashSet::new();
+        for (session, members) in sessions {
+            let mut members = members.clone();
+            members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
+            for i in members {
+                let pane = &self.panes[i];
+                let Some(&anchor) = pane
+                    .agents
+                    .iter()
+                    .find_map(|agent| anchors.get(self.teams.manager_of(agent)?))
+                else {
+                    continue;
+                };
+                if anchor == Anchor::Pane(i) {
+                    continue;
+                }
+                // A linked tab shows its panes in each session; list them once.
+                moved.insert(i);
+                if seen.insert((pane.server.clone(), pane.id.clone())) {
+                    nested.entry(anchor).or_default().0.push(i);
+                }
+            }
+            for &index in hostless.get(session).into_iter().flatten() {
+                if let Some(&anchor) = self
+                    .teams
+                    .manager_of(&self.unplaced[index].agent)
+                    .and_then(|manager| anchors.get(manager))
+                    .filter(|anchor| **anchor != Anchor::Hostless(index))
+                {
+                    moved_hostless.insert(index);
+                    nested.entry(anchor).or_default().1.push(index);
+                }
+            }
+        }
+        (nested, moved, moved_hostless)
+    }
+
+    /// The rows of a manager's members beneath its row `parent`, each
+    /// targeting its own pane, named with its project when not `project`, the
+    /// one they are listed in; a member that manages has its own beneath it.
+    #[allow(clippy::too_many_arguments)]
+    fn member_rows(
+        &self,
+        (panes, hostless): &(Vec<usize>, Vec<usize>),
+        parent: &str,
+        project: &str,
+        project_keys: &HashMap<&str, String>,
+        hostless_projects: &[String],
+        nested: &HashMap<Anchor, (Vec<usize>, Vec<usize>)>,
+        depth: usize,
+    ) -> Vec<Row> {
+        // Deeper than any team the worker keeps loops; it stops here.
+        const DEEPEST: usize = 32;
+        let beneath = |anchor: Anchor, key: &str, rows: &mut Vec<Row>| {
+            if depth < DEEPEST
+                && let Some(team) = nested.get(&anchor)
+            {
+                rows.extend(self.member_rows(
+                    team,
+                    key,
+                    project,
+                    project_keys,
+                    hostless_projects,
+                    nested,
+                    depth + 1,
+                ));
+            }
+        };
+        let named = |own: &str, title: String| {
+            if own == project {
+                title
+            } else {
+                format!("{own} / {title}")
+            }
+        };
+        let mut rows = Vec::new();
+        for &i in panes {
+            let p = &self.panes[i];
+            let mut title = titles(p.agents.iter());
+            if title.is_empty() {
+                title = p.agents.first().map_or_else(
+                    || p.window_name.clone(),
+                    |agent| crate::dialog::provider_name(agent.provider).to_owned(),
+                );
+            }
+            // Its own pane row's key, so selection and tags follow it.
+            let key = format!(
+                "{}\x1f{:?}/{}.{}",
+                project_keys[p.project()],
+                p.server,
+                p.window,
+                p.id
+            );
+            rows.push(Row {
+                key: key.clone(),
+                parent: Some(parent.to_owned()),
+                kind: Kind::Pane,
+                pane: Some(i),
+                archive: None,
+                members: vec![i],
+                agents: vec![],
+                label: named(p.project(), title),
+            });
+            beneath(Anchor::Pane(i), &key, &mut rows);
+        }
+        for &index in hostless {
+            let agent = &self.unplaced[index].agent;
+            let key = format!("hostless:{}:{}", agent.provider, agent.pid);
+            rows.push(Row {
+                key: key.clone(),
+                parent: Some(parent.to_owned()),
+                kind: Kind::Window,
+                pane: None,
+                archive: None,
+                members: vec![],
+                agents: vec![index],
+                label: named(
+                    &hostless_projects[index],
+                    if agent.title.is_empty() {
+                        agent.provider.to_string()
+                    } else {
+                        agent.title.clone()
+                    },
+                ),
+            });
+            beneath(Anchor::Hostless(index), &key, &mut rows);
+        }
+        rows
+    }
+}
+
+/// The row a manager's members show beneath: its pane, or its agent outside tmux.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Anchor {
+    Pane(usize),
+    Hostless(usize),
+}

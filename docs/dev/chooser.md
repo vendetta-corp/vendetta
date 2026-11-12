@@ -4,7 +4,7 @@ Rules for the chooser: `src/ui.rs`, the `*_ui.rs` screens, `src/chooser_layout.r
 
 ## Files
 
-- `src/ui.rs`: tree, selection, search, jump hints, commands, help, and rendering.
+- `src/ui.rs` and `src/ui/`: the chooser's state and tree; `event_loop.rs` (background reads, polling, capture, drawing, events), `keys.rs` (what keys, pastes, and clicks do), `rebuild.rs` (rows from what the worker lists), `draw.rs` (rendering), and `screen.rs`, the `Screen` trait the dialogs and the tasks and schedules screens implement.
 - `src/chooser_layout.rs`: `[layout]`, where the chooser's panels go and how big they are.
 - `src/server.rs`: the chooser's connection to the worker's control socket.
 - `src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
