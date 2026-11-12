@@ -1,0 +1,699 @@
+use super::*;
+use crate::codex::State;
+use muxscope_protocol::{MAX_ANSWER_TEXT, Provider};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        net::UnixListener,
+    },
+    thread::{self, JoinHandle},
+};
+
+const NONCE: &str = "0123456789abcdef0123456789abcdef";
+const OTHER_NONCE: &str = "fedcba9876543210fedcba9876543210";
+
+fn agent() -> Agent {
+    Agent {
+        provider: Provider::Omp,
+        title: String::new(),
+        pid: std::process::id(),
+        session_id: "native-test-session".into(),
+        state: State::Input,
+        question_pending: true,
+        detail: String::new(),
+        updated_ms: 0,
+        source: String::new(),
+        cwd: String::new(),
+    }
+}
+
+fn question() -> Question {
+    serde_json::from_value(json!({
+            "id": NONCE,
+            "questions": [{"id": "choice", "question": "Pick one", "options": [{"label": "A"}, {"label": "B"}]}]
+        })).unwrap()
+}
+
+fn selection() -> Answer {
+    Answer {
+        id: "choice".into(),
+        selected_options: vec!["A".into()],
+        custom_input: None,
+        note: None,
+    }
+}
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    client: Client,
+    listener: UnixListener,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        // No process-wide environment mutation: concurrent tests retain their HOME.
+        let directory = crate::test_support::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let root = directory.path().join("interactive");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let agent = agent();
+        let client = Client::new(&agent, &crate::codex::process_start(agent.pid), root).unwrap();
+        let listener = UnixListener::bind(client.socket_path()).unwrap();
+        fs::set_permissions(client.socket_path(), fs::Permissions::from_mode(0o600)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        Self {
+            _directory: directory,
+            client,
+            listener,
+        }
+    }
+
+    fn response(&self, question: Option<Question>, submitted: Option<bool>) -> Value {
+        json!({
+            "v": 1, "identity": self.client.identity, "ok": true,
+            "question": question, "images_supported": true, "submitted": submitted,
+        })
+    }
+
+    fn serve(&self, responses: Vec<Value>) -> JoinHandle<Vec<Value>> {
+        self.serve_bytes(
+            responses
+                .into_iter()
+                .map(|response| {
+                    let mut bytes = serde_json::to_vec(&response).unwrap();
+                    bytes.push(b'\n');
+                    bytes
+                })
+                .collect(),
+        )
+    }
+
+    fn serve_bytes(&self, responses: Vec<Vec<u8>>) -> JoinHandle<Vec<Value>> {
+        let listener = self.listener.try_clone().unwrap();
+        thread::spawn(move || {
+            let mut requests = Vec::new();
+            for response in responses {
+                let deadline = Instant::now() + TIMEOUT;
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            assert!(
+                                Instant::now() < deadline,
+                                "Expected native request did not arrive"
+                            );
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                        Err(_) => panic!("Cannot accept native test request"),
+                    }
+                };
+                // macOS hands on the listener's nonblocking mode.
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+                stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+                let mut body = Vec::new();
+                BufReader::new(&mut stream)
+                    .read_until(b'\n', &mut body)
+                    .unwrap();
+                requests.push(serde_json::from_slice(&body).unwrap());
+                // Oversize/malformed fixtures can be rejected before the write finishes.
+                let _ = stream.write_all(&response);
+            }
+            requests
+        })
+    }
+
+    fn no_dispatch(&self) {
+        assert!(
+            matches!(self.listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+            "Unexpected native operation was dispatched"
+        );
+    }
+}
+
+#[test]
+fn enforces_single_multi_custom_and_note_authorization() {
+    let mut question = question();
+    let mut answer = selection();
+    assert!(question.validate_answers(&[answer.clone()]).is_ok());
+    answer.selected_options.push("B".into());
+    assert!(question.validate_answers(&[answer.clone()]).is_err());
+    question.questions[0].multi = true;
+    assert!(question.validate_answers(&[answer.clone()]).is_ok());
+    answer.selected_options.clear();
+    assert!(question.validate_answers(&[answer.clone()]).is_ok());
+    answer.note = Some("orphan".into());
+    assert!(question.validate_answers(&[answer.clone()]).is_err());
+    answer.custom_input = Some("Other".into());
+    assert!(question.validate_answers(&[answer.clone()]).is_ok());
+    question.questions[0].custom = false;
+    assert!(question.validate_answers(&[answer.clone()]).is_err());
+    question.questions[0].custom = true;
+    answer.custom_input = Some(" \n".into());
+    assert!(question.validate_answers(&[answer.clone()]).is_err());
+    answer.custom_input = Some("x".repeat(MAX_ANSWER_TEXT));
+    assert!(question.validate_answers(&[answer.clone()]).is_ok());
+    answer.custom_input.as_mut().unwrap().push('x');
+    assert!(question.validate_answers(&[answer]).is_err());
+}
+
+#[test]
+fn rejects_missing_duplicate_unknown_and_oversized_answers() {
+    let mut question = question();
+    assert!(question.validate_answers(&[]).is_err());
+    let mut second = question.questions[0].clone();
+    second.id = "second".into();
+    question.questions.push(second);
+    assert!(
+        question
+            .validate_answers(&[selection(), selection()])
+            .is_err()
+    );
+    let mut second = selection();
+    second.id = "second".into();
+    assert!(
+        question
+            .validate_answers(&[selection(), second.clone()])
+            .is_ok()
+    );
+    second.selected_options = vec!["unknown".into()];
+    assert!(
+        question
+            .validate_answers(&[selection(), second.clone()])
+            .is_err()
+    );
+    second.selected_options = vec!["A".into(), "A".into()];
+    question.questions[1].multi = true;
+    assert!(
+        question
+            .validate_answers(&[selection(), second.clone()])
+            .is_err()
+    );
+    second.selected_options = vec!["A".into()];
+    second.note = Some("n".repeat(MAX_ANSWER_TEXT + 1));
+    assert!(question.validate_answers(&[selection(), second]).is_err());
+}
+
+#[test]
+fn rejects_malicious_and_oversized_questions() {
+    let original = question();
+    let mut bad = original.clone();
+    bad.id = "00000000-0000-4000-8000-000000000000".into();
+    assert!(bad.validate().is_err());
+    let mut bad = original.clone();
+    bad.questions.push(bad.questions[0].clone());
+    assert!(bad.validate().is_err());
+    let mut bad = original.clone();
+    bad.questions[0].options[1].label = "A".into();
+    assert!(bad.validate().is_err());
+    let mut bad = original.clone();
+    bad.questions[0].options[0].label = "é".repeat(129);
+    assert!(bad.validate().is_err());
+    let mut bad = original.clone();
+    bad.questions[0].recommended = Some(2);
+    assert!(bad.validate().is_err());
+    let mut bad = original.clone();
+    bad.questions[0].question = "q".repeat(MAX_QUESTION_BYTES / 2);
+    bad.questions[0].header = Some("h".repeat(MAX_QUESTION_BYTES / 2));
+    assert!(bad.validate().is_err());
+    let mut bad = original.clone();
+    bad.questions[0]
+        .options
+        .resize(17, original.questions[0].options[0].clone());
+    assert!(bad.validate().is_err());
+    let mut bad = original;
+    bad.questions.resize(17, bad.questions[0].clone());
+    assert!(bad.validate().is_err());
+}
+
+#[test]
+fn inspects_owned_socket_without_emitting_mutations() {
+    let fixture = Fixture::new();
+    let server = fixture.serve(vec![fixture.response(Some(question()), None)]);
+    let inspection = fixture.client.inspect().unwrap().unwrap();
+    assert_eq!(inspection.question.unwrap().id, NONCE);
+    assert!(inspection.images_supported);
+    let requests = server.join().unwrap();
+    assert_eq!(requests[0]["op"], "inspect");
+    fixture.no_dispatch();
+}
+
+#[test]
+fn reads_a_whole_reply_whose_peer_already_closed() {
+    let (mut reader, mut writer) = UnixStream::pair().unwrap();
+    // Written whole and closed before the reader starts; it fits the
+    // socket's buffer on macOS too.
+    let mut reply = vec![b'x'; 4096];
+    reply.push(b'\n');
+    writer.write_all(&reply).unwrap();
+    drop(writer);
+    let body = read_response(&mut reader, Instant::now() + TIMEOUT, 64 * 1024).unwrap();
+    assert_eq!(body.len(), 4096);
+}
+
+#[test]
+fn reads_bounded_native_commands_without_emitting_mutations() {
+    let fixture = Fixture::new();
+    let mut listed = fixture.response(None, None);
+    listed["supported"] = json!(true);
+    // Longer than any other reply, within the command list's own bound.
+    listed["commands"] = json!((0..500)
+            .map(|index| json!({"name": format!("skill:c{index}"), "description": "d".repeat(240), "source": "skill"}))
+            .collect::<Vec<_>>());
+    let mut unsupported = fixture.response(None, None);
+    unsupported["supported"] = json!(false);
+    unsupported["commands"] = Value::Null;
+    let mut contradictory = unsupported.clone();
+    contradictory["commands"] = json!([]);
+    let mut invalid = listed.clone();
+    invalid["commands"] = json!([{"name":"two words","source":"skill"}]);
+    let mut missing = listed.clone();
+    missing["commands"] = Value::Null;
+    let server = fixture.serve(vec![listed, unsupported, contradictory, invalid, missing]);
+    let commands = fixture.client.commands().unwrap().unwrap();
+    assert_eq!(commands.len(), 500);
+    assert_eq!(commands[0].name, "skill:c0");
+    assert!(fixture.client.commands().unwrap().is_none());
+    for _ in 0..3 {
+        assert!(fixture.client.commands().is_err());
+    }
+    let requests = server.join().unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request["op"] == "commands" && request.as_object().unwrap().len() == 3)
+    );
+    fixture.no_dispatch();
+}
+
+#[test]
+fn rejects_stale_nonce_and_unauthorized_answer_without_dispatch() {
+    for (nonce, answer) in [
+        (OTHER_NONCE, selection()),
+        (
+            NONCE,
+            Answer {
+                selected_options: vec!["not offered".into()],
+                ..selection()
+            },
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let server = fixture.serve(vec![fixture.response(Some(question()), None)]);
+        let error = fixture
+            .client
+            .answer(nonce, &[answer], false)
+            .err()
+            .unwrap();
+        assert!(rejected(&error));
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0]["op"], "inspect");
+        fixture.no_dispatch();
+    }
+}
+
+#[test]
+fn rejects_foreign_and_rejected_responses_without_leaking_payloads() {
+    for field in ["provider", "pid", "process_start", "session_id", "error"] {
+        let fixture = Fixture::new();
+        let mut response = fixture.response(Some(question()), None);
+        if field == "error" {
+            response["ok"] = json!(false);
+            response["error"] = json!("private-payload-marker");
+        } else {
+            response["identity"][field] = if field == "pid" {
+                json!(1)
+            } else {
+                json!("private-payload-marker")
+            };
+        }
+        let server = fixture.serve(vec![response]);
+        let error = fixture
+            .client
+            .answer(NONCE, &[selection()], false)
+            .err()
+            .unwrap();
+        assert!(!format!("{error:#}").contains("private-payload-marker"));
+        server.join().unwrap();
+        fixture.no_dispatch();
+    }
+}
+
+#[test]
+fn requires_acknowledgement_for_answer_and_cancellation() {
+    for cancel in [false, true] {
+        for acknowledged in [None, Some(false), Some(true)] {
+            let fixture = Fixture::new();
+            let server = fixture.serve(vec![
+                fixture.response(Some(question()), None),
+                fixture.response(None, acknowledged),
+            ]);
+            let answers = if cancel {
+                Vec::new()
+            } else {
+                vec![selection()]
+            };
+            let result = fixture.client.answer(NONCE, &answers, cancel);
+            assert_eq!(result.is_ok(), acknowledged == Some(true));
+            if let Err(error) = result {
+                assert!(!rejected(&error));
+            }
+            let requests = server.join().unwrap();
+            assert_eq!(requests[1]["op"], "answer");
+            assert_eq!(requests[1]["question_id"], NONCE);
+            assert_eq!(requests[1]["cancel"], cancel);
+            assert_eq!(requests[1].get("answers").is_none(), cancel);
+        }
+    }
+}
+
+#[test]
+fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
+    for receipt in [
+        "rejected",
+        "unmarked",
+        "not_rejected",
+        "internal",
+        "unknown_code",
+        "no_error",
+        "contradictory",
+        "question",
+        "success",
+        "foreign",
+        "malformed",
+        "missing",
+    ] {
+        let fixture = Fixture::new();
+        let inspection = fixture.response(Some(question()), None);
+        let mut response = fixture.response(None, None);
+        response["ok"] = json!(false);
+        response["error"] = json!("stale_question");
+        if receipt != "unmarked" {
+            response["rejected"] = json!(receipt != "not_rejected");
+        }
+        if receipt == "internal" {
+            response["error"] = json!("internal");
+        }
+        if receipt == "unknown_code" {
+            response["error"] = json!("private-payload-marker");
+        }
+        if receipt == "no_error" {
+            response.as_object_mut().unwrap().remove("error");
+        }
+        if receipt == "question" {
+            response["question"] = serde_json::to_value(question()).unwrap();
+        }
+        if receipt == "success" {
+            response["ok"] = json!(true);
+            response.as_object_mut().unwrap().remove("error");
+        }
+        if receipt == "contradictory" {
+            response["submitted"] = json!(true);
+        }
+        if receipt == "foreign" {
+            response["identity"]["session_id"] = json!("another-session");
+        }
+        let mut first = serde_json::to_vec(&inspection).unwrap();
+        first.push(b'\n');
+        let mut second = match receipt {
+            "malformed" => b"{bad-json}".to_vec(),
+            "missing" => Vec::new(),
+            _ => serde_json::to_vec(&response).unwrap(),
+        };
+        if receipt != "missing" {
+            second.push(b'\n');
+        }
+        let server = fixture.serve_bytes(vec![first, second]);
+        let error = fixture
+            .client
+            .answer(NONCE, &[selection()], false)
+            .err()
+            .unwrap();
+        assert_eq!(rejected(&error), receipt == "rejected");
+        let requests = server.join().unwrap();
+        assert_eq!(requests[1]["op"], "answer");
+    }
+}
+
+#[test]
+fn classifies_missing_question_and_invalid_cancel_as_preflight_rejections() {
+    let fixture = Fixture::new();
+    let server = fixture.serve(vec![fixture.response(None, None)]);
+    let error = fixture
+        .client
+        .answer(NONCE, &[selection()], false)
+        .err()
+        .unwrap();
+    assert!(rejected(&error));
+    server.join().unwrap();
+    fixture.no_dispatch();
+    let error = fixture
+        .client
+        .answer(NONCE, &[selection()], true)
+        .err()
+        .unwrap();
+    assert!(rejected(&error));
+    fixture.no_dispatch();
+}
+
+#[test]
+fn rejects_malformed_and_unbounded_inspection_before_any_answer() {
+    for bytes in [b"{not-json}\n".to_vec(), vec![b'x'; MAX_RESPONSE_BYTES + 1]] {
+        let fixture = Fixture::new();
+        let server = fixture.serve_bytes(vec![bytes]);
+        assert!(fixture.client.answer(NONCE, &[selection()], false).is_err());
+        server.join().unwrap();
+        fixture.no_dispatch();
+    }
+    let fixture = Fixture::new();
+    let mut question = question();
+    question.questions[0].question = "q".repeat(MAX_QUESTION_BYTES);
+    let server = fixture.serve(vec![fixture.response(Some(question), None)]);
+    assert!(fixture.client.answer(NONCE, &[selection()], false).is_err());
+    server.join().unwrap();
+    fixture.no_dispatch();
+}
+
+#[test]
+fn rejects_insecure_paths_and_stale_processes_before_connecting() {
+    let fixture = Fixture::new();
+    fs::set_permissions(
+        fixture.client.socket_path(),
+        fs::Permissions::from_mode(0o660),
+    )
+    .unwrap();
+    assert!(fixture.client.inspect().is_err());
+    fixture.no_dispatch();
+    fs::set_permissions(
+        fixture.client.socket_path(),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    fs::set_permissions(&fixture.client.directory, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(fixture.client.inspect().is_err());
+    fixture.no_dispatch();
+    fs::set_permissions(&fixture.client.directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut stale = Client::new(&agent(), "0", fixture.client.directory.clone()).unwrap();
+    assert!(stale.inspect().is_err());
+    stale.identity.process_start = fixture.client.identity.process_start.clone();
+    stale.identity.pid = 0;
+    assert!(stale.inspect().is_err());
+    fixture.no_dispatch();
+    assert!(Client::new(&agent(), "../escape", fixture.client.directory.clone()).is_err());
+}
+
+#[test]
+fn distinguishes_absent_socket_from_symlink_or_regular_file() {
+    let fixture = Fixture::new();
+    let path = fixture.client.socket_path();
+    fs::remove_file(&path).unwrap();
+    assert!(fixture.client.inspect().unwrap().is_none());
+    fs::write(&path, b"not a socket").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(fixture.client.inspect().is_err());
+    fs::remove_file(&path).unwrap();
+    symlink(fixture.client.directory.join("missing"), &path).unwrap();
+    assert!(fixture.client.inspect().is_err());
+    fs::remove_file(&path).unwrap();
+    let real_directory = fixture.client.directory.with_extension("real");
+    fs::rename(&fixture.client.directory, &real_directory).unwrap();
+    symlink(&real_directory, &fixture.client.directory).unwrap();
+    assert!(fixture.client.inspect().is_err());
+    let mut unsupported = agent();
+    unsupported.provider = Provider::Gemini;
+    assert!(inspect(&unsupported, "invalid").unwrap().is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn verifies_kernel_peer_pid_and_owner() {
+    let fixture = Fixture::new();
+    let (stream, _other) = UnixStream::pair().unwrap();
+    let owner = muxscope_protocol::process::uid();
+    assert!(verify_peer(&stream, &fixture.client.identity, owner).is_ok());
+    assert!(verify_peer(&stream, &fixture.client.identity, owner.wrapping_add(1)).is_err());
+    let mut identity = fixture.client.identity;
+    identity.pid = identity.pid.wrapping_add(1);
+    assert!(verify_peer(&stream, &identity, owner).is_err());
+}
+
+#[test]
+fn read_deadline_bounds_slow_partial_response() {
+    let (mut reader, mut writer) = UnixStream::pair().unwrap();
+    let deadline = Instant::now() + Duration::from_millis(30);
+    let sender = thread::spawn(move || {
+        for _ in 0..20 {
+            if writer.write_all(b" ").is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let error = read_response(&mut reader, deadline, MAX_RESPONSE_BYTES)
+        .err()
+        .unwrap();
+    assert!(matches!(
+        error.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    ));
+    drop(reader);
+    sender.join().unwrap();
+}
+
+fn image() -> Image {
+    Image::from_bytes(base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=").unwrap()).unwrap()
+}
+
+#[test]
+fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
+    for count in [1, 2, 10] {
+        let fixture = Fixture::new();
+        let server = fixture.serve(vec![
+            fixture.response(None, None),
+            fixture.response(None, Some(true)),
+        ]);
+        let images: Vec<_> = (0..count)
+            .map(|index| {
+                let mut bytes = image().bytes().to_vec();
+                bytes.push(index);
+                Image::from_bytes(bytes).unwrap()
+            })
+            .collect();
+        fixture
+            .client
+            .send_image(&images, "Caption with \"quotes\"\nand Unicode é")
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1]["op"], "image");
+        assert!(requests[1].get("image").is_none());
+        let submitted = requests[1]["images"].as_array().unwrap();
+        assert_eq!(submitted.len(), images.len());
+        for (payload, image) in submitted.iter().zip(&images) {
+            assert_eq!(payload["mime_type"], image.mime());
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(payload["data"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(bytes, image.bytes());
+        }
+        assert_eq!(
+            requests[1]["text"],
+            "Caption with \"quotes\"\nand Unicode é"
+        );
+    }
+}
+
+#[test]
+fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
+    let fixture = Fixture::new();
+    let server = fixture.serve(vec![
+        fixture.response(None, None),
+        fixture.response(None, Some(true)),
+    ]);
+    fixture.client.interrupt().unwrap();
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["op"], "interrupt");
+    assert_eq!(requests[1].as_object().unwrap().len(), 3);
+
+    let fixture = Fixture::new();
+    let server = fixture.serve(vec![fixture.response(Some(question()), None)]);
+    let error = fixture.client.interrupt().unwrap_err();
+    assert!(rejected(&error));
+    assert_eq!(
+        server.join().unwrap().len(),
+        1,
+        "nothing sent over a question"
+    );
+
+    let fixture = Fixture::new();
+    let mut idle = fixture.response(None, None);
+    idle["ok"] = json!(false);
+    idle["rejected"] = json!(true);
+    idle["error"] = json!("idle");
+    let server = fixture.serve(vec![fixture.response(None, None), idle]);
+    assert!(rejected(&fixture.client.interrupt().unwrap_err()));
+    server.join().unwrap();
+
+    let fixture = Fixture::new();
+    let server = fixture.serve(vec![
+        fixture.response(None, None),
+        fixture.response(None, None),
+    ]);
+    let error = fixture.client.interrupt().unwrap_err();
+    assert!(
+        !rejected(&error),
+        "an unacknowledged interrupt is uncertain"
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn rejects_invalid_image_batches_and_captions_before_dispatch() {
+    let fixture = Fixture::new();
+    let mut maximum = image().bytes().to_vec();
+    maximum.resize(8 * 1024 * 1024, 0);
+    for images in [
+        vec![],
+        (0..11).map(|_| image()).collect(),
+        vec![
+            Image::from_bytes(maximum.clone()).unwrap(),
+            Image::from_bytes(maximum).unwrap(),
+            image(),
+        ],
+    ] {
+        assert!(rejected(
+            &fixture.client.send_image(&images, "").unwrap_err()
+        ));
+    }
+    assert!(rejected(
+        &fixture
+            .client
+            .send_image(&[image()], &"x".repeat(64 * 1024 + 1))
+            .unwrap_err()
+    ));
+    fixture.no_dispatch();
+}
+
+#[test]
+fn refuses_images_while_question_pending_or_capability_unavailable() {
+    for pending in [true, false] {
+        let fixture = Fixture::new();
+        let mut response = fixture.response(if pending { Some(question()) } else { None }, None);
+        response["images_supported"] = json!(pending);
+        let server = fixture.serve(vec![response]);
+        assert!(fixture.client.send_image(&[image()], "").is_err());
+        server.join().unwrap();
+        fixture.no_dispatch();
+    }
+    let fixture = Fixture::new();
+    let server = fixture.serve(vec![
+        fixture.response(None, None),
+        fixture.response(None, None),
+    ]);
+    assert!(fixture.client.send_image(&[image(), image()], "").is_err());
+    server.join().unwrap();
+}

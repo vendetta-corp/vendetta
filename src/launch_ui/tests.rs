@@ -1,0 +1,581 @@
+use super::*;
+
+#[test]
+fn profiles_follow_provider_and_always_offer_inheritance() {
+    let omp = Profile {
+        name: "omp-reader".into(),
+        ..Default::default()
+    };
+    let claude = Profile {
+        name: "claude-reader".into(),
+        provider: crate::session_profiles::Provider::Claude,
+        ..Default::default()
+    };
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![omp, claude]);
+    dialog.seed_provider(Provider::Claude);
+    assert_eq!(dialog.profiles().count(), 1);
+    assert!(dialog.arguments().unwrap().get("session_profile").is_none());
+    dialog.profile = 1;
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["provider"], "claude");
+    assert_eq!(args["session_profile"]["name"], "claude-reader");
+    assert_eq!(args["session_profile"]["provider"], "claude");
+    dialog.seed_provider(Provider::Omp);
+    assert_eq!(dialog.profile, 0);
+    assert!(dialog.arguments().unwrap().get("session_profile").is_none());
+    dialog.profile = 1;
+    assert_eq!(
+        dialog.arguments().unwrap()["session_profile"]["name"],
+        "omp-reader"
+    );
+    dialog.seed_provider(Provider::Codex);
+    assert_eq!(dialog.profiles().count(), 0);
+    dialog.profile = 1;
+    assert!(dialog.arguments().is_err());
+}
+#[test]
+fn terminal_launches_take_their_project_from_cwd() {
+    let mut dialog = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+    dialog.field = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Project)
+        .unwrap();
+    dialog.paste("ignored");
+    assert_eq!(dialog.project, "");
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": PROVIDERS[0], "cwd": "/tmp", "placement": "terminal"})
+    );
+    assert!(
+        Dialog::new(String::new(), "/tmp".into(), vec![])
+            .arguments()
+            .is_err()
+    );
+}
+
+#[test]
+fn invalid_input_cannot_reach_launch_confirmation() {
+    let keys = Keys::default();
+    let hosts = &Hosts::new("/unused".into());
+    let mut dialog = Dialog::new("project".into(), "relative".into(), vec![]);
+    dialog.key(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+        &keys,
+        hosts,
+    );
+    assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+    assert_eq!(dialog.error, "Give the folder's full path, starting with /");
+    dialog.cwd = "/nonexistent-muxscope-folder".into();
+    dialog.key(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+        &keys,
+        hosts,
+    );
+    assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+    assert_eq!(
+        dialog.error,
+        "/nonexistent-muxscope-folder is not an existing folder"
+    );
+    dialog.cwd = "/tmp".into();
+    dialog.project = "  ".into();
+    dialog.key(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+        &keys,
+        hosts,
+    );
+    assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+    assert_eq!(dialog.error, "Enter a project name");
+}
+
+#[test]
+fn model_and_effort_follow_the_provider() {
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    dialog.seed_provider(Provider::Claude);
+    let at = |dialog: &Dialog, wanted| {
+        dialog
+            .inputs()
+            .iter()
+            .position(|input| *input == wanted)
+            .unwrap()
+    };
+    let args = dialog.arguments().unwrap();
+    assert!(args.get("model").is_none() && args.get("effort").is_none());
+    // Suggestions cycle from the provider's default, both ways.
+    dialog.field = at(&dialog, Input::Model);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.model, "opus");
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.model, "");
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.model, "haiku");
+    // Any other model may be typed.
+    press(&mut dialog, KeyCode::Backspace);
+    assert_eq!(dialog.model, "haik");
+    dialog.model.clear();
+    dialog.paste("-x");
+    assert!(dialog.arguments().is_err());
+    dialog.model = "claude-fable-5-1".into();
+    dialog.field = at(&dialog, Input::Effort);
+    press(&mut dialog, KeyCode::Right);
+    press(&mut dialog, KeyCode::Right);
+    press(&mut dialog, KeyCode::Right);
+    let args = dialog.arguments().unwrap();
+    assert_eq!(
+        (&args["model"], &args["effort"]),
+        (&"claude-fable-5-1".into(), &"high".into())
+    );
+    // Another provider keeps an effort it has, never the model.
+    dialog.field = 0;
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(PROVIDERS[dialog.provider], Provider::OpenCode);
+    assert!(!dialog.inputs().contains(&Input::Effort));
+    assert!(dialog.arguments().unwrap().get("effort").is_none());
+    assert_eq!(dialog.model, "");
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(PROVIDERS[dialog.provider], Provider::Codex);
+    assert!(dialog.arguments().unwrap().get("effort").is_none());
+    dialog.seed_provider(Provider::Omp);
+    dialog.effort = 5;
+    dialog.field = 0;
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.arguments().unwrap()["effort"], "high");
+    // A profile that names its model leaves Model on the default.
+    let profile = Profile {
+        name: "fast".into(),
+        model: Some("haiku".into()),
+        provider: crate::session_profiles::Provider::Claude,
+        ..Default::default()
+    };
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![profile]);
+    dialog.seed_provider(Provider::Claude);
+    dialog.profile = 1;
+    dialog.model = "opus".into();
+    assert!(dialog.arguments().is_err());
+}
+
+fn press(dialog: &mut Dialog, code: KeyCode) -> bool {
+    dialog.key(
+        KeyEvent::new(code, KeyModifiers::empty()),
+        &Keys::default(),
+        &Hosts::new("/unused".into()),
+    )
+}
+
+#[test]
+fn the_type_choice_starts_a_manager_with_an_optional_request() {
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    // An ordinary launch's fields keep their places; the type follows them.
+    assert_eq!(dialog.input(), Input::Provider);
+    let typed = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Type);
+    assert_eq!(typed, Some(6));
+    assert!(!dialog.inputs().contains(&Input::Request));
+    assert!(dialog.arguments().unwrap().get("manager").is_none());
+    dialog.field = 6;
+    press(&mut dialog, KeyCode::Right);
+    assert!(dialog.manager());
+    assert_eq!(dialog.inputs().last(), Some(&Input::Request));
+    // No request, no task; a manager may start with no members.
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["manager"], true);
+    assert!(args.get("task").is_none() && args.get("members").is_none());
+    dialog.field = dialog.inputs().len() - 1;
+    for c in "Plan".chars() {
+        press(&mut dialog, KeyCode::Char(c));
+    }
+    dialog.paste(" the\r\nrelease\u{7}");
+    assert_eq!(dialog.task, "Plan the\nrelease ");
+    assert_eq!(dialog.arguments().unwrap()["task"], "Plan the\nrelease");
+    // Back to an ordinary agent: the request stays unsent.
+    dialog.field = 6;
+    press(&mut dialog, KeyCode::Left);
+    assert!(!dialog.manager());
+    let args = dialog.arguments().unwrap();
+    assert!(args.get("manager").is_none() && args.get("task").is_none());
+}
+
+#[test]
+fn a_new_manager_takes_its_teams_model_and_effort() {
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    dialog.seed_provider(Provider::Claude);
+    let at = |dialog: &Dialog, wanted| {
+        dialog
+            .inputs()
+            .iter()
+            .position(|input| *input == wanted)
+            .unwrap()
+    };
+    // An agent has no team.
+    assert!(!dialog.inputs().contains(&Input::TeamModel));
+    dialog.field = at(&dialog, Input::Type);
+    press(&mut dialog, KeyCode::Right);
+    assert!(dialog.manager());
+    let type_at = at(&dialog, Input::Type);
+    assert_eq!(
+        dialog.inputs()[type_at..],
+        [
+            Input::Type,
+            Input::TeamModel,
+            Input::TeamEffort,
+            Input::Request
+        ]
+    );
+    // Left to the config, nothing is sent.
+    assert!(dialog.arguments().unwrap().get("team").is_none());
+    // The model cycles the suggestions or is typed; the effort cycles.
+    dialog.field = at(&dialog, Input::TeamModel);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.team_model, "opus");
+    assert_eq!(dialog.model, "", "the manager's own model moved");
+    assert_eq!(
+        dialog.arguments().unwrap()["team"],
+        serde_json::json!({"claude": {"model": "opus"}})
+    );
+    press(&mut dialog, KeyCode::Backspace);
+    press(&mut dialog, KeyCode::Char('x'));
+    dialog.field = at(&dialog, Input::TeamEffort);
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(
+        dialog.arguments().unwrap()["team"],
+        serde_json::json!({"claude": {"model": "opux", "effort": "max"}})
+    );
+    assert!(dialog.arguments().unwrap().get("effort").is_none());
+    dialog.team_model = "-x".into();
+    assert!(
+        dialog
+            .arguments()
+            .unwrap_err()
+            .to_string()
+            .starts_with("Team model:")
+    );
+    dialog.team_model.clear();
+    // Only the effort.
+    assert_eq!(
+        dialog.arguments().unwrap()["team"],
+        serde_json::json!({"claude": {"effort": "max"}})
+    );
+    // Another provider keeps an effort it has, never the model.
+    dialog.team_model = "opus".into();
+    dialog.field = 0;
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(PROVIDERS[dialog.provider], Provider::Omp);
+    assert_eq!(dialog.team_model, "");
+    assert_eq!(
+        dialog.arguments().unwrap()["team"],
+        serde_json::json!({"omp": {"effort": "max"}})
+    );
+    // A provider with no efforts hides the team effort.
+    dialog.seed_provider(Provider::OpenCode);
+    assert!(dialog.inputs().contains(&Input::TeamModel));
+    assert!(!dialog.inputs().contains(&Input::TeamEffort));
+    assert!(dialog.arguments().unwrap().get("team").is_none());
+    // Back to an agent: the team stays unsent.
+    dialog.team_model = "big".into();
+    dialog.field = at(&dialog, Input::Type);
+    press(&mut dialog, KeyCode::Left);
+    assert!(!dialog.inputs().contains(&Input::TeamModel));
+    assert!(dialog.arguments().unwrap().get("team").is_none());
+    // A terminal window starts no manager, so asks no team.
+    let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+    window.manager = true;
+    assert!(!window.inputs().contains(&Input::TeamModel));
+    assert_eq!(team_default(Some("high")), "Default (high)");
+    assert_eq!(team_default(None), "Default");
+}
+
+#[test]
+fn a_new_managers_team_fields_render_after_its_type() {
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    dialog.seed_provider(Provider::Claude);
+    dialog.manager = true;
+    let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    let line = |label: &str| {
+        screen
+            .lines()
+            .position(|line| line.contains(label))
+            .unwrap_or_else(|| panic!("no {label}: {screen}"))
+    };
+    assert!(line("Type") < line("Team model"));
+    assert!(line("Team model") < line("Team effort"));
+    assert!(line("Team effort") < line("Request"));
+    assert!(
+        screen
+            .lines()
+            .nth(line("Team effort"))
+            .unwrap()
+            .contains("Default")
+    );
+}
+
+fn rendered(draw: impl FnOnce(&mut Frame)) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    terminal.draw(draw).unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn press_team(dialog: &mut TeamDialog, code: KeyCode) -> bool {
+    dialog.key(
+        KeyEvent::new(code, KeyModifiers::empty()),
+        &Keys::default(),
+        &Hosts::new("/unused".into()),
+    )
+}
+
+#[test]
+fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
+    let mut dialog = TeamDialog::new("k-1".into(), "Lead".into());
+    // The configured default provider first.
+    assert_eq!(dialog.provider(), crate::harnesses::default_provider());
+    assert_eq!(dialog.provider(), Provider::Claude);
+    // Nothing changes or saves before the team is read.
+    press_team(&mut dialog, KeyCode::Right);
+    press_team(&mut dialog, KeyCode::Enter);
+    assert!(!dialog.busy() && dialog.provider() == Provider::Claude);
+    assert!(rendered(|frame| dialog.draw(frame, &Keys::default())).contains("…"));
+    dialog.take_choices(serde_json::json!({
+        "claude": {"model": "opus", "effort": "high"},
+        "omp": {"effort": "low"},
+    }));
+    assert_eq!((dialog.model.as_str(), dialog.effort), ("opus", 3));
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"manager": "k-1", "provider": "claude", "model": "opus", "effort": "high"})
+    );
+    // Another provider shows its own choice; one with none, the defaults.
+    press_team(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.provider(), Provider::Omp);
+    assert_eq!((dialog.model.as_str(), dialog.effort), ("", 3));
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"manager": "k-1", "provider": "omp", "effort": "low"})
+    );
+    press_team(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.provider(), Provider::Codex);
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"manager": "k-1", "provider": "codex"})
+    );
+    // OpenCode takes no effort, so shows none.
+    press_team(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.provider(), Provider::OpenCode);
+    assert!(!dialog.inputs().contains(&TeamInput::Effort));
+    let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(!screen.contains("Effort"), "{screen}");
+    // Back on Claude: the model is typed, the effort cycled to default.
+    press_team(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.provider(), Provider::Claude);
+    press_team(&mut dialog, KeyCode::Tab);
+    press_team(&mut dialog, KeyCode::Backspace);
+    press_team(&mut dialog, KeyCode::Char('x'));
+    dialog.paste("-y");
+    assert_eq!(dialog.model, "opux-y");
+    press_team(&mut dialog, KeyCode::Tab);
+    for _ in 0..3 {
+        press_team(&mut dialog, KeyCode::Left);
+    }
+    assert_eq!(dialog.effort, 0);
+    let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(screen.contains("Default"), "{screen}");
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"manager": "k-1", "provider": "claude", "model": "opux-y"})
+    );
+    // A refusal keeps the dialog and its values; nothing cancels a save.
+    let (sender, receiver) = mpsc::channel();
+    dialog.saving = Some(receiver);
+    assert!(!press_team(&mut dialog, KeyCode::Esc));
+    sender
+        .send(Err("claude's effort is one of low".into()))
+        .unwrap();
+    assert_eq!(dialog.poll(), None);
+    assert!(!dialog.busy());
+    assert_eq!(dialog.error, "Not saved: claude's effort is one of low");
+    assert_eq!(dialog.model, "opux-y");
+    let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(screen.contains("Not saved"), "{screen}");
+    // A save closes it with what the provider's agents now run on.
+    let (sender, receiver) = mpsc::channel();
+    dialog.saving = Some(receiver);
+    sender
+        .send(Ok(
+            serde_json::json!({"manager": "k-1", "choices": {"claude": {"model": "opux-y"}}}),
+        ))
+        .unwrap();
+    assert_eq!(
+        dialog.poll().as_deref(),
+        Some("Lead's new Claude Code agents run on model opux-y, effort default.")
+    );
+    // A model that is no word is refused before anything is sent.
+    dialog.model = "two words".into();
+    press_team(&mut dialog, KeyCode::Enter);
+    assert!(!dialog.busy());
+    assert_eq!(dialog.error, "A model is one word, not starting with -");
+    assert!(press_team(&mut dialog, KeyCode::Esc));
+}
+
+#[test]
+fn tagged_agents_fix_the_type_and_a_terminal_cannot_start_a_manager() {
+    let members = vec![
+        Member {
+            key: "omp:one".into(),
+            name: "One".into(),
+        },
+        Member {
+            key: "codex:two".into(),
+            name: "Two".into(),
+        },
+    ];
+    let dialog = Dialog::new("project".into(), "/tmp".into(), vec![]).managing(members);
+    assert_eq!(dialog.input(), Input::Provider);
+    assert!(!dialog.inputs().contains(&Input::Type));
+    assert_eq!(
+        dialog.arguments().unwrap()["members"],
+        serde_json::json!(["omp:one", "codex:two"])
+    );
+    let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+    window.field = 6;
+    press(&mut window, KeyCode::Right);
+    assert!(!window.manager());
+    assert!(
+        window.error.contains("cannot start one"),
+        "{}",
+        window.error
+    );
+    window.manager = true;
+    assert!(window.arguments().is_err());
+}
+
+#[test]
+fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
+    let mut dialog =
+        Dialog::new(String::new(), String::new(), Vec::new()).in_shared(SharedProject {
+            person: "georgi".into(),
+            project: "groceries".into(),
+            by: "Georgi".into(),
+        });
+    dialog.seed_provider(Provider::Claude);
+    assert!(!dialog.inputs().contains(&Input::Folder));
+    let arguments = dialog.arguments().unwrap();
+    assert_eq!(arguments["person"], "georgi");
+    assert_eq!(arguments["project"], "groceries");
+    assert_eq!(arguments["provider"], "claude");
+    assert!(arguments.get("cwd").is_none());
+    let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(screen.contains("groceries · Georgi's machine"), "{screen}");
+    let started = launched(
+        &serde_json::json!({"machine": {"name": "groceries"},
+                "process_key": "k", "shared": {"person": "georgi"}}),
+        |_| panic!("nothing of another person's opens here"),
+    )
+    .unwrap();
+    assert!(started.receipt.is_none());
+    assert!(started.warning.unwrap().contains("sharer's machine"));
+}
+
+#[test]
+fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
+    let receipt = serde_json::json!({
+        "machine": {"name": "g", "state": "running", "target": "$9:@9.%9", "pane": "%9"},
+        "process_key": "muxscope:machine:v1/1:g/5:inner",
+        "server_key": "host,1",
+        "target": "$1:@2.%41",
+        "pane": "%41",
+    });
+    let mut asked = None;
+    let opened = launched(&receipt, |key| {
+        asked = Some(key.to_owned());
+        Ok(crate::host::TerminalRef::new(
+            "host,1".into(),
+            "$1:@2.%3".into(),
+        ))
+    })
+    .unwrap();
+    assert_eq!(asked.as_deref(), Some("muxscope:machine:v1/1:g/5:inner"));
+    let receipt = opened.receipt.unwrap();
+    assert_eq!(
+        (receipt.server_key.as_str(), receipt.target.as_str()),
+        ("host,1", "$1:@2.%3")
+    );
+
+    // Opening refused, it says so and opens nothing; a host launch never asks the machine.
+    let refused = launched(
+        &serde_json::json!({"machine": {"name": "g"}, "process_key": "k"}),
+        |_| anyhow::bail!("machine_unreachable: The machine g is not answering."),
+    )
+    .unwrap();
+    assert!(refused.receipt.is_none());
+    let warning = refused.warning.unwrap();
+    assert!(
+        warning.ends_with(": The machine g is not answering."),
+        "{warning}"
+    );
+    let host = launched(
+        &serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"}),
+        |_| panic!("a host agent is never a machine's"),
+    )
+    .unwrap();
+    assert_eq!(host.receipt.unwrap().target, "$1:@1.%1");
+}
+
+#[test]
+fn a_manager_without_its_brief_says_so_and_never_launches_again() {
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]).managing(vec![]);
+    let (sender, receiver) = mpsc::channel();
+    dialog.set_pending_for_test(receiver);
+    sender
+        .send(Ok(Launched {
+            receipt: Some(LaunchReceipt {
+                target: "$1:@1.%1".into(),
+                server_key: "test,1".into(),
+                launch_token: None,
+            }),
+            warning: Some(
+                "The manager started, but it did not take its brief: The manager is not running."
+                    .into(),
+            ),
+        }))
+        .unwrap();
+    assert!(matches!(dialog.poll(), Some(Ok(Some(_)))));
+    assert!(dialog.warned());
+    assert!(dialog.warning.contains("The manager is not running"));
+    assert!(!press(&mut dialog, KeyCode::Enter));
+    assert!(!dialog.busy());
+    assert!(press(&mut dialog, KeyCode::Esc));
+}
+
+#[test]
+fn cancelled_review_and_uncertain_result_do_not_dispatch() {
+    let keys = Keys::default();
+    let hosts = &Hosts::new("/unused".into());
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    assert!(!dialog.key(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+        &keys,
+        hosts
+    ));
+    assert!(dialog.confirming && !dialog.dispatched);
+    assert!(dialog.key(
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
+        &keys,
+        hosts
+    ));
+    dialog.dispatched = true;
+    dialog.confirming = false;
+    assert!(!dialog.key(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+        &keys,
+        hosts
+    ));
+    assert!(dialog.receiver.is_none());
+}
