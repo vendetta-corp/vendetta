@@ -305,6 +305,10 @@ for path in {paths!r}:
 
         # Alerts: a shared agent's finished turn and question alert the person
         # it is shared with, as their own agents do; their mute is theirs alone.
+        # Workers keep notifications only while a connection subscribes to them.
+        listeners = [owned_worker.Control(envs[person]) for person in ('georgi', 'ana')]
+        for listener in listeners:
+            listener.call('subscribe', {'topics': ['notifications']})
         def alerts(control, event):
             return [n for n in control.call('notifications')['notifications']
                     if n['event'] == event and n['project'] == name]
