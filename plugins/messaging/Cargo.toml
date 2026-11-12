@@ -32,6 +32,7 @@ tungstenite.workspace = true
 typeshare.workspace = true
 ureq.workspace = true
 muxscope-credentials = { path = "../../crates/credentials" }
+muxscope-http = { path = "../../crates/http" }
 muxscope-media = { path = "../../crates/media" }
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-transcription = { path = "../../crates/transcription" }

@@ -555,13 +555,8 @@ fn connection(
     identifies: &mut VecDeque<Instant>,
 ) -> Result<Disconnect> {
     let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
+        muxscope_http::strict(ACK_TIMEOUT)
             .https_only(!options.allow_loopback)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .max_idle_connections(0)
-            .max_response_header_size(16 * 1024)
-            .timeout_global(Some(ACK_TIMEOUT))
             .proxy(None)
             .build(),
     );
