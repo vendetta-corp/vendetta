@@ -348,12 +348,12 @@ test("removes agents from their manager, and confirms before dissolving a team",
   await expect(bar.getByRole("button", { name: "New Manager" })).toBeEnabled();
   await expect(bar.getByRole("button", { name: "Add to Manager…" })).toBeEnabled();
   await bar.getByRole("button", { name: "Remove from Manager" }).click();
-  const confirm = page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" });
+  const confirm = page.getByRole("dialog", { name: "Stop managing Fix the HUD resize's team?" });
   await expect(confirm.locator(".confirm__items li")).toHaveText(["Fix the HUD resize: 1 agent"]);
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(row(page, "Web client parity")).toHaveClass(/row--member/);
   await bar.getByRole("button", { name: "Remove from Manager" }).click();
-  await page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" }).getByRole("button", { name: "Remove from Manager" }).click();
+  await page.getByRole("dialog", { name: "Stop managing Fix the HUD resize's team?" }).getByRole("button", { name: "Stop Managing" }).click();
   await expect(page.locator(".toast")).toHaveText("Stopped managing");
   await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(0);
   await expect(row(page, "Fix the HUD resize").locator(".team-tag--manager")).toHaveCount(0);
@@ -364,7 +364,7 @@ test("stops a manager managing from its menu, once confirmed", async ({ page }) 
   await open(page);
   await row(page, "Fix the HUD resize").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Stop Managing" }).click();
-  const confirm = page.getByRole("dialog", { name: "Dissolve Fix the HUD resize’s team?" });
+  const confirm = page.getByRole("dialog", { name: "Stop managing Fix the HUD resize's team?" });
   await expect(confirm).toContainText("2 agents leave the team");
   await confirm.getByRole("button", { name: "Stop Managing" }).click();
   await expect(page.locator(".toast")).toHaveText("Stopped managing");
