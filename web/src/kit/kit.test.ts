@@ -5,7 +5,7 @@ import { type Message, currentTool, displayed, foldingResponses, fromWire, fromW
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
-import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, deletionTargets, enteredPairing, launchedChat, launchesSeeing, pairing, parseDeletionPlan, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
+import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -652,24 +652,6 @@ describe("starting agents", () => {
     expect(shownEntry(entry, new Map(), exited)).toBe(entry);
     expect(shownEntry(entry, resuming("k3"), exited)).toMatchObject({ state: "starting", exited: false });
     expect(shownEntry(entry, new Map(), topics)).toMatchObject({ state: "idle", exited: false });
-  });
-
-  it("lists what deleting a conversation removes, and reads no plan from an unreadable one", () => {
-    const plan = parseDeletionPlan({
-      plan: '{"entries":[]}',
-      title: "Product photos",
-      topics: [
-        { platform: "telegram", name: "Product photos" },
-        { platform: "discord", name: "product-photos" },
-        { platform: "app", name: "Product photos" },
-      ],
-    });
-    expect(plan?.plan).toBe('{"entries":[]}');
-    expect(deletionTargets(plan!)).toEqual(["Telegram topic “Product photos”", "Discord channel “product-photos”", "App chat “Product photos”"]);
-    expect(deletionTargets(parseDeletionPlan({ plan: "{}", title: "Old", topics: [] })!)).toEqual(["No chats or topics"]);
-    expect(parseDeletionPlan({ title: "Old", topics: [] })).toBeUndefined();
-    expect(parseDeletionPlan({ plan: "{}", title: "Old" })).toBeUndefined();
-    expect(parseDeletionPlan({ plan: "{}", title: "Old", topics: [{ platform: "app" }] })).toBeUndefined();
   });
 
   it("keeps a started agent's row until a new chat appears in its project", () => {

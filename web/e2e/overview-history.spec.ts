@@ -241,11 +241,9 @@ test("deletes an exited conversation from History with its chat, after saying wh
   const entry = page.locator(".row--history", { hasText: "Product photos" });
   await entry.hover();
   await entry.getByRole("button", { name: "Delete Product photos" }).click();
-  await expect(entry.getByRole("status", { name: "Preparing to delete Product photos" })).toBeVisible();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading")).toHaveText("Delete Product photos?");
-  await expect(dialog.locator(".confirm__items li")).toHaveText(["Telegram topic “Product photos”", "App chat “Product photos”"]);
-  await expect(dialog).toContainText("The conversation’s files stay on the computer.");
+  await expect(dialog).toContainText("Files on disk stay.");
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(entry.getByRole("status", { name: "Deleting Product photos" })).toBeVisible();
   await expect(entry).toHaveCount(0);
@@ -264,7 +262,7 @@ test("keeps an exited conversation when its deletion is cancelled or refused", a
     ws.on("framesent", ({ payload }) => {
       try {
         const frame = JSON.parse(String(payload));
-        if (frame.type === "agents" && frame.action.startsWith("delete")) sent.push(frame.action);
+        if (frame.type === "agents" && frame.action === "delete") sent.push(JSON.stringify(frame.args));
       } catch {}
     }),
   );
@@ -275,11 +273,10 @@ test("keeps an exited conversation when its deletion is cancelled or refused", a
   await entry.getByRole("button", { name: "Delete Old pricing experiment" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading")).toHaveText("Delete Old pricing experiment?");
-  await expect(dialog.locator(".confirm__items li")).toHaveText(["No chats or topics"]);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(entry).toBeVisible();
-  expect(sent).toEqual(["delete_plan"]);
+  expect(sent).toEqual([]);
   // A refusal is shown as is, and the conversation stays.
   await fetch(`${MOCK}/fail?request=agents.delete&message=${encodeURIComponent("This conversation or its chats changed; review the deletion again")}`);
   await entry.hover();
@@ -288,7 +285,8 @@ test("keeps an exited conversation when its deletion is cancelled or refused", a
   await expect(page.locator(".toast--error")).toHaveText("This conversation or its chats changed; review the deletion again");
   await expect(entry).toBeVisible();
   await expect(entry.getByRole("button", { name: "Delete Old pricing experiment" })).toHaveCount(1);
-  expect(sent).toEqual(["delete_plan", "delete_plan", "delete"]);
+  // Without a chat, by its conversation key.
+  expect(sent).toEqual([JSON.stringify({ conversation_key: "k-old" })]);
 });
 
 test("shows a rename as pending until Muxscope answers", async ({ page }) => {

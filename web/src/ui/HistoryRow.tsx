@@ -2,7 +2,7 @@
 import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Flame, Infinity as Lasting, Trash2 } from "lucide-react";
 import { useEffect } from "react";
 import { machineDown, stateLabel } from "../kit/models";
-import { type HistoryEntry, historyMatches, resumeKey, shownEntry } from "../kit/support";
+import { type HistoryEntry, historyMatches, shownEntry } from "../kit/support";
 import { isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { type Confirmation, Empty, Menu, type MenuItem, DeletesIn, EphemeralMark, KeptMark, MachineMark, MutedMark, TeamTags, SkeletonRows, Spinner, StateDot, cx, separator, useMenu, ChatMark, age, ManagerMark, ProjectBar, ProviderIcon } from "./common";
@@ -10,7 +10,7 @@ import { useSwipeActions } from "./touch";
 import { SharedMark } from "./Sharing";
 import { groupTitle } from "../kit/sharing";
 import { highlight } from "./TopicRow";
-import { historyDeletionConfirmation } from "./chatActions";
+import { deleteConfirmation } from "./chatActions";
 
 export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
@@ -19,20 +19,17 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
   const manager = useApp((s) => isManager(entry.topic ? s.state.topics[entry.topic] : undefined));
   // The Master's conversation is never the owner's to keep.
   const master = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.master);
-  const deleting = useApp((s) => s.deleting.get(resumeKey(entry)));
-  // A chat keeps by its chat; an entry without one by its conversation key.
+  // A chat keeps and deletes by its chat; an entry without one by its conversation key.
   const chat = live ? entry.topic : undefined;
+  const deleting = useApp((s) => s.deleting.has(chat ?? entry.conversationKey));
   const keeping = useApp((s) => s.keeping.has(chat ?? entry.conversationKey));
   const menu = useMenu();
   const open = () => {
     if (entry.exited) onResume(entry);
     else if (entry.topic && live) store.show({ kind: "topic", topic: entry.topic });
   };
-  /** The server first says what the deletion removes, for the owner to confirm. */
-  const remove = async () => {
-    const plan = await store.planDeletion(entry);
-    if (plan) onConfirm(historyDeletionConfirmation(entry, plan));
-  };
+  /** Asked here, once; then deleted by its chat, or without one by its conversation key. */
+  const remove = () => onConfirm(deleteConfirmation([{ ...(chat ? { topic: chat } : { conversationKey: entry.conversationKey }), title: entry.title }]));
   const ephemeraling = useApp((s) => s.ephemeraling.has(chat ?? entry.conversationKey));
   const keep = () => void store.keepAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.kept);
   const items: MenuItem[] = [
@@ -45,7 +42,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
           { label: entry.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: entry.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling || !!deleting, onSelect: () => void store.ephemeralAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.ephemeral) },
         ]
       : []),
-    ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: () => void remove() }] : []),
+    ...(entry.exited ? [separator, { label: "Delete conversation", icon: <Trash2 size={15} />, danger: true, disabled: !!deleting, onSelect: remove }] : []),
   ];
   // A finger's swipe to the left, as the iOS history: Resume and Delete for an ended conversation, and Keep.
   const swipe = useSwipeActions({
@@ -55,7 +52,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
           ...(entry.exited
             ? [
                 { label: "Resume", icon: <Play size={18} />, tone: "live" as const, onSelect: open },
-                { label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => void remove() },
+                { label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: remove },
               ]
             : []),
           ...((entry.conversationKey || chat) && !master ? [{ label: entry.kept ? "Don’t Keep" : "Keep", icon: entry.kept ? <BookmarkOff size={18} /> : <Bookmark size={18} />, onSelect: () => !keeping && keep() }] : []),
@@ -112,7 +109,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
       </button>
       {deleting ? (
         <span className="row__delete">
-          <Spinner size={15} label={deleting === "planning" ? `Preparing to delete ${entry.title}` : `Deleting ${entry.title}`} />
+          <Spinner size={15} label={`Deleting ${entry.title}`} />
         </span>
       ) : (
         entry.exited && (

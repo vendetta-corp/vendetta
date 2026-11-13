@@ -6,7 +6,8 @@ import * as chat from "../kit/chatState";
 import { resumeNote } from "../kit/launch";
 import { type Topic, startable } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
-import { type DeletionPlan, type HistoryEntry, deletionTargets } from "../kit/support";
+import { type HistoryEntry } from "../kit/support";
+import { type DeleteTarget } from "../model/slices/agents";
 import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { type Confirmation, Menu, type MenuItem, TeamTags, cx, separator, useMenu } from "./common";
@@ -64,17 +65,20 @@ export const stopConfirmation = (topic: Topic): Confirmation =>
         onConfirm: () => void store.stopAgent(topic.id),
       };
 
-export const deleteConfirmation = (topic: Topic): Confirmation => ({
-  title: `Delete ${chat.displayName(store.state, topic.id)}?`,
-  message: "Muxscope asks once more in the chat before ending the agent and removing this chat with all its messages.",
-  confirm: "Ask to delete",
+/** What a deletion takes, as iOS says it. */
+export const DELETE_MESSAGE = "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay.";
+
+/** Asks once, where Delete was chosen, then deletes: no chat opens, nothing is sent into one. */
+export const deleteConfirmation = (targets: DeleteTarget[]): Confirmation => ({
+  title: targets.length === 1 ? `Delete ${targets[0].title}?` : `Delete ${targets.length} Chats?`,
+  message: DELETE_MESSAGE,
+  confirm: "Delete",
   danger: true,
-  onConfirm: () => {
-    store.send("/delete", topic.id);
-    // Muxscope's own Yes/No arrives in the chat.
-    store.show({ kind: "topic", topic: topic.id });
-  },
+  onConfirm: () => void store.deleteAgents(targets),
 });
+
+/** A chat as a deletion's target. */
+export const chatTarget = (topic: string): DeleteTarget => ({ topic, title: chat.displayName(store.state, topic) });
 
 export const renameConfirmation = (topic: string): Confirmation => ({
   title: "Rename agent",
@@ -129,14 +133,6 @@ export const resumeConfirmation = (entry: HistoryEntry): Confirmation => ({
   onConfirm: () => store.resumeAgent(entry),
 });
 
-export const historyDeletionConfirmation = (entry: HistoryEntry, plan: DeletionPlan): Confirmation => ({
-  title: `Delete ${plan.title || entry.title}?`,
-  items: deletionTargets(plan),
-  message: "The conversation’s files stay on the computer.",
-  confirm: "Delete",
-  danger: true,
-  onConfirm: () => store.deleteConversation(entry, plan),
-});
 
 /**
  * A chat's actions wherever it is listed: a voice note button, the actions
@@ -153,6 +149,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const stopping = useApp((s) => s.stopping.has(topic.id));
   const interrupting = useApp((s) => s.interrupting.has(topic.id));
   const muting = useApp((s) => s.muting.has(topic.id));
+  const deleting = useApp((s) => s.deleting.has(topic.id));
   const keeping = useApp((s) => s.keeping.has(topic.id));
   const ephemeraling = useApp((s) => s.ephemeraling.has(topic.id));
   const starting = useApp((s) => !!topic.declared && s.fileBusy.has(`${topic.declared.folder} agent:${topic.declared.id}`));
@@ -225,7 +222,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "stop":
         return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
       case "delete":
-        return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, onSelect: () => onConfirm(deleteConfirmation(topic)) };
+        return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, disabled: deleting, onSelect: () => onConfirm(deleteConfirmation([chatTarget(topic.id)])) };
     }
   };
   // Simple offers Stop only while the agent works, as the composer does.
@@ -234,7 +231,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
-      ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => onConfirm(deleteConfirmation(topic)) }] : []),
+      ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => !deleting && onConfirm(deleteConfirmation([chatTarget(topic.id)])) }] : []),
       ...(topic.state !== "exited" && !topic.shared && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
       ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
       ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
