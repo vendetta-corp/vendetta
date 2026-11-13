@@ -390,7 +390,7 @@ test("keeps a draft per chat across navigation and reloads", async ({ page }) =>
   await expect(row(page, "Checkout copy")).toContainText("Draft:");
   await page.reload();
   await row(page, "Checkout copy").click();
-  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("half a thought");
+  await expect(page.getByLabel("Message", { exact: true })).toHaveText("half a thought");
 });
 
 test("answers a question card with the router's own button", async ({ page }) => {

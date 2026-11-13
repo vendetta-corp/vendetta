@@ -26,7 +26,7 @@ test("renders an interactive page offline, and its older reply handler sends fro
   const sent = page.locator(".message--owner", { hasText: "Use the top right anchor" });
   await expect(sent.locator(".from-page")).toHaveText("from HUD anchor options");
   await expect(sent.locator(".receipt")).toHaveText("Read");
-  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Message", { exact: true })).toHaveText("");
   await expect(frame.locator("body")).toHaveAttribute("data-net", "blocked");
 });
 

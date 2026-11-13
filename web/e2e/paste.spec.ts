@@ -50,7 +50,7 @@ const sentPhotos = async () => (await fetch(`${MOCK}/photos`)).json() as Promise
 test("a screenshot pasted into the field attaches as a photo and reaches the agent", async ({ page }) => {
   await open(page);
   await field(page).focus();
-  expect(await paste(page, "textarea.composer__field", [{ kind: "png", width: 320, height: 200 }])).toBe(false);
+  expect(await paste(page, ".composer__field", [{ kind: "png", width: 320, height: 200 }])).toBe(false);
   await expect(tray(page).locator("img")).toHaveCount(1);
   await expect(tray(page).getByRole("button", { name: "Remove pasted-1.png" })).toBeVisible();
   await field(page).fill("Like this");
@@ -65,8 +65,9 @@ test("a screenshot pasted into the field attaches as a photo and reaches the age
 test("text pasted with images still goes in the field, and every image attaches", async ({ page }) => {
   await open(page);
   await field(page).focus();
-  // Left to the browser, which puts the text in the field (a synthetic paste inserts nothing).
-  expect(await paste(page, "textarea.composer__field", [{ kind: "png", width: 40, height: 40 }, { kind: "png", width: 60, height: 30, name: "chart.png" }], "Revenue by month")).toBe(true);
+  // The rich field puts the text in itself, as the Markdown it is.
+  expect(await paste(page, ".composer__field", [{ kind: "png", width: 40, height: 40 }, { kind: "png", width: 60, height: 30, name: "chart.png" }], "Revenue by month")).toBe(false);
+  await expect(field(page)).toHaveText("Revenue by month");
   await expect(tray(page).locator("img")).toHaveCount(2);
   await expect(tray(page).getByRole("button", { name: "Remove chart.png" })).toBeVisible();
 });
@@ -95,9 +96,9 @@ test("an image pasted with focus in the conversation attaches; other inputs keep
 test("a pasted file attaches as a document, and one over the limit says so as picking it would", async ({ page }) => {
   await open(page);
   await field(page).focus();
-  await paste(page, "textarea.composer__field", [{ kind: "file", name: "notes.pdf", type: "application/pdf", size: 1000 }]);
+  await paste(page, ".composer__field", [{ kind: "file", name: "notes.pdf", type: "application/pdf", size: 1000 }]);
   await expect(tray(page).getByText("notes.pdf")).toBeVisible();
-  await paste(page, "textarea.composer__field", [{ kind: "file", name: "huge.zip", type: "application/zip", size: 21 * 1024 * 1024 }]);
+  await paste(page, ".composer__field", [{ kind: "file", name: "huge.zip", type: "application/zip", size: 21 * 1024 * 1024 }]);
   await expect(page.getByRole("alert")).toContainText("huge.zip is over 20 MB.");
   await expect(tray(page).locator(".tray__item")).toHaveCount(1);
 });

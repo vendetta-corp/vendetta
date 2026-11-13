@@ -369,6 +369,8 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       case "question":
         return questionCard(message) ? null : <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linkified(t, onLink)}</p>}</Long>;
       default:
+        // The owner writes rich text, sent as Markdown: it shows styled as written.
+        if (message.from === "owner") return <Markdown text={message.text} limit={EXCERPT} collapsed={collapsed} onToggle={onToggle} onLink={onLink} />;
         return <Long text={message.text} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linkified(t, onLink)}</p>}</Long>;
     }
   };

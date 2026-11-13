@@ -1,5 +1,5 @@
 // The message box: text with drafts, attachments, queue mode, and voice notes.
-import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Mic, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronUp, CircleUser, FileText, ListChecks, ImagePlus, ListPlus, Lock, LockOpen, Maximize2, Mic, Minimize2, Paperclip, Plus, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
@@ -14,6 +14,7 @@ import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { finePointer } from "./viewport";
 import { ReplyQuote } from "./MessageRow";
 import { press } from "./press";
+import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
 const MAX_DOCUMENT = 20 * 1024 * 1024;
@@ -414,7 +415,7 @@ export function Composer({
   const recording = useApp(() => recorder.active);
   const limit = useApp(() => recorder.limitReached);
   const voiceOn = useApp((s) => s.state.transcription);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const field = useRef<RichFieldHandle>(null);
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
@@ -422,29 +423,27 @@ export function Composer({
   const sendMenu = useMenu();
   // Agents and tasks picked with @, referenced when the message goes.
   const [mentioned, setMentioned] = useState<Mention[]>([]);
-  const [caret, setCaret] = useState<number | null>(null);
+  /** The caret's line before it, for @ mentions; null without a caret. */
+  const [before, setBefore] = useState<string | null>(null);
+  /** Text is selected in the field: the format bar shows. */
+  const [selected, setSelected] = useState(false);
+  const onCaret = useCallback((head: string | null, sel: boolean) => {
+    setBefore(head);
+    setSelected(sel);
+  }, []);
   const [activeMention, setActiveMention] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const before = caret === null ? null : text.slice(0, caret);
   const term = before !== null && !recording && dismissed !== text ? typingMention(before) : undefined;
   useEffect(() => setActiveMention(0), [term]);
   const pickMention = (mention: Mention) => {
-    const head = insertMention(mention, before ?? text);
-    const tail = caret === null ? "" : text.slice(caret);
-    setText(head + tail);
+    if (before === null) return;
+    // What changes is the @ word typed: it becomes the name, as typing it would.
+    const head = insertMention(mention, before);
+    let same = 0;
+    while (same < before.length && same < head.length && before[same] === head[same]) same++;
+    field.current?.replaceBefore(before.length - same, head.slice(same));
     setMentioned((m) => [...m, mention]);
-    setCaret(head.length);
-    placeCaret.current = head.length;
   };
-  // After a pick the caret goes right after the inserted name, before anything else is typed.
-  const placeCaret = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (placeCaret.current === null || !field.current) return;
-    field.current.focus();
-    field.current.setSelectionRange(placeCaret.current, placeCaret.current);
-    placeCaret.current = null;
-  });
-  const trackCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
 
   // The agent's slash commands while a command name is typed; not in replies, which refuse them.
   const typingCommand = !!topic && !replyTo && !recording && slashQuery(text) !== undefined;
@@ -463,10 +462,8 @@ export function Composer({
   useEffect(() => setActiveCommand(-1), [commandQuery, commandList]);
   const highlighted = activeCommand < commandMatches.length ? activeCommand : -1;
   const pickCommand = (command: SlashCommand) => {
-    const next = `/${command.name} `;
-    setText(next);
-    setCaret(next.length);
-    placeCaret.current = next.length;
+    setText(`/${command.name} `);
+    field.current?.focus();
   };
 
   // The reply a recording answers, for a note kept when the chat closes.
@@ -503,23 +500,34 @@ export function Composer({
   attachedCount.current = attachments.length;
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      const el = field.current;
-      if (!el || event.defaultPrevented || !event.clipboardData || !pasteReaches(event.target, el)) return;
+      const el = field.current?.element;
+      if (!el || !event.clipboardData || !pasteReaches(event.target, el)) return;
+      // The field puts pasted text in itself; elsewhere, a paste another handler took is theirs.
+      const inField = event.target instanceof Node && el.contains(event.target);
+      if (event.defaultPrevented && !inField) return;
       const pasted = readPaste(event.clipboardData);
       if (!pasted.files.length) return;
-      if (!pasted.text || event.target !== el) event.preventDefault();
-      if (event.target !== el) el.focus();
+      if (!pasted.text || !inField) event.preventDefault();
+      if (!inField) el.focus();
       void prepareFiles(pasted.files, attachedCount.current).then((prepared) => setAttachments((a) => [...a, ...prepared].slice(0, MAX_ATTACHMENTS)));
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
   }, []);
+  // Telegram's expand shows once the text takes more than one line.
+  const [multiLine, setMultiLine] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   useLayoutEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    const el = field.current?.element;
+    if (!el) return setMultiLine(false);
+    const style = getComputedStyle(el);
+    const line = parseFloat(style.lineHeight) || 20;
+    const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    setMultiLine(el.scrollHeight - padding > line * 1.5);
   }, [text, recording]);
+  useEffect(() => {
+    if (!text) setExpanded(false);
+  }, [text]);
 
   const sendNote = useCallback(
     (note: VoiceNote) => {
@@ -545,6 +553,7 @@ export function Composer({
     if (!canSend) return;
     store.send(text, topic, replyTo?.id, attachments, mentionRefs(text, current(mentioned)));
     setText("");
+    setExpanded(false);
     setMentioned([]);
     setAttachments([]);
     setReplyTo(undefined);
@@ -577,7 +586,14 @@ export function Composer({
   const placeholder = replyTo?.replyPrompt ? "Your answer" : topic ? "Message" : "Message Muxscope";
 
   return (
-    <div className="composer">
+    <div className={cx("composer", expanded && "composer--expanded")} role={expanded ? "dialog" : undefined} aria-label={expanded ? "Full-screen editor" : undefined}>
+      {expanded && (
+        <div className="composer__top">
+          <FormatBar field={field} />
+          <Button variant="ghost" label="Collapse" icon={<Minimize2 size={17} />} onClick={() => setExpanded(false)} className="composer__collapse" />
+        </div>
+      )}
+      {!expanded && selected && <FormatBar field={field} className="composer__format" />}
       {replyTo && (
         <div className="composer__reply">
           <ReplyQuote message={replyTo} />
@@ -602,27 +618,21 @@ export function Composer({
         ) : (
           <>
             <Button variant="ghost" label="Attach" icon={<Plus size={20} />} onClick={attachMenu.fromButton} className="composer__attach" />
-            <textarea
+            <RichField
               ref={field}
               className="composer__field"
-              rows={1}
               value={text}
+              onChange={setText}
               placeholder={placeholder}
-              aria-label={placeholder}
+              label={placeholder}
               aria-autocomplete={showsCommands ? "list" : undefined}
               aria-controls={showsCommands ? (commandMatches.length ? COMMAND_LIST : undefined) : term !== undefined ? "mention-list" : undefined}
               aria-activedescendant={showsCommands ? (highlighted >= 0 ? commandOption(highlighted) : undefined) : term !== undefined ? `mention-${activeMention}` : undefined}
-              onChange={(event) => {
-                setText(event.target.value);
-                trackCaret(event.target);
-              }}
-              onSelect={(event) => trackCaret(event.currentTarget)}
-              onFocus={(event) => {
-                trackCaret(event.currentTarget);
+              onCaret={onCaret}
+              onFocus={() => {
                 // Conversation keys for @ mentions come from history; have them before a pick.
                 if (!store.history && !store.historyLoading) store.refreshHistory();
               }}
-              onBlur={() => setCaret(null)}
               onKeyDown={(event) => {
                 if (showsCommands) {
                   const count = commandMatches.length;
@@ -668,14 +678,32 @@ export function Composer({
                     return;
                   }
                 }
+                // Full screen, Enter starts a new line as in any big editor, and Ctrl+Enter sends.
+                if (expanded && event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  if (!event.ctrlKey && !event.metaKey) return;
+                  event.preventDefault();
+                  send();
+                  return;
+                }
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   if ((event.ctrlKey || event.metaKey) && topic && !simple) enqueue();
                   else send();
                 }
-                if (event.key === "Escape" && replyTo) setReplyTo(undefined);
+                if (event.key === "Escape" && expanded) {
+                  event.preventDefault();
+                  setExpanded(false);
+                } else if (event.key === "Escape" && replyTo) setReplyTo(undefined);
               }}
             />
+            {multiLine && !expanded && (
+              <button type="button" className="composer__expand" aria-label="Expand" title="Write in full screen" onClick={() => {
+                setExpanded(true);
+                field.current?.focus();
+              }}>
+                <Maximize2 size={14} />
+              </button>
+            )}
           </>
         )}
         {/* While the turn runs with nothing typed: Stop beside the mic. Once something is typed or attached: Send alone, whose menu queues or stops. */}
