@@ -1,0 +1,196 @@
+{
+  "inserted" : [
+    {
+      "name" : "Refactor",
+      "result" : "ask @Refactor ",
+      "text" : "ask @ref"
+    },
+    {
+      "name" : "Check leads",
+      "result" : "ask @Refactor about @Check leads ",
+      "text" : "ask @Refactor about @che"
+    },
+    {
+      "name" : "Name",
+      "result" : "no at@Name ",
+      "text" : "no at"
+    },
+    {
+      "name" : "Name",
+      "result" : "mail me@host@Name ",
+      "text" : "mail me@host"
+    },
+    {
+      "name" : "Name",
+      "result" : "@Name ",
+      "text" : ""
+    }
+  ],
+  "matches" : [
+    {
+      "fields" : [
+        "Refactor",
+        "xdealer · Claude"
+      ],
+      "matches" : true,
+      "term" : "REF"
+    },
+    {
+      "fields" : [
+        "Check leads",
+        "xdealer"
+      ],
+      "matches" : true,
+      "term" : "xdealer"
+    },
+    {
+      "fields" : [
+        "Name",
+        "Detail"
+      ],
+      "matches" : true,
+      "term" : ""
+    },
+    {
+      "fields" : [
+        "Name",
+        "Detail"
+      ],
+      "matches" : false,
+      "term" : "zzz"
+    },
+    {
+      "fields" : [
+        "Café",
+        "x"
+      ],
+      "matches" : true,
+      "term" : "CAFÉ"
+    },
+    {
+      "fields" : [
+        "Name",
+        "Detail"
+      ],
+      "matches" : false,
+      "term" : "e d"
+    }
+  ],
+  "references" : [
+    {
+      "mentions" : [
+        {
+          "id" : "t1",
+          "kind" : "agent",
+          "name" : "Refactor"
+        },
+        {
+          "id" : "task_1",
+          "kind" : "task",
+          "name" : "Check leads"
+        },
+        {
+          "id" : "t1",
+          "kind" : "agent",
+          "name" : "Refactor"
+        }
+      ],
+      "named" : [
+        {
+          "id" : "t1",
+          "kind" : "agent"
+        },
+        {
+          "id" : "task_1",
+          "kind" : "task"
+        }
+      ],
+      "text" : "ask @Refactor about @Check leads "
+    },
+    {
+      "mentions" : [
+        {
+          "id" : "t1",
+          "kind" : "agent",
+          "name" : "Refactor"
+        }
+      ],
+      "named" : [
+
+      ],
+      "text" : "ask nobody"
+    },
+    {
+      "mentions" : [
+        {
+          "id" : "1",
+          "kind" : "agent",
+          "name" : "B"
+        },
+        {
+          "id" : "1",
+          "kind" : "task",
+          "name" : "A"
+        },
+        {
+          "id" : "1",
+          "kind" : "agent",
+          "name" : "A"
+        }
+      ],
+      "named" : [
+        {
+          "id" : "1",
+          "kind" : "agent"
+        },
+        {
+          "id" : "1",
+          "kind" : "task"
+        }
+      ],
+      "text" : "@A and @B"
+    }
+  ],
+  "typing" : [
+    {
+      "term" : "",
+      "text" : "@"
+    },
+    {
+      "term" : "ref",
+      "text" : "ask @ref"
+    },
+    {
+      "term" : null,
+      "text" : "mail me@host"
+    },
+    {
+      "term" : null,
+      "text" : "ask @ref now"
+    },
+    {
+      "term" : null,
+      "text" : "no mention"
+    },
+    {
+      "term" : null,
+      "text" : "@@x"
+    },
+    {
+      "term" : "tab",
+      "text" : "a\t@tab"
+    },
+    {
+      "term" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "text" : "@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "term" : null,
+      "text" : "@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "term" : "",
+      "text" : "ask @"
+    }
+  ]
+}

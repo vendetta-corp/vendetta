@@ -33,10 +33,7 @@ public struct SlashCommand: Decodable, Hashable, Sendable, Identifiable {
     /// The command name being typed: the text is `/` and a name with nothing
     /// after it yet.
     public static func typing(in text: String) -> String? {
-        guard text.first == "/" else { return nil }
-        let name = text.dropFirst()
-        guard name.count <= 80, !name.contains(where: \.isWhitespace) else { return nil }
-        return String(name)
+        slashTyping(text: text)
     }
 
     /// What the composer holds once this command is picked.
@@ -44,48 +41,22 @@ public struct SlashCommand: Decodable, Hashable, Sendable, Identifiable {
 
     /// A short label for where the command comes from; built-ins have none.
     public var sourceLabel: String? {
-        switch source {
-        case "builtin", "": nil
-        case "muxscope": "Muxscope"
-        case "mcp": "MCP"
-        default: source
-        }
-    }
-
-    /// How well the name or description matches what is typed, best first;
-    /// nil for no match.
-    func rank(_ query: String) -> Int? {
-        if query.isEmpty { return 0 }
-        let name = name.lowercased()
-        if name.hasPrefix(query) { return 0 }
-        let segments = name.split(whereSeparator: { ":-_".contains($0) }).dropFirst()
-        if segments.contains(where: { $0.hasPrefix(query) }) { return 1 }
-        if name.contains(query) { return 2 }
-        if description.lowercased().contains(query) { return 3 }
-        return nil
+        slashSourceLabel(source: source)
     }
 
     /// Where the typed text shows in the name, to set it apart: its start,
     /// a part's start, or anywhere, as the ranking reads it.
     public func matched(_ query: String) -> Range<String.Index>? {
-        guard !query.isEmpty else { return nil }
-        let starts = [name.startIndex] + name.indices.filter { ":-_".contains(name[$0]) }.map { name.index(after: $0) }
-        for start in starts {
-            if let range = name.range(of: query, options: [.caseInsensitive, .anchored], range: start..<name.endIndex) {
-                return range
-            }
-        }
-        return name.range(of: query, options: .caseInsensitive)
+        guard let range = slashMatched(name: name, query: query) else { return nil }
+        let utf8 = name.utf8
+        return utf8.index(utf8.startIndex, offsetBy: Int(range.start))..<utf8.index(utf8.startIndex, offsetBy: Int(range.end))
     }
 
     /// The commands matching what is typed after the `/`: names starting with
     /// it, then a part of a name, then any part, then descriptions, each by name.
     public static func matching(_ query: String, in commands: [SlashCommand]) -> [SlashCommand] {
-        let query = query.lowercased()
-        return commands
-            .compactMap { command in command.rank(query).map { (rank: $0, command: command) } }
-            .sorted { ($0.rank, $0.command.name) < ($1.rank, $1.command.name) }
-            .map(\.command)
+        slashMatching(query: query, commands: commands.map { KitCommand(name: $0.name, description: $0.description) })
+            .map { commands[Int($0)] }
     }
 }
 

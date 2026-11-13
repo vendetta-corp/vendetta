@@ -4,7 +4,7 @@ import type { Cue } from "./vtt";
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { speakable } from "./speakable";
+import { speakable } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom, parseShareTo, parseShared } from "./sharing";
 

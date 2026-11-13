@@ -24,6 +24,7 @@ import { type Provider, parseProviders } from "./providers";
 import { isQuiet } from "./timers";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
+import { foldText } from "./rust";
 
 export const ROOT_KEY = "";
 export const MAX_MESSAGES = 1500;
@@ -943,15 +944,17 @@ export interface SearchHit {
   message: Message;
 }
 
+/** Text as a search compares it, ignoring case and diacritics, from the shared kit. */
 export function fold(text: string): string {
-  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  return foldText(text);
 }
 
 /**
  * A character `fold` may change by more than lowercasing: anything but ASCII,
- * dashes and quotes, arrows, box drawing and symbols, and emoji.
+ * dashes and quotes, arrows, box drawing and symbols, and emoji. Variation
+ * selectors are marks, which folding drops.
  */
-const FOLDS = /[^\x00-\x7f\u00a0\u00d7\u2010-\u2027\u2030-\u205e\u2190-\u2199\u2500-\u27bf\ufe0f\u{1f300}-\u{1faff}]/u;
+const FOLDS = /[^\x00-\x7f\u00a0\u00d7\u2010-\u2027\u2030-\u205e\u2190-\u2199\u2500-\u27bf\u{1f300}-\u{1faff}]/u;
 
 /** Whether each message has a character that folds further, as searches learn it. */
 const folding = new WeakMap<Message, boolean>();

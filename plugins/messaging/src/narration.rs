@@ -828,58 +828,8 @@ fn sentence_end(text: &str) -> Option<usize> {
     None
 }
 
-/// What a reply sounds like read aloud: its prose only. Code, tables, quotes,
-/// and tool lines are left out; links read as their text and bare addresses
-/// as "link"; each heading, paragraph, and list item ends as a sentence.
-pub(crate) fn speakable(markdown: &str) -> String {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-    let markdown = markdown.replace('\u{2029}', "\n\n");
-    let mut sentences = Vec::new();
-    let mut current = String::new();
-    let mut skipped = 0usize;
-    let flush = |current: &mut String, sentences: &mut Vec<String>| {
-        let text = current.split_whitespace().collect::<Vec<_>>().join(" ");
-        current.clear();
-        // Tool calls render as their own `⏺ Tool(…)` lines.
-        if text.is_empty() || text.starts_with('⏺') {
-            return;
-        }
-        let ends = text.ends_with(['.', '!', '?', ':', ';', '…']);
-        sentences.push(if ends { text } else { format!("{text}.") });
-    };
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for event in Parser::new_ext(&markdown, options) {
-        match event {
-            Event::Start(
-                Tag::CodeBlock(_) | Tag::BlockQuote(_) | Tag::Table(_) | Tag::HtmlBlock,
-            ) => skipped += 1,
-            Event::End(
-                TagEnd::CodeBlock | TagEnd::BlockQuote(_) | TagEnd::Table | TagEnd::HtmlBlock,
-            ) => skipped = skipped.saturating_sub(1),
-            _ if skipped > 0 => {}
-            Event::Start(Tag::Item) => flush(&mut current, &mut sentences),
-            Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item) => {
-                flush(&mut current, &mut sentences)
-            }
-            Event::Text(text) | Event::Code(text) => {
-                for word in text.split_inclusive(char::is_whitespace) {
-                    let bare = word.trim_end();
-                    if bare.starts_with("http://") || bare.starts_with("https://") {
-                        current.push_str("link");
-                        current.push_str(&word[bare.len()..]);
-                    } else {
-                        current.push_str(word);
-                    }
-                }
-            }
-            Event::SoftBreak | Event::HardBreak => current.push(' '),
-            _ => {}
-        }
-    }
-    flush(&mut current, &mut sentences);
-    sentences.join(" ")
-}
+/// What a reply sounds like read aloud, as both apps read it.
+pub(crate) use muxscope_kit::speakable::speakable;
 
 #[cfg(test)]
 mod tests;

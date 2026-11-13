@@ -30,29 +30,24 @@ public struct Mention: Equatable, Sendable, Identifiable {
     }
 
     public func matches(_ term: String) -> Bool {
-        term.isEmpty || name.localizedCaseInsensitiveContains(term) || detail.localizedCaseInsensitiveContains(term)
+        mentionMatches(fields: [name, detail], term: term)
     }
 
     /// The @ word being typed at the end of the text: after a space or at the
     /// start, up to the end, with no space in it yet.
     public static func typing(in text: String) -> String? {
-        guard let at = text.lastIndex(of: "@") else { return nil }
-        if at != text.startIndex, !text[text.index(before: at)].isWhitespace { return nil }
-        let term = text[text.index(after: at)...]
-        guard term.count <= 40, !term.contains(where: \.isWhitespace) else { return nil }
-        return String(term)
+        mentionTyping(text: text)
     }
 
     /// Replaces the @ word being typed with this mention.
     public func inserted(into text: String) -> String {
-        guard Mention.typing(in: text) != nil, let at = text.lastIndex(of: "@") else { return text + "@\(name) " }
-        return String(text[..<at]) + "@\(name) "
+        mentionInserted(name: name, text: text)
     }
 
     /// What a sent message names, once each, for the server's references block.
     public static func references(_ text: String, mentions: [Mention]) -> JSON {
-        var seen = Set<String>()
-        let named = mentions.filter { text.contains("@\($0.name)") && seen.insert("\($0.kind)\($0.id)").inserted }
-        return .array(named.map { ["kind": .string($0.kind.rawValue), "id": .string($0.id)] })
+        let named = mentionReferences(
+            text: text, mentions: mentions.map { KitMention(kind: $0.kind.rawValue, id: $0.id, name: $0.name) })
+        return .array(named.map { mentions[Int($0)] }.map { ["kind": .string($0.kind.rawValue), "id": .string($0.id)] })
     }
 }

@@ -183,8 +183,8 @@ back from the worker's sender line, which the text leaves out. Such a message is
 reply has. Clients show it as a compact card labeled with its sender, not the
 owner's bubble: it has no delivery marks, receipt, or Resend, and is not among
 the owner's own messages. Without `origin`, the owner sent it, or no one knows.
-Clients derive what agent text reads aloud when they read it, as
-`fixtures/speakable.json` shows.
+Clients derive what agent text reads aloud when they read it, with the shared kit
+(`crates/kit`), as the server's narration does; `fixtures/kit/speakable.json` holds cases.
 
 The server prepares what clients show:
 

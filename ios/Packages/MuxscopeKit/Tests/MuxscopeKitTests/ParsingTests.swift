@@ -58,54 +58,6 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(Message.interruptedAt(all: [prompt, reply, status], shown: [prompt, reply]), [])
     }
 
-    func testMarkdownBlocks() {
-        let blocks = Markdown.blocks(
-            """
-            # Title
-            Some **bold** text
-            continues here.
-
-            ```swift
-            let x = 1
-            ```
-            > reasoning line
-            > more
-            - one
-              wrapped
-            - [x] done
-            1. first
-
-            | a | b |
-            |---|:-:|
-            | 1 | 2 |
-            ---
-            """)
-        XCTAssertEqual(
-            blocks,
-            [
-                .heading(level: 1, text: "Title"),
-                .paragraph("Some **bold** text\ncontinues here."),
-                .code(language: "swift", text: "let x = 1"),
-                .quote("reasoning line\nmore"),
-                .list([
-                    .init(marker: "•", depth: 0, text: "one\nwrapped", checked: nil),
-                    .init(marker: "", depth: 0, text: "done", checked: true),
-                    .init(marker: "1.", depth: 0, text: "first", checked: nil),
-                ]),
-                .table(header: ["a", "b"], rows: [["1", "2"]]),
-                .rule,
-            ])
-    }
-
-    func testToolCallLinesBecomeToolBlocks() {
-        XCTAssertEqual(
-            Markdown.blocks("Checking\n\n⏺ Bash(cargo test (all))\n\n⏺ TodoWrite\n⏺ not a tool line"),
-            [
-                .paragraph("Checking"), .tool(name: "Bash", detail: "cargo test (all)"), .tool(name: "TodoWrite", detail: nil),
-                .paragraph("⏺ not a tool line"),
-            ])
-    }
-
     func testImagesSentInARowShareOneAlbum() {
         func photo(_ id: String, from: Sender = .agent) -> Message {
             Message(
@@ -161,10 +113,6 @@ final class ParsingTests: XCTestCase {
         var thinking = live
         thinking.text = "Reading the **logs**\n\n> Checking `cache` keys\n>\n"
         XCTAssertEqual(thinking.latestLine, "Checking cache keys")
-    }
-
-    func testUnterminatedFenceStillRenders() {
-        XCTAssertEqual(Markdown.blocks("```\ncode"), [.code(language: nil, text: "code")])
     }
 
     func testPairingLinks() throws {

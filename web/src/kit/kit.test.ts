@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
-import { blocks } from "./markdown";
 import { type Message, currentTool, displayed, foldingResponses, fromWire, fromWireTopic, groupingImages, inFlight, isFinal, isInBetween, isStatus, latestLine, preview, rowMessages, spoken, toolText } from "./models";
 import { questionCard } from "./question";
 import { type Overview, ago, headline, parseOverview, taskDue, when } from "./overview";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
 import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, deletionTargets, enteredPairing, launchedChat, launchesSeeing, pairing, parseDeletionPlan, parseHistory, parsePairingLink, pendingLaunches, shownEntry, stillResuming, withLaunches } from "./support";
-import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention, typingMention } from "./mentions";
+import { agentMention, insertMention, mentionMatches, mentionRefs, taskMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 
@@ -327,35 +326,6 @@ describe("messages", () => {
     expect(questionCard({ ...message, buttons: [] })).toBeUndefined();
   });
 
-  it("splits Markdown into blocks", () => {
-    expect(blocks("# Title\nSome **bold** text\ncontinues here.\n\n```swift\nlet x = 1\n```\n> reasoning line\n> more\n- one\n  wrapped\n- [x] done\n1. first\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n---")).toEqual([
-      { type: "heading", level: 1, text: "Title" },
-      { type: "paragraph", text: "Some **bold** text\ncontinues here." },
-      { type: "code", language: "swift", text: "let x = 1" },
-      { type: "quote", text: "reasoning line\nmore" },
-      {
-        type: "list",
-        items: [
-          { marker: "•", depth: 0, text: "one\nwrapped", checked: undefined },
-          { marker: "", depth: 0, text: "done", checked: true },
-          { marker: "1.", depth: 0, text: "first", checked: undefined },
-        ],
-      },
-      { type: "table", header: ["a", "b"], rows: [["1", "2"]] },
-      { type: "rule" },
-    ]);
-    expect(blocks("```\ncode")).toEqual([{ type: "code", language: undefined, text: "code" }]);
-  });
-
-  it("turns tool call lines into tool blocks", () => {
-    expect(blocks("Checking\n\n⏺ Bash(cargo test (all))\n\n⏺ TodoWrite\n⏺ not a tool line")).toEqual([
-      { type: "paragraph", text: "Checking" },
-      { type: "tool", name: "Bash", detail: "cargo test (all)" },
-      { type: "tool", name: "TodoWrite" },
-      { type: "paragraph", text: "⏺ not a tool line" },
-    ]);
-  });
-
   it("groups images sent in a row into one album", () => {
     const photo = (id: string, from: "agent" | "owner" = "agent") =>
       fromWire(wire({ id, topic: "t", from, ts: Number(id), kind: "image", history: from === "owner", blobs: [{ id: `b${id}`, mime: "image/png", size: 1 }] }));
@@ -585,14 +555,6 @@ describe("projects and mentions", () => {
     expect(changeDetails(filed, { title: "Taxes", projects: ["xdealer"] }).patch.project_ids).toBeUndefined();
     expect(changeDetails(filed, { title: "Taxes", projects: [] }).patch.project_ids).toEqual([]);
     expect(changeDetails(undefined, { title: "New", projects: ["muxscope"] }).patch.project_ids).toEqual(["muxscope"]);
-  });
-
-  it("finds only the @ word at the end", () => {
-    expect(typingMention("@")).toBe("");
-    expect(typingMention("ask @ref")).toBe("ref");
-    expect(typingMention("mail me@host")).toBeUndefined();
-    expect(typingMention("ask @ref now")).toBeUndefined();
-    expect(typingMention("no mention")).toBeUndefined();
   });
 
   it("inserts mentions and lists the ones still named", () => {

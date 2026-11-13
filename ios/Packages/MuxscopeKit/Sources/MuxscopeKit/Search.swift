@@ -70,10 +70,10 @@ extension ChatState {
     }
 }
 
-/// A query found in text as Foundation finds it with case and diacritics
-/// ignored, but byte by byte where it can: for an ASCII query, in text
+/// A query found in text with case and diacritics ignored, as Foundation
+/// finds it, but byte by byte where it can: for an ASCII query, in text
 /// without letters or marks that could fold into it. Other text goes through
-/// Foundation, so the two always agree.
+/// the shared Rust kit's folding (fixtures/kit/search.json), so the two always agree.
 struct TextMatcher: Sendable {
     let query: String
     /// The query, lowercased, when it is ASCII.
@@ -89,7 +89,7 @@ struct TextMatcher: Sendable {
         if let needle, let found = text.utf8.withContiguousStorageIfAvailable({ Self.find(needle, in: $0) }) {
             if let found { return found }
         }
-        return text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        return foldMatches(query: query, text: text)
     }
 
     @inline(__always)
@@ -99,7 +99,7 @@ struct TextMatcher: Sendable {
 
     /// Whether the needle is in the bytes, ignoring ASCII case; nil when the
     /// text has a scalar that could fold into the needle or join the
-    /// character it ends on, which only Foundation can decide.
+    /// character it ends on, which only folding can decide.
     static func find(_ needle: [UInt8], in text: UnsafeBufferPointer<UInt8>) -> Bool? {
         let count = text.count
         let length = needle.count

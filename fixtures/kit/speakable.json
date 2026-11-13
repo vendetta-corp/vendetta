@@ -1,0 +1,298 @@
+[
+  {
+    "spoken" : "Done, and the bug is fixed in app.rs.",
+    "text" : "Done, and **the bug** is fixed in `app.rs`."
+  },
+  {
+    "spoken" : "Done. I fixed the bug in app.rs; see the PR or link. All green.",
+    "text" : "# Done\n\nI fixed **the bug** in `app.rs`; see [the PR](https://x.dev/1) or https://x.dev/2\n\n> thinking\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAll green"
+  },
+  {
+    "spoken" : "Steps: Read the logs. Fix the race in the scheduler. tests pass. ship it.",
+    "text" : "Steps:\n\n1. Read the logs\n2. Fix the *race*\n   in the scheduler\n- [x] tests pass\n- [ ] ship it"
+  },
+  {
+    "spoken" : "Summary. The cache is warm! Next I check the deploy?",
+    "text" : "## Summary\nThe cache is warm!\nNext I check the deploy?"
+  },
+  {
+    "spoken" : "",
+    "text" : "⏺ Read(src/app.rs)\n⏺ Edit(src/app.rs)"
+  },
+  {
+    "spoken" : "Found it. ⏺ Bash(cargo test).",
+    "text" : "Found it.\n⏺ Bash(cargo test)"
+  },
+  {
+    "spoken" : "First look. Then a fix.",
+    "text" : "First look Then a fix"
+  },
+  {
+    "spoken" : "Visit link and old new text. Bold italic wins.",
+    "text" : "Visit <https://example.com/a> and ~~old~~ new text\n\n---\n\n***Bold italic*** wins"
+  },
+  {
+    "spoken" : "After the fence.",
+    "text" : "~~~rust\nfn main() {}\n~~~\nAfter the fence"
+  },
+  {
+    "spoken" : "Path snake_case_name stays; a*star* escaped.",
+    "text" : "Path snake_case_name stays; a\\*star\\* escaped."
+  },
+  {
+    "spoken" : "diagram shows it.",
+    "text" : "![diagram](https://x.dev/d.png) shows it"
+  },
+  {
+    "spoken" : "",
+    "text" : ""
+  },
+  {
+    "spoken" : "Done. I fixed the bug in app.rs; see the PR or link. first. second!",
+    "text" : "# Done\n\nI fixed **the bug** in `app.rs`; see [the PR](https://x.dev/1) or https://x.dev/2\n\n> thinking\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n ⏺ Bash(ls)\n\n- first\n- second!\n"
+  },
+  {
+    "spoken" : "Done now.",
+    "text" : "Done **now**"
+  },
+  {
+    "spoken" : "See link.",
+    "text" : "See https://a.dev/x"
+  },
+  {
+    "spoken" : "Then a fix. with detail.",
+    "text" : "Then a fix\n\nwith detail"
+  },
+  {
+    "spoken" : "Title.",
+    "text" : "## Title ##"
+  },
+  {
+    "spoken" : "C#.",
+    "text" : "### C#"
+  },
+  {
+    "spoken" : "#NoSpace heading.",
+    "text" : "#NoSpace heading"
+  },
+  {
+    "spoken" : "####### seven.",
+    "text" : "####### seven"
+  },
+  {
+    "spoken" : "",
+    "text" : "#"
+  },
+  {
+    "spoken" : "Heading. Body.",
+    "text" : "Heading\n===\nBody"
+  },
+  {
+    "spoken" : "Rule. Next.",
+    "text" : "Rule\n* * *\nNext"
+  },
+  {
+    "spoken" : "",
+    "text" : "_ _ _"
+  },
+  {
+    "spoken" : "First. Second. Tenth.",
+    "text" : "1) First\n2) Second\n10. Tenth"
+  },
+  {
+    "spoken" : "plus item.",
+    "text" : "+ plus item"
+  },
+  {
+    "spoken" : "Done item.",
+    "text" : "- [X] Done item"
+  },
+  {
+    "spoken" : "[ ].",
+    "text" : "- [ ]"
+  },
+  {
+    "spoken" : "-no space.",
+    "text" : "-no space"
+  },
+  {
+    "spoken" : "After.",
+    "text" : "<div>html</div>\nstill html\n\nAfter"
+  },
+  {
+    "spoken" : "",
+    "text" : "<!-- comment -->\nAfter"
+  },
+  {
+    "spoken" : "",
+    "text" : "<br/> after"
+  },
+  {
+    "spoken" : "<3 love.",
+    "text" : "<3 love"
+  },
+  {
+    "spoken" : "a < b.",
+    "text" : "a < b"
+  },
+  {
+    "spoken" : "Use code with tick here.",
+    "text" : "Use ``code with ` tick`` here"
+  },
+  {
+    "spoken" : "Unclosed `code here.",
+    "text" : "Unclosed `code here"
+  },
+  {
+    "spoken" : "Two unclosed.",
+    "text" : "Two ``unclosed"
+  },
+  {
+    "spoken" : "Triple inline.",
+    "text" : "Triple ``` inline"
+  },
+  {
+    "spoken" : "a and b c and * not* and *not *.",
+    "text" : "*a* and *b c* and * not* and *not *"
+  },
+  {
+    "spoken" : "bold strong gone.",
+    "text" : "**bold** __strong__ ~~gone~~"
+  },
+  {
+    "spoken" : "snake_case and emph and _a_b.",
+    "text" : "snake_case and _emph_ and _a_b"
+  },
+  {
+    "spoken" : "start of line.",
+    "text" : "_start_ of line"
+  },
+  {
+    "spoken" : "x_y_ z.",
+    "text" : "x_y_ z"
+  },
+  {
+    "spoken" : "Escaped _under_ and [link](x) and \\ slash.",
+    "text" : "Escaped \\_under\\_ and \\[link\\](x) and \\\\ slash"
+  },
+  {
+    "spoken" : "text and img and end.",
+    "text" : "[text](http://a.dev \"t\") and ![img](x.png) and ![](y.png) end"
+  },
+  {
+    "spoken" : "broken.",
+    "text" : "[broken](no close and [ok](z)"
+  },
+  {
+    "spoken" : "link and link and <ftp://c.dev>.",
+    "text" : "<http://a.dev/x> and <https://b.dev> and <ftp://c.dev>"
+  },
+  {
+    "spoken" : "Visit link then link.",
+    "text" : "Visit https://a.dev, then http://b.dev."
+  },
+  {
+    "spoken" : "Line one line two.",
+    "text" : "Line one\nline two"
+  },
+  {
+    "spoken" : "Ends with colon:",
+    "text" : "Ends with colon:"
+  },
+  {
+    "spoken" : "Wait…",
+    "text" : "Wait…"
+  },
+  {
+    "spoken" : "Question?",
+    "text" : "Question?"
+  },
+  {
+    "spoken" : "Semi;",
+    "text" : "Semi;"
+  },
+  {
+    "spoken" : "after tilde.",
+    "text" : "~~~\nfence ~~~ inside\n~~~\nafter tilde"
+  },
+  {
+    "spoken" : "",
+    "text" : "```\nunclosed fence\nstill code"
+  },
+  {
+    "spoken" : "after.",
+    "text" : "````\nfour\n````\nafter"
+  },
+  {
+    "spoken" : "prose.",
+    "text" : "> quote\nstill quote\n\nprose"
+  },
+  {
+    "spoken" : "",
+    "text" : "| t | a |\nafter table"
+  },
+  {
+    "spoken" : "",
+    "text" : "⏺ Tool line\nnot skipped?"
+  },
+  {
+    "spoken" : "indented text.",
+    "text" : "  indented   text  "
+  },
+  {
+    "spoken" : "Tabs here.",
+    "text" : "Tabs\there"
+  },
+  {
+    "spoken" : "Café ünïcode — dash “quotes”.",
+    "text" : "Café ünïcode — dash “quotes”"
+  },
+  {
+    "spoken" : "* not rule.",
+    "text" : "* * not rule"
+  },
+  {
+    "spoken" : "--.",
+    "text" : "--"
+  },
+  {
+    "spoken" : "",
+    "text" : "---"
+  },
+  {
+    "spoken" : "",
+    "text" : "___"
+  },
+  {
+    "spoken" : "",
+    "text" : "***"
+  },
+  {
+    "spoken" : "Mixed emph with code inside.",
+    "text" : "Mixed *emph with `code` inside*"
+  },
+  {
+    "spoken" : "*.",
+    "text" : "*"
+  },
+  {
+    "spoken" : "",
+    "text" : "**"
+  },
+  {
+    "spoken" : "*.",
+    "text" : "* "
+  },
+  {
+    "spoken" : "abc.",
+    "text" : "a*b*c"
+  },
+  {
+    "spoken" : "foo*bar.",
+    "text" : "foo*bar"
+  },
+  {
+    "spoken" : "checked ordered.",
+    "text" : "2. [x] checked ordered"
+  }
+]

@@ -34,6 +34,7 @@ ureq.workspace = true
 muxscope-app-wire = { path = "../../crates/app-wire" }
 muxscope-credentials = { path = "../../crates/credentials" }
 muxscope-http = { path = "../../crates/http" }
+muxscope-kit = { path = "../../crates/kit" }
 muxscope-media = { path = "../../crates/media" }
 muxscope-protocol = { path = "../../crates/protocol" }
 muxscope-transcription = { path = "../../crates/transcription" }

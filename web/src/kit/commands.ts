@@ -1,6 +1,7 @@
 // The slash commands a chat's agent takes, as Muxscope lists them for the
 // composer's suggestions: what follows the `/`, what it does, and its arguments.
 import { arr, bool, obj, str } from "./models";
+import * as kit from "./rust";
 
 export interface SlashCommand {
   /** Exactly what follows the `/` when typed: `compact`, `marketing-skills:copywriting`. */
@@ -50,10 +51,9 @@ export function parseCommands(value: unknown): CommandList | undefined {
   return { live: bool(v.live) === true, commands };
 }
 
-/** The command name being typed: the text after a leading `/` while it has no whitespace. */
+/** The command name being typed: the text is `/` and a name with nothing after it yet. */
 export function slashQuery(text: string): string | undefined {
-  const match = /^\/(\S*)$/.exec(text);
-  return match ? match[1] : undefined;
+  return kit.slashTyping(text);
 }
 
 export interface CommandMatch {
@@ -64,41 +64,13 @@ export interface CommandMatch {
   span?: [number, number];
 }
 
-const byName = (a: SlashCommand, b: SlashCommand) => {
-  const x = a.name.toLowerCase();
-  const y = b.name.toLowerCase();
-  return x < y ? -1 : x > y ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-};
-
-/** Where in the name the query matches, and how well; undefined when it does not. */
-function rankOf(command: SlashCommand, query: string): Omit<CommandMatch, "command"> | undefined {
-  const lower = command.name.toLowerCase();
-  // Bold only where the lowercased name lines up with the name itself.
-  const at = (start: number): [number, number] | undefined => (lower.length === command.name.length ? [start, start + query.length] : undefined);
-  if (lower.startsWith(query)) return { rank: 0, span: at(0) };
-  for (let i = 1; i < lower.length; i++) {
-    if (":-_".includes(lower[i - 1]) && lower.startsWith(query, i)) return { rank: 1, span: at(i) };
-  }
-  const inside = lower.indexOf(query);
-  if (inside >= 0) return { rank: 2, span: at(inside) };
-  if (command.description.toLowerCase().includes(query)) return { rank: 3 };
-  return undefined;
-}
-
-/** The commands matching what follows the `/`, best first and by name within a rank; all of them, by name, for nothing typed yet. */
+/** The commands matching what follows the `/`: names starting with it, then a part of a name, then any part, then descriptions, each by name. */
 export function matchCommands(commands: SlashCommand[], query: string): CommandMatch[] {
-  const q = query.toLowerCase();
-  if (!q) return [...commands].sort(byName).map((command) => ({ command, rank: 0 }));
-  return commands
-    .flatMap((command) => {
-      const found = rankOf(command, q);
-      return found ? [{ command, ...found }] : [];
-    })
-    .sort((a, b) => a.rank - b.rank || byName(a.command, b.command));
+  const found = JSON.parse(kit.slashMatching(query, commands.map((c) => c.name), commands.map((c) => c.description))) as { index: number; rank: number; span?: [number, number] }[];
+  return found.map(({ index, rank, span }) => ({ command: commands[index], rank, ...(span ? { span } : {}) }));
 }
 
 /** The small label a row shows for where a command comes from; none for the agent's own. */
 export function sourceBadge(source: string): string | undefined {
-  if (!source || source === "builtin") return undefined;
-  return source === "muxscope" ? "Muxscope" : source;
+  return kit.slashSourceLabel(source);
 }

@@ -1,0 +1,418 @@
+{
+  "commands" : [
+    {
+      "description" : "Review a pull request",
+      "name" : "review"
+    },
+    {
+      "description" : "Free up context by summarizing the conversation",
+      "name" : "compact"
+    },
+    {
+      "description" : "Write marketing copy",
+      "name" : "marketing-skills:copywriting",
+      "source" : "plugin"
+    },
+    {
+      "description" : "Get comments from a GitHub pull request",
+      "name" : "pr-comments"
+    },
+    {
+      "description" : "Add a new working directory",
+      "name" : "add-dir"
+    },
+    {
+      "description" : "Queue a prompt for after this turn",
+      "name" : "queue",
+      "source" : "muxscope"
+    },
+    {
+      "description" : "Draft release notes",
+      "name" : "release-notes",
+      "source" : "skill"
+    },
+    {
+      "description" : "Rename the conversation",
+      "name" : "rename"
+    },
+    {
+      "description" : "Initialize a CLAUDE.md file with codebase documentation",
+      "name" : "init"
+    },
+    {
+      "description" : "Summarize the session",
+      "name" : "Recap"
+    },
+    {
+      "description" : "Review in depth",
+      "name" : "ultrareview"
+    },
+    {
+      "description" : "",
+      "name" : "my_tool"
+    },
+    {
+      "description" : "",
+      "name" : "-lead-dash"
+    }
+  ],
+  "labels" : [
+    {
+      "label" : null,
+      "source" : "builtin"
+    },
+    {
+      "label" : null,
+      "source" : ""
+    },
+    {
+      "label" : "Muxscope",
+      "source" : "muxscope"
+    },
+    {
+      "label" : "MCP",
+      "source" : "mcp"
+    },
+    {
+      "label" : "plugin",
+      "source" : "plugin"
+    },
+    {
+      "label" : "skill",
+      "source" : "skill"
+    },
+    {
+      "label" : "MCP",
+      "source" : "MCP"
+    }
+  ],
+  "matched" : [
+    {
+      "name" : "compact",
+      "part" : "com",
+      "query" : "COM"
+    },
+    {
+      "name" : "marketing-skills:copywriting",
+      "part" : "copy",
+      "query" : "copy"
+    },
+    {
+      "name" : "pr-comments",
+      "part" : "com",
+      "query" : "com"
+    },
+    {
+      "name" : "review",
+      "part" : "view",
+      "query" : "view"
+    },
+    {
+      "name" : "review",
+      "part" : null,
+      "query" : ""
+    },
+    {
+      "name" : "review",
+      "part" : null,
+      "query" : "pull"
+    },
+    {
+      "name" : "add-dir",
+      "part" : "dir",
+      "query" : "dir"
+    },
+    {
+      "name" : "my_tool",
+      "part" : "too",
+      "query" : "too"
+    },
+    {
+      "name" : "marketing-skills:copywriting",
+      "part" : "skills:co",
+      "query" : "skills:co"
+    },
+    {
+      "name" : "Recap",
+      "part" : "cap",
+      "query" : "cap"
+    },
+    {
+      "name" : "Recap",
+      "part" : "Rec",
+      "query" : "REC"
+    },
+    {
+      "name" : "a-b-b",
+      "part" : "b",
+      "query" : "b"
+    }
+  ],
+  "matching" : [
+    {
+      "names" : [
+        "-lead-dash",
+        "Recap",
+        "add-dir",
+        "compact",
+        "init",
+        "marketing-skills:copywriting",
+        "my_tool",
+        "pr-comments",
+        "queue",
+        "release-notes",
+        "rename",
+        "review",
+        "ultrareview"
+      ],
+      "query" : "",
+      "ranks" : [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "names" : [
+        "compact",
+        "marketing-skills:copywriting",
+        "pr-comments",
+        "init",
+        "rename"
+      ],
+      "query" : "co",
+      "ranks" : [
+        0,
+        1,
+        1,
+        3,
+        3
+      ]
+    },
+    {
+      "names" : [
+        "add-dir"
+      ],
+      "query" : "Dir",
+      "ranks" : [
+        1
+      ]
+    },
+    {
+      "names" : [
+        "review",
+        "ultrareview"
+      ],
+      "query" : "view",
+      "ranks" : [
+        2,
+        2
+      ]
+    },
+    {
+      "names" : [
+        "pr-comments",
+        "review"
+      ],
+      "query" : "pull",
+      "ranks" : [
+        3,
+        3
+      ]
+    },
+    {
+      "names" : [
+
+      ],
+      "query" : "zzz",
+      "ranks" : [
+
+      ]
+    },
+    {
+      "names" : [
+        "Recap",
+        "release-notes",
+        "rename",
+        "review",
+        "ultrareview",
+        "add-dir",
+        "compact",
+        "pr-comments"
+      ],
+      "query" : "re",
+      "ranks" : [
+        0,
+        0,
+        0,
+        0,
+        2,
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "names" : [
+        "marketing-skills:copywriting"
+      ],
+      "query" : "copy",
+      "ranks" : [
+        1
+      ]
+    },
+    {
+      "names" : [
+        "add-dir"
+      ],
+      "query" : "dir",
+      "ranks" : [
+        1
+      ]
+    },
+    {
+      "names" : [
+        "my_tool"
+      ],
+      "query" : "too",
+      "ranks" : [
+        1
+      ]
+    },
+    {
+      "names" : [
+        "marketing-skills:copywriting"
+      ],
+      "query" : "skills:co",
+      "ranks" : [
+        2
+      ]
+    },
+    {
+      "names" : [
+        "review",
+        "ultrareview"
+      ],
+      "query" : "REV",
+      "ranks" : [
+        0,
+        2
+      ]
+    },
+    {
+      "names" : [
+        "Recap"
+      ],
+      "query" : "cap",
+      "ranks" : [
+        2
+      ]
+    },
+    {
+      "names" : [
+        "Recap",
+        "compact"
+      ],
+      "query" : "summar",
+      "ranks" : [
+        3,
+        3
+      ]
+    },
+    {
+      "names" : [
+        "-lead-dash"
+      ],
+      "query" : "lead",
+      "ranks" : [
+        2
+      ]
+    },
+    {
+      "names" : [
+        "-lead-dash"
+      ],
+      "query" : "dash",
+      "ranks" : [
+        1
+      ]
+    },
+    {
+      "names" : [
+        "-lead-dash",
+        "add-dir",
+        "marketing-skills:copywriting",
+        "pr-comments",
+        "release-notes"
+      ],
+      "query" : "-",
+      "ranks" : [
+        0,
+        2,
+        2,
+        2,
+        2
+      ]
+    }
+  ],
+  "typing" : [
+    {
+      "name" : "",
+      "text" : "/"
+    },
+    {
+      "name" : "com",
+      "text" : "/com"
+    },
+    {
+      "name" : null,
+      "text" : "/compact now"
+    },
+    {
+      "name" : null,
+      "text" : "/compact\n"
+    },
+    {
+      "name" : null,
+      "text" : "see /compact"
+    },
+    {
+      "name" : null,
+      "text" : ""
+    },
+    {
+      "name" : null,
+      "text" : " /review"
+    },
+    {
+      "name" : "marketing-skills:copy",
+      "text" : "/marketing-skills:copy"
+    },
+    {
+      "name" : null,
+      "text" : "/review "
+    },
+    {
+      "name" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "text" : "/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name" : null,
+      "text" : "/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name" : null,
+      "text" : "review"
+    }
+  ]
+}

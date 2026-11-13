@@ -95,7 +95,7 @@ describe("chat list search", () => {
 
   it("only lowercases the characters it searches in place", () => {
     // Every character searched without folding folds to its lowercase.
-    const ranges: [number, number][] = [[0x00a0, 0x00a0], [0x00d7, 0x00d7], [0x2010, 0x2027], [0x2030, 0x205e], [0x2190, 0x2199], [0x2500, 0x27bf], [0xfe0f, 0xfe0f], [0x1f300, 0x1faff]];
+    const ranges: [number, number][] = [[0x00a0, 0x00a0], [0x00d7, 0x00d7], [0x2010, 0x2027], [0x2030, 0x205e], [0x2190, 0x2199], [0x2500, 0x27bf], [0x1f300, 0x1faff]];
     for (const [from, to] of ranges) {
       for (let code = from; code <= to; code++) {
         const char = String.fromCodePoint(code);
