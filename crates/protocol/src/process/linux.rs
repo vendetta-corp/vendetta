@@ -155,7 +155,13 @@ pub fn table() -> HashMap<u32, (u32, String)> {
         while length < buffer.len() {
             match file.read(&mut buffer[length..]) {
                 Ok(0) => break,
-                Ok(read) => length += read,
+                Ok(read) => {
+                    length += read;
+                    // The kernel writes the line whole: no read for the end.
+                    if buffer[length - 1] == b'\n' {
+                        break;
+                    }
+                }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => break,
             }
@@ -209,18 +215,22 @@ pub fn same_pid_namespace(pid: u32) -> bool {
             .as_deref()
             .and_then(pid_namespace_depth)
     };
-    if let (Some(ours), Some(theirs)) = (
-        depth("/proc/self/status".to_owned()),
-        depth(format!("/proc/{pid}/status")),
-    ) && ours != theirs
+    let namespace = |path: String| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
+    // This process's own never change: read once.
+    type Namespace = (Option<usize>, Option<(u64, u64)>);
+    static OURS: std::sync::OnceLock<Namespace> = std::sync::OnceLock::new();
+    let (our_depth, our_namespace) = *OURS.get_or_init(|| {
+        (
+            depth("/proc/self/status".to_owned()),
+            namespace("/proc/self/ns/pid".to_owned()),
+        )
+    });
+    if let (Some(ours), Some(theirs)) = (our_depth, depth(format!("/proc/{pid}/status")))
+        && ours != theirs
     {
         return false;
     }
-    let namespace = |path: String| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
-    match (
-        namespace("/proc/self/ns/pid".to_owned()),
-        namespace(format!("/proc/{pid}/ns/pid")),
-    ) {
+    match (our_namespace, namespace(format!("/proc/{pid}/ns/pid"))) {
         (Some(ours), Some(theirs)) => ours == theirs,
         _ => true,
     }
@@ -239,7 +249,8 @@ pub fn command_line(pid: u32) -> Option<Vec<u8>> {
 }
 
 pub fn environment(pid: u32) -> Option<Vec<u8>> {
-    let mut environment = Vec::new();
+    // Room for most environments at once: grown from empty, one is ~20 reads.
+    let mut environment = Vec::with_capacity(64 * 1024);
     fs::File::open(format!("/proc/{pid}/environ"))
         .ok()?
         .take(super::MAX_ENVIRONMENT as u64)
