@@ -11,7 +11,7 @@ final class MuteTests: XCTestCase {
                 "groups": [["id": "g1", "name": "muxscope"]],
                 "topics": [
                     topic("lead", "lead", "idle", group: "g1", manager: true),
-                    topic("t1", "tests", "running", group: "g1", managedBy: "lead", muted: true),
+                    topic("t1", "tests", "running", group: "g1", managers: ["lead"], muted: true),
                     topic("tm", "Master", "idle", group: "g9", master: true),
                 ],
                 "messages": [
@@ -31,7 +31,7 @@ final class MuteTests: XCTestCase {
         XCTAssertEqual(state.unread("t1"), 2)
         XCTAssertEqual(state.totalUnread, 1)
         // Unmuted, its unread counts again.
-        _ = state.apply(["type": "topic", "seq": 6, "topic": topic("t1", "tests", "running", group: "g1", managedBy: "lead")])
+        _ = state.apply(["type": "topic", "seq": 6, "topic": topic("t1", "tests", "running", group: "g1", managers: ["lead"])])
         XCTAssertEqual(state.topics["t1"]?.muted, false)
         XCTAssertEqual(state.totalUnread, 3)
     }

@@ -11,7 +11,7 @@ final class ListingTests: XCTestCase {
         state.topics = [
             "m": Topic(id: "m", title: "Master", state: .idle, group: "g1", master: true),
             "a": Topic(id: "a", title: "Lead", state: .running, group: "g1", manager: true, tools: [ToolCall(name: "Bash")]),
-            "b": Topic(id: "b", title: "Member", state: .idle, group: "g2", managedBy: "a"),
+            "b": Topic(id: "b", title: "Member", state: .idle, group: "g2", managers: ["a"]),
             "c": Topic(id: "c", title: "Cart totals", state: .question, group: "g2"),
             "d": Topic(id: "d", title: "Old", state: .exited, group: "g2", createdMs: 5),
             "e": Topic(id: "e", title: "Quiet", state: .idle, group: "g1", createdMs: 9),
@@ -111,7 +111,7 @@ final class FoldedTeamTests: XCTestCase {
     func team(_ states: [AgentState]) -> TreeRow {
         TreeRow(
             topic: Topic(id: "lead", title: "Lead", state: .idle, manager: true),
-            members: states.enumerated().map { Topic(id: "m\($0.offset)", title: "Member", state: $0.element, managedBy: "lead") })
+            members: states.enumerated().map { Topic(id: "m\($0.offset)", title: "Member", state: $0.element, managers: ["lead"]) })
     }
 
     /// Teams start unfolded; folding is kept per manager, one per line.
@@ -133,10 +133,10 @@ final class FoldedTeamTests: XCTestCase {
     func testAFoldedTeamHidesItsMembersExceptWhileSearching() {
         let row = team([.running, .idle])
         var folded = FoldedTeams()
-        XCTAssertEqual(row.lines(folded: folded, searching: false).map(\.id), ["lead", "m0", "m1"])
+        XCTAssertEqual(row.lines(folded: folded, searching: false).map(\.id), ["lead", "lead/m0", "lead/m1"])
         folded.toggle("lead")
         XCTAssertEqual(row.lines(folded: folded, searching: false).map(\.id), ["lead"])
-        XCTAssertEqual(row.lines(folded: folded, searching: true).map(\.id), ["lead", "m0", "m1"])
+        XCTAssertEqual(row.lines(folded: folded, searching: true).map(\.id), ["lead", "lead/m0", "lead/m1"])
         XCTAssertNil(row.hidden(folded: false, searching: false))
         XCTAssertNil(row.hidden(folded: true, searching: true))
         XCTAssertEqual(row.hidden(folded: true, searching: false), HiddenTeam(count: 2, waiting: 0, attention: nil))
@@ -147,16 +147,16 @@ final class FoldedTeamTests: XCTestCase {
     /// sub-manager hides its team alone, folding the top hides everyone, and
     /// what it hides counts everyone beneath.
     func testFoldingAManagerHidesItsWholeSubtree() {
-        let deep = TreeRow(topic: Topic(id: "deep", title: "Deep", state: .question, managedBy: "sub"))
-        let sub = TreeRow(topic: Topic(id: "sub", title: "Sub", state: .idle, manager: true, managedBy: "lead"), team: [deep])
-        let solo = TreeRow(topic: Topic(id: "solo", title: "Solo", state: .running, managedBy: "lead"))
+        let deep = TreeRow(topic: Topic(id: "deep", title: "Deep", state: .question, managers: ["sub"]))
+        let sub = TreeRow(topic: Topic(id: "sub", title: "Sub", state: .idle, manager: true, managers: ["lead"]), team: [deep])
+        let solo = TreeRow(topic: Topic(id: "solo", title: "Solo", state: .running, managers: ["lead"]))
         let lead = TreeRow(topic: Topic(id: "lead", title: "Lead", state: .idle, manager: true), team: [sub, solo])
         var folded = FoldedTeams()
         let lines = lead.lines(folded: folded, searching: false)
-        XCTAssertEqual(lines.map(\.id), ["lead", "sub", "deep", "solo"])
+        XCTAssertEqual(lines.map(\.id), ["lead", "lead/sub", "lead/sub/deep", "lead/solo"])
         XCTAssertEqual(lines.map(\.depth), [0, 1, 2, 1])
         folded.toggle("sub")
-        XCTAssertEqual(lead.lines(folded: folded, searching: false).map(\.id), ["lead", "sub", "solo"])
+        XCTAssertEqual(lead.lines(folded: folded, searching: false).map(\.id), ["lead", "lead/sub", "lead/solo"])
         XCTAssertEqual(sub.hidden(folded: true, searching: false), HiddenTeam(count: 1, waiting: 1, attention: .question))
         folded.toggle("lead")
         XCTAssertEqual(lead.lines(folded: folded, searching: false).map(\.id), ["lead"])

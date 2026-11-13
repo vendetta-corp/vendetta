@@ -7,7 +7,7 @@ import XCTest
 final class SimpleModeTests: XCTestCase {
     func testAManagersTeamIsFlatAndEveryChatIsNewestFirstLiveOrNot() {
         let lead = Topic(id: "lead", title: "Lead", state: .running, group: "g", manager: true, createdMs: 5)
-        let member = Topic(id: "m", title: "Member", state: .idle, group: "g", managedBy: "lead", createdMs: 3)
+        let member = Topic(id: "m", title: "Member", state: .idle, group: "g", managers: ["lead"], createdMs: 3)
         let old = Topic(id: "old", title: "Old", state: .exited, group: "g", createdMs: 1)
         let new = Topic(id: "new", title: "New", state: .exited, group: "g", createdMs: 9)
         let tree = Tree(
@@ -71,7 +71,7 @@ final class SimpleModeTests: XCTestCase {
         let chats = [
             Topic(id: "own", title: "Own", state: .running),
             Topic(id: "lead", title: "Lead", state: .idle, manager: true),
-            Topic(id: "member", title: "Member", state: .idle, managedBy: "lead"),
+            Topic(id: "member", title: "Member", state: .idle, managers: ["lead"]),
             Topic(id: "master", title: "Master", state: .idle, master: true),
         ]
         for chat in chats {

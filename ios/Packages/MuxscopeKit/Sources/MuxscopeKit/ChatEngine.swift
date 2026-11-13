@@ -319,7 +319,7 @@ extension Topic {
     init(kit t: KitTopic) {
         self.init(
             id: t.id, title: t.title, state: AgentState(rawValue: t.state) ?? .unknown, group: t.group, master: t.master,
-            manager: t.manager, managedBy: t.managedBy, read: t.read, createdMs: t.createdMs,
+            manager: t.manager, managers: t.managers, read: t.read, createdMs: t.createdMs,
             picture: t.emoji.map(ChatPicture.emoji) ?? t.image.map(ChatPicture.image),
             tools: t.tools.map { ToolCall(name: $0.name, detail: $0.detail, done: $0.done) },
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,

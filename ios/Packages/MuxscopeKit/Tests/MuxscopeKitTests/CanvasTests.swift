@@ -330,7 +330,7 @@ final class ChatMenuTests: XCTestCase {
         let running = Topic(id: "t", title: "Fix", state: .running)
         XCTAssertEqual(
             ChatAction.menu(for: running, interrupt: true, pinned: false),
-            [[.interrupt], [.voiceNote, .pin, .mute, .keep, .ephemeral, .status, .terminal, .rename, .picture, .stop, .delete]])
+            [[.interrupt], [.voiceNote, .pin, .mute, .keep, .ephemeral, .status, .terminal, .rename, .picture, .managers, .stop, .delete]])
         XCTAssertTrue(ChatAction.enabled(.interrupt, topic: running, interrupting: false))
         // Only once until the server answers.
         XCTAssertFalse(ChatAction.enabled(.interrupt, topic: running, interrupting: true))
@@ -340,7 +340,7 @@ final class ChatMenuTests: XCTestCase {
         // the rest in their order, each once.
         XCTAssertEqual(
             ChatAction.menu(for: running, interrupt: true, pinned: false, open: true),
-            [[.open, .voiceNote], [.interrupt], [.pin, .mute, .keep, .ephemeral, .status, .terminal, .rename, .picture, .stop, .delete]])
+            [[.open, .voiceNote], [.interrupt], [.pin, .mute, .keep, .ephemeral, .status, .terminal, .rename, .picture, .managers, .stop, .delete]])
         XCTAssertEqual(
             ChatAction.menu(for: Topic(id: "m", title: "Master", state: .idle, master: true), interrupt: true, pinned: true, open: true),
             [[.open, .voiceNote], [.interrupt], [.unpin, .mute, .status, .terminal, .picture, .stop]])

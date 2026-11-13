@@ -432,14 +432,14 @@ public struct ChatState: Codable, Equatable, Sendable {
         Tree.projectName(topic, groups: groups)
     }
 
-    /// Whether `topic` is in `manager`'s team at any depth, so it cannot
-    /// manage `manager` without a cycle.
+    /// Whether `topic` is in `manager`'s team at any depth, through any of
+    /// its managers, so it cannot manage `manager` without a cycle.
     public func under(_ topic: String, _ manager: String) -> Bool {
         var seen: Set<String> = []
-        var current = topic
-        while let above = topics[current]?.managedBy, seen.insert(above).inserted {
+        var stack = topics[topic]?.managers ?? []
+        while let above = stack.popLast() {
             if above == manager { return true }
-            current = above
+            if seen.insert(above).inserted { stack += topics[above]?.managers ?? [] }
         }
         return false
     }
@@ -461,7 +461,7 @@ extension Tree {
             topics: list.map {
                 KitTreeTopic(
                     id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
-                    managedBy: $0.managedBy, activity: activity($0), declared: $0.declared != nil)
+                    managers: $0.managers, activity: activity($0), declared: $0.declared != nil)
             },
             groups: groups.values.map { KitGroup(id: $0.id, title: $0.name) }, filter: filter, exited: exited,
             starting: Array(starting), project: project)

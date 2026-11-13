@@ -125,10 +125,10 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var state: AgentState
     public var group: String?
     public var master: Bool
-    /// The agent manages a team: the chats whose `managedBy` names it.
+    /// The agent manages a team: the chats whose `managers` name it.
     public var manager: Bool
-    /// The chat of the manager whose team the agent is in.
-    public var managedBy: String?
+    /// The chats of the managers whose teams the agent is in, oldest first.
+    public var managers: [String]
     /// The newest message read on any device.
     public var read: UInt64
     public var createdMs: Int64
@@ -166,13 +166,13 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var shares: [WireShareTo] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, title, state, group, master, manager, managedBy, read, createdMs, picture, pins, muted, kept, ephemeral, deletesMs
+        case id, title, state, group, master, manager, managers, read, createdMs, picture, pins, muted, kept, ephemeral, deletesMs
         case machine, declared, shared, shares
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
-        master: Bool = false, manager: Bool = false, managedBy: String? = nil, read: UInt64 = 0, createdMs: Int64 = 0,
+        master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
         kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
         shared: WireSharedFrom? = nil, shares: [WireShareTo] = []
@@ -183,7 +183,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.group = group
         self.master = master
         self.manager = manager
-        self.managedBy = managedBy
+        self.managers = managers
         self.read = read
         self.createdMs = createdMs
         self.picture = picture
@@ -203,7 +203,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public init(wire: WireTopic) {
         self.init(
             id: wire.id, title: wire.title, state: AgentState(wire.state), group: wire.group,
-            master: wire.master, manager: wire.manager, managedBy: wire.managed_by, read: UInt64(wire.read) ?? 0,
+            master: wire.master, manager: wire.manager, managers: wire.managers ?? [], read: UInt64(wire.read) ?? 0,
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
@@ -221,7 +221,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             group: try values.decodeIfPresent(String.self, forKey: .group),
             master: try values.decode(Bool.self, forKey: .master),
             manager: try values.decodeIfPresent(Bool.self, forKey: .manager) ?? false,
-            managedBy: try values.decodeIfPresent(String.self, forKey: .managedBy),
+            managers: try values.decodeIfPresent([String].self, forKey: .managers) ?? [],
             read: try values.decode(UInt64.self, forKey: .read),
             createdMs: try values.decode(Int64.self, forKey: .createdMs),
             picture: try values.decodeIfPresent(ChatPicture.self, forKey: .picture),

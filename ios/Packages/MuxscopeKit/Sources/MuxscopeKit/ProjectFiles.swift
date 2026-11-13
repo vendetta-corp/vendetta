@@ -220,7 +220,7 @@ public struct ProjectFiles: Equatable, Sendable {
             let missingIds = Set(missing.map(\.id))
             func row(_ agent: WireDeclaredAgent, depth: Int) -> TreeRow {
                 var topic = Topic(placeholder: agent, in: file, manager: managers.contains(agent.id))
-                topic.managedBy = agent.manager.flatMap { chat[$0] ?? (missingIds.contains($0) ? Self.placeholderId(file, $0) : nil) }
+                topic.managers = agent.manager.flatMap { chat[$0] ?? (missingIds.contains($0) ? Self.placeholderId(file, $0) : nil) }.map { [$0] } ?? []
                 let team = depth >= Tree.deepest ? [] : missing.filter { $0.manager == agent.id }.map { row($0, depth: depth + 1) }
                 return TreeRow(topic: topic, team: team)
             }

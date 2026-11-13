@@ -24,7 +24,7 @@ final class TreeFixturesTests: XCTestCase {
             for g in input["groups"].array! { state.groups[g["id"].string!] = ProjectGroup(id: g["id"].string!, name: g["name"].string!) }
             for t in topicsJSON.array! {
                 let id = t["id"].string!
-                state.topics[id] = Topic(id: id, title: t["title"].string!, state: AgentState(rawValue: t["state"].string!)!, group: t["group"].string, master: t["master"].bool ?? false, managedBy: t["managedBy"].string, createdMs: Int64(t["created"].number!), declared: t["declared"].bool == true ? WireDeclared(folder: "/f", id: id, paused: false, failed: nil) : nil)
+                state.topics[id] = Topic(id: id, title: t["title"].string!, state: AgentState(rawValue: t["state"].string!)!, group: t["group"].string, master: t["master"].bool ?? false, managers: t["managers"].array?.compactMap(\.string) ?? [], createdMs: Int64(t["created"].number!), declared: t["declared"].bool == true ? WireDeclared(folder: "/f", id: id, paused: false, failed: nil) : nil)
             }
             var results: [JSON] = []
             for q in input["queries"].array! {
