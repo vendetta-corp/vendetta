@@ -187,7 +187,11 @@ has one. In a shared chat, history copies of prompts carry `origin` `person` too
 back from the worker's sender line, which the text leaves out. Such a message is `markdown` with `links` and `refs` as an agent
 reply has. Clients show it as a compact card labeled with its sender, not the
 owner's bubble: it has no delivery marks, receipt, or Resend, and is not among
-the owner's own messages. Without `origin`, the owner sent it, or no one knows.
+the owner's own messages. Clients show any `worker` one as Markdown, and a team
+update (text starting `Muxscope team update:`) one line per member: its title
+linking to its chat, the event, the reply's link, and the quote, without the
+preamble, provider, project, or conversation key the manager's copy carries.
+Without `origin`, the owner sent it, or no one knows.
 Clients derive what agent text reads aloud when they read it, with the shared kit
 (`crates/kit`), as the server's narration does; `fixtures/kit/speakable.json` holds cases.
 
