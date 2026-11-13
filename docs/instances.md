@@ -13,6 +13,7 @@ muxscope instance pair ana         # a new pairing code for their app or browser
 muxscope instance list             # each person's port, worker, and address
 muxscope instance update           # after you deploy: config written again, workers restarted
 muxscope instance update ana --services own # none of your services (--services proxy: yours)
+muxscope instance update ana --master off   # no Master for them (--master on: theirs again)
 muxscope instance remove ana       # confirm, then their workers, machines, and folder go
 muxscope instance rename ana "Ana" # what people see them called
 ```
@@ -83,12 +84,20 @@ you turn it off for them, and your credentials never leave your account.
 | Claude | `--claude-login proxy\|own` | your [Claude proxy](machines.md#your-claude-login), for their machines |
 | Git | `--git proxy\|own` | your [git login](#git) for your git hosts, for their machines |
 | Services | `--services proxy\|own` | every service your plugins share with people, such as [transcription and narration](voice.md#for-people), through your worker |
+| Master | `--master on\|off` | their own Master, an agent in their `master` container project |
 
 `proxy` is the default. With `--claude-login own`, they log in inside each machine
 (`muxscope machine login NAME`, or its terminal in the app). `update` writes a change to
 their folder and restarts their workers. `list` shows each person's ("yours: claude, git,
 services; their own: nothing"). The apps' People screen has a switch per capability for each
 person, which runs the same update.
+
+Without a Master (`--master off`), they have no Master row, no To Master, and their
+Telegram or Discord General chat and Master schedules say there is none; they still start
+agents in their projects. An existing Master's machine is stopped, not deleted: it shows
+among their projects, stopped. `--master on` starts a new Master there, as `add` does; the
+old one's conversation stays in their history.
+`[people] master = false` gives no one a Master, whatever each person's switch says.
 
 ## Skills and MCP servers you pick
 

@@ -275,6 +275,8 @@ pub(crate) struct State {
     /// The anchor of the final reply each chat is being sent, until the next
     /// running turn or owner message: its photos and videos follow its text.
     pub reply_anchor: HashMap<Option<String>, String>,
+    /// `[master] project` names one: a chat can be the Master's.
+    pub has_master: bool,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -384,6 +386,7 @@ impl Hub {
                 shares: HashMap::new(),
                 declared: HashMap::new(),
                 reply_anchor: HashMap::new(),
+                has_master: true,
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
@@ -798,7 +801,8 @@ impl State {
             title: wire::clean_title(name, project.as_deref()),
             state,
             group: topic.group.clone(),
-            master: name == "Master",
+            // Without a Master, the chat that was its keeps its name and nothing more.
+            master: self.has_master && name == "Master",
             manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
             managers: self
                 .teams

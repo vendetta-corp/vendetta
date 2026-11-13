@@ -7757,12 +7757,12 @@ fn commands_work_without_master_and_unknown_providers_are_ignored() {
             .iter()
             .any(|value| value["text"].as_str().unwrap().contains("Worker [omp]"))
     );
-    assert!(
-        harness
-            .sent
-            .iter()
-            .any(|value| value["text"].as_str().unwrap().contains("No unique Master"))
-    );
+    assert!(harness.sent.iter().any(|value| {
+        value["text"]
+            .as_str()
+            .unwrap()
+            .contains("There is no Master here")
+    }));
     assert!(harness.sent.iter().any(|value| {
         value["text"]
             .as_str()

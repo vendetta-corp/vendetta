@@ -254,7 +254,9 @@ def scenario(fixture):
     for name in ('muxscope-person-schedule@.service', 'muxscope-person-notify@.service'):
         text = (units / name).read_text()
         check(f'{fixture.binary} person %i' in text and 'KillMode=process' in text, text)
-    everything = {'claude': 'proxy', 'git': 'proxy', 'services': 'proxy'}
+    everything = {'claude': 'proxy', 'git': 'proxy', 'services': 'proxy', 'master': True}
+    # Without [people] master, no one has a Master, whatever their switch says.
+    check('[master]\nproject = ""' in config, config)
     shared = lambda: json.loads((root / 'state/muxscope/shared.json').read_text())
     check(shared() == everything, shared())
     check(fixture.entry('ana')['applied'] == everything, fixture.entry('ana'))
@@ -263,9 +265,11 @@ def scenario(fixture):
     wait(served.exists, f'{served} never came')
     check(mode(fixture.links() / 'ana') == 0o700 and mode(served) == 0o600, 'link modes')
     providers = {p['id']: p for p in fixture.listed()['ana']['providers']}
-    check(set(providers) == {'claude-login', 'git-proxy', 'services'}
+    check(set(providers) == {'claude-login', 'git-proxy', 'services', 'master'}
           and all(p['origin'] == 'admin' and p['state']['status'] == 'shared'
                   for p in providers.values()), providers)
+    # Turning off her Master asks first, in the apps.
+    check('not deleted' in providers['master'].get('confirm_off', ''), providers['master'])
     listed = fixture.listed()['ana']
     check(listed['state'] == 'ready' and listed['endpoint'] == 'up'
           and listed['worker'] == 'running', listed)
@@ -294,6 +298,13 @@ def scenario(fixture):
     check('No machines' in result.stdout, result.stdout)
     check(shared() == {**everything, 'git': 'own', 'services': 'own'}, shared())
     check('their own: git-proxy, services' in fixture.run('list').stdout, fixture.run('list').stdout)
+    # Her Master off, then on again: what her worker reads follows, with no machine to stop.
+    fixture.run('update', 'ana', '--master', 'off')
+    check(shared()['master'] is False, shared())
+    master = {p['id']: p for p in fixture.listed()['ana']['providers']}['master']
+    check(master['state']['status'] == 'off' and master['actions'] == ['share'], master)
+    fixture.run('update', 'ana', '--master', 'on')
+    check(shared()['master'] is True, shared())
     # A table the admin added by hand stays; what Muxscope owns comes back.
     config_path.write_text(config_path.read_text().replace('pids = 1024', 'pids = 9')
                            + '\n[plugins.ntfy]\nenabled = false\nurl = "https://ntfy.sh/t"\n')

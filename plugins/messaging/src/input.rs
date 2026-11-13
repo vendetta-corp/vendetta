@@ -429,6 +429,15 @@ impl Router {
                         ),
                     )),
                 }
+            } else if self.master_project.is_empty() {
+                return done(self.rejected_input(
+                    update,
+                    Refusal::NoMaster,
+                    &format!(
+                        "There is no Master here. Open an agent's topic to talk to it.\n\n{}",
+                        commands::help()
+                    ),
+                ));
             } else {
                 return done(self.rejected_input(update, Refusal::NoMaster, &format!("No unique Master is configured and live. Open an agent topic to select a target.\n\n{}", commands::help())));
             }

@@ -27,6 +27,8 @@ pub(crate) struct Person<'a> {
     /// Settings their copies of the admin's plugins take, by plugin, as
     /// those plugins declare them (`inherit`, docs/protocol.md "Providers").
     pub(crate) inherited: &'a toml::Table,
+    /// They have a Master; without, `[master] project` is empty.
+    pub(crate) master: bool,
 }
 
 impl Person<'_> {
@@ -65,9 +67,10 @@ impl Person<'_> {
             self.machines.claude_proxy.name().into(),
         );
         let text = format!(
-            "[master]\nproject = \"{MASTER}\"\n\n\
+            "[master]\nproject = \"{}\"\n\n\
              [plugins.messaging.app]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
              [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
+            if self.master { MASTER } else { "" },
             self.port,
             self.public_url,
             self.runtime.join("tmux.sock").display().to_string(),
@@ -226,6 +229,7 @@ mod tests {
             machines,
             limits,
             inherited,
+            master: true,
         }
     }
 
@@ -283,6 +287,16 @@ mod tests {
             text.contains("ntfy.sh/t") && text.contains("muxscope.ana."),
             "{text}"
         );
+        // Without a Master, `[master] project` is empty.
+        let off = Person {
+            master: false,
+            ..person(&root, &machines, &limits, &inherited)
+        };
+        assert!(!person_current(&off));
+        assert!(write_person(&off).unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        let config: crate::config::Config = toml::from_str(&text).unwrap();
+        assert_eq!(config.master.project, "");
         // Nothing is inherited that no plugin declares.
         let none = toml::Table::new();
         let without = person(&root, &machines, &limits, &none);

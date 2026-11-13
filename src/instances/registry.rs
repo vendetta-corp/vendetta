@@ -40,6 +40,27 @@ pub(crate) type Git = Mode;
 /// shares with people): the admin's, through the admin's worker.
 pub(crate) type Services = Mode;
 
+/// Whether a person has a Master of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    /// As a capability's mode: on is `proxy`, as every capability is on by default.
+    pub(crate) fn mode(self) -> Mode {
+        match self {
+            Self::On => Mode::Proxy,
+            Self::Off => Mode::Own,
+        }
+    }
+}
+
+fn on() -> bool {
+    true
+}
+
 /// The admin's capabilities a person can take. Each is on (`proxy`) unless
 /// turned off; a new one joins here, with its flag and its setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,16 +69,19 @@ pub(crate) enum Capability {
     Claude,
     Git,
     Services,
+    /// A Master of their own, in their `master` container project.
+    Master,
 }
 
 impl Capability {
-    pub(crate) const ALL: [Capability; 3] = [Self::Claude, Self::Git, Self::Services];
+    pub(crate) const ALL: [Capability; 4] = [Self::Claude, Self::Git, Self::Services, Self::Master];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Git => "git",
             Self::Services => "services",
+            Self::Master => "master",
         }
     }
 
@@ -67,6 +91,17 @@ impl Capability {
             Self::Claude => "--claude-login",
             Self::Git => "--git",
             Self::Services => "--services",
+            Self::Master => "--master",
+        }
+    }
+
+    /// The flag's value for on or off.
+    pub(crate) fn value(self, on: bool) -> &'static str {
+        match (self, on) {
+            (Self::Master, true) => "on",
+            (Self::Master, false) => "off",
+            (_, true) => "proxy",
+            (_, false) => "own",
         }
     }
 
@@ -76,6 +111,7 @@ impl Capability {
             Self::Claude => "claude-login",
             Self::Git => "git-proxy",
             Self::Services => "services",
+            Self::Master => "master",
         }
     }
 
@@ -93,6 +129,22 @@ impl Capability {
                 "Your shared services, such as transcription and narration",
                 "server",
             ),
+            Self::Master => (
+                "Master",
+                "Their own Master, at the top of their chats",
+                "crown",
+            ),
+        }
+    }
+
+    /// What turning it off asks first, if anything.
+    pub(crate) fn confirm_off(self) -> Option<&'static str> {
+        match self {
+            Self::Master => Some(
+                "Their Master stops and goes from their chats. Its machine is kept, stopped, \
+                 not deleted; turning it on again starts a new Master there.",
+            ),
+            _ => None,
         }
     }
 
@@ -104,8 +156,9 @@ impl Capability {
     }
 }
 
-/// Which capabilities a person takes from the admin, each `proxy` or `own`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Which capabilities a person takes from the admin, each `proxy` or `own`,
+/// and whether they have a Master.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Modes {
     #[serde(default)]
     pub(crate) claude: Mode,
@@ -113,6 +166,19 @@ pub(crate) struct Modes {
     pub(crate) git: Mode,
     #[serde(default)]
     pub(crate) services: Mode,
+    #[serde(default = "on")]
+    pub(crate) master: bool,
+}
+
+impl Default for Modes {
+    fn default() -> Self {
+        Self {
+            claude: Mode::default(),
+            git: Mode::default(),
+            services: Mode::default(),
+            master: true,
+        }
+    }
 }
 
 impl Modes {
@@ -121,6 +187,8 @@ impl Modes {
             Capability::Claude => self.claude,
             Capability::Git => self.git,
             Capability::Services => self.services,
+            Capability::Master if self.master => Mode::Proxy,
+            Capability::Master => Mode::Own,
         }
     }
 }
@@ -143,6 +211,9 @@ pub(crate) struct Instance {
     pub(crate) git: Git,
     #[serde(default)]
     pub(crate) services: Services,
+    /// They have a Master of their own.
+    #[serde(default = "on")]
+    pub(crate) master: bool,
     /// The choices last written to their folder; different ones are written
     /// by the next add or update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,6 +227,7 @@ impl Instance {
             claude: self.claude,
             git: self.git,
             services: self.services,
+            master: self.master,
         }
     }
 
@@ -164,6 +236,7 @@ impl Instance {
             Capability::Claude => self.claude = mode,
             Capability::Git => self.git = mode,
             Capability::Services => self.services = mode,
+            Capability::Master => self.master = mode == Mode::Proxy,
         }
     }
 }

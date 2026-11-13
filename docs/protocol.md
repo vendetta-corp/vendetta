@@ -715,7 +715,7 @@ therefore add and remove people and their containers.
 | `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
-| `instance_share {name, capability: "claude"\|"git"\|"services", on}` | A job (`instance_update`): `instance update NAME --claude-login\|--git\|--services proxy\|own`. `unknown_capability` for another name. |
+| `instance_share {name, capability: "claude"\|"git"\|"services"\|"master", on}` | A job (`instance_update`): `instance update NAME --claude-login\|--git\|--services proxy\|own`, or `--master on\|off`. `unknown_capability` for another name. |
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
 | `instance_remove {plan}` | A job, only while the plan is unchanged. |
 | `instance_rename {name, display_name}` | |

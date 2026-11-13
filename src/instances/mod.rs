@@ -38,6 +38,10 @@ pub(crate) struct Shares {
     /// admin's, through the admin's worker, or none.
     #[arg(long, value_enum)]
     services: Option<registry::Services>,
+    /// A Master of their own (default on). Off stops theirs and leaves its
+    /// machine, stopped; on again starts it, or makes one.
+    #[arg(long, value_enum)]
+    master: Option<registry::Switch>,
 }
 
 impl Shares {
@@ -46,6 +50,10 @@ impl Shares {
             (registry::Capability::Claude, self.claude_login),
             (registry::Capability::Git, self.git),
             (registry::Capability::Services, self.services),
+            (
+                registry::Capability::Master,
+                self.master.map(registry::Switch::mode),
+            ),
         ]
         .into_iter()
         .filter_map(|(capability, mode)| Some((capability, mode?)))
@@ -360,6 +368,8 @@ struct Seen {
     master: bool,
     /// Their worker lists a conversation in that project: the Master.
     master_agent: bool,
+    /// Their worker lists the Master running.
+    master_live: bool,
     /// People's machine image is this install's, in Podman.
     image: bool,
     targets: bool,
@@ -451,6 +461,7 @@ impl Layout {
         name: &'a str,
         port: u16,
         public_url: &'a str,
+        master: bool,
     ) -> setup::Person<'a> {
         setup::Person {
             name,
@@ -463,6 +474,7 @@ impl Layout {
             machines: &admin.machines,
             limits: &admin.people,
             inherited: &admin.inherited,
+            master,
         }
     }
 }
@@ -503,7 +515,13 @@ fn observe(
     let layout = Layout::of(name)?;
     let units = system::units(name);
     let folder = entry.as_ref().is_some_and(|entry| {
-        setup::person_current(&layout.person(admin, name, entry.port, &entry.public_url))
+        setup::person_current(&layout.person(
+            admin,
+            name,
+            entry.port,
+            &entry.public_url,
+            has_master(admin, entry),
+        ))
     });
     let state = crate::person::state_directory(&layout.root);
     let projects: Vec<String> = crate::machines::projects::read(&state)
@@ -525,6 +543,7 @@ fn observe(
         tailnet,
         master: projects.iter().any(|project| project == setup::MASTER),
         master_agent: master_listed(name),
+        master_live: master_live(name),
         image: crate::machines::cli::Machines::for_people(admin.config.clone())
             .and_then(|context| crate::machines::cli::image_current(&context))
             .unwrap_or(false),
@@ -542,6 +561,8 @@ struct Plan<'a> {
     port: u16,
     no_pair: bool,
     master: bool,
+    /// Their Master was off and is on now: an update makes one again.
+    master_back: bool,
     keep_state: Option<PathBuf>,
     podman: PathBuf,
 }
@@ -592,6 +613,60 @@ impl Plan<'_> {
         .internal(Internal::Image)
     }
 
+    /// Their Master: made, its project first, until their worker lists it.
+    fn master(&self, seen: &Seen) -> Step {
+        let name = self.name;
+        Step::new(
+            "master",
+            // Done only once their worker lists the Master, not when its project exists;
+            // back after off, only once it runs: its old conversation is history.
+            done_if(
+                !self.master
+                    || if self.master_back {
+                        seen.master_live
+                    } else {
+                        seen.master_agent
+                    },
+            ),
+            [
+                (!seen.master).then(|| {
+                    Cmd::person(name, ["machine", "project", "add", setup::MASTER, "--new"])
+                }),
+                Some(Cmd::person(
+                    name,
+                    [
+                        "agent",
+                        "create",
+                        "--project",
+                        setup::MASTER,
+                        "--provider",
+                        "claude",
+                        "--name",
+                        "Master",
+                    ],
+                )),
+                Some(Cmd::Wait(Wait::Master(name.to_owned()))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        )
+    }
+
+    /// Without a Master, theirs stopped: its machine stays, as their state.
+    fn master_stopped(&self, seen: &Seen, ran: &HashSet<&str>) -> Step {
+        let kept = seen.machines.iter().any(|machine| machine == setup::MASTER);
+        Step::new(
+            "master",
+            if kept {
+                ran_once(ran, "master")
+            } else {
+                Status::Done
+            },
+            vec![Cmd::person(self.name, ["machine", "stop", setup::MASTER])],
+        )
+    }
+
     fn add(&self, seen: &Seen, ran: &HashSet<&str>) -> Vec<Step> {
         let name = self.name;
         let units = system::units(name);
@@ -616,33 +691,7 @@ impl Plan<'_> {
             .internal(Internal::Ready),
             self.image(seen),
         ];
-        steps.push(Step::new(
-            "master",
-            // Done only once their worker lists the Master, not when its project exists.
-            done_if(!self.master || seen.master_agent),
-            [
-                (!seen.master).then(|| {
-                    Cmd::person(name, ["machine", "project", "add", setup::MASTER, "--new"])
-                }),
-                Some(Cmd::person(
-                    name,
-                    [
-                        "agent",
-                        "create",
-                        "--project",
-                        setup::MASTER,
-                        "--provider",
-                        "claude",
-                        "--name",
-                        "Master",
-                    ],
-                )),
-                Some(Cmd::Wait(Wait::Master(name.to_owned()))),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-        ));
+        steps.push(self.master(seen));
         steps.push(Step::new(
             "pair",
             if self.no_pair {
@@ -677,6 +726,14 @@ impl Plan<'_> {
                 ran_once(ran, "machines"),
                 vec![Cmd::person(self.name, ["machine", "image", "refresh"])],
             ),
+            if !self.master {
+                self.master_stopped(seen, ran)
+            } else if self.master_back {
+                self.master(seen)
+            } else {
+                // Theirs is as it was: an update never makes a second one.
+                Step::new("master", Status::Done, Vec::new())
+            },
         ];
         if seen.entry.as_ref().is_none_or(|e| e.state != State::Ready) {
             block(
@@ -804,6 +861,15 @@ impl Plan<'_> {
 /// Whether `name`'s worker lists a conversation in their Master's project,
 /// live or exited: their Master. False while their worker cannot be asked.
 pub(crate) fn master_listed(name: &str) -> bool {
+    master_in(name, true)
+}
+
+/// Whether `name`'s worker lists their Master running.
+pub(crate) fn master_live(name: &str) -> bool {
+    master_in(name, false)
+}
+
+fn master_in(name: &str, history: bool) -> bool {
     let Ok(runtime) = crate::person::admin_runtime() else {
         return false;
     };
@@ -824,9 +890,10 @@ pub(crate) fn master_listed(name: &str) -> bool {
     client
         .call("list_agents", serde_json::json!({}))
         .is_ok_and(|listing| in_master(&listing, "agents"))
-        || client
-            .call("list_history", serde_json::json!({}))
-            .is_ok_and(|listing| in_master(&listing, "entries"))
+        || history
+            && client
+                .call("list_history", serde_json::json!({}))
+                .is_ok_and(|listing| in_master(&listing, "entries"))
 }
 
 /// Where a kept folder's machine volumes are exported: beside it.
@@ -992,11 +1059,23 @@ fn podman(admin: &Admin) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("podman"))
 }
 
+/// Whether they have a Master: people get one (`[people] master`), and
+/// theirs is on.
+fn has_master(admin: &Admin, entry: &Instance) -> bool {
+    admin.people.master && entry.master
+}
+
 /// Writes their folder: config, and what they take from the admin.
 fn write_folder(admin: &Admin, store: &Store, name: &str) -> Result<()> {
     let entry = registered(store, name)?;
     let layout = Layout::of(name)?;
-    setup::write_person(&layout.person(admin, name, entry.port, &entry.public_url))?;
+    setup::write_person(&layout.person(
+        admin,
+        name,
+        entry.port,
+        &entry.public_url,
+        has_master(admin, &entry),
+    ))?;
     setup::share(&layout.root, entry.modes())?;
     store.update(name, |entry| {
         entry.applied = Some(entry.modes());
@@ -1059,11 +1138,17 @@ fn add(
             system::public_url(owner_url.as_deref(), tailnet_host.or(node), port)?
         }
     };
+    let theirs = shares
+        .master
+        .map_or(entry.as_ref().is_none_or(|entry| entry.master), |switch| {
+            switch == registry::Switch::On
+        });
     let plan = Plan {
         name,
         port,
         no_pair,
-        master: admin.people.master,
+        master: admin.people.master && theirs,
+        master_back: false,
         keep_state: None,
         podman: podman(admin),
     };
@@ -1104,6 +1189,7 @@ fn add(
                     claude: Default::default(),
                     git: Default::default(),
                     services: Default::default(),
+                    master: true,
                     applied: None,
                 });
                 shares.apply(registry.instances.last_mut().expect("just pushed"));
@@ -1172,11 +1258,18 @@ fn update(
                     true
                 })?;
             }
+            let mut chosen = instance.clone();
+            shares.apply(&mut chosen);
+            // What their folder last said, before this update writes it.
+            let had = instance
+                .applied
+                .map_or(instance.master, |applied| applied.master);
             let plan = Plan {
                 name,
                 port: instance.port,
                 no_pair: true,
-                master: false,
+                master: has_master(admin, &chosen),
+                master_back: admin.people.master && !had,
                 keep_state: None,
                 podman: podman(admin),
             };
@@ -1335,6 +1428,7 @@ fn remove(
         port: entry.port,
         no_pair: true,
         master: false,
+        master_back: false,
         keep_state: archive.clone(),
         podman: podman(admin),
     };
@@ -1930,7 +2024,7 @@ fn providers(instance: &Instance) -> serde_json::Value {
                 } else if !applied {
                     state["detail"] = "Pending update".into();
                 }
-                serde_json::json!({
+                let mut provider = serde_json::json!({
                     "id": capability.provider(),
                     "name": name,
                     "description": description,
@@ -1939,7 +2033,11 @@ fn providers(instance: &Instance) -> serde_json::Value {
                     "state": state,
                     "actions": [if on { "unshare" } else { "share" }],
                     "offers": [],
-                })
+                });
+                if let Some(confirm) = capability.confirm_off() {
+                    provider["confirm_off"] = confirm.into();
+                }
+                provider
             })
             .collect(),
     )
@@ -1955,6 +2053,7 @@ mod tests {
             port: 8744,
             no_pair: false,
             master: true,
+            master_back: false,
             keep_state: None,
             podman: PathBuf::from("podman"),
         }
@@ -1972,6 +2071,7 @@ mod tests {
             claude: Default::default(),
             git: Default::default(),
             services: Default::default(),
+            master: true,
             applied: None,
         }
     }
@@ -2062,6 +2162,73 @@ mod tests {
             steps.iter().find(|s| s.name == "master").unwrap().status,
             Status::Done
         );
+    }
+
+    #[test]
+    fn an_update_makes_their_master_or_stops_it_and_keeps_its_machine() {
+        let seen = Seen {
+            entry: Some(entry(State::Ready)),
+            machines: vec!["master".into()],
+            master: true,
+            ..Default::default()
+        };
+        let master = |plan: Plan, seen: &Seen| {
+            let steps = plan.update(seen, &HashSet::new());
+            let step = steps.into_iter().find(|s| s.name == "master").unwrap();
+            let shown: Vec<String> = step.cmds.iter().map(ToString::to_string).collect();
+            (step.status, shown)
+        };
+        // On as it was: an update never makes a second one, listed or not.
+        assert_eq!(master(plan(), &seen).0, Status::Done);
+        // Back on after off: made again, as on a fresh add.
+        let back = Plan {
+            master_back: true,
+            ..plan()
+        };
+        let (status, shown) = master(back, &seen);
+        assert_eq!(status, Status::Todo);
+        assert!(
+            shown
+                .iter()
+                .any(|line| line.contains("agent create --project master"))
+        );
+        // Off: stopped, never removed.
+        let off = || Plan {
+            master: false,
+            ..plan()
+        };
+        let (status, shown) = master(off(), &seen);
+        assert_eq!(status, Status::Todo);
+        assert_eq!(shown, ["muxscope person ana machine stop master"]);
+        // Off with no machine of the Master's: nothing to stop.
+        let none = Seen {
+            machines: Vec::new(),
+            master: false,
+            ..seen
+        };
+        assert_eq!(master(off(), &none).0, Status::Done);
+    }
+
+    #[test]
+    fn the_master_switch_is_a_provider_the_admin_gives_that_asks_before_off() {
+        let mut ana = entry(State::Ready);
+        let switch = |ana: &Instance| {
+            providers(ana)
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|provider| provider["id"] == "master")
+                .cloned()
+                .unwrap()
+        };
+        let on = switch(&ana);
+        assert_eq!(on["state"]["status"], "shared");
+        assert_eq!(on["actions"], serde_json::json!(["unshare"]));
+        assert!(on["confirm_off"].as_str().unwrap().contains("not deleted"));
+        ana.set(registry::Capability::Master, registry::Switch::Off.mode());
+        assert!(!ana.master);
+        assert_eq!(switch(&ana)["state"]["status"], "off");
+        assert_eq!(registry::Capability::Master.value(false), "off");
     }
 
     #[test]

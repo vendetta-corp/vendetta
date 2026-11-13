@@ -123,8 +123,8 @@ impl System {
         match wait {
             Wait::Master(name) => {
                 ensure!(
-                    poll(60, || super::master_listed(name)),
-                    "Gave up after 60 s: {wait}"
+                    poll(120, || super::master_live(name)),
+                    "Gave up after 120 s: {wait}"
                 );
             }
             Wait::Endpoint(port) => {
@@ -154,7 +154,7 @@ impl System {
                             _ => {}
                         }
                     }
-                    ensure!(Instant::now() < deadline, "Gave up after 60 s: {wait}");
+                    ensure!(Instant::now() < deadline, "Gave up after 120 s: {wait}");
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
@@ -340,7 +340,7 @@ pub(crate) enum Wait {
         id: String,
         served: bool,
     },
-    /// Their worker listing their Master.
+    /// Their worker listing their Master running.
     Master(String),
 }
 
@@ -349,7 +349,10 @@ impl fmt::Display for Wait {
         match self {
             Wait::Endpoint(port) => write!(f, "(wait ≤30 s for http://127.0.0.1:{port}/)"),
             Wait::Master(name) => {
-                write!(f, "(wait ≤60 s for {name}'s worker to list their Master)")
+                write!(
+                    f,
+                    "(wait ≤120 s for {name}'s worker to list their Master running)"
+                )
             }
             Wait::Tailnet { id, served: true } => {
                 write!(f, "(wait ≤60 s for the Tailscale plugin to serve {id})")

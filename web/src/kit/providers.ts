@@ -14,7 +14,7 @@ export type ProviderItem = Wire.ProviderItem;
 export type ProviderEntry = Wire.ProviderEntry;
 
 /** The fixed symbols every app draws; any other is drawn as `box`. */
-export const PROVIDER_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "box"] as const;
+export const PROVIDER_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box"] as const;
 export type ProviderSymbol = (typeof PROVIDER_SYMBOLS)[number];
 
 /** Actions this client knows; others are skipped. */

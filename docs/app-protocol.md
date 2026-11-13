@@ -647,8 +647,9 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
   hand over, with the web address and that their phone needs tailnet access.
 - `update {name?}` → `{job}`.
 - `share {name, provider, on}` → `{job}`: turns a provider the admin gives on or off for
-  them, as `muxscope instance update NAME --claude-login|--git|--services proxy|own` does;
-  follow its job, then `instances` again.
+  them, as `muxscope instance update NAME --claude-login|--git|--services proxy|own` (or
+  `--master on|off`, provider `master`) does; a provider with `confirm_off` asks before off.
+  Follow its job, then `instances` again.
 - Skills and MCP servers (provider `shared-tools`, with `items`): nothing is shared until
   picked. `share {name, provider: "shared-tools", item, on, reload?}` turns one item on or
   off for that person at once (no job); `share {provider: "shared-tools", item, everyone:
@@ -752,10 +753,10 @@ A `providers {version, providers}` event follows each change, such as a code to 
 connection made, or what the admin gives changing: never poll.
 
 `Provider`: `{id, name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
-state: {status, account?, detail?, flow?}, actions, offers, items?}`.
+state: {status, account?, detail?, flow?}, actions, offers, items?, confirm_off?}`.
 
 - `icon.symbol` is one of `code`, `git`, `cloud`, `key`, `mic`, `sparkles`, `server`,
-  `person`, `box` (draw any other as `box`); `icon.image` a PNG or SVG data URL.
+  `person`, `crown`, `box` (draw any other as `box`); `icon.image` a PNG or SVG data URL.
 - `status`: `not_connected`, `connecting`, `connected` (with `account`), `error`,
   `shared` (given by the admin), `off`, `unavailable`. Show an unknown one as its `detail`.
 - `flow`, while `connecting`: `device_code {code, url, expires_ms}` (show the code with
@@ -764,6 +765,8 @@ state: {status, account?, detail?, flow?}, actions, offers, items?}`.
   unknown kind says "Update the app to connect this".
 - `actions`: show a button for each known one (`connect`, `disconnect`, `cancel`); skip
   the rest. Providers from the admin have none on a person's devices.
+- `confirm_off`: switching it off (`unshare`) asks first, with this sentence, as a
+  person's Master does: their Master stops, and its machine stays.
 - `offers`: `project_source {label}`: New project shows "label" for each connected one,
   listing its items with a search box (`call` with `list`) and creating the project from
   the picked item's `clone_url` (`projects create {from: {clone}}`), in Simple and Advanced.

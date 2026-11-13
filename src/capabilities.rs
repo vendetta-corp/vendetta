@@ -94,6 +94,8 @@ pub fn available(capability: Capability) -> bool {
         Capability::Claude => offered.claude,
         Capability::Git => offered.git,
         Capability::Services => offered.services,
+        // Their Master runs on people's image, which `instance` builds.
+        Capability::Master => true,
     }
 }
 
