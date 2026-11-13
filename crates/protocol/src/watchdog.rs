@@ -69,14 +69,22 @@ const TRIM: Duration = Duration::from_secs(60);
 /// Keeps glibc's allocator to a few arenas. By default each thread that
 /// allocates gets its own, up to eight per core, and each keeps the freed
 /// memory of its busiest moment: a process with dozens of threads, as the
-/// worker and its plugins are, holds several times what it uses. Call first in
+/// worker and its plugins are, holds several times what it uses. Large
+/// buffers, such as a recording's frame, always get their own mapping, given
+/// back when freed: glibc otherwise raises that bound after the first one is
+/// freed and serves the next from the heap, which keeps them. Call first in
 /// `main`; a process with a [`Heartbeat`] calls it when its first one starts.
 pub fn few_arenas() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE);
     }
 }
+
+/// The size from which an allocation gets its own mapping.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const LARGE: libc::c_int = 256 * 1024;
 
 /// Hands the heap's free pages back to the system.
 fn trim_heap() {
