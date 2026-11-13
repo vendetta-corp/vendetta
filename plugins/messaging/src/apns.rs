@@ -336,10 +336,8 @@ fn deliver(
             "--silent",
             "--max-time",
             REQUEST_TIMEOUT,
-            "--output",
-            "/dev/null",
             "--write-out",
-            "%{http_code}",
+            "\n%{http_code}",
             "--config",
             "-",
         ])
@@ -354,15 +352,23 @@ fn deliver(
         .context("curl stdin")?
         .write_all(config.as_bytes())?;
     let output = child.wait_with_output()?;
-    let status: u16 = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse()
-        .unwrap_or(0);
-    match status {
-        200 => Ok(Delivery::Sent),
-        410 => Ok(Delivery::Unregistered),
-        0 => bail!("APNs request failed"),
-        status => Ok(Delivery::Rejected(status)),
+    let output = String::from_utf8_lossy(&output.stdout);
+    let (body, status) = output.rsplit_once('\n').unwrap_or(("", &output));
+    classify(status.trim().parse().unwrap_or(0), body)
+}
+
+/// A token APNs says is gone, or belongs to another app or environment, is dropped.
+fn classify(status: u16, body: &str) -> Result<Delivery> {
+    let reason = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["reason"].as_str().map(str::to_owned));
+    match (status, reason.as_deref()) {
+        (200, _) => Ok(Delivery::Sent),
+        (410, _) | (400, Some("BadDeviceToken" | "DeviceTokenNotForTopic")) => {
+            Ok(Delivery::Unregistered)
+        }
+        (0, _) => bail!("APNs request failed"),
+        (status, _) => Ok(Delivery::Rejected(status)),
     }
 }
 
@@ -380,6 +386,24 @@ mod tests {
         );
         let public = parse_key(&pem).unwrap().public_key().as_ref().to_vec();
         (pem, public)
+    }
+
+    #[test]
+    fn tokens_apns_disowns_are_dropped() {
+        for body in [
+            r#"{"reason":"BadDeviceToken"}"#,
+            r#"{"reason":"DeviceTokenNotForTopic"}"#,
+        ] {
+            assert!(matches!(classify(400, body), Ok(Delivery::Unregistered)));
+        }
+        assert!(matches!(classify(410, ""), Ok(Delivery::Unregistered)));
+        assert!(matches!(
+            classify(400, r#"{"reason":"PayloadEmpty"}"#),
+            Ok(Delivery::Rejected(400))
+        ));
+        assert!(matches!(classify(403, ""), Ok(Delivery::Rejected(403))));
+        assert!(matches!(classify(200, ""), Ok(Delivery::Sent)));
+        assert!(classify(0, "").is_err());
     }
 
     #[test]
