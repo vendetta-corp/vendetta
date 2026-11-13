@@ -4,41 +4,29 @@ import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import type * as Wire from "../kit/wire";
-import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, obj, preview, str } from "../kit/models";
-import { type SchedulerStatus, type TimingPreview, parsePreview, parseStatus } from "../kit/schedules";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, preview } from "../kit/models";
+import { type SchedulerStatus } from "../kit/schedules";
 import {
-  type DeletionPlan,
   type HistoryEntry,
-  LAUNCH_WAIT,
   type Launch,
   type Pins,
   type ProjectSession,
-  RESUME_WAIT,
   type Resuming,
-  claimLaunches,
   conversationHash,
-  launchedChat,
   launchesSeeing,
-  parseDeletionPlan,
   parseHistory,
-  parseProjects,
-  resumeKey,
-  stillResuming,
 } from "../kit/support";
-import { type PictureChoice, avatarArgs } from "../kit/avatar";
-import { type Mention, type MentionRef, agentMention, taskMention } from "../kit/mentions";
-import { type Choice as LaunchPick, type LaunchOptions, type LaunchPlace, launchPlace, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../kit/launch";
-import { count, selectable, toggleFold } from "../kit/teams";
-import { type Overview, parseOverview } from "../kit/overview";
-import { type ProjectFile, changedRefusal, parseProjectFiles } from "../kit/projectFiles";
-import { type Canvas, type CanvasMode, type CanvasMove, type Point, type View, boardArgs, canvasMode, parseCanvas, sameSizes } from "../kit/canvas";
-import { type Screen, parseScreens } from "../kit/screen";
-import { type TaskChange, type TaskList, changeArgs } from "../kit/tasks";
-import { type AgentInfo, parseAgentInfo } from "../kit/usage";
-import { COMMANDS_TTL, type CommandList, parseCommands } from "../kit/commands";
+import { type MentionRef } from "../kit/mentions";
+import { type LaunchOptions } from "../kit/launch";
+import { toggleFold } from "../kit/teams";
+import { type Overview } from "../kit/overview";
+import { type ProjectFile, parseProjectFiles } from "../kit/projectFiles";
+import { type Canvas, type CanvasMode, type Point, type View, canvasMode } from "../kit/canvas";
+import { type TaskList } from "../kit/tasks";
+import { type CommandList } from "../kit/commands";
 import { type AlertSound, soundFor } from "../kit/alerts";
 import * as webPush from "./push";
-import { type OpenedPage, linkedPageName, parseOpened, withoutPageLink } from "../kit/pages";
+import { type OpenedPage, linkedPageName } from "../kit/pages";
 import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
 import { closeMedia } from "./viewer";
@@ -51,13 +39,16 @@ import { Speaker, VoiceMode } from "./speech";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { type Shares, type EndedShare, endedShares, endedText, repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance, type Job, type Pairing, type RemovalPlan, parseClaudeLogin, parseContainerProjects, parseInstances, parseMachinesShared, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../kit/sharing";
+import { repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
-import { type Provider, parseProviders } from "../kit/providers";
+import { type Provider } from "../kit/providers";
+import { AgentsSlice } from "./slices/agents";
+import { CanvasSlice } from "./slices/canvas";
+import { PagesSlice } from "./slices/pages";
+import { SchedulesSlice } from "./slices/schedules";
+import { SharingSlice } from "./slices/sharing";
 
 const FETCH_PREFIX = "fetch:";
-/** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
-export const MANAGER_TIMEOUT = 210;
 
 export type Route =
   | { kind: "home" }
@@ -277,7 +268,7 @@ export class AppStore {
   projectsLoading = false;
   /** What a new agent can start with, read once a connection needs it. */
   launchOptions?: LaunchOptions;
-  private launchOptionsPending: Promise<void> | undefined;
+  launchOptionsPending: Promise<void> | undefined;
   history?: HistoryEntry[];
   historyError?: string;
   historyLoading = false;
@@ -287,7 +278,7 @@ export class AppStore {
   projectFiles?: ProjectFile[];
   /** Project file actions waiting on Muxscope, by `folder` or `folder agent:id`. */
   fileBusy: ReadonlySet<string> = new Set();
-  private overviewPending = false;
+  overviewPending = false;
   /** The board as the server last laid it out. */
   canvas?: Canvas;
   canvasError?: string;
@@ -304,8 +295,8 @@ export class AppStore {
   canvasReadWith?: ReadonlyMap<string, number>;
   /** Whether the canvas shows every recent ended conversation too; this browser's choice. */
   canvasExited: boolean = readLocal<unknown>("canvasExited", false) === true;
-  private canvasRead?: Promise<void>;
-  private canvasStale = false;
+  canvasRead?: Promise<void>;
+  canvasStale = false;
   /** Chats of just-resumed conversations, empty until their history arrives. */
   awaitingHistory = new Set<string>();
   /** Conversations resumed here, by key: they read as starting until the server shows them live. */
@@ -389,12 +380,12 @@ export class AppStore {
   /** The page a `?page=<name>` link opened, full size over whatever shows. */
   linkedPage?: OpenedPage;
   /** A page the address names, opened once connected, even after pairing. */
-  private pageLink = linkedPageName(location.search);
+  pageLink = linkedPageName(location.search);
   /** A chat or reply the address names with `?conversation=…&reply=…`, opened once paired. */
   private referenceLink = linkedReference(location.search);
   /** The reply a reference asked the open chat to show; the chat takes it once. */
   focus?: Focus;
-  private openingLink = false;
+  openingLink = false;
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
   /** Every person's instance, as the admin's People screen last read them. */
   instances?: Instance[];
@@ -412,7 +403,7 @@ export class AppStore {
   /** Provider calls waiting on Muxscope, as `provider:action`. */
   providerBusy: ReadonlySet<string> = new Set();
   /** This connection asked for the providers list since the layer was offered. */
-  private providersAsked = false;
+  providersAsked = false;
   /** Why the providers could not be read, while none are known. */
   providersError: string | undefined;
 
@@ -452,7 +443,18 @@ export class AppStore {
   private historyRecheck?: ReturnType<typeof setTimeout>;
   private foreground = document.visibilityState === "visible" && document.hasFocus();
   /** Bumped when the commands are dropped, so a list asked for before is not kept. */
-  private commandsGeneration = 0;
+  commandsGeneration = 0;
+
+  /** Shares events taken, so a list reply older than one is dropped. */
+  sharesEvents = 0;
+  /** Shares this person is leaving, whose going is theirs and needs no toast. */
+  leaving = new Set<string>();
+  /** Share ends this app said, for 15 s, so Muxscope's own toast for one is dropped. */
+  ended: { by: string; at: number }[] = [];
+  /** When the lists last read the board for its colours. */
+  boardColorsAt = 0;
+  /** How many boards show, which read it themselves. */
+  boards = 0;
 
   constructor() {
     webPush.onOpen((topic) => {
@@ -636,7 +638,6 @@ export class AppStore {
     else this.showToast("That conversation is no longer in Muxscope’s history", true);
   }
 
-
   /** `#/voice` talks to Master from wherever you are; `#/voice/<topic>` opens that chat to talk there. */
   voiceLink(): boolean {
     const match = /^#\/voice(?:\/(.+))?$/.exec(location.hash);
@@ -669,7 +670,7 @@ export class AppStore {
   }
 
   /** The chat on screen: a topic, "" for the root chat, or undefined on any other screen. */
-  private get openChat(): string | undefined {
+  get openChat(): string | undefined {
     return this.route.kind === "topic" ? (this.route.topic ?? "") : undefined;
   }
 
@@ -1039,7 +1040,7 @@ export class AppStore {
     persistence.save(this.state);
   }
 
-  private sendFrame(frame: unknown): boolean {
+  sendFrame(frame: unknown): boolean {
     return this.session?.send(frame) ?? false;
   }
 
@@ -1792,333 +1793,6 @@ export class AppStore {
     return chat.tree(this.state).master?.id;
   }
 
-  // MARK: Tasks
-
-  refreshTasks() {
-    this.tasksLoading = true;
-    this.changed();
-    if (!this.sendFrame({ type: "tasks" })) {
-      this.tasksLoading = false;
-      this.tasks ??= { available: false, message: "Offline", tasks: [], timezone: "UTC", pending: 0 };
-      this.changed();
-    }
-  }
-
-  /**
-   * Applies one task edit and returns the hub's result with the task's new hash.
-   * A conflict means it changed elsewhere; either way the list is reread, never retried.
-   */
-  async changeTask(change: TaskChange, success?: string): Promise<Record<string, unknown> | undefined> {
-    const outcome = await this.call("task", "mutate", changeArgs(change));
-    let applied: Record<string, unknown> | undefined;
-    if (outcome.kind === "done") {
-      applied = (outcome.value as Record<string, unknown>) ?? {};
-      if (success) this.showToast(success);
-    } else if (outcome.kind === "failed") {
-      const conflict = outcome.message.includes("expected_hash") || outcome.message.includes("conflict");
-      this.showToast(conflict ? "This task changed elsewhere. Showing the latest version." : outcome.message, true);
-    } else {
-      this.showToast(`${outcome.message} The change may or may not be saved; showing the latest.`, true);
-    }
-    this.refreshTasks();
-    return applied;
-  }
-
-  // MARK: Schedules
-
-  async refreshSchedules() {
-    this.schedulesLoading = true;
-    this.changed();
-    const outcome = await this.call("schedule", "list");
-    this.schedulesLoading = false;
-    if (outcome.kind === "done") {
-      this.schedules = parseStatus(outcome.value);
-      this.schedulesError = undefined;
-    } else {
-      this.schedulesError = outcome.message;
-    }
-    this.changed();
-  }
-
-  /** A schedule change; the list is reread afterwards whatever happened. */
-  /** Checks a draft's timing with the scheduler: its next run and cron in words, or why it is invalid. */
-  async previewSchedule(args: Record<string, unknown>): Promise<TimingPreview | { problem: string }> {
-    const outcome = await this.call("schedule", "preview", args, 10);
-    return outcome.kind === "done" ? parsePreview(outcome.value) : { problem: outcome.message };
-  }
-
-  async changeSchedule(action: string, args: unknown, success?: string): Promise<RequestOutcome> {
-    const outcome = await this.call("schedule", action, args, action === "run" ? 200 : 45);
-    if (outcome.kind === "done") {
-      if (success) this.showToast(success);
-    } else if (outcome.kind === "failed") {
-      this.showToast(outcome.message, true);
-    } else {
-      this.showToast(`${outcome.message} Check the schedule's history before trying again.`, true);
-    }
-    this.refreshSchedules();
-    return outcome;
-  }
-
-  // MARK: Project files
-
-  async refreshProjectFiles(): Promise<void> {
-    const outcome = await this.call("agents", "project_files", undefined, 20);
-    if (outcome.kind === "done") {
-      this.projectFiles = parseProjectFiles(obj(outcome.value).files);
-      this.changed();
-    }
-  }
-
-  /**
-   * One owner action on a project file: trusting or untrusting its folder,
-   * approving what a trusted file added, or starting a paused or failed
-   * declared agent. Trust and approval carry the hash the owner was shown; a
-   * file changed since is reread and said so. Never resent.
-   */
-  private async fileAction(key: string, action: string, args: Record<string, unknown>, success: string): Promise<RequestOutcome> {
-    this.fileBusy = new Set(this.fileBusy).add(key);
-    this.changed();
-    const outcome = await this.call("agents", action, args, 30);
-    const busy = new Set(this.fileBusy);
-    busy.delete(key);
-    this.fileBusy = busy;
-    if (outcome.kind === "done") this.showToast(success);
-    else if (outcome.kind === "failed" && changedRefusal(outcome.message)) this.showToast("The file changed since it was shown. Look at it again.", true);
-    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} It may have changed; the project shows which.`, true);
-    this.changed();
-    if (outcome.kind !== "done") void this.refreshProjectFiles();
-    return outcome;
-  }
-
-  trustProject(file: ProjectFile, trusted: boolean): Promise<RequestOutcome> {
-    return this.fileAction(file.folder, "trust_project", { folder: file.folder, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}’s muxscope.toml` : `No longer trusting ${file.project}’s muxscope.toml`);
-  }
-
-  approveProjectItem(file: ProjectFile, kind: string, id: string): Promise<RequestOutcome> {
-    return this.fileAction(`${file.folder} ${kind}:${id}`, "approve_project_item", { folder: file.folder, kind, id, hash: file.hash }, `Approved ${id}`);
-  }
-
-  startDeclared(folder: string, id: string, name = id): Promise<RequestOutcome> {
-    return this.fileAction(`${folder} agent:${id}`, "start_declared", { folder, id }, `Starting ${name}`);
-  }
-
-  // MARK: People, shares, and container projects
-
-  /**
-   * One sharing or people request. A refusal says why and changed nothing; an
-   * uncertain one is never sent again, and says to look before trying. `busy`
-   * names what it acts on, so its button waits.
-   */
-  /** `inline`: the caller shows a refusal where it was asked, so it is not toasted too. */
-  async sharing(kind: "people" | "projects" | "shares", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
-    this.sharingBusy = new Set(this.sharingBusy).add(busy);
-    this.changed();
-    const outcome = await this.call(kind, action, args, timeout);
-    const left = new Set(this.sharingBusy);
-    left.delete(busy);
-    this.sharingBusy = left;
-    if (outcome.kind === "done") {
-      if (success) this.showToast(success);
-      this.trackJob(outcome.value);
-    } else if (outcome.kind === "failed") {
-      // `not_git` is a question for the person, asked where they started it.
-      if (outcome.reason !== "not_git" && !inline) this.showToast(outcome.message, true);
-    } else {
-      this.showToast(`${outcome.message} It may or may not have happened; look before trying again.`, true);
-    }
-    this.changed();
-    return outcome;
-  }
-
-  /** A started job's first state, until its `jobs` events arrive. */
-  private trackJob(value: unknown) {
-    const job = obj(value).job;
-    if (!job || typeof job !== "object") return;
-    const [parsed] = parseJobs({ jobs: [job] });
-    if (!parsed) return;
-    const others = (this.state.jobs ?? []).filter((j) => j.id !== parsed.id);
-    this.state = { ...this.state, jobs: [parsed, ...others] };
-  }
-
-  /** The job a request started, by the id its value names. */
-  jobOf(value: unknown): Job | undefined {
-    const job = obj(value).job;
-    const id = typeof job === "string" ? job : str(obj(job).id);
-    return id ? this.state.jobs?.find((j) => j.id === id) : undefined;
-  }
-
-  async refreshPeople(): Promise<void> {
-    const outcome = await this.call("people", "list", undefined, 20);
-    if (outcome.kind !== "done") return;
-    this.state = { ...this.state, people: parsePeople(outcome.value) };
-    this.changed();
-  }
-
-  /** Jobs as they are now: `jobs` events missed while away are not replayed. */
-  async refreshJobs(): Promise<void> {
-    const before = this.state.jobs;
-    const outcome = await this.call("jobs", "list", undefined, 20);
-    // A jobs event or a started job since it was asked for is newer than this reply.
-    if (outcome.kind !== "done" || this.state.jobs !== before) return;
-    this.state = { ...this.state, jobs: parseJobs(outcome.value) };
-    this.changed();
-  }
-
-  async refreshShares(): Promise<void> {
-    const asked = this.sharesEvents;
-    const outcome = await this.call("shares", "list", undefined, 20);
-    // A shares event since it was asked for is newer than this reply.
-    if (outcome.kind !== "done" || this.sharesEvents !== asked) return;
-    const before = this.state.shares;
-    this.state = { ...this.state, shares: parseShares(outcome.value) };
-    this.sharesChanged(before);
-    this.changed();
-  }
-
-  /** Shares events taken, so a list reply older than one is dropped. */
-  private sharesEvents = 0;
-  /** Shares this person is leaving, whose going is theirs and needs no toast. */
-  private leaving = new Set<string>();
-  /** Share ends this app said, for 15 s, so Muxscope's own toast for one is dropped. */
-  private ended: { by: string; at: number }[] = [];
-
-  private endedRecently(): { by: string }[] {
-    const now = Date.now();
-    this.ended = this.ended.filter((e) => now - e.at < 15_000);
-    return this.ended;
-  }
-
-  private announceEnded(list: EndedShare[]) {
-    for (const e of list) {
-      this.ended.push({ by: e.by, at: Date.now() });
-      this.showToast(endedText(e));
-    }
-  }
-
-  /** Says which received shares went since `before`, unless this person left them. */
-  private sharesChanged(before: Shares | undefined) {
-    // Only a list that was read before can tell what went.
-    if (before) this.announceEnded(endedShares(before.received, this.state.shares?.received ?? [], this.leaving));
-  }
-
-
-  async refreshInstances(): Promise<void> {
-    const outcome = await this.call("people", "instances", undefined, 30);
-    if (outcome.kind === "done") {
-      this.instances = parseInstances(outcome.value);
-      this.machinesShared = parseMachinesShared(outcome.value);
-      this.instancesError = undefined;
-    } else {
-      this.instancesError = outcome.message;
-    }
-    this.changed();
-  }
-
-  async refreshContainers(instance?: string): Promise<void> {
-    const outcome = await this.call("projects", "list", instance ? { instance } : undefined, 30);
-    if (outcome.kind === "done") {
-      this.containers = { ...this.containers, [instance ?? ""]: parseContainerProjects(outcome.value) };
-      this.containersError = undefined;
-    } else {
-      this.containersError = outcome.message;
-    }
-    this.changed();
-  }
-
-  /** This person's own container project of that name, as last listed. */
-  container(project: string, instance?: string): ContainerProject | undefined {
-    return this.containers[instance ?? ""]?.find((p) => p.name === project);
-  }
-
-  /** Where an agent in `project` starts, for saying so: its machine, the project (an app-only person), or the computer's Agents window. */
-  launchPlace(project: string): LaunchPlace {
-    const container = !!this.container(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.machine);
-    return launchPlace(this.state.admin, container);
-  }
-
-  // MARK: Providers
-
-  /** What this person can connect or is given; `providers` events keep it current after. */
-  async refreshProviders(): Promise<void> {
-    this.providersAsked = true;
-    const before = this.state.providers;
-    this.providersError = undefined;
-    this.changed();
-    const outcome = await this.call("providers", "list", undefined, 20);
-    if (outcome.kind !== "done") {
-      if (!this.state.providers) this.providersError = outcome.message;
-      this.changed();
-      return;
-    }
-    // An event since it was asked for is newer than this reply.
-    if (this.state.providers !== before) return;
-    const parsed = parseProviders(outcome.value);
-    if (!parsed) {
-      if (!this.state.providers) this.providersError = "Muxscope sent a list this app cannot read.";
-      this.changed();
-      return;
-    }
-    this.state = { ...this.state, providers: parsed.providers };
-    this.changed();
-  }
-
-  /**
-   * One provider call, never resent. The caller shows a refusal where it was
-   * asked; the provider's new state arrives as a `providers` event.
-   */
-  async providerCall(provider: string, action: string, args?: Record<string, unknown>): Promise<RequestOutcome> {
-    const busy = `${provider}:${action}`;
-    this.providerBusy = new Set(this.providerBusy).add(busy);
-    this.changed();
-    const outcome = await this.call("providers", "call", { provider, action, ...(args ? { args } : {}) }, action === "list" ? 35 : 15);
-    const left = new Set(this.providerBusy);
-    left.delete(busy);
-    this.providerBusy = left;
-    this.changed();
-    return outcome;
-  }
-
-  async refreshClaudeLogin(): Promise<void> {
-    const outcome = await this.request({ type: "claude_login" }, 20);
-    if (outcome.kind === "done") {
-      this.claudeLogin = parseClaudeLogin(outcome.value);
-      this.claudeLoginError = this.claudeLogin ? undefined : "Muxscope sent a status this app cannot read.";
-    } else {
-      this.claudeLoginError = outcome.message;
-    }
-    this.changed();
-  }
-
-  /** A person's new pairing code, to hand over. */
-  async pairPerson(name: string): Promise<Pairing | undefined> {
-    const outcome = await this.sharing("people", "pair", { name }, `pair:${name}`);
-    return outcome.kind === "done" ? parsePairing(outcome.value) : undefined;
-  }
-
-  /** A removal's plan, shown before anything goes. */
-  async removalPlan(kind: "people" | "projects", args: Record<string, unknown>, busy: string): Promise<RemovalPlan | undefined> {
-    const outcome = await this.sharing(kind, "remove_plan", args, busy);
-    if (outcome.kind !== "done") return undefined;
-    const plan = parsePlan(outcome.value);
-    if (!plan) this.showToast("Muxscope sent a plan this app cannot read. Nothing was removed.", true);
-    return plan;
-  }
-
-  /** A share change; the lists are reread after, whatever happened. */
-  async changeShare(action: "share" | "set_role" | "unshare" | "leave", args: Record<string, unknown>, success?: string): Promise<RequestOutcome> {
-    if (action === "leave") {
-      // Leaving is this person's own doing: no "stopped sharing" toast for it, from here or from Muxscope.
-      this.leaving.add(String(args.id));
-      const by = this.state.shares?.received.find((r) => r.id === args.id)?.by;
-      if (by) this.ended.push({ by, at: Date.now() });
-    }
-    const outcome = await this.sharing("shares", action, args, `share:${action}:${String(args.id ?? args.topic ?? args.project ?? "")}`, success);
-    void this.refreshShares();
-    return outcome;
-  }
-
   // MARK: Queue
 
   /** One change to a chat's queue; the server's `queue` event updates the view. */
@@ -2141,659 +1815,13 @@ export class AppStore {
     for (const item of items) await this.queue("add", topic, { text: item.text });
   }
 
-  // MARK: Pages
+}
 
-  /** Pins a page to its chat; the chat's topic event brings the pin. False after a failure, which is a toast. */
-  async pinPage(topic: string, blob: string): Promise<boolean> {
-    return this.pageChange("pin", { topic, blob }, "Pinned to this chat");
-  }
-
-  /** Removes a page's pin by its name; the chat's topic event shows it gone. */
-  async unpinPage(topic: string, page: string): Promise<boolean> {
-    return this.pageChange("unpin", { topic, page }, "Unpinned");
-  }
-
-  private async pageChange(action: "pin" | "unpin", args: Record<string, string>, success: string): Promise<boolean> {
-    const outcome = await this.call("page", action, args, 20);
-    if (outcome.kind === "done") {
-      this.showToast(success);
-      return true;
-    }
-    this.showToast(outcome.kind === "uncertain" ? `${outcome.message} Check the chat's pins.` : outcome.message, true);
-    return false;
-  }
-
-  /**
-   * Opens a page by name full size, bound to the chat it was sent in, as a
-   * `?page=<name>` link asks. The address loses the parameter once it is
-   * open or refused; a dropped connection tries again on the next.
-   */
-  async openPageLink(name: string): Promise<boolean> {
-    if (this.openingLink) return false;
-    this.openingLink = true;
-    const outcome = await this.call("page", "open", { page: name }, 20);
-    this.openingLink = false;
-    if (outcome.kind === "uncertain") return false;
-    if (this.pageLink === name) {
-      this.pageLink = undefined;
-      if (linkedPageName(location.search) === name) history.replaceState(history.state, "", withoutPageLink(location.href));
-    }
-    const opened = outcome.kind === "done" ? parseOpened(name, outcome.value) : undefined;
-    if (!opened) {
-      this.showToast(outcome.kind === "failed" ? outcome.message : "The server sent a page this client cannot open", true);
-      return false;
-    }
-    this.linkedPage = opened;
-    this.changed();
-    return true;
-  }
-
-  /** Whether a web link points at this app or the server it pairs with, as agents link pages. */
-  isOwnOrigin(origin: string): boolean {
-    if (origin === location.origin) return true;
-    try {
-      return !!this.server && new URL(this.server.replace(/^ws/, "http")).origin === origin;
-    } catch {
-      return false;
-    }
-  }
-
-  closeLinkedPage() {
-    this.linkedPage = undefined;
-    this.changed();
-  }
-
-  /** Cancels an agent's running timer; its message's edit then shows it cancelled. False after a failure, which is a toast. */
-  async cancelTimer(id: string): Promise<boolean> {
-    const outcome = await this.request({ type: "timer", action: "cancel", id }, 20);
-    if (outcome.kind === "done") return true;
-    this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The timer may still ring.` : outcome.message, true);
-    return false;
-  }
-
-  /** A page's saved state, `null` before it saved any. */
-  loadPageState(blob: string): Promise<RequestOutcome> {
-    return this.call("page", "load", { blob }, 20);
-  }
-
-  /** Replaces a page's saved state, which the agent and every device see. */
-  savePageState(blob: string, data: unknown): Promise<RequestOutcome> {
-    return this.call("page", "save", { blob, data }, 20);
-  }
-
-  // MARK: Agents
-
-  /** Agents and open tasks the message box can @mention. History supplies each chat's provider. */
-  mentions(): Mention[] {
-    const tree = chat.tree(this.state);
-    const entries = new Map<string, HistoryEntry>();
-    for (const entry of this.history ?? []) if (entry.topic && !entries.has(entry.topic)) entries.set(entry.topic, entry);
-    const found: Mention[] = [];
-    if (tree.master) {
-      const entry = entries.get(tree.master.id);
-      found.push(agentMention(tree.master.id, "Master", undefined, entry?.provider));
-    }
-    for (const section of tree.sections) {
-      for (const topic of section.topics) {
-        const entry = entries.get(topic.id);
-        // A member listed beneath its manager may run in another project.
-        const project = (topic.group && this.state.groups[topic.group]?.name) || section.title;
-        found.push(agentMention(topic.id, displayName(this.state, topic.id), project, entry?.provider));
-      }
-    }
-    for (const task of this.tasks?.tasks ?? []) if (task.status !== "done" && task.status !== "canceled") found.push(taskMention(task));
-    return found;
-  }
-
-  async refreshProjects(): Promise<void> {
-    this.projectsLoading = true;
-    this.changed();
-    const outcome = await this.call("agents", "projects");
-    this.projectsLoading = false;
-    if (outcome.kind === "done") {
-      this.projects = parseProjects(outcome.value);
-      this.projectsError = undefined;
-    } else {
-      this.projectsError = outcome.message;
-      this.showToast(outcome.message, true);
-    }
-    this.changed();
-  }
-
-  /** Reads the providers' models and efforts a new agent can take; a request still out is not repeated. */
-  async refreshLaunchOptions(): Promise<void> {
-    // A second caller waits for the request already out.
-    if (this.launchOptionsPending) return this.launchOptionsPending;
-    this.launchOptionsPending = (async () => {
-      const outcome = await this.call("agents", "options");
-      // Without them, new agents start on their providers' defaults.
-      if (outcome.kind === "done") this.launchOptions = parseLaunchOptions(outcome.value);
-      this.launchOptionsPending = undefined;
-      this.changed();
-    })();
-    return this.launchOptionsPending;
-  }
-
-  /** Rereads the overview; a request still out is not repeated. */
-  async refreshOverview(): Promise<void> {
-    if (this.overviewPending) return;
-    this.overviewPending = true;
-    const outcome = await this.call("agents", "overview");
-    this.overviewPending = false;
-    if (outcome.kind === "done") {
-      const overview = parseOverview(outcome.value);
-      this.overview = overview ?? this.overview;
-      this.overviewError = overview ? undefined : "The server sent an overview this client cannot read";
-      if (overview) {
-        const live = [...overview.attention, ...overview.running, ...overview.ready];
-        this.settleStarting(live.map((agent) => ({ key: agent.conversation_key || agent.id, state: agent.state })));
-      }
-    } else {
-      this.overviewError = outcome.message;
-    }
-    this.changed();
-  }
-
-  /** When the lists last read the board for its colours. */
-  private boardColorsAt = 0;
-  /** How many boards show, which read it themselves. */
-  private boards = 0;
-
-  /** A board shows until the returned function says it no longer does. */
-  boardShown(): () => void {
-    this.boards++;
-    return () => {
-      this.boards--;
-    };
-  }
-
-  /** The lists' project and manager colours are the board's: they read it, read-only, at most once a minute, unless a board shows and reads it. */
-  readBoardColors(): void {
-    if (this.boards > 0 || this.link.kind !== "online" || this.canvasRead || Date.now() - this.boardColorsAt < 60_000) return;
-    this.boardColorsAt = Date.now();
-    void this.refreshCanvas();
-  }
-
-  /** Rereads the canvas; asked again while a read is out, it reads once more after it, and both callers wait for that. */
-  refreshCanvas(): Promise<void> {
-    if (this.canvasRead) {
-      this.canvasStale = true;
-      return this.canvasRead;
-    }
-    this.canvasRead = (async () => {
-      do {
-        this.canvasStale = false;
-        const sizes = this.canvasSizes;
-        const outcome = await this.call("agents", "canvas", this.canvasArgs(), 20);
-        if (outcome.kind === "done") {
-          const canvas = parseCanvas(outcome.value);
-          if (canvas) {
-            this.canvas = canvas;
-            this.canvasReadWith = sizes;
-          }
-          this.canvasError = canvas ? undefined : "The server sent a canvas this client cannot read";
-        } else this.canvasError = outcome.message;
-        this.changed();
-      } while (this.canvasStale);
-      this.canvasRead = undefined;
-    })();
-    return this.canvasRead;
-  }
-
-  /**
-   * Saves where windows were dropped. They show there at once and stay
-   * there until the reread that follows; a refused move puts them back.
-   */
-  async moveWindows(moves: CanvasMove[]): Promise<boolean> {
-    if (!moves.length) return true;
-    const held = new Map(this.canvasMoves);
-    const mine = moves.map((m) => ({ key: m.key, point: { x: m.x, y: m.y } }));
-    for (const { key, point } of mine) held.set(key, point);
-    this.canvasMoves = held;
-    this.changed();
-    const outcome = await this.call("agents", "canvas_move", { moves, ...this.canvasArgs() }, 20);
-    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The windows may have moved.` : outcome.message, true);
-    await this.refreshCanvas();
-    // A later drop of the same window keeps its own place.
-    const left = new Map(this.canvasMoves);
-    for (const { key, point } of mine) if (left.get(key) === point) left.delete(key);
-    this.canvasMoves = left;
-    this.changed();
-    return outcome.kind === "done";
-  }
-
-  /** How the board is drawn, as each read, move, and tidy says: its heights, and whether ended conversations show. */
-  private canvasArgs() {
-    return boardArgs(this.canvasSizes, this.canvasExited);
-  }
-
-  /** Shows every recent ended conversation on the canvas, or only those that started live ones. */
-  setCanvasExited(on: boolean) {
-    this.canvasExited = on;
-    writeLocal("canvasExited", on);
-    this.changed();
-    void this.refreshCanvas();
-  }
-
-  /** The rows Chat view windows need now; a change rereads the board, which makes room for them. */
-  setCanvasSizes(sizes: ReadonlyMap<string, number>) {
-    if (sameSizes(this.canvasSizes, sizes)) return;
-    this.canvasSizes = sizes;
-    void this.refreshCanvas();
-  }
-
-  /** Gives a project another of the 12 colors, then rereads the board. */
-  async setProjectColor(project: string, color: number, person?: string): Promise<boolean> {
-    const outcome = await this.call("agents", "canvas_color", { project, color, ...(person ? { person } : {}) }, 20);
-    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The color may have changed.` : outcome.message, true);
-    await this.refreshCanvas();
-    return outcome.kind === "done";
-  }
-
-  /** Lays every window out again, then rereads the board. */
-  async tidyCanvas(): Promise<boolean> {
-    const outcome = await this.call("agents", "canvas_tidy", this.canvasExited ? { exited: true } : undefined, 20);
-    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The board may have been tidied.` : outcome.message, true);
-    await this.refreshCanvas();
-    return outcome.kind === "done";
-  }
-
-  /** These chats' terminal screens, each with the hash last read; nothing when the read failed. */
-  async readScreens(topics: { topic: string; hash?: string }[]): Promise<Screen[] | undefined> {
-    if (!topics.length) return [];
-    const outcome = await this.call("agents", "screens", { topics }, 10);
-    return outcome.kind === "done" ? parseScreens(outcome.value) : undefined;
-  }
-
-  async refreshHistory(): Promise<void> {
-    this.historyLoading = true;
-    this.changed();
-    const outcome = await this.call("agents", "history");
-    this.historyLoading = false;
-    if (outcome.kind === "done") {
-      this.history = parseHistory(outcome.value);
-      this.historyError = undefined;
-      this.settleStarting(this.history.map((entry) => ({ key: resumeKey(entry), state: entry.state })));
-    } else {
-      this.historyError = outcome.message;
-    }
-    this.changed();
-  }
-
-  /**
-   * Ends what reads as starting once the server answers for it: resumes whose
-   * chat or reported conversation is live, and launches whose chat appeared.
-   */
-  private settleStarting(reported: { key: string; state: Wire.TopicState }[] = []): boolean {
-    const resuming = stillResuming(this.resuming, this.state.topics, reported);
-    const { pending: launches, claims } = claimLaunches(this.launches, this.state);
-    if (resuming === this.resuming && launches === this.launches) return false;
-    this.resuming = resuming;
-    this.launches = launches;
-    // An agent started here opens once its chat appears, unless the owner went to another chat.
-    const opened = launchedChat(claims);
-    if (opened) this.show({ kind: "topic", topic: opened });
-    return true;
-  }
-
-  /**
-   * Starts a new agent in a project's Agents window. Launches are never retried.
-   * A manager also takes `members`, chats to put in its team, and `task`, the
-   * owner's request; Muxscope answers once it has its brief, which can take
-   * minutes, so its row shows starting from the start.
-   */
-  async createAgent(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string }): Promise<RequestOutcome> {
-    if (args.manager) return this.createManager(args);
-    const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
-    // A project another person shares is named by its group: it starts in their machine.
-    if (args.group) payload.group = args.group;
-    if (args.provider) payload.provider = args.provider;
-    if (args.model) payload.model = args.model;
-    if (args.effort) payload.effort = args.effort;
-    // Its first message: the worker sends it once the agent takes input, and answers after.
-    const prompt = args.prompt?.trim();
-    if (prompt) return this.createPrompted({ ...args, prompt }, payload);
-    const known = Object.keys(this.state.topics);
-    const from = this.openChat;
-    const outcome = await this.call("agents", "create", payload, 60);
-    if (outcome.kind === "done") {
-      // Its row shows starting until its chat appears.
-      const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since: Date.now(), known, from };
-      this.launches = [...this.launches, ...launchesSeeing([launch], this.openChat)];
-      this.settleStarting();
-      setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
-      this.showToast(`Starting an agent in ${args.project}`);
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
-    return outcome;
-  }
-
-  /** An agent with its first message: it shows as starting at once, since the worker answers once the message went in, up to about half a minute later. */
-  private async createPrompted(args: { project: string; provider?: string; prompt: string }, payload: Record<string, unknown>): Promise<RequestOutcome> {
-    const since = Date.now();
-    const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(this.state.topics), until: since + MANAGER_TIMEOUT * 1000, from: this.openChat };
-    this.launches = [...this.launches, launch];
-    this.changed();
-    const outcome = await this.call("agents", "create", { ...payload, prompt: args.prompt }, MANAGER_TIMEOUT);
-    // Refused: nothing started. Otherwise its row waits a while longer for its chat.
-    const until = Date.now() + LAUNCH_WAIT;
-    this.launches = outcome.kind === "failed" ? this.launches.filter((l) => l.id !== launch.id) : this.launches.map((l) => (l.id === launch.id ? { ...l, until } : l));
-    this.settleStarting();
-    setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
-    if (outcome.kind === "done") {
-      const receipt = obj(outcome.value);
-      // Started either way; a message that did not go in is said, never sent again.
-      if (receipt.prompted === false) this.showWarning(`The agent started in ${args.project}, but its first message wasn’t sent: ${typeof receipt.prompt_error === "string" ? receipt.prompt_error : "it did not take it"}. Write it in its chat.`);
-      else this.showToast(`Started an agent in ${args.project}`);
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
-    this.changed();
-    return outcome;
-  }
-
-  private async createManager(args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice> }): Promise<RequestOutcome> {
-    const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd, manager: true };
-    if (args.provider) payload.provider = args.provider;
-    if (args.model) payload.model = args.model;
-    if (args.effort) payload.effort = args.effort;
-    if (args.members?.length) payload.members = args.members;
-    if (args.team && Object.keys(args.team).length) payload.team = args.team;
-    const task = args.task?.trim();
-    if (task) payload.task = task;
-    const since = Date.now();
-    const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(this.state.topics), manager: true, until: since + MANAGER_TIMEOUT * 1000, from: this.openChat };
-    this.launches = [...this.launches, launch];
-    this.changed();
-    const outcome = await this.call("agents", "create", payload, MANAGER_TIMEOUT);
-    // Refused: nothing started. Otherwise its row waits a while longer for its chat.
-    const until = Date.now() + LAUNCH_WAIT;
-    this.launches = outcome.kind === "failed" ? this.launches.filter((l) => l.id !== launch.id) : this.launches.map((l) => (l.id === launch.id ? { ...l, until } : l));
-    this.settleStarting();
-    setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
-    if (outcome.kind === "done") {
-      const value = obj(outcome.value);
-      if (value.briefed === false) this.showWarning(`The manager in ${args.project} started without its brief: ${str(value.brief_error) ?? "it did not take it"}. Tell it what to do in its chat.`);
-      else this.showToast(`Started a manager in ${args.project}`);
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} The manager may have started; check the list before trying again.`, true);
-    this.changed();
-    return outcome;
-  }
-
-  /** Puts chats in the team of the agent behind `manager`, which Muxscope tells. Never retried. */
-  async assignAgents(manager: string, members: string[]): Promise<RequestOutcome> {
-    const outcome = await this.call("agents", "assign", { manager, members }, 60);
-    const name = displayName(this.state, manager);
-    if (outcome.kind === "done") {
-      const value = obj(outcome.value);
-      const joined = Array.isArray(value.members) ? value.members.length : members.length;
-      const done = `Added ${count(joined, "agent")} to ${name}`;
-      if (value.notified === false) this.showWarning(`${done}, but ${name} was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
-      else this.showToast(done);
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} The team may have changed; check the list before trying again.`, true);
-    return outcome;
-  }
-
-  /** What the agents of the manager behind a chat run with, by provider. A read: the dialog shows a failure. */
-  async teamChoices(topic: string): Promise<{ choices: Record<string, Wire.LaunchChoice> } | { error: string }> {
-    const outcome = await this.call("agents", "team_choices", { topic }, 30);
-    const choices = outcome.kind === "done" ? parseTeamChoices(outcome.value) : undefined;
-    if (choices) return { choices };
-    return { error: outcome.kind === "done" ? "The server sent team choices this client cannot read" : outcome.message };
-  }
-
-  /**
-   * Replaces what the manager behind a chat runs one provider's agents with: the
-   * whole pair, a part left out going back to the config. Replies with every
-   * provider's choice; never retried, so an uncertain one says to check.
-   */
-  async setTeamChoice(topic: string, provider: string, choice: LaunchPick): Promise<{ choices: Record<string, Wire.LaunchChoice> } | { error: string }> {
-    const outcome = await this.call("agents", "set_team_choice", teamChoiceArgs(topic, provider, choice), 30);
-    const choices = outcome.kind === "done" ? parseTeamChoices(outcome.value) : undefined;
-    if (choices) return { choices };
-    if (outcome.kind === "done") return { error: "The server sent team choices this client cannot read; reopen this to check." };
-    return { error: outcome.kind === "uncertain" ? `${outcome.message} It may have changed; reopen this to check.` : outcome.message };
-  }
-
-  /** Takes chats out of their teams, and dissolves the teams of managers among them; their managers are told. Never retried. */
-  async releaseAgents(topics: string[]): Promise<RequestOutcome> {
-    const outcome = await this.call("agents", "release", { topics }, 60);
-    if (outcome.kind === "done") {
-      const value = obj(outcome.value);
-      const released = Array.isArray(value.released) ? value.released.length : 0;
-      const dismissed = Array.isArray(value.dismissed) ? value.dismissed.length : 0;
-      const done = dismissed ? `Dissolved ${count(dismissed, "team")}` : `Removed ${count(released, "agent")} from ${released === 1 ? "its" : "their"} manager`;
-      if (value.notified === false) this.showWarning(`${done}, but the manager was not told: ${str(value.notice_error) ?? "the notice was refused"}.`);
-      else this.showToast(done);
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} The team may have changed; check the list before trying again.`, true);
-    return outcome;
-  }
-
-  // MARK: Selection
-
-  /** Starts choosing agents on the chat list, with these chosen. */
-  startSelecting(chosen: string[] = []) {
-    this.selection = chosen.filter((id) => selectable(this.state.topics[id]));
-    this.changed();
-  }
-
-  endSelecting() {
-    if (!this.selection) return;
-    this.selection = undefined;
-    this.changed();
-  }
-
-  /** Chooses these agents, or with `on` false leaves them out; the Master never. */
-  select(ids: string[], on: boolean) {
-    const current = this.selection ?? [];
-    const chosen = ids.filter((id) => selectable(this.state.topics[id]));
-    this.selection = on ? [...current, ...chosen.filter((id) => !current.includes(id))] : current.filter((id) => !chosen.includes(id));
-    this.changed();
-  }
-
-  /** Names a chat's agent for every app; an empty name restores its own title.
-   *  The new title arrives with the chat's next topic event. */
-  async renameAgent(topic: string, name: string) {
-    this.renaming = new Set(this.renaming).add(topic);
-    this.changed();
-    const outcome = await this.call("agents", "rename", { topic, name });
-    const renaming = new Set(this.renaming);
-    renaming.delete(topic);
-    this.renaming = renaming;
-    if (outcome.kind !== "done") this.showToast(outcome.message, true);
-    this.changed();
-  }
-
-  /** What a chat's agent's own records say about its model, context, and usage.
-   *  A read: a failure is a toast, and the dialog shows it too. */
-  async agentInfo(topic: string, quiet = false): Promise<{ info: AgentInfo } | { error: string }> {
-    const outcome = await this.call("agents", "info", { topic }, 30);
-    const info = outcome.kind === "done" ? parseAgentInfo(outcome.value) : undefined;
-    if (info) return { info };
-    const error = outcome.kind === "done" ? "The server sent usage this client cannot read" : outcome.message;
-    if (!quiet) this.showToast(error, true);
-    return { error };
-  }
-
-  /** Asks for a chat's slash commands, unless a list from the last ten minutes is
-   *  here or one is on its way; an old list shows until the new one comes. A read:
-   *  a failure shows no commands and no toast, and the next ask tries again. */
-  async loadCommands(topic: string) {
-    const known = this.commands.get(topic);
-    if (known?.loading) return;
-    if (known?.list && known.at !== undefined && Date.now() - known.at < COMMANDS_TTL) return;
-    const generation = this.commandsGeneration;
-    this.setCommands(topic, { ...known, loading: true });
-    const outcome = await this.call("agents", "commands", { topic }, 30);
-    if (generation !== this.commandsGeneration) return;
-    const list = outcome.kind === "done" ? parseCommands(outcome.value) : undefined;
-    this.setCommands(topic, list ? { list, at: Date.now(), loading: false } : { loading: false });
-  }
-
-  private setCommands(topic: string, entry: ChatCommands) {
-    this.commands = new Map(this.commands).set(topic, entry);
-    this.changed();
-  }
-
-  private dropCommands() {
-    this.commandsGeneration++;
-    this.commands = new Map();
-  }
-
-  /** Sets a chat's picture for every app, or removes it with `null`; the chat's
-   *  topic event brings it. True once Muxscope took it; a failure is a toast. */
-  async setAvatar(topic: string, choice: PictureChoice): Promise<boolean> {
-    const outcome = await this.call("agents", "avatar", avatarArgs(topic, choice), 30);
-    if (outcome.kind === "done") return true;
-    this.showToast(outcome.kind === "uncertain" ? `${outcome.message} The picture may have changed.` : outcome.message, true);
-    return false;
-  }
-
-  /** Mutes or unmutes a chat's agent for every app; the chat's topic event brings the change. Never resent. */
-  async muteAgent(topic: string, muted: boolean): Promise<RequestOutcome> {
-    this.muting = new Set(this.muting).add(topic);
-    this.changed();
-    const outcome = await this.call("agents", "mute", { topic, muted }, 20);
-    const muting = new Set(this.muting);
-    muting.delete(topic);
-    this.muting = muting;
-    const name = this.state.topics[topic]?.master ? "Master" : displayName(this.state, topic);
-    if (outcome.kind === "done") this.showToast(`${muted ? "Muted" : "Unmuted"} ${name}`);
-    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} It may have changed; the chat shows which.`, true);
-    this.changed();
-    return outcome;
-  }
-
-  /**
-   * Keeps a conversation from auto-delete, or no longer, for every app: by its chat,
-   * or a history entry without one by its key. The chat's topic event brings the
-   * change; history is read again for the rest. Never resent.
-   */
-  async keepAgent(target: { topic: string } | { conversationKey: string; title: string }, kept: boolean): Promise<RequestOutcome> {
-    const key = "topic" in target ? target.topic : target.conversationKey;
-    this.keeping = new Set(this.keeping).add(key);
-    this.changed();
-    const args = "topic" in target ? { topic: target.topic, kept } : { conversation_key: target.conversationKey, kept };
-    const outcome = await this.call("agents", "keep", args, 20);
-    const keeping = new Set(this.keeping);
-    keeping.delete(key);
-    this.keeping = keeping;
-    const name = "topic" in target ? (this.state.topics[target.topic]?.master ? "Master" : displayName(this.state, target.topic)) : target.title;
-    if (outcome.kind === "done") this.showToast(kept ? `Keeping ${name}` : `No longer keeping ${name}`);
-    else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} It may have changed; ${"topic" in target ? "the chat" : "History"} shows which.`, true);
-    this.changed();
-    if (this.history && outcome.kind !== "failed") void this.refreshHistory();
-    return outcome;
-  }
-
-  /** Ends a chat's agent with the core's guarded shutdown: nothing is typed to it
-   *  or added to the chat, whose topic event then shows it exited. Never resent. */
-  async stopAgent(topic: string): Promise<RequestOutcome> {
-    this.stopping = new Set(this.stopping).add(topic);
-    this.changed();
-    // Muxscope answers once the agent has exited.
-    const outcome = await this.call("agents", "stop", { topic }, 60);
-    const stopping = new Set(this.stopping);
-    stopping.delete(topic);
-    this.stopping = stopping;
-    if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The agent may have stopped; check its chat before trying again.`, true);
-    this.changed();
-    return outcome;
-  }
-
-  /** Ends the turn a chat's agent is working on, as Escape does in its terminal; the
-   *  agent keeps running, and its topic event then shows it ready. Nothing is added
-   *  to the chat. Never resent. */
-  async interruptAgent(topic: string): Promise<RequestOutcome> {
-    this.interrupting = new Set(this.interrupting).add(topic);
-    this.changed();
-    const outcome = await this.call("agents", "interrupt", { topic }, 30);
-    const interrupting = new Set(this.interrupting);
-    interrupting.delete(topic);
-    this.interrupting = interrupting;
-    if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The turn may have ended; check its chat before trying again.`, true);
-    else {
-      const last = this.state.messages[topic]?.at(-1);
-      if (last) this.interrupted = new Map(this.interrupted).set(topic, last.id);
-    }
-    this.changed();
-    return outcome;
-  }
-
-  /** Resumes an exited conversation from history. Launches are never retried. */
-  async resumeAgent(entry: HistoryEntry): Promise<RequestOutcome> {
-    // It reads as starting from now on, here and in its chat.
-    const key = resumeKey(entry);
-    this.resuming = new Map(this.resuming).set(key, { key, topic: entry.topic, since: Date.now() });
-    this.changed();
-    setTimeout(() => this.settleStarting() && this.changed(), RESUME_WAIT);
-    const outcome = await this.call("agents", "resume", { id: entry.id }, 60);
-    if (outcome.kind === "failed" && this.resuming.has(key)) {
-      const resuming = new Map(this.resuming);
-      resuming.delete(key);
-      this.resuming = resuming;
-    }
-    if (outcome.kind === "done") {
-      this.showToast(`Resuming ${entry.title || "the conversation"}`);
-      const topic = entry.topic;
-      if (topic && !this.state.messages[topic]?.length) {
-        this.awaitingHistory = new Set(this.awaitingHistory).add(topic);
-        this.changed();
-        // History may never come, such as for providers without transcripts.
-        setTimeout(() => {
-          const awaiting = new Set(this.awaitingHistory);
-          if (awaiting.delete(topic)) {
-            this.awaitingHistory = awaiting;
-            this.changed();
-          }
-        }, 30_000);
-      }
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} It may be resuming; check the list before trying again.`, true);
-    this.refreshHistory();
-    return outcome;
-  }
-
-  private markDeleting(entry: HistoryEntry, phase?: "planning" | "deleting") {
-    const deleting = new Map(this.deleting);
-    if (phase) deleting.set(resumeKey(entry), phase);
-    else deleting.delete(resumeKey(entry));
-    this.deleting = deleting;
-    this.changed();
-  }
-
-  /** What deleting an exited conversation removes, for the owner to confirm; a failure is a toast. */
-  async planDeletion(entry: HistoryEntry): Promise<DeletionPlan | undefined> {
-    this.markDeleting(entry, "planning");
-    const outcome = await this.call("agents", "delete_plan", { id: entry.id });
-    this.markDeleting(entry);
-    const plan = outcome.kind === "done" ? parseDeletionPlan(outcome.value) : undefined;
-    if (plan) return plan;
-    this.showToast(outcome.kind === "done" ? "The server sent a deletion this client cannot read" : outcome.message, true);
-    // A stale handle or a changed entry reads right after the next listing.
-    this.refreshHistory();
-    return undefined;
-  }
-
-  /** Deletes an exited conversation as the plan the owner confirmed says. Never resent. */
-  async deleteConversation(entry: HistoryEntry, plan: DeletionPlan) {
-    this.markDeleting(entry, "deleting");
-    const outcome = await this.call("agents", "delete", { plan: plan.plan }, 60);
-    this.markDeleting(entry);
-    if (outcome.kind === "done") {
-      // Its row goes now; its app chat goes with the server's topic_deleted.
-      this.history = this.history?.filter((e) => e.id !== entry.id && !(entry.conversationKey && e.conversationKey === entry.conversationKey));
-      this.showToast(`Deleted ${plan.title || entry.title}`);
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} It may have been deleted; check the list before trying again.`, true);
-    this.refreshHistory();
-    if (this.overview) this.refreshOverview();
+// Each domain's actions live in a slice file; the store is one object with all of them.
+export interface AppStore extends AgentsSlice, CanvasSlice, PagesSlice, SchedulesSlice, SharingSlice {}
+for (const slice of [AgentsSlice, CanvasSlice, PagesSlice, SchedulesSlice, SharingSlice]) {
+  for (const name of Object.getOwnPropertyNames(slice.prototype)) {
+    if (name !== "constructor") Object.defineProperty(AppStore.prototype, name, Object.getOwnPropertyDescriptor(slice.prototype, name)!);
   }
 }
 
