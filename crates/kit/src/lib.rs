@@ -4,11 +4,13 @@
 //! cases in `fixtures/kit`; `wasm.rs` and `ffi.rs` only expose it. Where the
 //! apps differed, the kit does what iOS did.
 
+pub mod canvas;
 pub mod commands;
 pub mod fold;
 mod fold_tables;
 mod json;
 pub mod markdown;
+pub mod marks;
 pub mod mentions;
 pub mod speakable;
 mod text;

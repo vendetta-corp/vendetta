@@ -22,7 +22,7 @@ public struct MarkPoint: Equatable, Sendable, Codable {
         try container.encode(y)
     }
 
-    var clamped: MarkPoint { MarkPoint(min(max(x, 0), 1), min(max(y, 0), 1)) }
+    var kit: KitPoint { KitPoint(x: x, y: y) }
 }
 
 /// A rectangle on a picture, normalized 0 to 1 from its top left.
@@ -41,12 +41,13 @@ public struct MarkRect: Equatable, Sendable, Codable {
 
     /// Kept inside the picture and at least `minimum` a side.
     public func clamped(minimum: Double = 0.01) -> MarkRect {
-        let w = min(max(self.w, minimum), 1)
-        let h = min(max(self.h, minimum), 1)
-        return MarkRect(x: min(max(x, 0), 1 - w), y: min(max(y, 0), 1 - h), w: w, h: h)
+        let rect = markRectClamped(rect: kit, minimum: minimum)
+        return MarkRect(x: rect.x, y: rect.y, w: rect.w, h: rect.h)
     }
 
-    public var isValid: Bool { x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 + 1e-9 && y + h <= 1 + 1e-9 }
+    public var isValid: Bool { markRectValid(rect: kit) }
+
+    var kit: KitRect { KitRect(x: x, y: y, w: w, h: h) }
 }
 
 /// A highlighter stroke: `width` is a fraction of the picture's width.
@@ -65,34 +66,18 @@ public struct MarkStroke: Equatable, Sendable, Codable {
     /// As sent: points inside the picture, at most `maxPoints`, width within bounds.
     public func simplified(aspect: Double = 1) -> MarkStroke {
         MarkStroke(
-            width: min(max(width, 0.001), Self.maxWidth),
-            points: StrokeSimplifier.simplify(points.map(\.clamped), max: Self.maxPoints, aspect: aspect))
+            width: markStrokeWidth(width: width),
+            points: markStrokePoints(points: points.map(\.kit), aspect: aspect).map { MarkPoint($0.x, $0.y) })
     }
 
     /// Its points' bounds, widened by half its width (in the picture's
     /// height units through `aspect`, width over height), clamped to the picture.
     public func bounds(aspect: Double = 1) -> MarkRect {
-        guard let first = points.first else { return MarkRect(x: 0, y: 0, w: 0, h: 0) }
-        var (minX, minY, maxX, maxY) = (first.x, first.y, first.x, first.y)
-        for point in points {
-            minX = min(minX, point.x)
-            minY = min(minY, point.y)
-            maxX = max(maxX, point.x)
-            maxY = max(maxY, point.y)
-        }
-        let half = width / 2
-        let halfY = half * aspect
-        let x0 = max(0, minX - half)
-        let y0 = max(0, minY - halfY)
-        let x1 = min(1, maxX + half)
-        let y1 = min(1, maxY + halfY)
-        return MarkRect(x: x0, y: y0, w: x1 - x0, h: y1 - y0)
+        let rect = markStrokeBounds(width: width, points: points.map(\.kit), aspect: aspect)
+        return MarkRect(x: rect.x, y: rect.y, w: rect.w, h: rect.h)
     }
 
-    public var isValid: Bool {
-        width > 0 && width <= Self.maxWidth && (2...Self.maxPoints).contains(points.count)
-            && points.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) }
-    }
+    public var isValid: Bool { markStrokeValid(width: width, points: points.map(\.kit)) }
 }
 
 /// Where on a picture a mark is.
@@ -148,20 +133,17 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
     public static let maxNote = 1_000
 
     /// A note's length as Muxscope counts it: Unicode scalars, not characters.
-    public static func noteLength(_ note: String) -> Int { note.unicodeScalars.count }
+    public static func noteLength(_ note: String) -> Int { Int(markNoteLength(note: note)) }
 
     /// A note cut to what Muxscope takes, by scalars.
     public static func fitted(_ note: String) -> String {
-        guard noteLength(note) > maxNote else { return note }
-        var scalars = String.UnicodeScalarView()
-        scalars.append(contentsOf: note.unicodeScalars.prefix(maxNote))
-        return String(scalars)
+        markFitted(note: note)
     }
 
     /// As Muxscope refuses them: control characters (category Cc) but newline.
     /// Joiners and other format characters, as in joined emoji, are fine.
     public static func hasControl(_ note: String) -> Bool {
-        note.unicodeScalars.contains { $0 != "\n" && $0.properties.generalCategory == .control }
+        markHasControl(note: note)
     }
 
     public init(
@@ -229,18 +211,17 @@ public struct Mark: Equatable, Sendable, Codable, Identifiable {
 
     /// How the mark reads in a list: its time, if any, and kind.
     public var summary: String {
-        var parts: [String] = []
-        switch time {
-        case .at(let ms): parts.append(MarkFormat.time(ms))
-        case .segment(let start, let end): parts.append("\(MarkFormat.time(start))–\(MarkFormat.time(end))")
-        case nil: break
+        let region: String? =
+            switch region {
+            case .rect: "rect"
+            case .stroke: "stroke"
+            case nil: nil
+            }
+        return switch time {
+        case .at(let ms): markSummary(at: Int64(ms), start: nil, end: nil, region: region)
+        case .segment(let start, let end): markSummary(at: nil, start: Int64(start), end: Int64(end), region: region)
+        case nil: markSummary(at: nil, start: nil, end: nil, region: region)
         }
-        switch region {
-        case .rect: parts.append("Area")
-        case .stroke: parts.append("Highlight")
-        case nil: parts.append(time.map { if case .segment = $0 { "Segment" } else { "Frame" } } ?? "")
-        }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -303,13 +284,8 @@ public struct MarkDraft: Equatable, Sendable, Codable {
     /// Why its recordings can't go together, else nil.
     public func voiceProblem(maxSeconds: Int = MarkDraft.maxVoiceSeconds) -> String? {
         let clips = clips
-        if clips.count > Self.maxClips { return "At most \(Self.maxClips) recordings in one send." }
-        let seconds = clips.reduce(0) { $0 + ($1.duration ?? 0) }
-        if seconds > maxSeconds {
-            return "The recordings come to \(MarkFormat.duration(seconds * 1000)); one send takes at most \(MarkFormat.duration(maxSeconds * 1000)). Shorten or delete some."
-        }
-        if clips.reduce(0, { $0 + $1.size }) > Self.maxVoiceBytes { return "The recordings are larger than one send takes. Shorten or delete some." }
-        return nil
+        return markVoiceProblem(
+            seconds: clips.map { Int64($0.duration ?? 0) }, bytes: clips.map { Int64($0.size) }, maxSeconds: Int64(maxSeconds))
     }
 
     public static let maxMarks = 20
@@ -483,18 +459,12 @@ public struct MarkDraft: Equatable, Sendable, Codable {
 public enum MarkFormat {
     /// `0:03.2`, `1:02:03.5`: tenths are enough to read.
     public static func time(_ ms: Int) -> String {
-        let tenths = max(0, ms) / 100
-        let seconds = tenths / 10
-        let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-        let base = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
-        return "\(base).\(tenths % 10)"
+        markFormatTime(ms: Int64(ms))
     }
 
     /// `0:42`: a video's length on its tile.
     public static func duration(_ ms: Int) -> String {
-        let seconds = Int((Double(max(0, ms)) / 1000).rounded())
-        let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        markFormatDuration(ms: Int64(ms))
     }
 }
 
@@ -503,56 +473,7 @@ public enum StrokeSimplifier {
     /// points remain, then even sampling. `aspect` (width over height) makes
     /// distances square on the picture.
     public static func simplify(_ points: [MarkPoint], max: Int, aspect: Double = 1) -> [MarkPoint] {
-        var points = points.reduce(into: [MarkPoint]()) { result, point in
-            if result.last != point { result.append(point) }
-        }
-        if points.count == 1 { points.append(points[0]) }
-        guard points.count > max else { return points }
-        var tolerance = 0.002
-        var result = points
-        for _ in 0..<12 {
-            result = rdp(points, tolerance: tolerance, aspect: aspect)
-            if result.count <= max { return result }
-            tolerance *= 1.8
-        }
-        let step = Double(result.count - 1) / Double(max - 1)
-        return (0..<max).map { result[Int((Double($0) * step).rounded())] }
-    }
-
-    static func rdp(_ points: [MarkPoint], tolerance: Double, aspect: Double) -> [MarkPoint] {
-        guard points.count > 2 else { return points }
-        var keep = [Bool](repeating: false, count: points.count)
-        keep[0] = true
-        keep[points.count - 1] = true
-        var stack = [(0, points.count - 1)]
-        while let (start, end) = stack.popLast() {
-            guard end > start + 1 else { continue }
-            var farthest = start
-            var distance = 0.0
-            for index in start + 1..<end {
-                let d = segmentDistance(points[index], points[start], points[end], aspect: aspect)
-                if d > distance {
-                    distance = d
-                    farthest = index
-                }
-            }
-            if distance > tolerance {
-                keep[farthest] = true
-                stack.append((start, farthest))
-                stack.append((farthest, end))
-            }
-        }
-        return points.indices.filter { keep[$0] }.map { points[$0] }
-    }
-
-    static func segmentDistance(_ p: MarkPoint, _ a: MarkPoint, _ b: MarkPoint, aspect: Double) -> Double {
-        // In picture-width units: y scaled by height over width.
-        let (px, py, ax, ay, bx, by) = (p.x, p.y / aspect, a.x, a.y / aspect, b.x, b.y / aspect)
-        let (dx, dy) = (bx - ax, by - ay)
-        let length = dx * dx + dy * dy
-        let t = length == 0 ? 0 : Swift.max(0, Swift.min(1, ((px - ax) * dx + (py - ay) * dy) / length))
-        let (cx, cy) = (ax + t * dx - px, ay + t * dy - py)
-        return (cx * cx + cy * cy).squareRoot()
+        markSimplify(points: points.map(\.kit), max: UInt32(Swift.max(2, max)), aspect: aspect).map { MarkPoint($0.x, $0.y) }
     }
 }
 
@@ -607,41 +528,36 @@ public struct MarkSend: Codable, Equatable, Sendable {
 /// be read, so times stop one frame before it, within the length Muxscope gives.
 public enum VideoFrames {
     public static func last(duration: Double, durationMs: Int?, fps: Double) -> Double {
-        let known = [duration > 0 ? duration : nil, durationMs.map { Double($0) / 1000 }].compactMap { $0 }
-        guard let end = known.min() else { return 0 }
-        return max(0, end - 0.5 / max(fps, 1))
+        videoFrameLast(duration: duration, durationMs: durationMs.map(Int64.init), fps: fps)
     }
 
     /// Where frame `index` is read: halfway through it, clear of rounding at
     /// its edges, so a decoder reads that frame and no neighbour; at 29.97 fps
     /// frame starts aren't on round times.
-    public static func middle(of index: Int, fps: Double) -> Double { (Double(index) + 0.5) / max(fps, 1) }
+    public static func middle(of index: Int, fps: Double) -> Double { videoFrameMiddle(index: Int64(index), fps: fps) }
 
     /// The frame showing at `seconds`.
-    public static func index(at seconds: Double, fps: Double) -> Int { Int((max(0, seconds) * max(fps, 1) + 1e-6).rounded(.down)) }
+    public static func index(at seconds: Double, fps: Double) -> Int { Int(videoFrameIndex(seconds: seconds, fps: fps)) }
 
     public static func clamp(_ time: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
-        min(max(0, time), last(duration: duration, durationMs: durationMs, fps: fps))
+        videoFrameClamp(time: time, duration: duration, durationMs: durationMs.map(Int64.init), fps: fps)
     }
 
     /// Where a video paused while playing stands: the start of the frame
     /// showing at `seconds`, the latest one starting at or before it, within
     /// the frames that can be marked.
     public static func paused(at seconds: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
-        clamp(middle(of: index(at: seconds, fps: fps), fps: fps), duration: duration, durationMs: durationMs, fps: fps)
+        videoFramePaused(seconds: seconds, duration: duration, durationMs: durationMs.map(Int64.init), fps: fps)
     }
 
     /// Where Play starts: where the owner stands, or from the start once on the last frame.
     public static func playStart(_ time: Double, duration: Double, durationMs: Int?, fps: Double) -> Double {
-        let end = last(duration: duration, durationMs: durationMs, fps: fps)
-        guard end > 0 else { return max(0, time) }
-        return time >= end - 0.5 / max(fps, 1) ? 0 : max(0, time)
+        videoFramePlayStart(time: time, duration: duration, durationMs: durationMs.map(Int64.init), fps: fps)
     }
 
     /// Times to read an exact frame at: the one asked, then up to `tries` frames before it.
     public static func attempts(_ time: Double, fps: Double, tries: Int = 3) -> [Double] {
-        let frame = 1 / max(fps, 1)
-        return (0...tries).map { max(0, time - Double($0) * frame) }.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
+        videoFrameAttempts(time: time, fps: fps, tries: UInt32(max(0, tries)))
     }
 }
 

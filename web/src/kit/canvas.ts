@@ -4,6 +4,7 @@
 // owner's moves to undo.
 import { type Message, arr, bool, displayed, groupingImages, isBlank, isStatus, num, obj, parseMachine, str } from "./models";
 import { groupingQuestions } from "./question";
+import * as kit from "./rust";
 import { contrast } from "./screen";
 import type * as Wire from "./wire";
 import { groupTitle, parseShared } from "./sharing";
@@ -264,10 +265,12 @@ export function clampZoom(zoom: number): number {
 
 /** The view that shows all of `content` centred in the viewport, never above `most`. */
 export function fit(content: Rect, viewport: Size, padding = 48, most = 1): View {
-  const room = { w: Math.max(1, viewport.w - 2 * padding), h: Math.max(1, viewport.h - 2 * padding) };
-  const zoom = clampZoom(Math.min(most, room.w / Math.max(1, content.w), room.h / Math.max(1, content.h)));
-  return centreOn({ x: content.x + content.w / 2, y: content.y + content.h / 2 }, viewport, zoom);
+  return view(kit.cameraFit(flat(content), viewport.w, viewport.h, padding, most));
 }
+
+const flat = (rect: Rect) => new Float64Array([rect.x, rect.y, rect.w, rect.h]);
+const camera = (view: View) => new Float64Array([view.x, view.y, view.zoom]);
+const view = ([x, y, zoom]: Float64Array): View => ({ x, y, zoom });
 
 /** The view at this zoom with a board point in the middle of the viewport. */
 export function centreOn(point: Point, viewport: Size, zoom: number): View {
@@ -297,17 +300,12 @@ export const READING_MOST = 1;
  * fits, else with its top at the top, to read on by panning.
  */
 export function reading(rect: Rect, area: Rect): View {
-  const zoom = clampZoom(Math.min(READING_MOST, Math.max(1, area.w - 2 * READING_MARGIN) / Math.max(1, rect.w)));
-  const midX = area.x + area.w / 2;
-  const midY = area.y + area.h / 2;
-  const y = rect.h * zoom <= area.h - 2 * READING_MARGIN ? midY - (rect.y + rect.h / 2) * zoom : area.y + READING_MARGIN - rect.y * zoom;
-  return { x: midX - (rect.x + rect.w / 2) * zoom, y, zoom };
+  return view(kit.cameraReading(flat(rect), flat(area), READING_MOST * rect.w));
 }
 
 /** This view's zoom times `factor`, clamped, with the board point `kept` at the viewport point `at`: as a double tap zooms where the finger is. */
-export function zoomedBy(view: View, factor: number, kept: Point, at: Point): View {
-  const zoom = clampZoom(view.zoom * factor);
-  return { x: at.x - kept.x * zoom, y: at.y - kept.y * zoom, zoom };
+export function zoomedBy(from: View, factor: number, kept: Point, at: Point): View {
+  return view(kit.cameraZoomedBy(camera(from), factor, kept.x, kept.y, at.x, at.y));
 }
 
 /** Whether it is as close as the board goes. */
@@ -322,13 +320,7 @@ export function atMostZoom(view: View): boolean {
  * it lands, so a zoom about a point keeps that point still.
  */
 export function between(from: View, to: View, anchor: Point, progress: number): View {
-  const t = Math.min(1, Math.max(0, progress));
-  if (t >= 1) return to;
-  const zoom = from.zoom * (to.zoom / from.zoom) ** t;
-  const start = toBoard(from, anchor);
-  const end = toBoard(to, anchor);
-  const kept = { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
-  return { x: anchor.x - kept.x * zoom, y: anchor.y - kept.y * zoom, zoom };
+  return progress >= 1 ? to : view(kit.cameraBetween(camera(from), camera(to), anchor.x, anchor.y, progress));
 }
 
 /** Whether two views differ by less than a pixel and a hair of zoom. */
@@ -358,9 +350,7 @@ export function intersects(a: Rect, b: Rect): boolean {
 
 /** How far apart the board's dots are on screen: a cell multiple that never gets too dense. */
 export function dotSpacing(zoom: number): number {
-  let spacing = CELL_W * 3 * zoom;
-  while (spacing < 14) spacing *= 2;
-  return spacing;
+  return kit.dotSpacing(zoom);
 }
 
 // MARK: Keeping the view
@@ -372,11 +362,6 @@ export function relaidOut(before: Canvas, after: Canvas): boolean {
   return after.windows.some((w) => heights.get(w.key) !== w.h);
 }
 
-/** How far a point is from a rectangle; nothing inside it. */
-function distance(point: Point, rect: Rect): number {
-  return Math.hypot(Math.max(rect.x - point.x, 0, point.x - rect.x - rect.w), Math.max(rect.y - point.y, 0, point.y - rect.y - rect.h));
-}
-
 /**
  * How far, in board pixels, the window the owner is looking at moved when the
  * board was laid out anew, so the view can pan with it (`panWith`), as a
@@ -386,19 +371,12 @@ function distance(point: Point, rect: Rect): number {
  * before, among those still on the board. Nothing when the board only moved
  * (the owner's moves), no such window shows, or it stayed.
  */
-export function anchorMoved(view: View, before: Canvas, after: Canvas, viewport: Size, selected?: string): Point | undefined {
+export function anchorMoved(from: View, before: Canvas, after: Canvas, viewport: Size, selected?: string): Point | undefined {
   if (!relaidOut(before, after)) return undefined;
-  const now = new Map(after.windows.map((w) => [w.key, w]));
-  const shown = visible(view, viewport);
-  const centre = { x: shown.x + shown.w / 2, y: shown.y + shown.h / 2 };
-  const inView = before.windows.filter((w) => now.has(w.key) && intersects(pixels(w), shown));
-  const anchor =
-    inView.find((w) => w.key === selected) ??
-    inView.reduce<CanvasWindow | undefined>((best, w) => (!best || distance(centre, pixels(w)) < distance(centre, pixels(best)) ? w : best), undefined);
-  if (!anchor) return undefined;
-  const to = now.get(anchor.key)!;
-  const by = { x: (to.x - anchor.x) * CELL_W, y: (to.y - anchor.y) * CELL_H };
-  return by.x || by.y ? by : undefined;
+  const cells = (windows: CanvasWindow[]) => new Float64Array(windows.flatMap((w) => [w.x, w.y, w.w, w.h]));
+  const keys = (windows: CanvasWindow[]) => windows.map((w) => w.key);
+  const [x, y] = kit.canvasMovement(keys(before.windows), cells(before.windows), keys(after.windows), cells(after.windows), camera(from), viewport.w, viewport.h, selected);
+  return x === undefined ? undefined : { x, y };
 }
 
 /** The view panned with what moved `by` board pixels, so it shows where it did, at the same zoom. */
@@ -507,22 +485,13 @@ export function glance(messages: readonly Message[], showThinking: boolean, runn
 export const SCREENS_PER_POLL = 24;
 
 /**
- * The chats whose screens to read: windows in view with a terminal, the
- * selected one first and then the most central, at most `limit`.
+ * The chats whose screens to read: live windows in view with a terminal and
+ * a chat, the selected one first and then the most central, at most `limit`.
  */
-export function pollOrder(windows: CanvasWindow[], view: View, viewport: Size, selected?: string, limit = SCREENS_PER_POLL): string[] {
-  const shown = visible(view, viewport);
-  const middle = { x: shown.x + shown.w / 2, y: shown.y + shown.h / 2 };
-  const distance = (w: CanvasWindow) => {
-    const r = pixels(w);
-    return Math.hypot(r.x + r.w / 2 - middle.x, r.y + r.h / 2 - middle.y);
-  };
-  return windows
-    .filter((w) => w.topic && w.terminal && intersects(pixels(w), shown))
-    .map((w) => ({ topic: w.topic!, first: w.key === selected, far: distance(w) }))
-    .sort((a, b) => Number(b.first) - Number(a.first) || a.far - b.far)
-    .slice(0, limit)
-    .map((w) => w.topic);
+export function pollOrder(windows: CanvasWindow[], from: View, viewport: Size, selected?: string, limit = SCREENS_PER_POLL): string[] {
+  const flags = new Uint8Array(windows.map((w) => (w.terminal ? 1 : 0) | (w.exited ? 2 : 0)));
+  const cells = new Float64Array(windows.flatMap((w) => [w.x, w.y, w.w, w.h]));
+  return kit.pollOrder(windows.map((w) => w.key), windows.map((w) => w.topic ?? ""), flags, cells, camera(from), viewport.w, viewport.h, selected, limit);
 }
 
 // MARK: Project colors
@@ -614,10 +583,8 @@ export interface TreeLine {
  * line runs up instead.
  */
 export function treeRoute(parent: Rect, child: Rect): Pick<TreeLine, "d" | "from" | "to"> {
-  const from = { x: parent.x + parent.w / 2, y: parent.y + parent.h };
-  const to = { x: child.x + child.w / 2, y: child.y };
-  const middle = (from.y + to.y) / 2;
-  return { d: `M ${from.x} ${from.y} V ${middle} H ${to.x} V ${to.y}`, from, to };
+  const [fx, fy, , middle, , , tx, ty] = kit.treeRoute(flat(parent), flat(child));
+  return { d: `M ${fx} ${fy} V ${middle} H ${tx} V ${ty}`, from: { x: fx, y: fy }, to: { x: tx, y: ty } };
 }
 
 /** A line from each frame to its parent frame, where that is on the board. */
@@ -656,17 +623,8 @@ export interface EdgeRoute {
  * never doubles back over either window.
  */
 export function edgeRoute(parent: Rect, child: Rect): EdgeRoute {
-  if (child.y >= parent.y + parent.h) {
-    const from = { x: parent.x + parent.w / 2, y: parent.y + parent.h };
-    const to = { x: child.x + child.w / 2, y: child.y };
-    const bend = Math.max(48, (to.y - from.y) / 2);
-    return { d: `M ${from.x} ${from.y} C ${from.x} ${from.y + bend} ${to.x} ${to.y - bend} ${to.x} ${to.y}`, from, to };
-  }
-  const right = child.x + child.w / 2 >= parent.x + parent.w / 2;
-  const from = { x: right ? parent.x + parent.w : parent.x, y: parent.y + parent.h / 2 };
-  const to = { x: right ? child.x : child.x + child.w, y: child.y + child.h / 2 };
-  const bend = (right ? 1 : -1) * Math.max(48, Math.abs(to.x - from.x) / 2);
-  return { d: `M ${from.x} ${from.y} C ${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x} ${to.y}`, from, to };
+  const [fx, fy, ax, ay, bx, by, tx, ty] = kit.edgeRoute(flat(parent), flat(child), 48);
+  return { d: `M ${fx} ${fy} C ${ax} ${ay} ${bx} ${by} ${tx} ${ty}`, from: { x: fx, y: fy }, to: { x: tx, y: ty } };
 }
 
 // MARK: Undo
@@ -723,8 +681,8 @@ export interface MapScale {
 }
 
 export function mapScale(area: Rect, size: Size, margin = 8): MapScale {
-  const scale = Math.min((size.w - 2 * margin) / Math.max(1, area.w), (size.h - 2 * margin) / Math.max(1, area.h));
-  return { scale, x: size.w / 2 - (area.x + area.w / 2) * scale, y: size.h / 2 - (area.y + area.h / 2) * scale };
+  const [x, y, scale] = kit.mapScale(flat(area), size.w, size.h, margin);
+  return { scale, x, y };
 }
 
 /** The board point under a minimap point. */

@@ -417,6 +417,38 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
+    typealias FfiType = Double
+    typealias SwiftType = Double
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Double {
+        return try lift(readDouble(&buf))
+    }
+
+    public static func write(_ value: Double, into buf: inout [UInt8]) {
+        writeDouble(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -569,6 +601,84 @@ public func FfiConverterTypeBlockItem_lower(_ value: BlockItem) -> RustBuffer {
 }
 
 
+public struct KitCamera {
+    public var x: Double
+    public var y: Double
+    public var zoom: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(x: Double, y: Double, zoom: Double) {
+        self.x = x
+        self.y = y
+        self.zoom = zoom
+    }
+}
+
+#if compiler(>=6)
+extension KitCamera: Sendable {}
+#endif
+
+
+extension KitCamera: Equatable, Hashable {
+    public static func ==(lhs: KitCamera, rhs: KitCamera) -> Bool {
+        if lhs.x != rhs.x {
+            return false
+        }
+        if lhs.y != rhs.y {
+            return false
+        }
+        if lhs.zoom != rhs.zoom {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(x)
+        hasher.combine(y)
+        hasher.combine(zoom)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitCamera: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitCamera {
+        return
+            try KitCamera(
+                x: FfiConverterDouble.read(from: &buf), 
+                y: FfiConverterDouble.read(from: &buf), 
+                zoom: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitCamera, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.x, into: &buf)
+        FfiConverterDouble.write(value.y, into: &buf)
+        FfiConverterDouble.write(value.zoom, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCamera_lift(_ buf: RustBuffer) throws -> KitCamera {
+    return try FfiConverterTypeKitCamera.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCamera_lower(_ value: KitCamera) -> RustBuffer {
+    return FfiConverterTypeKitCamera.lower(value)
+}
+
+
 /**
  * A command as the kit matches it.
  */
@@ -639,6 +749,170 @@ public func FfiConverterTypeKitCommand_lift(_ buf: RustBuffer) throws -> KitComm
 #endif
 public func FfiConverterTypeKitCommand_lower(_ value: KitCommand) -> RustBuffer {
     return FfiConverterTypeKitCommand.lower(value)
+}
+
+
+public struct KitCurve {
+    public var from: KitPoint
+    public var control1: KitPoint
+    public var control2: KitPoint
+    public var to: KitPoint
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(from: KitPoint, control1: KitPoint, control2: KitPoint, to: KitPoint) {
+        self.from = from
+        self.control1 = control1
+        self.control2 = control2
+        self.to = to
+    }
+}
+
+#if compiler(>=6)
+extension KitCurve: Sendable {}
+#endif
+
+
+extension KitCurve: Equatable, Hashable {
+    public static func ==(lhs: KitCurve, rhs: KitCurve) -> Bool {
+        if lhs.from != rhs.from {
+            return false
+        }
+        if lhs.control1 != rhs.control1 {
+            return false
+        }
+        if lhs.control2 != rhs.control2 {
+            return false
+        }
+        if lhs.to != rhs.to {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(from)
+        hasher.combine(control1)
+        hasher.combine(control2)
+        hasher.combine(to)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitCurve: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitCurve {
+        return
+            try KitCurve(
+                from: FfiConverterTypeKitPoint.read(from: &buf), 
+                control1: FfiConverterTypeKitPoint.read(from: &buf), 
+                control2: FfiConverterTypeKitPoint.read(from: &buf), 
+                to: FfiConverterTypeKitPoint.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitCurve, into buf: inout [UInt8]) {
+        FfiConverterTypeKitPoint.write(value.from, into: &buf)
+        FfiConverterTypeKitPoint.write(value.control1, into: &buf)
+        FfiConverterTypeKitPoint.write(value.control2, into: &buf)
+        FfiConverterTypeKitPoint.write(value.to, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCurve_lift(_ buf: RustBuffer) throws -> KitCurve {
+    return try FfiConverterTypeKitCurve.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCurve_lower(_ value: KitCurve) -> RustBuffer {
+    return FfiConverterTypeKitCurve.lower(value)
+}
+
+
+public struct KitGlide {
+    public var velocity: KitPoint
+    public var duration: Double
+    public var distance: KitPoint
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(velocity: KitPoint, duration: Double, distance: KitPoint) {
+        self.velocity = velocity
+        self.duration = duration
+        self.distance = distance
+    }
+}
+
+#if compiler(>=6)
+extension KitGlide: Sendable {}
+#endif
+
+
+extension KitGlide: Equatable, Hashable {
+    public static func ==(lhs: KitGlide, rhs: KitGlide) -> Bool {
+        if lhs.velocity != rhs.velocity {
+            return false
+        }
+        if lhs.duration != rhs.duration {
+            return false
+        }
+        if lhs.distance != rhs.distance {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(velocity)
+        hasher.combine(duration)
+        hasher.combine(distance)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitGlide: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitGlide {
+        return
+            try KitGlide(
+                velocity: FfiConverterTypeKitPoint.read(from: &buf), 
+                duration: FfiConverterDouble.read(from: &buf), 
+                distance: FfiConverterTypeKitPoint.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitGlide, into buf: inout [UInt8]) {
+        FfiConverterTypeKitPoint.write(value.velocity, into: &buf)
+        FfiConverterDouble.write(value.duration, into: &buf)
+        FfiConverterTypeKitPoint.write(value.distance, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitGlide_lift(_ buf: RustBuffer) throws -> KitGlide {
+    return try FfiConverterTypeKitGlide.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitGlide_lower(_ value: KitGlide) -> RustBuffer {
+    return FfiConverterTypeKitGlide.lower(value)
 }
 
 
@@ -723,6 +997,76 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 }
 
 
+public struct KitPoint {
+    public var x: Double
+    public var y: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+#if compiler(>=6)
+extension KitPoint: Sendable {}
+#endif
+
+
+extension KitPoint: Equatable, Hashable {
+    public static func ==(lhs: KitPoint, rhs: KitPoint) -> Bool {
+        if lhs.x != rhs.x {
+            return false
+        }
+        if lhs.y != rhs.y {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(x)
+        hasher.combine(y)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitPoint: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitPoint {
+        return
+            try KitPoint(
+                x: FfiConverterDouble.read(from: &buf), 
+                y: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitPoint, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.x, into: &buf)
+        FfiConverterDouble.write(value.y, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPoint_lift(_ buf: RustBuffer) throws -> KitPoint {
+    return try FfiConverterTypeKitPoint.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPoint_lower(_ value: KitPoint) -> RustBuffer {
+    return FfiConverterTypeKitPoint.lower(value)
+}
+
+
 /**
  * A span of text in UTF-8 bytes, `[start, end)`.
  */
@@ -793,6 +1137,186 @@ public func FfiConverterTypeKitRange_lift(_ buf: RustBuffer) throws -> KitRange 
 #endif
 public func FfiConverterTypeKitRange_lower(_ value: KitRange) -> RustBuffer {
     return FfiConverterTypeKitRange.lower(value)
+}
+
+
+public struct KitRect {
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(x: Double, y: Double, w: Double, h: Double) {
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+    }
+}
+
+#if compiler(>=6)
+extension KitRect: Sendable {}
+#endif
+
+
+extension KitRect: Equatable, Hashable {
+    public static func ==(lhs: KitRect, rhs: KitRect) -> Bool {
+        if lhs.x != rhs.x {
+            return false
+        }
+        if lhs.y != rhs.y {
+            return false
+        }
+        if lhs.w != rhs.w {
+            return false
+        }
+        if lhs.h != rhs.h {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(x)
+        hasher.combine(y)
+        hasher.combine(w)
+        hasher.combine(h)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitRect: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitRect {
+        return
+            try KitRect(
+                x: FfiConverterDouble.read(from: &buf), 
+                y: FfiConverterDouble.read(from: &buf), 
+                w: FfiConverterDouble.read(from: &buf), 
+                h: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitRect, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.x, into: &buf)
+        FfiConverterDouble.write(value.y, into: &buf)
+        FfiConverterDouble.write(value.w, into: &buf)
+        FfiConverterDouble.write(value.h, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRect_lift(_ buf: RustBuffer) throws -> KitRect {
+    return try FfiConverterTypeKitRect.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitRect_lower(_ value: KitRect) -> RustBuffer {
+    return FfiConverterTypeKitRect.lower(value)
+}
+
+
+public struct KitWindow {
+    public var key: String
+    public var topic: String?
+    public var terminal: Bool
+    public var exited: Bool
+    public var cells: KitRect
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(key: String, topic: String?, terminal: Bool, exited: Bool, cells: KitRect) {
+        self.key = key
+        self.topic = topic
+        self.terminal = terminal
+        self.exited = exited
+        self.cells = cells
+    }
+}
+
+#if compiler(>=6)
+extension KitWindow: Sendable {}
+#endif
+
+
+extension KitWindow: Equatable, Hashable {
+    public static func ==(lhs: KitWindow, rhs: KitWindow) -> Bool {
+        if lhs.key != rhs.key {
+            return false
+        }
+        if lhs.topic != rhs.topic {
+            return false
+        }
+        if lhs.terminal != rhs.terminal {
+            return false
+        }
+        if lhs.exited != rhs.exited {
+            return false
+        }
+        if lhs.cells != rhs.cells {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
+        hasher.combine(topic)
+        hasher.combine(terminal)
+        hasher.combine(exited)
+        hasher.combine(cells)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitWindow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitWindow {
+        return
+            try KitWindow(
+                key: FfiConverterString.read(from: &buf), 
+                topic: FfiConverterOptionString.read(from: &buf), 
+                terminal: FfiConverterBool.read(from: &buf), 
+                exited: FfiConverterBool.read(from: &buf), 
+                cells: FfiConverterTypeKitRect.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitWindow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.key, into: &buf)
+        FfiConverterOptionString.write(value.topic, into: &buf)
+        FfiConverterBool.write(value.terminal, into: &buf)
+        FfiConverterBool.write(value.exited, into: &buf)
+        FfiConverterTypeKitRect.write(value.cells, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitWindow_lift(_ buf: RustBuffer) throws -> KitWindow {
+    return try FfiConverterTypeKitWindow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitWindow_lower(_ value: KitWindow) -> RustBuffer {
+    return FfiConverterTypeKitWindow.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -938,6 +1462,54 @@ extension Block: Equatable, Hashable {}
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionInt64: FfiConverterRustBuffer {
+    typealias SwiftType = Int64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
+    typealias SwiftType = Double?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterDouble.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterDouble.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
     typealias SwiftType = Bool?
 
@@ -986,6 +1558,54 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeKitGlide: FfiConverterRustBuffer {
+    typealias SwiftType = KitGlide?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitGlide.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitGlide.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitPoint: FfiConverterRustBuffer {
+    typealias SwiftType = KitPoint?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitPoint.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitPoint.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeKitRange: FfiConverterRustBuffer {
     typealias SwiftType = KitRange?
 
@@ -1002,6 +1622,30 @@ fileprivate struct FfiConverterOptionTypeKitRange: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitRange.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitRect: FfiConverterRustBuffer {
+    typealias SwiftType = KitRect?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitRect.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitRect.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -1027,6 +1671,56 @@ fileprivate struct FfiConverterSequenceUInt32: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterUInt32.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceInt64: FfiConverterRustBuffer {
+    typealias SwiftType = [Int64]
+
+    public static func write(_ value: [Int64], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterInt64.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Int64] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Int64]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterInt64.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceDouble: FfiConverterRustBuffer {
+    typealias SwiftType = [Double]
+
+    public static func write(_ value: [Double], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterDouble.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Double] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Double]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterDouble.read(from: &buf))
         }
         return seq
     }
@@ -1135,6 +1829,56 @@ fileprivate struct FfiConverterSequenceTypeKitMention: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitPoint: FfiConverterRustBuffer {
+    typealias SwiftType = [KitPoint]
+
+    public static func write(_ value: [KitPoint], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitPoint.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitPoint] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitPoint]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitPoint.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitWindow: FfiConverterRustBuffer {
+    typealias SwiftType = [KitWindow]
+
+    public static func write(_ value: [KitWindow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitWindow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitWindow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitWindow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitWindow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeBlock: FfiConverterRustBuffer {
     typealias SwiftType = [Block]
 
@@ -1181,6 +1925,158 @@ fileprivate struct FfiConverterSequenceSequenceString: FfiConverterRustBuffer {
         return seq
     }
 }
+public func cameraBetween(from: KitCamera, to: KitCamera, anchor: KitPoint, progress: Double) -> KitCamera  {
+    return try!  FfiConverterTypeKitCamera_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_camera_between(
+        FfiConverterTypeKitCamera_lower(from),
+        FfiConverterTypeKitCamera_lower(to),
+        FfiConverterTypeKitPoint_lower(anchor),
+        FfiConverterDouble.lower(progress),$0
+    )
+})
+}
+/**
+ * `viewport` and other sizes travel as points: `x` across, `y` down.
+ */
+public func cameraFit(content: KitRect, viewport: KitPoint, padding: Double, most: Double) -> KitCamera  {
+    return try!  FfiConverterTypeKitCamera_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_camera_fit(
+        FfiConverterTypeKitRect_lower(content),
+        FfiConverterTypeKitPoint_lower(viewport),
+        FfiConverterDouble.lower(padding),
+        FfiConverterDouble.lower(most),$0
+    )
+})
+}
+public func cameraReading(rect: KitRect, area: KitRect, widest: Double) -> KitCamera  {
+    return try!  FfiConverterTypeKitCamera_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_camera_reading(
+        FfiConverterTypeKitRect_lower(rect),
+        FfiConverterTypeKitRect_lower(area),
+        FfiConverterDouble.lower(widest),$0
+    )
+})
+}
+public func cameraZoomedBy(camera: KitCamera, factor: Double, kept: KitPoint, at: KitPoint) -> KitCamera  {
+    return try!  FfiConverterTypeKitCamera_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_camera_zoomed_by(
+        FfiConverterTypeKitCamera_lower(camera),
+        FfiConverterDouble.lower(factor),
+        FfiConverterTypeKitPoint_lower(kept),
+        FfiConverterTypeKitPoint_lower(at),$0
+    )
+})
+}
+public func canvasBar(windowHeight: Double, zoom: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_bar(
+        FfiConverterDouble.lower(windowHeight),
+        FfiConverterDouble.lower(zoom),$0
+    )
+})
+}
+public func canvasDetailRegion(current: KitRect?, visible: KitRect) -> KitRect?  {
+    return try!  FfiConverterOptionTypeKitRect.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_detail_region(
+        FfiConverterOptionTypeKitRect.lower(current),
+        FfiConverterTypeKitRect_lower(visible),$0
+    )
+})
+}
+public func canvasDotSpacing(zoom: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_dot_spacing(
+        FfiConverterDouble.lower(zoom),$0
+    )
+})
+}
+public func canvasEdgeRoute(parent: KitRect, child: KitRect, bend: Double) -> KitCurve  {
+    return try!  FfiConverterTypeKitCurve_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_edge_route(
+        FfiConverterTypeKitRect_lower(parent),
+        FfiConverterTypeKitRect_lower(child),
+        FfiConverterDouble.lower(bend),$0
+    )
+})
+}
+public func canvasGlide(velocity: KitPoint, camera: KitCamera, content: KitRect?, viewport: KitPoint) -> KitGlide?  {
+    return try!  FfiConverterOptionTypeKitGlide.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_glide(
+        FfiConverterTypeKitPoint_lower(velocity),
+        FfiConverterTypeKitCamera_lower(camera),
+        FfiConverterOptionTypeKitRect.lower(content),
+        FfiConverterTypeKitPoint_lower(viewport),$0
+    )
+})
+}
+/**
+ * How far a glide starting at `velocity` has gone `t` seconds in.
+ */
+public func canvasGlideTravel(velocity: KitPoint, t: Double) -> KitPoint  {
+    return try!  FfiConverterTypeKitPoint_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_glide_travel(
+        FfiConverterTypeKitPoint_lower(velocity),
+        FfiConverterDouble.lower(t),$0
+    )
+})
+}
+/**
+ * `zoom` is the minimap's scale.
+ */
+public func canvasMapScale(area: KitRect, size: KitPoint, margin: Double) -> KitCamera  {
+    return try!  FfiConverterTypeKitCamera_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_map_scale(
+        FfiConverterTypeKitRect_lower(area),
+        FfiConverterTypeKitPoint_lower(size),
+        FfiConverterDouble.lower(margin),$0
+    )
+})
+}
+public func canvasMovement(old: [KitWindow], new: [KitWindow], camera: KitCamera, viewport: KitPoint, selected: String?) -> KitPoint?  {
+    return try!  FfiConverterOptionTypeKitPoint.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_movement(
+        FfiConverterSequenceTypeKitWindow.lower(old),
+        FfiConverterSequenceTypeKitWindow.lower(new),
+        FfiConverterTypeKitCamera_lower(camera),
+        FfiConverterTypeKitPoint_lower(viewport),
+        FfiConverterOptionString.lower(selected),$0
+    )
+})
+}
+public func canvasPictureZoom(zoom: Double) -> Double?  {
+    return try!  FfiConverterOptionDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_picture_zoom(
+        FfiConverterDouble.lower(zoom),$0
+    )
+})
+}
+public func canvasPollOrder(windows: [KitWindow], camera: KitCamera, viewport: KitPoint, selected: String?, limit: UInt32) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_poll_order(
+        FfiConverterSequenceTypeKitWindow.lower(windows),
+        FfiConverterTypeKitCamera_lower(camera),
+        FfiConverterTypeKitPoint_lower(viewport),
+        FfiConverterOptionString.lower(selected),
+        FfiConverterUInt32.lower(limit),$0
+    )
+})
+}
+public func canvasRows(content: Double, columns: Int64) -> Int64  {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_rows(
+        FfiConverterDouble.lower(content),
+        FfiConverterInt64.lower(columns),$0
+    )
+})
+}
+public func canvasTreeRoute(parent: KitRect, child: KitRect) -> [KitPoint]  {
+    return try!  FfiConverterSequenceTypeKitPoint.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_canvas_tree_route(
+        FfiConverterTypeKitRect_lower(parent),
+        FfiConverterTypeKitRect_lower(child),$0
+    )
+})
+}
 /**
  * Whether the text has the query, ignoring case and diacritics.
  */
@@ -1195,6 +2091,122 @@ public func foldMatches(query: String, text: String) -> Bool  {
 public func kitVersion() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_kit_version($0
+    )
+})
+}
+public func markFitted(note: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_fitted(
+        FfiConverterString.lower(note),$0
+    )
+})
+}
+public func markFormatDuration(ms: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_format_duration(
+        FfiConverterInt64.lower(ms),$0
+    )
+})
+}
+public func markFormatTime(ms: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_format_time(
+        FfiConverterInt64.lower(ms),$0
+    )
+})
+}
+public func markHasControl(note: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_has_control(
+        FfiConverterString.lower(note),$0
+    )
+})
+}
+public func markNoteLength(note: String) -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_note_length(
+        FfiConverterString.lower(note),$0
+    )
+})
+}
+public func markRectClamped(rect: KitRect, minimum: Double) -> KitRect  {
+    return try!  FfiConverterTypeKitRect_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_rect_clamped(
+        FfiConverterTypeKitRect_lower(rect),
+        FfiConverterDouble.lower(minimum),$0
+    )
+})
+}
+public func markRectValid(rect: KitRect) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_rect_valid(
+        FfiConverterTypeKitRect_lower(rect),$0
+    )
+})
+}
+public func markSimplify(points: [KitPoint], max: UInt32, aspect: Double) -> [KitPoint]  {
+    return try!  FfiConverterSequenceTypeKitPoint.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_simplify(
+        FfiConverterSequenceTypeKitPoint.lower(points),
+        FfiConverterUInt32.lower(max),
+        FfiConverterDouble.lower(aspect),$0
+    )
+})
+}
+public func markStrokeBounds(width: Double, points: [KitPoint], aspect: Double) -> KitRect  {
+    return try!  FfiConverterTypeKitRect_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_stroke_bounds(
+        FfiConverterDouble.lower(width),
+        FfiConverterSequenceTypeKitPoint.lower(points),
+        FfiConverterDouble.lower(aspect),$0
+    )
+})
+}
+public func markStrokePoints(points: [KitPoint], aspect: Double) -> [KitPoint]  {
+    return try!  FfiConverterSequenceTypeKitPoint.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_stroke_points(
+        FfiConverterSequenceTypeKitPoint.lower(points),
+        FfiConverterDouble.lower(aspect),$0
+    )
+})
+}
+public func markStrokeValid(width: Double, points: [KitPoint]) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_stroke_valid(
+        FfiConverterDouble.lower(width),
+        FfiConverterSequenceTypeKitPoint.lower(points),$0
+    )
+})
+}
+public func markStrokeWidth(width: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_stroke_width(
+        FfiConverterDouble.lower(width),$0
+    )
+})
+}
+/**
+ * `at` alone is a frame, `start` and `end` a segment; `region` is `rect` or `stroke`.
+ */
+public func markSummary(at: Int64?, start: Int64?, end: Int64?, region: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_summary(
+        FfiConverterOptionInt64.lower(at),
+        FfiConverterOptionInt64.lower(start),
+        FfiConverterOptionInt64.lower(end),
+        FfiConverterOptionString.lower(region),$0
+    )
+})
+}
+/**
+ * Each clip as (seconds, bytes).
+ */
+public func markVoiceProblem(seconds: [Int64], bytes: [Int64], maxSeconds: Int64) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_mark_voice_problem(
+        FfiConverterSequenceInt64.lower(seconds),
+        FfiConverterSequenceInt64.lower(bytes),
+        FfiConverterInt64.lower(maxSeconds),$0
     )
 })
 }
@@ -1282,6 +2294,70 @@ public func speakable(markdown: String) -> String  {
     )
 })
 }
+public func videoFrameAttempts(time: Double, fps: Double, tries: UInt32) -> [Double]  {
+    return try!  FfiConverterSequenceDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_video_frame_attempts(
+        FfiConverterDouble.lower(time),
+        FfiConverterDouble.lower(fps),
+        FfiConverterUInt32.lower(tries),$0
+    )
+})
+}
+public func videoFrameClamp(time: Double, duration: Double, durationMs: Int64?, fps: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_video_frame_clamp(
+        FfiConverterDouble.lower(time),
+        FfiConverterDouble.lower(duration),
+        FfiConverterOptionInt64.lower(durationMs),
+        FfiConverterDouble.lower(fps),$0
+    )
+})
+}
+public func videoFrameIndex(seconds: Double, fps: Double) -> Int64  {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_video_frame_index(
+        FfiConverterDouble.lower(seconds),
+        FfiConverterDouble.lower(fps),$0
+    )
+})
+}
+public func videoFrameLast(duration: Double, durationMs: Int64?, fps: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_video_frame_last(
+        FfiConverterDouble.lower(duration),
+        FfiConverterOptionInt64.lower(durationMs),
+        FfiConverterDouble.lower(fps),$0
+    )
+})
+}
+public func videoFrameMiddle(index: Int64, fps: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_video_frame_middle(
+        FfiConverterInt64.lower(index),
+        FfiConverterDouble.lower(fps),$0
+    )
+})
+}
+public func videoFramePaused(seconds: Double, duration: Double, durationMs: Int64?, fps: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_video_frame_paused(
+        FfiConverterDouble.lower(seconds),
+        FfiConverterDouble.lower(duration),
+        FfiConverterOptionInt64.lower(durationMs),
+        FfiConverterDouble.lower(fps),$0
+    )
+})
+}
+public func videoFramePlayStart(time: Double, duration: Double, durationMs: Int64?, fps: Double) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_video_frame_play_start(
+        FfiConverterDouble.lower(time),
+        FfiConverterDouble.lower(duration),
+        FfiConverterOptionInt64.lower(durationMs),
+        FfiConverterDouble.lower(fps),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -1298,10 +2374,100 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_camera_between() != 20034) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_camera_fit() != 49749) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_camera_reading() != 46028) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_camera_zoomed_by() != 16518) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_bar() != 62522) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_detail_region() != 56886) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_dot_spacing() != 27385) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_edge_route() != 32307) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_glide() != 88) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_glide_travel() != 40531) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_map_scale() != 24721) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_movement() != 16371) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_picture_zoom() != 1078) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_poll_order() != 46948) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_rows() != 9645) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_canvas_tree_route() != 1761) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_fold_matches() != 32952) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_kit_version() != 16941) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_fitted() != 31914) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_format_duration() != 24396) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_format_time() != 49965) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_has_control() != 49626) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_note_length() != 30072) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_rect_clamped() != 21128) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_rect_valid() != 46515) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_simplify() != 59406) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_stroke_bounds() != 49575) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_stroke_points() != 33922) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_stroke_valid() != 47695) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_stroke_width() != 28684) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_summary() != 6397) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_mark_voice_problem() != 52182) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_markdown_blocks() != 38719) {
@@ -1332,6 +2498,27 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_speakable() != 24278) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_video_frame_attempts() != 61161) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_video_frame_clamp() != 24794) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_video_frame_index() != 60591) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_video_frame_last() != 51238) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_video_frame_middle() != 26533) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_video_frame_paused() != 50060) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_video_frame_play_start() != 42104) {
         return InitializationResult.apiChecksumMismatch
     }
 

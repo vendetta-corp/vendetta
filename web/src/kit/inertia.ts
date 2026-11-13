@@ -1,16 +1,14 @@
 // A pan let go while moving glides on and slows down, as a scroll view does on
-// iOS: its speed falls by the same share every millisecond.
+// iOS: its speed falls by the same share every millisecond. The shared kit
+// makes the glide; here are the pan's samples and its speed when let go.
 
-import type { Point } from "./canvas";
+import type { Point, Rect, Size, View } from "./canvas";
+import * as kit from "./rust";
 
 /** How much of its speed a glide keeps each millisecond: iOS scroll views' normal deceleration. */
 export const DECELERATION = 0.998;
-/** Let go slower than this, in pixels per millisecond, a pan just stops. */
+/** A press during a glide faster than this, in pixels per millisecond, only catches it. */
 export const MIN_SPEED = 0.1;
-/** The fastest a glide starts, so one odd timestamp cannot fling the board away. */
-export const MAX_SPEED = 8;
-/** A glide ends once it is slower than this: a pixel every three frames. */
-export const STOP_SPEED = 0.02;
 /** How far back from its newest point a pan's speed is measured. */
 export const SPAN_MS = 100;
 
@@ -43,60 +41,32 @@ export function velocity(samples: readonly Sample[]): Point {
   return tt > 0 ? { x: tx / tt, y: ty / tt } : { x: 0, y: 0 };
 }
 
-/** A glide: how fast it starts, how fast it slows, and how long it lasts. */
-export type Glide = { velocity: Point; rate: number; duration: number };
+/**
+ * A glide, as the shared kit (and iOS) makes it: it keeps the pan's velocity
+ * and slows as a scroll view does, each direction on its own, and stops before
+ * the board's content leaves the view. `velocity` is in pixels per second and
+ * `duration` in seconds.
+ */
+export type Glide = { velocity: Point; duration: number };
 
-/** The glide of a pan let go at this velocity, unless it was too slow to make one. */
-export function glide(at: Point, rate = DECELERATION): Glide | undefined {
-  const speed = Math.hypot(at.x, at.y);
-  if (!(speed >= MIN_SPEED)) return undefined;
-  const scale = Math.min(1, MAX_SPEED / speed);
-  return {
-    velocity: { x: at.x * scale, y: at.y * scale },
-    rate,
-    duration: Math.log(STOP_SPEED / (speed * scale)) / Math.log(rate),
-  };
+/**
+ * The glide of a pan let go at `at` (pixels per millisecond) with `view`
+ * showing `content` (board pixels) in `viewport`, unless it would not move.
+ */
+export function glide(at: Point, view: View, content: Rect | undefined, viewport: Size): Glide | undefined {
+  const box = content ? new Float64Array([content.x, content.y, content.w, content.h]) : new Float64Array();
+  const [vx, vy, duration] = kit.canvasGlide(at.x * 1000, at.y * 1000, new Float64Array([view.x, view.y, view.zoom]), box, viewport.w, viewport.h);
+  return duration === undefined ? undefined : { velocity: { x: vx, y: vy }, duration };
 }
 
 /** How far a glide has gone `t` milliseconds in; it stays where it ends. */
 export function glideOffset(g: Glide, t: number): Point {
-  const time = Math.min(Math.max(0, t), g.duration);
-  const k = (g.rate ** time - 1) / Math.log(g.rate);
-  return { x: g.velocity.x * k, y: g.velocity.y * k };
+  const [x, y] = kit.canvasGlideTravel(g.velocity.x, g.velocity.y, t / 1000);
+  return { x, y };
 }
 
 /** How fast a glide is going `t` milliseconds in, in pixels per millisecond; nothing once it ends. */
 export function glideSpeed(g: Glide, t: number): number {
-  if (t >= g.duration) return 0;
-  return Math.hypot(g.velocity.x, g.velocity.y) * g.rate ** Math.max(0, t);
-}
-
-/** How much of the view the content keeps filling, across and down, as a glide carries it toward an edge (iOS's `CanvasGlide.kept`). */
-export const GLIDE_KEPT = 0.5;
-
-/**
- * How far the view may move each way before the content (`shown`, in viewport
- * pixels) fills less than `GLIDE_KEPT` of the viewport across or down, or, when
- * it is smaller than that, before any of it leaves the view: iOS's `CanvasGlide.room`.
- */
-export function glideRoom(shown: { x: number; y: number; w: number; h: number }, viewport: { w: number; h: number }): { left: number; right: number; up: number; down: number } {
-  const across = Math.min(shown.w, viewport.w * GLIDE_KEPT);
-  const down = Math.min(shown.h, viewport.h * GLIDE_KEPT);
-  return {
-    left: Math.max(0, shown.x + shown.w - across),
-    right: Math.max(0, viewport.w - across - shown.x),
-    up: Math.max(0, shown.y + shown.h - down),
-    down: Math.max(0, viewport.h - down - shown.y),
-  };
-}
-
-/**
- * A velocity (pixels per millisecond) slowed so the glide it starts stops
- * before the content leaves the view, each direction on its own, as iOS does:
- * a glide from speed `v` goes at most `v / -ln(rate)`.
- */
-export function boundedVelocity(at: Point, room: { left: number; right: number; up: number; down: number }, rate = DECELERATION): Point {
-  const decay = -Math.log(rate);
-  const cap = (v: number, space: number) => Math.sign(v) * Math.min(Math.abs(v), Math.max(0, space) * decay + STOP_SPEED);
-  return { x: cap(at.x, at.x > 0 ? room.right : room.left), y: cap(at.y, at.y > 0 ? room.down : room.up) };
+  if (t >= g.duration * 1000) return 0;
+  return (Math.hypot(g.velocity.x, g.velocity.y) / 1000) * DECELERATION ** Math.max(0, t);
 }

@@ -101,3 +101,380 @@ pub fn slash_matching(query: &str, names: Vec<String>, descriptions: Vec<String>
     out.push(']');
     out
 }
+
+// MARK: Canvas and marks. Records go as flat numbers: a camera `[x, y, zoom]`,
+// a rectangle `[x, y, w, h]`, points `[x0, y0, x1, y1, …]`; nothing is empty.
+
+use crate::{canvas, marks};
+
+fn rect(v: &[f64]) -> canvas::Rect {
+    canvas::Rect {
+        x: v[0],
+        y: v[1],
+        w: v[2],
+        h: v[3],
+    }
+}
+
+fn camera(v: &[f64]) -> canvas::Camera {
+    canvas::Camera {
+        x: v[0],
+        y: v[1],
+        zoom: v[2],
+    }
+}
+
+fn point(x: f64, y: f64) -> canvas::Point {
+    canvas::Point { x, y }
+}
+
+fn size(w: f64, h: f64) -> canvas::Size {
+    canvas::Size { w, h }
+}
+
+fn cam(c: canvas::Camera) -> Vec<f64> {
+    vec![c.x, c.y, c.zoom]
+}
+
+#[wasm_bindgen(js_name = cameraFit)]
+pub fn camera_fit(content: &[f64], w: f64, h: f64, padding: f64, most: f64) -> Vec<f64> {
+    cam(canvas::Camera::fit(
+        rect(content),
+        size(w, h),
+        padding,
+        most,
+    ))
+}
+
+#[wasm_bindgen(js_name = cameraReading)]
+pub fn camera_reading(target: &[f64], area: &[f64], widest: f64) -> Vec<f64> {
+    cam(canvas::Camera::reading(rect(target), rect(area), widest))
+}
+
+#[wasm_bindgen(js_name = cameraZoomedBy)]
+pub fn camera_zoomed_by(
+    view: &[f64],
+    factor: f64,
+    kept_x: f64,
+    kept_y: f64,
+    at_x: f64,
+    at_y: f64,
+) -> Vec<f64> {
+    cam(camera(view).zoomed_by(factor, point(kept_x, kept_y), point(at_x, at_y)))
+}
+
+#[wasm_bindgen(js_name = cameraBetween)]
+pub fn camera_between(
+    from: &[f64],
+    to: &[f64],
+    anchor_x: f64,
+    anchor_y: f64,
+    progress: f64,
+) -> Vec<f64> {
+    cam(canvas::Camera::between(
+        camera(from),
+        camera(to),
+        point(anchor_x, anchor_y),
+        progress,
+    ))
+}
+
+#[wasm_bindgen(js_name = dotSpacing)]
+pub fn dot_spacing(zoom: f64) -> f64 {
+    canvas::dot_spacing(zoom)
+}
+
+/// `[vx, vy, duration, dx, dy]`, or nothing when it would not move; `content` empty for none.
+#[wasm_bindgen(js_name = canvasGlide)]
+pub fn canvas_glide(vx: f64, vy: f64, view: &[f64], content: &[f64], w: f64, h: f64) -> Vec<f64> {
+    let content = (content.len() == 4).then(|| rect(content));
+    canvas::Glide::new(point(vx, vy), camera(view), content, size(w, h))
+        .map(|g| {
+            vec![
+                g.velocity.x,
+                g.velocity.y,
+                g.duration,
+                g.distance.x,
+                g.distance.y,
+            ]
+        })
+        .unwrap_or_default()
+}
+
+#[wasm_bindgen(js_name = canvasGlideTravel)]
+pub fn canvas_glide_travel(vx: f64, vy: f64, t: f64) -> Vec<f64> {
+    let glide = canvas::Glide {
+        velocity: point(vx, vy),
+        duration: 0.0,
+        distance: canvas::Point::default(),
+    };
+    let at = glide.travel(t);
+    vec![at.x, at.y]
+}
+
+/// From, first control, second control, to.
+#[wasm_bindgen(js_name = edgeRoute)]
+pub fn edge_route(parent: &[f64], child: &[f64], bend: f64) -> Vec<f64> {
+    let c = canvas::edge_route(rect(parent), rect(child), bend);
+    [c.from, c.control1, c.control2, c.to]
+        .iter()
+        .flat_map(|p| [p.x, p.y])
+        .collect()
+}
+
+#[wasm_bindgen(js_name = treeRoute)]
+pub fn tree_route(parent: &[f64], child: &[f64]) -> Vec<f64> {
+    canvas::tree_route(rect(parent), rect(child))
+        .iter()
+        .flat_map(|p| [p.x, p.y])
+        .collect()
+}
+
+/// `[x, y, scale]`.
+#[wasm_bindgen(js_name = mapScale)]
+pub fn map_scale(area: &[f64], w: f64, h: f64, margin: f64) -> Vec<f64> {
+    cam(canvas::map_scale(rect(area), size(w, h), margin))
+}
+
+/// Windows as parallel lists: `topics` empty for none, `flags` 1 a terminal
+/// plus 2 exited, `cells` four numbers each.
+fn windows(
+    keys: Vec<String>,
+    topics: Vec<String>,
+    flags: &[u8],
+    cells: &[f64],
+) -> Vec<canvas::Window> {
+    keys.into_iter()
+        .zip(topics)
+        .enumerate()
+        .map(|(index, (key, topic))| canvas::Window {
+            key,
+            topic: (!topic.is_empty()).then_some(topic),
+            terminal: flags[index] & 1 != 0,
+            exited: flags[index] & 2 != 0,
+            cells: rect(&cells[index * 4..index * 4 + 4]),
+        })
+        .collect()
+}
+
+#[wasm_bindgen(js_name = pollOrder)]
+#[allow(clippy::too_many_arguments)]
+pub fn poll_order(
+    keys: Vec<String>,
+    topics: Vec<String>,
+    flags: &[u8],
+    cells: &[f64],
+    view: &[f64],
+    w: f64,
+    h: f64,
+    selected: Option<String>,
+    limit: u32,
+) -> Vec<String> {
+    let list = windows(keys, topics, flags, cells);
+    canvas::poll_order(
+        &list,
+        camera(view),
+        size(w, h),
+        selected.as_deref(),
+        limit as usize,
+    )
+}
+
+/// `[dx, dy]` in board points, or nothing.
+#[wasm_bindgen(js_name = canvasMovement)]
+#[allow(clippy::too_many_arguments)]
+pub fn canvas_movement(
+    old_keys: Vec<String>,
+    old_cells: &[f64],
+    new_keys: Vec<String>,
+    new_cells: &[f64],
+    view: &[f64],
+    w: f64,
+    h: f64,
+    selected: Option<String>,
+) -> Vec<f64> {
+    let list = |keys: Vec<String>, cells: &[f64]| {
+        let count = keys.len();
+        windows(keys, vec![String::new(); count], &vec![1; count], cells)
+    };
+    let (old, new) = (list(old_keys, old_cells), list(new_keys, new_cells));
+    canvas::movement(&old, &new, camera(view), size(w, h), selected.as_deref())
+        .map(|p| vec![p.x, p.y])
+        .unwrap_or_default()
+}
+
+#[wasm_bindgen(js_name = canvasBar)]
+pub fn canvas_bar(window_height: f64, zoom: f64) -> f64 {
+    canvas::bar(window_height, zoom)
+}
+
+#[wasm_bindgen(js_name = canvasRows)]
+pub fn canvas_rows(content: f64, columns: i32) -> i32 {
+    canvas::rows(content, columns as i64) as i32
+}
+
+#[wasm_bindgen(js_name = pictureZoom)]
+pub fn picture_zoom(zoom: f64) -> Option<f64> {
+    canvas::picture_zoom(zoom)
+}
+
+/// The new region, or nothing to keep the current one; `current` empty for none.
+#[wasm_bindgen(js_name = detailRegion)]
+pub fn detail_region(current: &[f64], visible: &[f64]) -> Vec<f64> {
+    let current = (current.len() == 4).then(|| rect(current));
+    canvas::detail_region(current, rect(visible))
+        .map(|r| vec![r.x, r.y, r.w, r.h])
+        .unwrap_or_default()
+}
+
+fn mark_points(flat: &[f64]) -> Vec<marks::MarkPoint> {
+    flat.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[x, y]| marks::MarkPoint { x: *x, y: *y })
+        .collect()
+}
+
+fn mark_rect(v: &[f64]) -> marks::MarkRect {
+    marks::MarkRect {
+        x: v[0],
+        y: v[1],
+        w: v[2],
+        h: v[3],
+    }
+}
+
+#[wasm_bindgen(js_name = markNoteLength)]
+pub fn mark_note_length(note: &str) -> u32 {
+    marks::note_length(note) as u32
+}
+
+#[wasm_bindgen(js_name = markFitted)]
+pub fn mark_fitted(note: &str) -> String {
+    marks::fitted(note).to_owned()
+}
+
+#[wasm_bindgen(js_name = markHasControl)]
+pub fn mark_has_control(note: &str) -> bool {
+    marks::has_control(note)
+}
+
+#[wasm_bindgen(js_name = markRectClamped)]
+pub fn mark_rect_clamped(rect: &[f64], minimum: f64) -> Vec<f64> {
+    let r = marks::rect_clamped(mark_rect(rect), minimum);
+    vec![r.x, r.y, r.w, r.h]
+}
+
+#[wasm_bindgen(js_name = markRectValid)]
+pub fn mark_rect_valid(rect: &[f64]) -> bool {
+    marks::rect_valid(mark_rect(rect))
+}
+
+#[wasm_bindgen(js_name = markStrokeValid)]
+pub fn mark_stroke_valid(width: f64, points: &[f64]) -> bool {
+    points.len().is_multiple_of(2) && marks::stroke_valid(width, &mark_points(points))
+}
+
+#[wasm_bindgen(js_name = markStrokeBounds)]
+pub fn mark_stroke_bounds(width: f64, points: &[f64], aspect: f64) -> Vec<f64> {
+    let r = marks::stroke_bounds(width, &mark_points(points), aspect);
+    vec![r.x, r.y, r.w, r.h]
+}
+
+#[wasm_bindgen(js_name = markStrokeWidth)]
+pub fn mark_stroke_width(width: f64) -> f64 {
+    marks::stroke_width(width)
+}
+
+#[wasm_bindgen(js_name = markStrokePoints)]
+pub fn mark_stroke_points(points: &[f64], aspect: f64) -> Vec<f64> {
+    marks::stroke_points(&mark_points(points), aspect)
+        .iter()
+        .flat_map(|p| [p.x, p.y])
+        .collect()
+}
+
+#[wasm_bindgen(js_name = markSimplify)]
+pub fn mark_simplify(points: &[f64], max: u32, aspect: f64) -> Vec<f64> {
+    marks::simplify(&mark_points(points), max as usize, aspect)
+        .iter()
+        .flat_map(|p| [p.x, p.y])
+        .collect()
+}
+
+#[wasm_bindgen(js_name = markTime)]
+pub fn mark_time(ms: f64) -> String {
+    marks::format_time(ms as i64)
+}
+
+#[wasm_bindgen(js_name = markDuration)]
+pub fn mark_duration(ms: f64) -> String {
+    marks::format_duration(ms as i64)
+}
+
+/// `at` alone is a frame, `start` and `end` a segment; `region` is `rect` or `stroke`.
+#[wasm_bindgen(js_name = markSummary)]
+pub fn mark_summary(
+    at: Option<f64>,
+    start: Option<f64>,
+    end: Option<f64>,
+    region: Option<String>,
+) -> String {
+    let time = match (at, start, end) {
+        (Some(at), _, _) => Some(marks::MarkTime::At(at as i64)),
+        (None, Some(start), Some(end)) => Some(marks::MarkTime::Segment(start as i64, end as i64)),
+        _ => None,
+    };
+    let region = match region.as_deref() {
+        Some("rect") => Some(marks::RegionKind::Rect),
+        Some("stroke") => Some(marks::RegionKind::Stroke),
+        _ => None,
+    };
+    marks::summary(time, region)
+}
+
+/// Each clip's seconds and bytes, in parallel.
+#[wasm_bindgen(js_name = markVoiceProblem)]
+pub fn mark_voice_problem(seconds: &[f64], bytes: &[f64], max_seconds: f64) -> Option<String> {
+    let clips: Vec<(i64, i64)> = seconds
+        .iter()
+        .zip(bytes)
+        .map(|(s, b)| (*s as i64, *b as i64))
+        .collect();
+    marks::voice_problem(&clips, max_seconds as i64)
+}
+
+#[wasm_bindgen(js_name = videoFrameLast)]
+pub fn video_frame_last(duration: f64, duration_ms: Option<f64>, fps: f64) -> f64 {
+    marks::frames::last(duration, duration_ms.map(|ms| ms as i64), fps)
+}
+
+#[wasm_bindgen(js_name = videoFrameIndex)]
+pub fn video_frame_index(seconds: f64, fps: f64) -> f64 {
+    marks::frames::index(seconds, fps) as f64
+}
+
+#[wasm_bindgen(js_name = videoFrameMiddle)]
+pub fn video_frame_middle(index: f64, fps: f64) -> f64 {
+    marks::frames::middle(index as i64, fps)
+}
+
+#[wasm_bindgen(js_name = videoFrameClamp)]
+pub fn video_frame_clamp(time: f64, duration: f64, duration_ms: Option<f64>, fps: f64) -> f64 {
+    marks::frames::clamp(time, duration, duration_ms.map(|ms| ms as i64), fps)
+}
+
+#[wasm_bindgen(js_name = videoFramePaused)]
+pub fn video_frame_paused(seconds: f64, duration: f64, duration_ms: Option<f64>, fps: f64) -> f64 {
+    marks::frames::paused(seconds, duration, duration_ms.map(|ms| ms as i64), fps)
+}
+
+#[wasm_bindgen(js_name = videoFramePlayStart)]
+pub fn video_frame_play_start(time: f64, duration: f64, duration_ms: Option<f64>, fps: f64) -> f64 {
+    marks::frames::play_start(time, duration, duration_ms.map(|ms| ms as i64), fps)
+}
+
+#[wasm_bindgen(js_name = videoFrameAttempts)]
+pub fn video_frame_attempts(time: f64, fps: f64, tries: u32) -> Vec<f64> {
+    marks::frames::attempts(time, fps, tries)
+}

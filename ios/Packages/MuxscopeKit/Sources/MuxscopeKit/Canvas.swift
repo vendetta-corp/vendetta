@@ -137,16 +137,9 @@ public struct Board: Equatable, Sendable {
         _ windows: [WireCanvasWindow], camera: CanvasCamera, viewport: CanvasSize, selected: String? = nil,
         limit: Int = screensPerPoll
     ) -> [String] {
-        let shown = camera.visible(viewport)
-        let middle = shown.mid
-        return windows.compactMap { window -> (topic: String, first: Bool, far: Double)? in
-            let rect = window.cells.points
-            guard let topic = window.topic, window.terminal, window.exited != true, rect.intersects(shown) else { return nil }
-            return (topic, window.key == selected, hypot(rect.mid.x - middle.x, rect.mid.y - middle.y))
-        }
-        .sorted { $0.first != $1.first ? $0.first : $0.far < $1.far }
-        .prefix(limit)
-        .map(\.topic)
+        canvasPollOrder(
+            windows: windows.map(\.kit), camera: camera.kit, viewport: viewport.kit, selected: selected,
+            limit: UInt32(max(0, limit)))
     }
 
     // MARK: Edges
@@ -322,9 +315,7 @@ public struct CanvasCamera: Equatable, Sendable {
 
     /// The camera that shows all of `content` centred in the viewport, never above `most`.
     public static func fit(_ content: CanvasRect, viewport: CanvasSize, padding: Double = 48, most: Double = 1) -> CanvasCamera {
-        let room = CanvasSize(w: max(1, viewport.w - 2 * padding), h: max(1, viewport.h - 2 * padding))
-        let zoom = clamp(min(most, room.w / max(1, content.w), room.h / max(1, content.h)))
-        return centre(on: content.mid, viewport: viewport, zoom: zoom)
+        CanvasCamera(cameraFit(content: content.kit, viewport: viewport.kit, padding: padding, most: most))
     }
 
     /// The camera at this zoom with a board point in the middle of the viewport.
@@ -376,19 +367,13 @@ public struct CanvasCamera: Equatable, Sendable {
     /// across, and down when it fits, else with its top at the top, to read on
     /// by panning.
     public static func reading(_ rect: CanvasRect, in area: CanvasRect) -> CanvasCamera {
-        let width = min(area.w - 2 * readingMargin, CanvasLayout.readingWidth * readingMost)
-        let zoom = clamp(max(1, width) / max(1, rect.w))
-        let y =
-            rect.h * zoom <= area.h - 2 * readingMargin
-            ? area.mid.y - rect.mid.y * zoom : area.y + readingMargin - rect.y * zoom
-        return CanvasCamera(x: area.mid.x - rect.mid.x * zoom, y: y, zoom: zoom)
+        CanvasCamera(cameraReading(rect: rect.kit, area: area.kit, widest: CanvasLayout.readingWidth * readingMost))
     }
 
     /// This camera's zoom times `factor`, clamped, with the board point `kept`
     /// at the viewport point `at`: as a double tap zooms where the finger is.
     public func zoomed(by factor: Double, keeping kept: CanvasPoint, at point: CanvasPoint) -> CanvasCamera {
-        let next = Self.clamp(zoom * factor)
-        return CanvasCamera(x: point.x - kept.x * next, y: point.y - kept.y * next, zoom: next)
+        CanvasCamera(cameraZoomedBy(camera: kit, factor: factor, kept: kept.kit, at: point.kit))
     }
 
     /// Whether it is as close as the board goes.
@@ -402,22 +387,9 @@ public struct CanvasCamera: Equatable, Sendable {
     /// nothing in view moved, or only places changed, as by the owner's own
     /// moves, which nothing moves back.
     public func movement(from old: Board, to new: Board, viewport: CanvasSize, selected: String?) -> CanvasPoint? {
-        let heights = { (board: Board) in Dictionary(board.windows.map { ($0.key, $0.h) }, uniquingKeysWith: { a, _ in a }) }
-        guard heights(old) != heights(new) else { return nil }
-        let view = visible(viewport)
-        let middle = view.mid
-        // How far the view's middle is from a window: none from one under it.
-        let distance = { (rect: CanvasRect) in
-            hypot(max(rect.x - middle.x, 0, middle.x - rect.maxX), max(rect.y - middle.y, 0, middle.y - rect.maxY))
-        }
-        let shown = old.windows.filter { new.cells($0.key) != nil && $0.cells.points.intersects(view) }
-        guard
-            let anchor = shown.first(where: { $0.key == selected })
-                ?? shown.min(by: { distance($0.cells.points) < distance($1.cells.points) }),
-            let moved = new.cells(anchor.key)?.points
-        else { return nil }
-        let was = anchor.cells.points
-        return moved.x == was.x && moved.y == was.y ? nil : CanvasPoint(x: moved.x - was.x, y: moved.y - was.y)
+        canvasMovement(
+            old: old.windows.map(\.kit), new: new.windows.map(\.kit), camera: kit, viewport: viewport.kit, selected: selected
+        ).map(CanvasPoint.init)
     }
 
     /// This camera moved with the board's content, so what moved by
@@ -431,20 +403,12 @@ public struct CanvasCamera: Equatable, Sendable {
     /// point under `anchor` goes straight from where it was to where it
     /// lands, so a zoom about a point keeps that point still.
     public static func between(_ from: CanvasCamera, _ to: CanvasCamera, anchor: CanvasPoint, progress: Double) -> CanvasCamera {
-        let t = min(1, max(0, progress))
-        if t >= 1 { return to }
-        let zoom = from.zoom * pow(to.zoom / from.zoom, t)
-        let start = from.toBoard(anchor)
-        let end = to.toBoard(anchor)
-        let kept = CanvasPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-        return CanvasCamera(x: anchor.x - kept.x * zoom, y: anchor.y - kept.y * zoom, zoom: zoom)
+        progress >= 1 ? to : CanvasCamera(cameraBetween(from: from.kit, to: to.kit, anchor: anchor.kit, progress: progress))
     }
 
     /// How far apart the board's dots are on screen: a cell multiple that never gets too dense.
     public static func dotSpacing(_ zoom: Double) -> Double {
-        var spacing = Board.cellWidth * 3 * zoom
-        while spacing < 14 { spacing *= 2 }
-        return spacing
+        canvasDotSpacing(zoom: zoom)
     }
 }
 
@@ -473,64 +437,16 @@ public struct CanvasGlide: Equatable, Sendable {
     /// with `camera` showing `content` (board points) in `viewport`; none
     /// when it would not move.
     public init?(velocity: CanvasPoint, camera: CanvasCamera, content: CanvasRect?, viewport: CanvasSize) {
-        let room = content.map { Self.room(for: camera, content: $0, viewport: viewport) }
-        let x = Self.axis(velocity.x, room: room.map { velocity.x > 0 ? $0.right : $0.left })
-        let y = Self.axis(velocity.y, room: room.map { velocity.y > 0 ? $0.down : $0.up })
-        guard x.speed != 0 || y.speed != 0 else { return nil }
-        self.velocity = CanvasPoint(x: x.speed, y: y.speed)
-        duration = max(x.duration, y.duration)
-        distance = CanvasPoint(x: Self.travel(x.speed, at: x.duration), y: Self.travel(y.speed, at: y.duration))
+        guard let glide = canvasGlide(velocity: velocity.kit, camera: camera.kit, content: content?.kit, viewport: viewport.kit)
+        else { return nil }
+        self.velocity = CanvasPoint(glide.velocity)
+        duration = glide.duration
+        distance = CanvasPoint(glide.distance)
     }
-
-    /// The speed lost each second, as an exponent: a scroll view's 0.998 a millisecond.
-    static let decay = -log(rate) * 1000
 
     /// How far it has gone `t` seconds after letting go.
     public func travel(at t: Double) -> CanvasPoint {
-        let t = max(0, t)
-        return CanvasPoint(
-            x: Self.travel(velocity.x, at: min(t, Self.duration(velocity.x))),
-            y: Self.travel(velocity.y, at: min(t, Self.duration(velocity.y))))
-    }
-
-    /// Distance after `t` seconds from speed `v`, slowing exponentially.
-    private static func travel(_ v: Double, at t: Double) -> Double {
-        v / decay * (1 - exp(-decay * t))
-    }
-
-    /// Seconds until speed `v` slows to the least.
-    private static func duration(_ v: Double) -> Double {
-        abs(v) > leastSpeed ? log(abs(v) / leastSpeed) / decay : 0
-    }
-
-    /// One direction's starting speed and length, slowed from the start to
-    /// stop smoothly at the edge of `room` when it would otherwise go past it.
-    private static func axis(_ v: Double, room: Double?) -> (speed: Double, duration: Double) {
-        guard abs(v) > leastSpeed else { return (0, 0) }
-        // As far as it goes before slowing to the least speed.
-        var speed = abs(v)
-        if let room {
-            let most = max(0, room) * decay + leastSpeed
-            speed = min(speed, most)
-        }
-        guard speed > leastSpeed + 1e-9 else { return (0, 0) }
-        let signed = v < 0 ? -speed : speed
-        return (signed, duration(signed))
-    }
-
-    /// How far the camera may move each way before the content (board
-    /// points) fills less than `kept` of the view across or down, or, when it
-    /// is smaller than that, before any of it leaves the view. Never less than
-    /// nothing: content already past that moves no farther out.
-    static func room(for camera: CanvasCamera, content: CanvasRect, viewport: CanvasSize) -> (
-        left: Double, right: Double, up: Double, down: Double
-    ) {
-        let shown = camera.toScreen(content)
-        let across = min(shown.w, viewport.w * kept)
-        let down = min(shown.h, viewport.h * kept)
-        return (
-            left: max(0, shown.maxX - across), right: max(0, viewport.w - across - shown.x),
-            up: max(0, shown.maxY - down), down: max(0, viewport.h - down - shown.y))
+        CanvasPoint(canvasGlideTravel(velocity: velocity.kit, t: t))
     }
 }
 
@@ -590,14 +506,8 @@ public struct TreeLine: Equatable, Sendable, Identifiable {
         self.parent = parent.project
         self.child = child.project
         color = parent.color
-        let from = parent.cells.points
-        let to = child.cells.points
         // Halfway from the parent's bottom to the child's top, wherever the child is.
-        let middle = from.maxY + (to.y - from.maxY) / 2
-        points = [
-            CanvasPoint(x: from.mid.x, y: from.maxY), CanvasPoint(x: from.mid.x, y: middle),
-            CanvasPoint(x: to.mid.x, y: middle), CanvasPoint(x: to.mid.x, y: to.y),
-        ]
+        points = canvasTreeRoute(parent: parent.cells.points.kit, child: child.cells.points.kit).map(CanvasPoint.init)
     }
 }
 
@@ -695,20 +605,11 @@ public struct EdgeRoute: Equatable, Sendable {
     /// line never doubles back over either window. Rectangles in any one unit;
     /// `bend` is the least a curve leaves its end straight, in that unit.
     public init(parent: CanvasRect, child: CanvasRect, bend least: Double = 48) {
-        if child.y >= parent.maxY {
-            from = CanvasPoint(x: parent.mid.x, y: parent.maxY)
-            to = CanvasPoint(x: child.mid.x, y: child.y)
-            let bend = max(least, (to.y - from.y) / 2)
-            control1 = CanvasPoint(x: from.x, y: from.y + bend)
-            control2 = CanvasPoint(x: to.x, y: to.y - bend)
-        } else {
-            let right = child.mid.x >= parent.mid.x
-            from = CanvasPoint(x: right ? parent.maxX : parent.x, y: parent.mid.y)
-            to = CanvasPoint(x: right ? child.x : child.maxX, y: child.mid.y)
-            let bend = (right ? 1 : -1) * max(least, abs(to.x - from.x) / 2)
-            control1 = CanvasPoint(x: from.x + bend, y: from.y)
-            control2 = CanvasPoint(x: to.x - bend, y: to.y)
-        }
+        let curve = canvasEdgeRoute(parent: parent.kit, child: child.kit, bend: least)
+        from = CanvasPoint(curve.from)
+        control1 = CanvasPoint(curve.control1)
+        control2 = CanvasPoint(curve.control2)
+        to = CanvasPoint(curve.to)
     }
 }
 
@@ -783,9 +684,8 @@ public struct MapScale: Equatable, Sendable {
     public var y: Double
 
     public init(fitting area: CanvasRect, in size: CanvasSize, margin: Double = 8) {
-        scale = min((size.w - 2 * margin) / max(1, area.w), (size.h - 2 * margin) / max(1, area.h))
-        x = size.w / 2 - area.mid.x * scale
-        y = size.h / 2 - area.mid.y * scale
+        let fitted = canvasMapScale(area: area.kit, size: size.kit, margin: margin)
+        (scale, x, y) = (fitted.zoom, fitted.x, fitted.y)
     }
 
     /// The board point under a minimap point.
@@ -811,7 +711,7 @@ public enum CanvasLayout {
 
     /// A window's title bar height on screen.
     public static func bar(windowHeight: Double, zoom: Double) -> Double {
-        min(max(barHeight * zoom, leastBar), windowHeight * mostBarShare)
+        canvasBar(windowHeight: windowHeight, zoom: zoom)
     }
 
     /// A frame header's scale on screen: its size at full zoom, never below 0.65 of it.
@@ -854,8 +754,7 @@ extension CanvasLayout {
     /// out `content` points tall at the reading width and drawn across the
     /// window's 80 columns, rounded up to whole rows.
     public static func rows(content: Double, columns: Int = 80) -> Int {
-        let points = barHeight + max(0, content) * Double(columns) * Board.cellWidth / readingWidth
-        return min(mostRows, max(leastRows, Int((points / Board.cellHeight).rounded(.up))))
+        Int(canvasRows(content: content, columns: Int64(columns)))
     }
 
     /// The least width on screen at which a window's text is drawn to be read; smaller, its rows are bars.
@@ -872,8 +771,7 @@ extension CanvasLayout {
     /// for the board seen whole, else the close one, so a picture is only ever
     /// drawn smaller, never enlarged; none above the most, where windows are drawn live.
     public static func pictureZoom(_ zoom: Double) -> Double? {
-        guard zoom > 0, zoom <= mostPictureZoom else { return nil }
-        return zoom <= farPictureZoom ? farPictureZoom : mostPictureZoom
+        canvasPictureZoom(zoom: zoom)
     }
 
     /// Whether a window's text is drawn to be read: wide enough on screen at
@@ -887,8 +785,7 @@ extension CanvasLayout {
     /// around it, kept while the view stays inside it and is not far smaller,
     /// so a pan redraws only as it nears the edge. Nil keeps the current one.
     public static func detailRegion(current: CanvasRect?, visible: CanvasRect) -> CanvasRect? {
-        if let current, current.contains(visible), current.w * current.h <= 16 * visible.w * visible.h { return nil }
-        return visible.expanded(by: detailMargin)
+        canvasDetailRegion(current: current?.kit, visible: visible.kit).map(CanvasRect.init)
     }
 
     /// The window a press at this point is on, title bar, menu, or screen;
@@ -915,4 +812,29 @@ public enum CanvasHit: Equatable, Sendable {
     /// A note, by key: a tap opens its schedule, dragging it moves it.
     case note(String)
     case board
+}
+
+// MARK: The shared Rust kit's records
+
+extension CanvasPoint {
+    var kit: KitPoint { KitPoint(x: x, y: y) }
+    init(_ point: KitPoint) { self.init(x: point.x, y: point.y) }
+}
+
+extension CanvasSize {
+    var kit: KitPoint { KitPoint(x: w, y: h) }
+}
+
+extension CanvasRect {
+    var kit: KitRect { KitRect(x: x, y: y, w: w, h: h) }
+    init(_ rect: KitRect) { self.init(x: rect.x, y: rect.y, w: rect.w, h: rect.h) }
+}
+
+extension CanvasCamera {
+    var kit: KitCamera { KitCamera(x: x, y: y, zoom: zoom) }
+    init(_ camera: KitCamera) { self.init(x: camera.x, y: camera.y, zoom: camera.zoom) }
+}
+
+extension WireCanvasWindow {
+    var kit: KitWindow { KitWindow(key: key, topic: topic, terminal: terminal, exited: exited == true, cells: cells.kit) }
 }

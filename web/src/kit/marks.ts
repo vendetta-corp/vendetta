@@ -2,6 +2,7 @@
 // their numbering across one reply, the pictures that show them, and every
 // check Muxscope makes before it takes them (plugins/messaging/src/marks.rs).
 import type { Blob, Message } from "./models";
+import * as kit from "./rust";
 import type * as Wire from "./wire";
 
 // MARK: Places and times
@@ -73,8 +74,6 @@ export const MAX_VOICE_BYTES = 16 * 1024 * 1024;
 export const MAX_CLIPS = 21;
 /** A drawn highlight's width. */
 export const STROKE_WIDTH = 0.035;
-/** Muxscope's own slack on a rectangle's far edges. */
-const EPSILON = 1e-6;
 
 export const isImage = (blob: Pick<Blob, "mime">) => blob.mime.startsWith("image/");
 export const isVideo = (blob: Pick<Blob, "mime">) => blob.mime.startsWith("video/");
@@ -87,49 +86,39 @@ export const isGone = (blob: Pick<Blob, "size">) => blob.size === 0;
 
 /** A note's length as Muxscope counts it: Unicode scalars, not characters. */
 export function noteLength(note: string): number {
-  let count = 0;
-  for (const _ of note) count++;
-  return count;
+  return kit.markNoteLength(note);
 }
 
 /** A note cut to what Muxscope takes, by scalars. */
 export function fitted(note: string): string {
-  if (noteLength(note) <= MAX_NOTE) return note;
-  return [...note].slice(0, MAX_NOTE).join("");
+  return kit.markFitted(note);
 }
 
 /** As Muxscope refuses them: control characters (category Cc) but newline. Joiners and other format characters are fine. */
 export function hasControl(note: string): boolean {
-  for (const ch of note) {
-    const code = ch.codePointAt(0)!;
-    if (ch !== "\n" && (code <= 0x1f || (code >= 0x7f && code <= 0x9f))) return true;
-  }
-  return false;
+  return kit.markHasControl(note);
 }
-
-const clamp01 = (value: number) => Math.min(Math.max(value, 0), 1);
 
 /** Kept inside the picture and at least `minimum` a side. */
 export function clampRect(rect: MarkRect, minimum = 0.01): MarkRect {
-  const w = Math.min(Math.max(rect.w, minimum), 1);
-  const h = Math.min(Math.max(rect.h, minimum), 1);
-  return { x: Math.min(Math.max(rect.x, 0), 1 - w), y: Math.min(Math.max(rect.y, 0), 1 - h), w, h };
+  return rectOf(kit.markRectClamped(flatRect(rect), minimum));
+}
+
+const flatRect = (rect: MarkRect) => new Float64Array([rect.x, rect.y, rect.w, rect.h]);
+const rectOf = ([x, y, w, h]: Float64Array): MarkRect => ({ x, y, w, h });
+const flatPoints = (points: [number, number][]) => new Float64Array(points.flat());
+function pointsOf(flat: Float64Array): [number, number][] {
+  const points: [number, number][] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) points.push([flat[i], flat[i + 1]]);
+  return points;
 }
 
 export function rectValid(rect: MarkRect): boolean {
-  const finite = [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite);
-  return finite && rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0 && rect.x + rect.w <= 1 + EPSILON && rect.y + rect.h <= 1 + EPSILON;
+  return kit.markRectValid(flatRect(rect));
 }
 
 export function strokeValid(stroke: MarkStroke): boolean {
-  return (
-    Number.isFinite(stroke.width) &&
-    stroke.width > 0 &&
-    stroke.width <= MAX_STROKE_WIDTH &&
-    stroke.points.length >= 2 &&
-    stroke.points.length <= MAX_POINTS &&
-    stroke.points.every((p) => p.length === 2 && p.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))
-  );
+  return stroke.points.every((p) => p.length === 2) && kit.markStrokeValid(stroke.width, flatPoints(stroke.points));
 }
 
 export function regionValid(region: MarkRegion): boolean {
@@ -138,23 +127,7 @@ export function regionValid(region: MarkRegion): boolean {
 
 /** A stroke's points' bounds, widened by half its width (in the picture's height units through `aspect`, width over height), within the picture. */
 export function strokeBounds(stroke: MarkStroke, aspect = 1): MarkRect {
-  const first = stroke.points[0];
-  if (!first) return { x: 0, y: 0, w: 0, h: 0 };
-  let [minX, minY] = first;
-  let [maxX, maxY] = first;
-  for (const [x, y] of stroke.points) {
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x);
-    maxY = Math.max(maxY, y);
-  }
-  const half = stroke.width / 2;
-  const halfY = half * aspect;
-  const x0 = Math.max(0, minX - half);
-  const y0 = Math.max(0, minY - halfY);
-  const x1 = Math.min(1, maxX + half);
-  const y1 = Math.min(1, maxY + halfY);
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  return rectOf(kit.markStrokeBounds(stroke.width, flatPoints(stroke.points), aspect));
 }
 
 export function regionBounds(region: MarkRegion, aspect = 1): MarkRect {
@@ -168,97 +141,33 @@ export function frameMs(time: MarkTime): number {
 
 // MARK: Strokes
 
-function distance(p: [number, number], a: [number, number], b: [number, number], aspect: number): number {
-  // In picture-width units: y scaled by height over width.
-  const [px, py, ax, ay, bx, by] = [p[0], p[1] / aspect, a[0], a[1] / aspect, b[0], b[1] / aspect];
-  const [dx, dy] = [bx - ax, by - ay];
-  const length = dx * dx + dy * dy;
-  const t = length === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length));
-  const [cx, cy] = [ax + t * dx - px, ay + t * dy - py];
-  return Math.sqrt(cx * cx + cy * cy);
-}
-
-function rdp(points: [number, number][], tolerance: number, aspect: number): [number, number][] {
-  if (points.length <= 2) return points;
-  const keep = points.map(() => false);
-  keep[0] = true;
-  keep[points.length - 1] = true;
-  const stack: [number, number][] = [[0, points.length - 1]];
-  while (stack.length) {
-    const [start, end] = stack.pop()!;
-    if (end <= start + 1) continue;
-    let farthest = start;
-    let far = 0;
-    for (let index = start + 1; index < end; index++) {
-      const d = distance(points[index], points[start], points[end], aspect);
-      if (d > far) {
-        far = d;
-        farthest = index;
-      }
-    }
-    if (far > tolerance) {
-      keep[farthest] = true;
-      stack.push([start, farthest], [farthest, end]);
-    }
-  }
-  return points.filter((_, index) => keep[index]);
-}
-
 /** Ramer–Douglas–Peucker with a growing tolerance until at most `max` points remain, then even sampling. */
 export function simplify(input: [number, number][], max = MAX_POINTS, aspect = 1): [number, number][] {
-  const points: [number, number][] = [];
-  for (const p of input) {
-    const last = points.at(-1);
-    if (!last || last[0] !== p[0] || last[1] !== p[1]) points.push(p);
-  }
-  if (points.length === 1) points.push(points[0]);
-  if (points.length <= max) return points;
-  let tolerance = 0.002;
-  let result = points;
-  for (let i = 0; i < 12; i++) {
-    result = rdp(points, tolerance, aspect);
-    if (result.length <= max) return result;
-    tolerance *= 1.8;
-  }
-  const step = (result.length - 1) / (max - 1);
-  return Array.from({ length: max }, (_, i) => result[Math.round(i * step)]);
+  return pointsOf(kit.markSimplify(flatPoints(input), Math.max(2, max), aspect));
 }
 
 /** As sent: points inside the picture, at most 64 of them, the width within bounds. */
 export function simplified(stroke: MarkStroke, aspect = 1): MarkStroke {
-  return {
-    width: Math.min(Math.max(stroke.width, 0.001), MAX_STROKE_WIDTH),
-    points: simplify(stroke.points.map(([x, y]) => [clamp01(x), clamp01(y)] as [number, number]), MAX_POINTS, aspect),
-  };
+  return { width: kit.markStrokeWidth(stroke.width), points: pointsOf(kit.markStrokePoints(flatPoints(stroke.points), aspect)) };
 }
 
 // MARK: Reading
 
 /** `0:03.2`, `1:02:03.5`: tenths are enough to read. */
 export function markTime(ms: number): string {
-  const tenths = Math.floor(Math.max(0, ms) / 100);
-  const seconds = Math.floor(tenths / 10);
-  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const base = h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-  return `${base}.${tenths % 10}`;
+  return kit.markTime(ms);
 }
 
 /** `0:42`: a length. */
 export function markDuration(ms: number): string {
-  const seconds = Math.round(Math.max(0, ms) / 1000);
-  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  return kit.markDuration(ms);
 }
 
 /** How a mark reads in a list: its time, if any, and kind. */
 export function markSummary(mark: Pick<DraftMark, "time" | "region">): string {
-  const parts: string[] = [];
-  if (mark.time) parts.push("at" in mark.time ? markTime(mark.time.at) : `${markTime(mark.time.start)}–${markTime(mark.time.end)}`);
-  if (mark.region) parts.push("rect" in mark.region ? "Area" : "Highlight");
-  else if (mark.time) parts.push("at" in mark.time ? "Frame" : "Segment");
-  return parts.filter(Boolean).join(" · ");
+  const time = mark.time;
+  const region = mark.region ? ("rect" in mark.region ? "rect" : "stroke") : undefined;
+  return time && "at" in time ? kit.markSummary(time.at, undefined, undefined, region) : kit.markSummary(undefined, time?.start, time?.end, region);
 }
 
 // MARK: The wire
@@ -426,13 +335,7 @@ export function voiceSecondsLeft(draft: MarkDraft, maxSeconds: number, replacing
 /** Why its recordings can't go together, else undefined. */
 export function voiceProblem(draft: MarkDraft, maxSeconds = MAX_VOICE_SECONDS): string | undefined {
   const clips = draftClips(draft);
-  if (clips.length > MAX_CLIPS) return `At most ${MAX_CLIPS} recordings in one send.`;
-  const seconds = clips.reduce((sum, c) => sum + (c.duration ?? 0), 0);
-  if (seconds > maxSeconds) {
-    return `The recordings come to ${markDuration(seconds * 1000)}; one send takes at most ${markDuration(maxSeconds * 1000)}. Shorten or delete some.`;
-  }
-  if (clips.reduce((sum, c) => sum + c.size, 0) > MAX_VOICE_BYTES) return "The recordings are larger than one send takes. Shorten or delete some.";
-  return undefined;
+  return kit.markVoiceProblem(new Float64Array(clips.map((c) => c.duration ?? 0)), new Float64Array(clips.map((c) => c.size)), maxSeconds);
 }
 
 /** One picture sent with marks: a photo, or one video frame, and the numbers it shows. */
@@ -564,32 +467,16 @@ export function sentText(send: Pick<MarkSend, "text" | "replyVoice">): string {
 
 /** Where frames can be marked: an exact frame at the very end usually can't be read, so times stop one frame before it. */
 export const VideoFrames = {
-  last(duration: number, durationMs: number | undefined, fps: number): number {
-    const known = [duration > 0 ? duration : undefined, durationMs !== undefined ? durationMs / 1000 : undefined].filter((v): v is number => v !== undefined);
-    if (!known.length) return 0;
-    return Math.max(0, Math.min(...known) - 0.5 / Math.max(fps, 1));
-  },
+  last: (duration: number, durationMs: number | undefined, fps: number): number => kit.videoFrameLast(duration, durationMs, fps),
   /** Halfway through frame `index`, clear of rounding at its edges. */
-  middle(index: number, fps: number): number {
-    return (index + 0.5) / Math.max(fps, 1);
-  },
+  middle: (index: number, fps: number): number => kit.videoFrameMiddle(index, fps),
   /** The frame showing at `seconds`. */
-  index(seconds: number, fps: number): number {
-    return Math.floor(Math.max(0, seconds) * Math.max(fps, 1) + 1e-6);
-  },
-  clamp(time: number, duration: number, durationMs: number | undefined, fps: number): number {
-    return Math.min(Math.max(0, time), VideoFrames.last(duration, durationMs, fps));
-  },
+  index: (seconds: number, fps: number): number => kit.videoFrameIndex(seconds, fps),
+  clamp: (time: number, duration: number, durationMs: number | undefined, fps: number): number => kit.videoFrameClamp(time, duration, durationMs, fps),
   /** Where a video paused while playing stands: the frame showing, within the frames that can be marked. */
-  paused(seconds: number, duration: number, durationMs: number | undefined, fps: number): number {
-    return VideoFrames.clamp(VideoFrames.middle(VideoFrames.index(seconds, fps), fps), duration, durationMs, fps);
-  },
+  paused: (seconds: number, duration: number, durationMs: number | undefined, fps: number): number => kit.videoFramePaused(seconds, duration, durationMs, fps),
   /** Where Play starts: where the owner stands, or from the start once on the last frame. */
-  playStart(time: number, duration: number, durationMs: number | undefined, fps: number): number {
-    const end = VideoFrames.last(duration, durationMs, fps);
-    if (end <= 0) return Math.max(0, time);
-    return time >= end - 0.5 / Math.max(fps, 1) ? 0 : Math.max(0, time);
-  },
+  playStart: (time: number, duration: number, durationMs: number | undefined, fps: number): number => kit.videoFramePlayStart(time, duration, durationMs, fps),
 };
 
 // MARK: One reply's media
