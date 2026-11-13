@@ -43,10 +43,7 @@ and use the existing durable interrupt path; never terminate or approve.
 Text, voice, and photo prompts use normal submission while idle, ready, or
 running, never a separate automatic interrupt. Preserve question, approval,
 identity, ambiguity, and uncertain-delivery guards through final submission.
-Input refused because a question is open shows the question's card again.
-A chat whose agent's listed state changes, or lists a question it has not
-shown, syncs at the next tick, ahead of the rotation; a question another step
-saw first is still shown by the chat.
+Refusals for an open question show its card; state changes sync at once.
 
 ### Deletion and stop
 
