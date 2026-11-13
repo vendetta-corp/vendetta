@@ -89,10 +89,10 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
   const filled = !!text.trim() || attachments.length > 0;
-  // Photos and voice go with a new agent's first message, but never a manager's or one that opens in a terminal.
+  // Photos, files, and voice go with a new agent's first message, never a manager's request.
   const admin = useApp((s) => s.state.admin);
   const place = inMachine ? "machine" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
-  const takesFiles = !managing && place !== "terminal";
+  const takesFiles = !managing;
   const filesRefused = attachments.length > 0 && !takesFiles;
   const canStart = filled && !!project && !problem && busy === null && !started && !filesRefused;
 
@@ -234,16 +234,15 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
         {busy === "start" && text.trim() && !managing && <p className="muted small new-chat__starting">It gets your message once it is ready.</p>}
         {/* Where it starts, as New agent always said; Simple leaves it out. */}
         {!simple && <p className="muted small new-chat__place">{launchNote(place, managing)}</p>}
-        {filesRefused && (
-          <p className="muted small new-chat__refused">{managing ? "A manager’s request is text alone: send attachments To Master, or remove them." : "This project’s agents open in a terminal and take no attachments: send them To Master, or remove them."}</p>
-        )}
+        {filesRefused && <p className="muted small new-chat__refused">A manager’s request is text alone: send attachments To Master, or remove them.</p>}
         {error && (
           <p className="new-chat__error" role="alert">
             {error}
           </p>
         )}
         <footer className="new-chat__foot">
-          <Button variant="ghost" label="Attach" icon={<Plus size={20} />} onClick={attachMenu.fromButton} disabled={recording} />
+          {/* A manager's request is text alone, as on iOS. */}
+          {takesFiles && <Button variant="ghost" label="Attach" icon={<Plus size={20} />} onClick={attachMenu.fromButton} disabled={recording} />}
           {!simple && (
             <div className="new-chat__chips" role="group" aria-label="Agent">
               <button type="button" className="q-chip new-chat__chip" onClick={providerMenu.fromButton} aria-label={`Provider: ${providerLabel}`} aria-haspopup="menu">

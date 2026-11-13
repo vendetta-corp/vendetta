@@ -125,9 +125,9 @@ test("opened from a project, it starts there; a manager takes the text as its re
   await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project: "homelab", manager: true, task: "Upgrade the cluster" })]);
 });
 
-test("photos go with the first message to an agent in a machine, and To Master anywhere", async ({ page }) => {
-  // The admin's own projects open their agents in a terminal.
-  await open(page, "", ["/features?admin=true", "/sharing?on"]);
+test("photos and files go with an agent's first message, an admin's project too; a manager's request is text alone", async ({ page }) => {
+  // The admin's own projects open their agents in the project's Agents window.
+  await open(page, "", ["/features?admin=true"]);
   await newChat(page, false);
   const field = screen(page).getByRole("textbox", { name: "First message" });
   await field.fill("Crop these");
@@ -139,21 +139,30 @@ test("photos go with the first message to an agent in a machine, and To Master a
     const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/png"));
     const dt = new DataTransfer();
     dt.items.add(new File([blob], "shot.png", { type: "image/png" }));
+    dt.items.add(new File(["# Notes"], "notes.md", { type: "text/markdown" }));
     document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
   });
-  await expect(screen(page).locator(".tray img")).toHaveCount(1);
-  // An agent that opens in a terminal takes no photos: Start waits, and says where they can go.
+  await expect(screen(page).locator(".tray__item")).toHaveCount(2);
+  await expect(screen(page).getByText("New agents open in the project’s Agents window.", { exact: false })).toBeVisible();
+  // A manager takes no attachments: no Attach, and Start waits with what to do instead.
+  await screen(page).getByRole("button", { name: "Type: Agent" }).click();
+  await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
+  await expect(screen(page).getByRole("button", { name: "Attach" })).toHaveCount(0);
   await expect(screen(page).getByRole("button", { name: "Start in muxscope" })).toBeDisabled();
-  await expect(screen(page).locator(".new-chat__refused")).toContainText("send them To Master");
-  await shot(page, "new-chat-photos-refused");
-  // A machine's agent takes them with the first message, sent in one request.
-  const projectButton = screen(page).getByRole("button", { name: /^Project: / });
-  await projectButton.click();
-  await screen(page).getByRole("textbox", { name: "Find a project" }).fill("groceries");
-  await screen(page).getByRole("option", { name: /^groceries/ }).click();
-  await screen(page).getByRole("button", { name: "Start in groceries" }).click();
+  await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager’s request is text alone: send attachments To Master, or remove them.");
+  await shot(page, "new-chat-manager-attachments");
+  // An agent takes them, in the one create request.
+  await screen(page).getByRole("button", { name: "Type: Manager" }).click();
+  await page.getByRole("menuitemradio", { name: /^Agent/ }).click();
+  await expect(screen(page).getByRole("button", { name: "Attach" })).toBeVisible();
+  await expect(screen(page).locator(".new-chat__refused")).toHaveCount(0);
+  await screen(page).getByRole("button", { name: "Start in muxscope" }).click();
   await expect(screen(page)).toHaveCount(0, { timeout: 10_000 });
   const [launch] = await launches();
-  expect(launch).toMatchObject({ project: "groceries", prompt: "Crop these", attachments: [expect.objectContaining({ kind: "photo", file_name: "shot.png" })] });
+  expect(launch).toMatchObject({
+    project: "muxscope",
+    prompt: "Crop these",
+    attachments: [expect.objectContaining({ kind: "photo", file_name: "shot.png" }), expect.objectContaining({ kind: "document", file_name: "notes.md" })],
+  });
   await expect.poll(sentPhotos).toEqual([expect.objectContaining({ text: "Crop these" })]);
 });
