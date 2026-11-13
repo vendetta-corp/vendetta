@@ -19,6 +19,7 @@
   flex: none;
 }
 .dash-top h1 {
+  flex: none;
   font-size: var(--text-xl);
   font-weight: 600;
   line-height: 1.2;
@@ -580,6 +581,7 @@
 .dash.is-phone .dash-search {
   width: auto;
   flex: 1;
+  min-width: 0;
 }
 .dash-tabs {
   position: relative;
