@@ -125,7 +125,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
-paths = ["src/codex.rs", "src/providers/**", "src/hooks.rs"]
+paths = ["src/codex.rs", "src/providers/**", "src/hooks.rs", "src/listing.rs"]
 before = ["release"]
 
 [[test]]
