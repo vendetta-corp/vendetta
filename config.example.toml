@@ -320,10 +320,17 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # notes and dictation), and the voice the app reads replies in. provider picks the
 # adapter; the other keys are its own. Nothing is retried; audio and text are never stored.
 # [plugins.speech.transcription]
-# provider = "chatgpt" # ChatGPT subscription (Codex's dictation endpoint), never the paid API
-# token = { command = ["omp", "token", "openai-codex", "--account", "1"] } # read per recording
+# provider = "command" # Reads one 16-bit mono WAV on stdin, prints the transcript.
+# command = ["/path/to/transcribe"] # MUXSCOPE_TRANSCRIPTION_LANGUAGE carries language.
 # language = "en" # Omit for automatic language detection.
 # timeout_seconds = 60 # 1–300, for each part of about two minutes; a recording has 600 s in all.
+#
+# provider = "elevenlabs"
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+# model = "scribe_v2"
+#
+# provider = "chatgpt" # ChatGPT subscription (Codex's dictation endpoint), never the paid API
+# token = { command = ["omp", "token", "openai-codex"] } # read per recording
 #
 # provider = "codex-lb"
 # endpoint = "http://127.0.0.1:2455/backend-api/transcribe"
@@ -331,16 +338,13 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # prompt = "Muxscope, tmux, Hyprland" # Optional vocabulary hint.
 # allow_remote = false # A remote HTTPS proxy receives your recordings and key.
 #
-# provider = "elevenlabs"
-# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
-# model = "scribe_v2"
-#
-# provider = "command" # Reads one 16-bit mono WAV on stdin, prints the transcript.
-# command = ["/path/to/transcribe"] # MUXSCOPE_TRANSCRIPTION_LANGUAGE carries language.
-#
 # Listen and voice mode in the app read replies with this voice; without it the
 # app uses the phone's own voice. The key is read on each use.
 # [plugins.speech.narration]
+# provider = "command" # Such as Piper: each piece's text on stdin, MP3 to stdout or {output}.
+# command = ["/path/to/speak", "{output}"]
+# timeout_seconds = 60 # 5–300, for each piece; at most 16 MiB of audio.
+#
 # provider = "elevenlabs"
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID

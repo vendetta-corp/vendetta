@@ -9,18 +9,18 @@ plugins. Messaging uses it for Telegram, Discord, app, and web voice notes, and
 
 ```toml
 [plugins.speech.transcription]
-provider = "chatgpt"   # chatgpt | codex-lb | elevenlabs | command
-token = { command = ["omp", "token", "openai-codex"] }  # any command that prints it
+provider = "command"   # command | elevenlabs | chatgpt | codex-lb
+command = ["/home/YOU/.local/bin/transcribe"]  # such as a whisper.cpp wrapper
 # language = "en"      # omit for automatic detection; codex-lb has no such key
 # timeout_seconds = 60 # 1–300, for each part of a recording
 ```
 
 | Provider | What it needs |
 |---|---|
-| `chatgpt` | `token`: a ChatGPT subscription access token (Codex's login), read for each recording. Uses Codex's dictation endpoint, never the paid API. |
+| `command` | `command`: literal argv of a local program that reads a 16-bit mono WAV recording on stdin and prints the transcript. `MUXSCOPE_TRANSCRIPTION_LANGUAGE` carries `language`. |
+| `elevenlabs` | `token`: an ElevenLabs API key, such as `{ command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }`; optional `model` (default `scribe_v2`). |
+| `chatgpt` | `token`: a ChatGPT subscription access token (Codex's login, such as `{ command = ["omp", "token", "openai-codex"] }`), read for each recording. Uses Codex's dictation endpoint, never the paid API. |
 | `codex-lb` | `endpoint`, such as `http://127.0.0.1:2455/backend-api/transcribe`; optional `token` (the proxy key) and `prompt`. A remote endpoint must use HTTPS and needs a `token` and `allow_remote = true`. |
-| `elevenlabs` | `token`: an ElevenLabs API key; optional `model` (default `scribe_v2`). |
-| `command` | `command`: literal argv of a program that reads a WAV recording on stdin and prints the transcript. `MUXSCOPE_TRANSCRIPTION_LANGUAGE` carries `language`. |
 
 A recording can be up to 32 MiB of Ogg or WebM Opus, M4A, MP3, or WAV, and up to
 30 minutes; a caller can ask for less, and longer audio is cut there rather than
@@ -53,7 +53,30 @@ whichever worker started first, and off when you stop giving it, with no restart
 ## Reading aloud
 
 The app's Listen and voice mode read replies with the speech plugin's voice; without
-one, the phone reads them with its own. The key is read at the start of each reading.
+one, the phone reads them with its own. Replies are read in pieces of up to 4,500
+characters, so playback starts after the first sentence.
+
+A local program reads aloud with `provider = "command"`. It gets each piece's text on
+stdin and writes MP3: to stdout, or to the file an `{output}` argument names. Each
+piece must finish within `timeout_seconds` and be at most 16 MiB of audio; other output
+is refused. With [Piper](https://github.com/rhasspy/piper) and `ffmpeg`:
+
+```toml
+[plugins.speech.narration]
+provider = "command"
+command = ["/home/YOU/.local/bin/speak", "{output}"]
+# timeout_seconds = 60   # 5–300, for each piece
+```
+
+```sh
+#!/bin/sh
+# ~/.local/bin/speak: text on stdin, MP3 to $1.
+piper --model "$HOME/.local/share/piper/en_US-amy-medium.onnx" --output-raw |
+  ffmpeg -loglevel error -f s16le -ar 22050 -ac 1 -i - -y -f mp3 "$1"
+```
+
+ElevenLabs reads with a voice from your account, each piece carrying its intonation
+on from those before. Its key is read at the start of each reading.
 
 ```toml
 [plugins.speech.narration]
