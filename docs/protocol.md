@@ -446,7 +446,7 @@ absent for the host's own:
 
 | Method | Notes |
 |---|---|
-| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `muxscope machine image build` made last and that image is what this install builds; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
+| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `muxscope machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
 
 ### Methods
 

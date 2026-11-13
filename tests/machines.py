@@ -270,6 +270,7 @@ claude_json = "{scratch / 'admin-claude.json'}"
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
+registry = ""
 prefix = "{prefix}"
 memory = "1g"
 
@@ -946,6 +947,7 @@ def people_main(options):
 [machines]
 runtime = "docker"
 image = "muxscope-test-machine"
+registry = ""
 prefix = "muxscope-test-{pid}-"
 memory = "1g"
 

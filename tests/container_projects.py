@@ -121,6 +121,7 @@ def main():
 runtime = "{runtime}"
 runtime_path = "{wrapper}"
 image = "muxscope-test-machine"
+registry = ""
 prefix = "{prefix}"
 memory = "1g"
 checkouts = "{checkouts}"

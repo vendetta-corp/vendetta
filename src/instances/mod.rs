@@ -1307,11 +1307,11 @@ fn update(
     Ok(())
 }
 
-/// Builds people's machine image in rootless Podman, as `image build` does,
+/// Gets people's machine image in rootless Podman, as `image build` does,
 /// recorded apart from the admin's own machines' image.
 fn build_image(admin: &Admin) -> Result<()> {
     let context = crate::machines::cli::Machines::for_people(admin.config.clone())?;
-    crate::machines::cli::build(&context, None)
+    crate::machines::cli::obtain(&context, None)
 }
 
 /// `remove --plan` and `--expect`: the plan names what goes, and removal

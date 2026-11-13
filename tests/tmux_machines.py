@@ -62,6 +62,7 @@ def main():
 [machines]
 runtime = "{runtime}"
 image = "muxscope-test-machine"
+registry = ""
 prefix = "{prefix}"
 memory = "1g"
 

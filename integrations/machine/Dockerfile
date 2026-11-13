@@ -1,6 +1,27 @@
-# A Muxscope project machine. `muxscope machine image build` copies muxscope and
-# muxscope-host-tmux into the build context and passes UID, GID, CLAUDE_VERSION,
-# and the CLAUDE_PROXY arguments.
+# A Muxscope project machine. Two ways to get its programs:
+# - `muxscope machine image build --local` copies this install's muxscope and
+#   muxscope-host-tmux into the build context (BINARIES=context).
+# - CI (.forgejo/workflows/machine-image.yml) builds them from the commit
+#   (BINARIES=source, REVISION=<commit>) and publishes the image as :latest.
+# Both pass UID, GID, CLAUDE_VERSION, and the CLAUDE_PROXY arguments as needed.
+# Only the stage BINARIES names is built (BuildKit, Buildah, kaniko --skip-unused-stages).
+ARG BINARIES=context
+
+FROM scratch AS binaries-context
+COPY muxscope muxscope-host-tmux /
+
+FROM docker.io/library/rust:1.99.1-slim-trixie AS build
+ARG REVISION=
+WORKDIR /src
+COPY . .
+RUN test -n "$REVISION" \
+ && MUXSCOPE_REVISION="$REVISION" cargo build --release --locked -p muxscope -p muxscope-host-tmux
+
+FROM scratch AS binaries-source
+COPY --from=build /src/target/release/muxscope /src/target/release/muxscope-host-tmux /
+
+FROM binaries-${BINARIES} AS binaries
+
 FROM debian:trixie-slim
 ARG UID=1000
 ARG GID=1000
@@ -29,8 +50,8 @@ RUN install -o root -g root -m 0755 /tmp/claude /usr/local/bin/claude && rm /tmp
 RUN git config --system include.path /run/muxscope-claude/gitconfig \
  && git config --system --add include.path /run/muxscope-providers/gitconfig
 # Muxscope's own programs, root's: an agent cannot replace what the next start runs.
-COPY --chown=root:root --chmod=0755 muxscope muxscope-host-tmux /usr/local/bin/
-COPY --chown=root:root --chmod=0755 entrypoint.sh /usr/local/bin/muxscope-entrypoint
+COPY --from=binaries --chown=root:root --chmod=0755 /muxscope /muxscope-host-tmux /usr/local/bin/
+COPY --chown=root:root --chmod=0755 integrations/machine/entrypoint.sh /usr/local/bin/muxscope-entrypoint
 USER agent
 WORKDIR /home/agent
 # ~/.local/share is a volume: tools agents install for their own MCP servers
@@ -54,5 +75,10 @@ ENV ANTHROPIC_UNIX_SOCKET=$CLAUDE_PROXY_SOCKET \
     CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_PROXY_PLACEHOLDER \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     MUXSCOPE_CLAUDE_PROXY=$CLAUDE_PROXY
-LABEL muxscope.claude-proxy=$CLAUDE_PROXY
+# The commit CI built it from; empty for a local build. Installs use a pulled
+# image only when this is their own commit.
+ARG REVISION=
+LABEL muxscope.claude-proxy=$CLAUDE_PROXY \
+      org.opencontainers.image.revision=$REVISION \
+      org.opencontainers.image.source=https://git.example.com/gngeorgiev/muxscope
 CMD ["/usr/local/bin/muxscope-entrypoint"]

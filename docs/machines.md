@@ -27,7 +27,7 @@ memory = "2g"
 muxscope machine project add --existing ~/projects/groceries  # or --new NAME, --clone URL
 ```
 
-`project add` builds the image when it is missing or older than this install, clones the
+`project add` gets the [image](#the-image) when it is missing or older than this install, clones the
 project into the machine's folder, creates its volumes and container, and starts it. The
 apps do the same from a project's settings ("Run in a container") and "New container
 project". Then start agents in `groceries` as usual. Each one runs inside the machine.
@@ -62,7 +62,8 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 |---|---|---|
 | `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless). |
 | `[machines] runtime_path` | found on `PATH` | The runtime's CLI. |
-| `[machines] image` | `"muxscope-machine"` | Image name; builds are tagged with the Muxscope version. |
+| `[machines] image` | `"muxscope-machine"` | Local image name; builds are tagged with the Muxscope version, pulls with the commit. |
+| `[machines] registry` | `"git.example.com/gngeorgiev/muxscope-machine"` | Where CI publishes the image as `:latest`. `""` builds it locally. |
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |
 | `[machines] prefix` | `"muxscope-"` | Prefix of container and volume names. |
 | `[machines] claude_proxy` | `"socket"` | How Claude reaches the Claude proxy: `socket`, or `token` for a Claude version whose socket mode broke. |
@@ -80,8 +81,9 @@ project already has it, which the refusal names.
 
 | Command | Does |
 |---|---|
-| `muxscope machine image build [--claude VERSION]` | Builds the image with this install's Muxscope. |
-| `muxscope machine image refresh` | Builds it again when this install's differs from the last built (keeping a pinned Claude), and recreates stopped machines onto it; running ones are named, never stopped. |
+| `muxscope machine image build` | Gets [this install's image](#the-image). |
+| `muxscope machine image build --local [--claude VERSION]` | Builds it here with this install's Muxscope. |
+| `muxscope machine image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped machines onto it; running ones are named, never stopped. |
 | `muxscope machine create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container. |
 | `muxscope machine start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
 | `muxscope machine recreate NAME [--stop]` | Moves a stopped machine onto the current image, keeping its login, history, and clone. |
@@ -91,6 +93,19 @@ project already has it, which the refusal names.
 | `muxscope machine fetch NAME` | Brings the machine's branches into your repo as `refs/remotes/machine/*`. |
 | `muxscope machine update NAME [REF]` | Sends your `REF` (default: your current branch) into the machine. |
 | `muxscope machine shell NAME` | A shell in the clone. |
+
+## The image
+
+CI builds the image from each push to `main` that changes it and publishes one tag,
+`[machines] registry`:latest, labeled with its commit. An install pulls it and uses it
+only when that commit is the install's own (`install.sh` from a clean checkout records
+it). Otherwise it says which commit `:latest` is and stops: wait for CI and run
+`muxscope machine image refresh`, or build it here with `muxscope machine image build
+--local`, which an install of an unpushed commit or uncommitted changes, or a change to
+`integrations/machine/`, needs.
+
+These always build locally: token mode, a pinned `--claude`, Docker as a user other
+than 1000, and `registry = ""`.
 
 ## Your Claude login
 

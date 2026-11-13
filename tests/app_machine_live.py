@@ -163,6 +163,7 @@ def main():
 runtime = "{runtime}"
 {f'runtime_path = "{runtime_path}"' if runtime_path else ''}
 image = "muxscope-test-machine"
+registry = ""
 prefix = "{prefix}"
 memory = "1g"
 

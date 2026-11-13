@@ -158,23 +158,35 @@ pub enum ProjectCommand {
 
 #[derive(clap::Subcommand)]
 pub enum ImageCommand {
-    /// Build the image with this install's muxscope and muxscope-host-tmux.
+    /// Pull CI's image of this install's commit, or with --local build it here
+    /// with this install's muxscope and muxscope-host-tmux.
     Build {
-        /// The Claude Code version to pin.
+        /// Build here instead of pulling: for an install of an unpushed commit
+        /// or uncommitted changes, or a change to the image itself.
         #[arg(long)]
+        local: bool,
+        /// The Claude Code version to pin (a local build).
+        #[arg(long, requires = "local")]
         claude: Option<String>,
     },
-    /// Build the image again when this install's differs from the last built,
+    /// Get the image again when this install's differs from the last one,
     /// and move stopped machines onto it; running ones are named, never stopped.
     Refresh,
 }
 
-/// What `image build` made last: the tag new and recreated machines run.
+/// What `image build` made or pulled last: the tag new and recreated machines run.
 #[derive(Serialize, Deserialize)]
 pub struct Built {
     pub tag: String,
     pub id: String,
+    /// The commit of a pulled image; none for a local build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
+
+/// The commit this install was built from: `install.sh` sets it from a clean
+/// checkout, CI from the commit it builds. None for any other build.
+pub const REVISION: Option<&str> = option_env!("MUXSCOPE_REVISION");
 
 /// Where this worker's machines' image is recorded: the admin's own in
 /// `machines/image.json`; a person's, the admin's `people/image.json`.
@@ -265,10 +277,10 @@ impl Machines {
     fn image(&self) -> Result<Built> {
         let built = self
             .built()?
-            .context("No machine image yet: run muxscope machine image build")?;
+            .context("No machine image yet: run muxscope machine image refresh")?;
         ensure!(
             self.runtime.image_id(&built.tag)?.is_some(),
-            "The image {} is gone: run muxscope machine image build",
+            "The image {} is gone: run muxscope machine image refresh",
             built.tag
         );
         Ok(built)
@@ -297,8 +309,14 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     let context = Machines::load(config)?;
     match command {
         Command::Image {
-            command: ImageCommand::Build { claude },
-        } => build(&context, claude.as_deref()),
+            command: ImageCommand::Build { local, claude },
+        } => {
+            if local {
+                build(&context, claude.as_deref())
+            } else {
+                obtain(&context, None)
+            }
+        }
         Command::Image {
             command: ImageCommand::Refresh,
         } => refresh(&context),
@@ -476,7 +494,10 @@ fn context_files() -> Result<[(&'static str, Vec<u8>); 4]> {
     let bin = executable.parent().context("No install directory")?;
     Ok([
         ("Dockerfile", DOCKERFILE.as_bytes().to_vec()),
-        ("entrypoint.sh", ENTRYPOINT.as_bytes().to_vec()),
+        (
+            "integrations/machine/entrypoint.sh",
+            ENTRYPOINT.as_bytes().to_vec(),
+        ),
         ("muxscope", std::fs::read(&executable)?),
         (
             "muxscope-host-tmux",
@@ -538,10 +559,20 @@ fn install_hash() -> Result<String> {
 /// Whether the image last built is this install's, as `image build` would
 /// make it now, whether or not the runtime still has it.
 pub fn built_is_current(context: &Machines, built: &Built) -> Result<bool> {
-    built_matches(context, built, &install_hash()?)
+    built_matches(context, built, &install_hash()?, REVISION)
 }
 
-fn built_matches(context: &Machines, built: &Built, hash: &str) -> Result<bool> {
+/// A pulled image is current when it is this install's commit and this
+/// install still pulls; a local one when its context's hash is this install's.
+fn built_matches(
+    context: &Machines,
+    built: &Built,
+    hash: &str,
+    revision: Option<&str>,
+) -> Result<bool> {
+    if let Some(pulled) = &built.revision {
+        return Ok(Some(pulled.as_str()) == revision && pulls(context, None));
+    }
     let expected = tag_prefix(context, hash);
     // The proxy's mode is the tag's last part: an image of the other mode is stale.
     let token = context.settings.claude_proxy == super::ProxyMode::Token;
@@ -586,12 +617,12 @@ fn refresh(context: &Machines) -> Result<()> {
         println!("No machines");
         return Ok(());
     }
-    // A person's machines move onto the admin's image; only the admin builds.
+    // A person's machines move onto the admin's image; only the admin gets it.
     if !crate::person::is_person() && !image_current(context)? {
         let pinned = context
             .built()?
             .and_then(|built| pinned_claude(&built.tag).map(str::to_owned));
-        build(context, pinned.as_deref())?;
+        obtain(context, pinned.as_deref())?;
     }
     let built = context.image()?;
     let mut failed = Vec::new();
@@ -626,12 +657,81 @@ fn refresh(context: &Machines) -> Result<()> {
     Ok(())
 }
 
+/// Whether this install's image comes from CI's registry: CI builds it for
+/// socket mode, the image's user 1000, and the default Claude.
+fn pulls(context: &Machines, claude: Option<&str>) -> bool {
+    !context.settings.registry.is_empty()
+        && claude.is_none()
+        && context.settings.claude_proxy == super::ProxyMode::Socket
+        && super::runtime::image_uid(context.runtime.kind) == (1000, 1000)
+}
+
+/// This install's image: pulled from CI's registry when it is this install's
+/// commit, else built here (token mode, a pinned Claude, a Docker user other
+/// than 1000, or no registry).
+pub fn obtain(context: &Machines, claude: Option<&str>) -> Result<()> {
+    if pulls(context, claude) {
+        pull(context)
+    } else {
+        build(context, claude)
+    }
+}
+
+/// Pulls CI's `:latest` and uses it only when it was built from this
+/// install's commit.
+fn pull(context: &Machines) -> Result<()> {
+    if crate::person::is_person() {
+        bail!("image_unavailable: the admin gets people's machine image: muxscope instance update");
+    }
+    let local = "muxscope machine image build --local";
+    let Some(revision) = REVISION else {
+        bail!(
+            "This install was not built from a commit (uncommitted changes, or not by install.sh), \
+             so CI has no image of it: build it here with {local}"
+        );
+    };
+    let latest = format!("{}:latest", context.settings.registry);
+    let status = context
+        .runtime
+        .command(&strings(&["pull", &latest]))
+        .status()?;
+    ensure!(
+        status.success(),
+        "Pulling {latest} failed: build it here with {local}"
+    );
+    let found = context.runtime.image_revision(&latest)?;
+    let short = |commit: &str| commit.chars().take(12).collect::<String>();
+    ensure!(
+        found == revision,
+        "{latest} is commit {}, this install is {}: CI publishes an image after a push to main \
+         changes it, so this commit is unpushed or CI is still building it. Run \
+         muxscope machine image refresh once CI is done, or build it here with {local}",
+        if found.is_empty() {
+            "(none)".into()
+        } else {
+            short(&found)
+        },
+        short(revision)
+    );
+    let tag = format!("{}:{}", context.settings.image, short(revision));
+    context
+        .runtime
+        .checked(&strings(&["tag", &latest, &tag]), "Tagging the image")?;
+    verify(context, &tag, None)?;
+    record(context, &tag, Some(revision.to_owned()))?;
+    println!("Pulled {latest} (commit {}) as {tag}", short(revision));
+    Ok(())
+}
+
 /// Writes the build context's files, and returns a tag naming them.
 fn build_context(directory: &Path) -> Result<String> {
     let files = context_files()?;
     private_directory(directory)?;
     for (name, bytes) in &files {
         let path = directory.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         std::fs::write(&path, bytes)?;
         if *name != "Dockerfile" {
             use std::os::unix::fs::PermissionsExt;
@@ -674,72 +774,89 @@ pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
             )
             .status()?;
         ensure!(status.success(), "The image build failed");
-        // A host glibc newer than the image's shows here, not in a machine.
-        let check = context.runtime.output(
-            &strings(&[
-                "run",
-                "--rm",
-                "--entrypoint",
-                super::runtime::MUXSCOPE,
-                &tag,
-                "--version",
-            ]),
-            Duration::from_secs(60),
-        )?;
-        if !check.status.success() {
-            let _ = context
-                .runtime
-                .output(&strings(&["image", "rm", &tag]), Duration::from_secs(60));
-            bail!(
-                "muxscope does not run in the image: {}",
-                check.stderr.trim()
-            );
-        }
-        // Claude's socket mode (or token mode) must still reach the proxy.
-        let scratch = super::proxy_check::scratch();
-        let stand = super::proxy_check::Stand::start(&scratch);
-        let checked = stand.map(|stand| stand.check(&context.runtime, &tag, mode, &scratch));
-        let _ = std::fs::remove_dir_all(&scratch);
-        let checked = match checked {
-            Ok(checked) => checked,
-            Err(error) => {
-                let _ = context
-                    .runtime
-                    .output(&strings(&["image", "rm", &tag]), Duration::from_secs(60));
-                return Err(error.context("The Claude proxy check could not run"));
-            }
-        };
-        if let Err(error) = checked {
-            let _ = context
-                .runtime
-                .output(&strings(&["image", "rm", &tag]), Duration::from_secs(60));
-            bail!(
-                "Claude {} no longer works with Muxscope's Claude proxy in {} mode ({error:#}): \
-                 build with --claude <the last version that worked>, or set [machines] claude_proxy = \"{}\"",
-                claude.unwrap_or("(the image's default)"),
-                mode.name(),
-                if mode == super::ProxyMode::Socket {
-                    "token"
-                } else {
-                    "socket"
-                }
-            );
-        }
-        println!("Checked the Claude proxy's {} mode", mode.name());
-        let id = context
-            .runtime
-            .image_id(&tag)?
-            .context("The built image is missing")?;
-        let built = Built {
-            tag: tag.clone(),
-            id,
-        };
-        write_private(&context.built_path(), &serde_json::to_vec_pretty(&built)?)?;
+        verify(context, &tag, claude)?;
+        record(context, &tag, None)?;
         println!("Built {tag}");
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&directory);
     result
+}
+
+/// Removes an image that failed a check.
+fn reject(context: &Machines, tag: &str) {
+    let _ = context
+        .runtime
+        .output(&strings(&["image", "rm", tag]), Duration::from_secs(60));
+}
+
+/// Checks that muxscope runs in the image and that its Claude reaches the
+/// proxy; an image that fails is removed.
+fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
+    let mode = context.settings.claude_proxy;
+    // A host glibc newer than the image's shows here, not in a machine.
+    let check = context.runtime.output(
+        &strings(&[
+            "run",
+            "--rm",
+            "--entrypoint",
+            super::runtime::MUXSCOPE,
+            tag,
+            "--version",
+        ]),
+        Duration::from_secs(60),
+    )?;
+    if !check.status.success() {
+        reject(context, tag);
+        bail!(
+            "muxscope does not run in the image: {}",
+            check.stderr.trim()
+        );
+    }
+    // Claude's socket mode (or token mode) must still reach the proxy.
+    let scratch = super::proxy_check::scratch();
+    let stand = super::proxy_check::Stand::start(&scratch);
+    let checked = stand.map(|stand| stand.check(&context.runtime, tag, mode, &scratch));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let checked = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            reject(context, tag);
+            return Err(error.context("The Claude proxy check could not run"));
+        }
+    };
+    if let Err(error) = checked {
+        reject(context, tag);
+        bail!(
+            "Claude {} no longer works with Muxscope's Claude proxy in {} mode ({error:#}): \
+             build with muxscope machine image build --local --claude <the last version that worked>, \
+             or set [machines] claude_proxy = \"{}\"",
+            claude.unwrap_or("(the image's default)"),
+            mode.name(),
+            if mode == super::ProxyMode::Socket {
+                "token"
+            } else {
+                "socket"
+            }
+        );
+    }
+    println!("Checked the Claude proxy's {} mode", mode.name());
+    Ok(())
+}
+
+/// Records the image new and recreated machines run.
+fn record(context: &Machines, tag: &str, revision: Option<String>) -> Result<()> {
+    let id = context
+        .runtime
+        .image_id(tag)?
+        .context("The image is missing")?;
+    let built = Built {
+        tag: tag.to_owned(),
+        id,
+        revision,
+    };
+    write_private(&context.built_path(), &serde_json::to_vec_pretty(&built)?)?;
+    Ok(())
 }
 
 /// A folder of machines' files, private to this user, as the state is: one
@@ -1383,19 +1500,23 @@ mod tests {
         let built = |tag: String| Built {
             tag,
             id: "sha256:1".into(),
+            revision: None,
         };
-        assert!(built_matches(&context, &built(prefix.clone()), "abc123").unwrap());
+        assert!(built_matches(&context, &built(prefix.clone()), "abc123", None).unwrap());
         assert!(
             built_matches(
                 &context,
                 &built(format!("{prefix}-claude2.1.300")),
-                "abc123"
+                "abc123",
+                None
             )
             .unwrap()
         );
         // An image an earlier install built, its context's hash another.
-        assert!(!built_matches(&context, &built(prefix.clone()), "def456").unwrap());
-        assert!(!built_matches(&context, &built(format!("{prefix}-token")), "abc123").unwrap());
+        assert!(!built_matches(&context, &built(prefix.clone()), "def456", None).unwrap());
+        assert!(
+            !built_matches(&context, &built(format!("{prefix}-token")), "abc123", None).unwrap()
+        );
         assert_eq!(
             pinned_claude(&format!("{prefix}-claude2.1.300")),
             Some("2.1.300")
@@ -1405,6 +1526,36 @@ mod tests {
             Some("2.1.300")
         );
         assert_eq!(pinned_claude(&prefix), None);
+    }
+
+    #[test]
+    fn a_pulled_image_is_current_only_for_its_own_commit() {
+        let mut context = Machines {
+            settings: Settings::default(),
+            runtime: Runtime {
+                kind: super::super::Kind::Podman,
+                program: "podman".into(),
+            },
+            state: PathBuf::from("/nonexistent"),
+            instance: String::new(),
+            built: PathBuf::from("/nonexistent/image.json"),
+        };
+        let pulled = Built {
+            tag: "muxscope-machine:aaaa".into(),
+            id: "sha256:1".into(),
+            revision: Some("aaaa".into()),
+        };
+        let current = |context: &Machines, own| built_matches(context, &pulled, "x", own).unwrap();
+        assert!(current(&context, Some("aaaa")));
+        assert!(!current(&context, Some("bbbb")));
+        // An install not built from a commit never takes a pulled image.
+        assert!(!current(&context, None));
+        // Nor one that no longer pulls: token mode builds its own.
+        context.settings.claude_proxy = super::super::ProxyMode::Token;
+        assert!(!current(&context, Some("aaaa")));
+        context.settings.claude_proxy = super::super::ProxyMode::Socket;
+        context.settings.registry.clear();
+        assert!(!current(&context, Some("aaaa")));
     }
 
     #[test]
@@ -1431,7 +1582,7 @@ mod tests {
         // Muxscope's and Claude's programs are root's, and nothing the agent
         // owns is on PATH.
         assert!(DOCKERFILE.contains(
-            "--chown=root:root --chmod=0755 muxscope muxscope-host-tmux /usr/local/bin/"
+            "--chown=root:root --chmod=0755 /muxscope /muxscope-host-tmux /usr/local/bin/"
         ));
         assert!(
             DOCKERFILE
