@@ -9,44 +9,57 @@ import UniformTypeIdentifiers
 extension AppModel {
     /// Sends what the extension left. A chat's share goes once Muxscope is
     /// online, so it is never failed as offline; a new chat's opens the new
-    /// chat screen with its files, caption, and project at once.
+    /// chat screen with its files, caption, and project. Files are prepared
+    /// as the composer prepares them: videos as videos, large files uploaded.
     func takeShares() {
         guard hasCredentials, let queue = ShareQueue.shared() else { return }
         queue.prune()
         for record in queue.pendingShares() {
             if case .chat = record.target, !isOnline { continue }
             guard let taken = queue.take(record.id) else { continue }
-            var attachments: [OutgoingAttachment] = []
-            for (file, url) in taken.files {
-                do {
-                    attachments.append(try Self.shareAttachment(file, at: url))
-                } catch {
-                    toast = Toast(text: "\(file.name): \(error.localizedDescription)", isError: true)
+            preparing += 1
+            Task {
+                defer { preparing -= 1 }
+                var attachments: [OutgoingAttachment] = []
+                for (file, url) in taken.files {
+                    do {
+                        let staged = try Self.stageShared(file, at: url)
+                        attachments.append(try await FilePreparation.attachment(at: staged, owned: true))
+                    } catch {
+                        toast = Toast(text: "\(file.name): \(error.localizedDescription)", isError: true)
+                    }
                 }
-            }
-            queue.finish(taken)
-            switch record.target {
-            case .chat(let id):
-                guard !attachments.isEmpty || !record.caption.isEmpty else { continue }
-                send(text: record.caption, topic: id, attachments: attachments)
-                show(.topic(id))
-            case .newChat(let project):
-                sharedProject = project
-                if !record.caption.isEmpty {
-                    sharedCaption = [sharedCaption, record.caption].compactMap { $0 }.joined(separator: "\n")
+                queue.finish(taken)
+                switch record.target {
+                case .chat(let id):
+                    guard !attachments.isEmpty || !record.caption.isEmpty else { return }
+                    send(text: record.caption, topic: id, attachments: attachments)
+                    show(.topic(id))
+                case .newChat(let project):
+                    sharedProject = project
+                    if !record.caption.isEmpty {
+                        sharedCaption = [sharedCaption, record.caption].compactMap { $0 }.joined(separator: "\n")
+                    }
+                    shared = Array(((shared ?? []) + attachments).prefix(ShareQueue.maxFiles))
                 }
-                shared = Array(((shared ?? []) + attachments).prefix(ShareQueue.maxFiles))
             }
         }
     }
 
-    /// A shared file as the composer attaches it, named as it was in the app it came from.
-    nonisolated static func shareAttachment(_ file: QueuedFile, at url: URL) throws -> OutgoingAttachment {
-        let type = file.type.flatMap { UTType($0) } ?? UTType(filenameExtension: (file.name as NSString).pathExtension)
-        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > DocumentPreparation.maxBytes {
-            throw MediaError.tooLarge("20 MB")
+    /// Moves a shared file into a staged folder of its own under the name it
+    /// had in the app it came from, with an extension for its type, as
+    /// `FilePreparation` reads a file's kind from its name.
+    nonisolated static func stageShared(_ file: QueuedFile, at url: URL) throws -> URL {
+        var name = (file.name as NSString).lastPathComponent
+        if name.isEmpty || name.hasPrefix(".") { name = file.stored }
+        if (name as NSString).pathExtension.isEmpty,
+            let ext = file.type.flatMap({ UTType($0)?.preferredFilenameExtension })
+        {
+            name += "." + ext
         }
-        return try DocumentPreparation.attachment(data: Data(contentsOf: url), type: type, fileName: file.name)
+        let target = try Staging.folder().appendingPathComponent(name)
+        try FileManager.default.moveItem(at: url, to: target)
+        return target
     }
 
     /// Lists the Master, the chats most recently active, and the projects a

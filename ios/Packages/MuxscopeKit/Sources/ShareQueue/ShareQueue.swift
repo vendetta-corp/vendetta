@@ -12,9 +12,9 @@ import Foundation
 public struct ShareQueue: Sendable {
     /// At most this many files go in one share, as the composer takes.
     public static let maxFiles = 10
-    /// A file larger than this is refused before it is copied. The app sends
-    /// larger ones in pieces once uploads land; this follows what it accepts.
-    public static let maxFileBytes = 20 * 1024 * 1024
+    /// A file larger than this is refused before it is copied: the most the
+    /// app uploads (`FilePreparation.maxBytes`).
+    public static let maxFileBytes = 256 * 1024 * 1024
     /// A share the extension never finished, or one the app took and never
     /// finished, is removed after this long.
     public static let staleAfter: TimeInterval = 24 * 60 * 60
