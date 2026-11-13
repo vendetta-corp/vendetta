@@ -185,8 +185,8 @@ export interface PageOrigin {
 /** A narration's piece of audio, base64, with the server's estimate of the whole reading's seconds. */
 type NarrationPart = { index: number; mime: string; data: string; length?: number };
 
-/** What the inspector shows beside a chat, besides its usage: its status, terminal, or team. */
-export type InspectorView = "status" | "terminal" | "team";
+/** What the inspector shows beside a chat, besides its usage: its terminal or team. */
+export type InspectorView = "terminal" | "team";
 
 export type RequestOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string; reason?: Wire.Refusal; busy?: boolean } | { kind: "uncertain"; message: string };
 
@@ -205,10 +205,9 @@ export interface ChatCommands {
   loading: boolean;
 }
 
-/** A read-only router command whose reply the app shows in a sheet, never the chat. */
+/** A look at an agent's terminal (`/read`), whose reply the app shows in a sheet, never the chat. */
 export interface Inspection {
   token: number;
-  kind: "status" | "terminal";
   topic?: string;
   clientId: string;
   /** The server ID of the command; its reply follows it. */
@@ -351,7 +350,7 @@ export class AppStore {
   /** The inspector beside a chat, where there is room for it: shown unless the owner hid it, remembered. */
   inspectorOpen: boolean = readLocal<unknown>("inspectorOpen", true) !== false;
   /** The inspector's view beside a chat, kept across chats and reloads. */
-  inspectorView: InspectorView | undefined = (["status", "terminal", "team"] as const).find((v) => v === readLocal<unknown>("inspectorView", null));
+  inspectorView: InspectorView | undefined = (["terminal", "team"] as const).find((v) => v === readLocal<unknown>("inspectorView", null));
   /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */
   editingManagers?: string;
   voiceMode?: VoiceMode;
@@ -1429,13 +1428,14 @@ export class AppStore {
 
   // MARK: Inspection
 
-  inspect(kind: Inspection["kind"], topic?: string) {
-    const request: Inspection = { token: ++inspectionSeq, kind, topic, clientId: crypto.randomUUID() };
+  /** Reads the agent's terminal, its reply shown beside or over the chat. */
+  inspect(topic?: string) {
+    const request: Inspection = { token: ++inspectionSeq, topic, clientId: crypto.randomUUID() };
     this.inspection = request;
     // The request and its reply belong to the sheet, never the chat.
     this.suppressed.add(request.clientId);
     this.changed();
-    const sent = this.sendFrame({ type: "send", client_id: request.clientId, topic: topic ?? null, text: kind === "status" ? "/status" : "/read" });
+    const sent = this.sendFrame({ type: "send", client_id: request.clientId, topic: topic ?? null, text: "/read" });
     if (!sent) {
       this.inspectionFailed(request.token, "Offline");
       return;
@@ -1457,12 +1457,12 @@ export class AppStore {
     this.changed();
   }
 
-  /** The inspector's view, kept as the owner moves between chats: Status and Terminal read the chat shown, Team draws its hierarchy. */
+  /** The inspector's view, kept as the owner moves between chats: Terminal reads the chat shown, Team draws its hierarchy. */
   showInspectorView(view: InspectorView | undefined, topic?: string) {
     this.inspectorView = view;
     writeLocal("inspectorView", view ?? null);
-    if (view === "status" || view === "terminal") {
-      if (topic) this.inspect(view, topic);
+    if (view === "terminal") {
+      if (topic) this.inspect(topic);
     } else this.inspection = undefined;
     this.changed();
   }
@@ -1485,7 +1485,7 @@ export class AppStore {
       const message = fromWire(frame.message as Wire.Message);
       if (message.from !== "agent" || message.topic !== request.topic || Number(message.id) <= request.command || isBlank(message)) return;
       // Only the exact snapshot reply; anything else stays an ordinary message.
-      if (request.kind === "terminal" && !message.text.startsWith(TERMINAL_PREFIX)) return;
+      if (!message.text.startsWith(TERMINAL_PREFIX)) return;
       this.suppressed.add(message.id);
       this.inspection = { ...request, reply: message };
     }

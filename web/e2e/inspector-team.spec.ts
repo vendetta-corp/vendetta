@@ -37,11 +37,11 @@ test("the inspector's view stays as the owner moves between a manager and an age
   await expect(names(page, "Managers")).toHaveText(["Fix the HUD resize"]);
   await page.reload();
   await expect(names(page, "Managers")).toHaveText(["Fix the HUD resize"], { timeout: 15_000 });
-  // Status too: the chat now shown is read.
-  await inspector(page).getByRole("button", { name: "Status" }).click();
-  await expect(inspector(page).getByRole("heading", { name: "Status" })).toBeVisible();
+  // Terminal too: the chat now shown is read.
+  await inspector(page).getByRole("button", { name: "Terminal" }).click();
+  await expect(inspector(page).getByRole("heading", { name: "Terminal" })).toBeVisible();
   await page.evaluate(() => (location.hash = "#/topic/t2"));
-  await expect(inspector(page).getByRole("button", { name: "Status" })).toHaveAttribute("aria-pressed", "true");
-  await expect(inspector(page).getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(inspector(page).getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+  await expect(inspector(page).getByRole("heading", { name: "Terminal" })).toBeVisible();
   await expect(team(page)).toHaveCount(0);
 });

@@ -1,6 +1,6 @@
 // The agent beside its chat on wide screens: status, terminal, plan, queue,
 // and photos. Narrow screens show status and terminal in a dialog.
-import { AudioLines, Eye, Info, ListOrdered, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
+import { AudioLines, Eye, ListOrdered, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { displayed, isStatus, machineDown, stateLabel } from "../kit/models";
@@ -8,7 +8,7 @@ import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateDot, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
+import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
 import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
@@ -36,26 +36,12 @@ export function TerminalView({ text }: { text: string }) {
 }
 
 function InspectionBody({ inspection }: { inspection: Inspection }) {
-  const topic = useApp((s) => (inspection.topic ? s.view.topics[inspection.topic] : undefined));
-  if (inspection.reply) {
-    return inspection.kind === "terminal" ? (
-      <TerminalView text={inspection.reply.text} />
-    ) : (
-      <div className="status-reply">
-        {topic && (
-          <p className="status-reply__state">
-            <StateDot state={topic.state} size={10} /> {stateLabel[topic.state]}
-          </p>
-        )}
-        <p className="plain">{inspection.reply.text}</p>
-      </div>
-    );
-  }
+  if (inspection.reply) return <TerminalView text={inspection.reply.text} />;
   if (inspection.failed) {
     return (
       <div className="inspection-state">
         <p>{inspection.failed}</p>
-        <Button size="sm" onClick={() => store.inspect(inspection.kind, inspection.topic)}>
+        <Button size="sm" onClick={() => store.inspect(inspection.topic)}>
           Try again
         </Button>
       </div>
@@ -73,11 +59,11 @@ export function InspectionDialog() {
   if (!inspection) return null;
   return (
     <Dialog
-      title={inspection.kind === "status" ? "Status" : "Terminal"}
+      title="Terminal"
       onClose={() => store.closeInspection()}
-      wide={inspection.kind === "terminal"}
+      wide
       footer={
-        <Button size="sm" icon={<RotateCw size={14} />} onClick={() => store.inspect(inspection.kind, inspection.topic)} disabled={!inspection.reply && !inspection.failed}>
+        <Button size="sm" icon={<RotateCw size={14} />} onClick={() => store.inspect(inspection.topic)} disabled={!inspection.reply && !inspection.failed}>
           Refresh
         </Button>
       }
@@ -116,11 +102,10 @@ export function Inspector({ topic }: { topic?: string }) {
   const plan = status?.plan;
   const mine = inspection && inspection.topic === topic ? inspection : undefined;
   const view = useApp((s) => s.inspectorView);
-  // The view stays as the owner moves between chats: Status and Terminal read the chat now shown.
+  // The view stays as the owner moves between chats: Terminal reads the chat now shown.
   useEffect(() => {
-    if (!topic || (view !== "status" && view !== "terminal")) return;
-    const now = store.inspection;
-    if (now?.topic !== topic || now.kind !== view) store.inspect(view, topic);
+    if (!topic || view !== "terminal") return;
+    if (store.inspection?.topic !== topic) store.inspect(topic);
   }, [topic, view]);
   const latest = list?.[list.length - 1];
 
@@ -174,9 +159,6 @@ export function Inspector({ topic }: { topic?: string }) {
         )}
       </RuledTable>
       <div className="inspector__actions">
-        <Button size="sm" icon={<Info size={15} />} onClick={() => store.showInspectorView("status", topic)} pressed={view === "status"}>
-          Status
-        </Button>
         <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.showInspectorView("terminal", topic)} pressed={view === "terminal"}>
           Terminal
         </Button>
@@ -221,8 +203,8 @@ export function Inspector({ topic }: { topic?: string }) {
       {mine && (
         <section className="inspector__section">
           <header>
-            <h3>{mine.kind === "status" ? "Status" : "Terminal"}</h3>
-            <Button variant="ghost" size="sm" label="Refresh" icon={<RotateCw size={14} />} onClick={() => store.inspect(mine.kind, topic)} disabled={!mine.reply && !mine.failed} />
+            <h3>Terminal</h3>
+            <Button variant="ghost" size="sm" label="Refresh" icon={<RotateCw size={14} />} onClick={() => store.inspect(topic)} disabled={!mine.reply && !mine.failed} />
             <Button variant="ghost" size="sm" label="Close" icon={<span aria-hidden>×</span>} onClick={() => store.closeInspection()} />
           </header>
           <InspectionBody inspection={mine} />

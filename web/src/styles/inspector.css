@@ -136,16 +136,6 @@
   line-height: 1.45;
   white-space: pre;
 }
-.status-reply {
-  display: grid;
-  gap: var(--space-xs);
-}
-.status-reply__state {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  font-weight: 600;
-}
 .inspection-state {
   display: flex;
   align-items: center;

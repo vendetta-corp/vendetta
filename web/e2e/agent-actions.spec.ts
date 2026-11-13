@@ -100,22 +100,22 @@ test("previews a chat's end beside its menu", async ({ page }) => {
   await expect(page.locator(".preview")).toContainText("Almost yours");
 });
 
-test("checks status and the terminal without posting in the chat", async ({ page }) => {
+test("reads the terminal without posting in the chat; the inspector has no Status, its state already at its top", async ({ page }) => {
   await open(page, "#/topic/t4");
   const before = await page.locator(".message").count();
-  await page.locator(".inspector").getByRole("button", { name: "Status" }).click();
-  await expect(page.locator(".inspector .status-reply")).toContainText("Working on the web client");
+  await expect(page.locator(".inspector").getByRole("button", { name: "Status" })).toHaveCount(0);
   await page.locator(".inspector").getByRole("button", { name: "Terminal" }).click();
   await expect(page.locator(".inspector .terminal pre")).toContainText("33 pass");
   expect(await page.locator(".message").count()).toBe(before);
 });
 
-test("shows status in a dialog on a narrower window", async ({ page }) => {
+test("shows the terminal in a dialog on a narrower window, and offers no status check", async ({ page }) => {
   // Below 1280 pixels there is no inspector beside the chat.
   await page.setViewportSize({ width: 1200, height: 800 });
   await open(page, "#/topic/t4");
-  await page.getByRole("button", { name: "Check status" }).click();
-  await expect(page.getByRole("dialog")).toContainText("Working on the web client");
+  await expect(page.getByRole("button", { name: "Check status" })).toHaveCount(0);
+  await page.getByRole("button", { name: "View terminal" }).click();
+  await expect(page.getByRole("dialog", { name: "Terminal" }).locator(".terminal pre")).toContainText("33 pass");
 });
 
 test("stops an agent after confirming, without a message in its chat", async ({ page }) => {

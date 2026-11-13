@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, parseToolLine, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -96,7 +96,6 @@ const SIMPLE_HIDDEN: ReadonlySet<string> = new Set([
   "Voice mode",
   "Refresh",
   "Show in-between responses",
-  "Check status",
   "Usage & Context",
   "View terminal",
   "Change picture…",
@@ -401,9 +400,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     { label: "Show in-between responses", icon: <UnfoldVertical size={15} />, checked: !foldResponses, onSelect: () => store.setFoldResponses(!foldResponses) },
     ...(topic
       ? [
-          { label: "Check status", icon: <Info size={15} />, onSelect: () => store.inspect("status", topic) },
           { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
-          { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect("terminal", topic) },
+          { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(topic) },
           // A declared agent's file names it.
           ...(info?.master || info?.declared || shared ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
           ...(shared ? [] : [{ label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) }]),
@@ -591,8 +589,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
           {!simple && topic && shareableChat(info) && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
           {!simple && voiceOn && can("send") && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           {!simple && <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />}
-          {!simple && topic && !inspector && <Button variant="ghost" label="Check status" icon={<Info size={18} />} onClick={() => store.inspect("status", topic)} />}
-          {!simple && topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect("terminal", topic)} />}
+          {!simple && topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect(topic)} />}
           {topic && inspectorRoom && (
             <Button
               variant="ghost"

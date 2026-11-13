@@ -11,7 +11,6 @@ export type ChatAction =
   | "keep"
   | "ephemeral"
   | "read"
-  | "status"
   | "usage"
   | "terminal"
   | "voiceMode"
@@ -83,7 +82,6 @@ const SHARED: Record<ChatAction, ChatActionOfShare | "always" | "never"> = {
   keep: "never",
   ephemeral: "never",
   read: "always",
-  status: "always",
   usage: "always",
   terminal: "always",
   voiceMode: "send",
@@ -134,7 +132,6 @@ function menuActions({ window = false, interrupt = false, unread = false, master
     ...(master || declared ? [] : (["ephemeral"] as const)),
     ...(unread ? (["read"] as const) : []),
     RULE,
-    "status",
     "usage",
     "terminal",
     "voiceMode",
