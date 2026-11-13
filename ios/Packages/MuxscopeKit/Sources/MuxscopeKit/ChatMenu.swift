@@ -3,7 +3,10 @@ import Foundation
 /// What can be done to a chat wherever it is listed or shown, in the order
 /// every one of its menus lists it.
 public enum ChatAction: String, CaseIterable, Sendable {
-    case open, interrupt, voiceNote, pin, unpin, mute, unmute
+    case open, interrupt, voiceNote
+    /// Marks the chat read, and a manager's team at any depth with it.
+    case read
+    case pin, unpin, mute, unmute
     /// Keeps the conversation from auto-delete, or no longer.
     case keep, unkeep
     /// Makes the conversation go once idle for a while, or no longer; keeping
@@ -36,13 +39,15 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// teamed by its file, so it is never renamed or moved between teams here;
     /// its stop is Pause, and Start shows while it is paused or failed.
     /// Without `voice`, where Muxscope transcribes nothing, there is no voice note.
+    /// With `unread`, the chat or its team has something unread: Mark as Read leads the rest.
     /// A chat of a project another person shares works as one's own but for
     /// what stays the sharer's (rename, keep, picture, teams, stop, delete);
     /// while the sharer cannot be reached, nothing that sends.
     public static func menu(
-        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true, simple: Bool = false
+        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true, simple: Bool = false,
+        unread: Bool = false
     ) -> [[ChatAction]] {
-        let sections = fullMenu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice)
+        let sections = fullMenu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice, unread: unread)
         guard simple else { return sections }
         // Simple stops an agent only while it works, as the composer's Stop.
         let working = topic.state == .running || topic.state == .starting
@@ -59,17 +64,18 @@ public enum ChatAction: String, CaseIterable, Sendable {
     ]
 
     static func fullMenu(
-        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool, voice: Bool
+        for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool, voice: Bool, unread: Bool
     ) -> [[ChatAction]] {
         let access = topic.access
+        let read: [ChatAction] = unread ? [.read] : []
         if !access.manages {
             let drives = access.drives
-            var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute, .terminal]
+            var rest: [ChatAction] = read + [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute, .terminal]
             if !open && voice && drives { rest.insert(.voiceNote, at: 0) }
             return [open ? (voice && drives ? [.open, .voiceNote] : [.open]) : [], interrupt && drives ? [.interrupt] : [], rest]
                 .filter { !$0.isEmpty }
         }
-        var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute]
+        var rest: [ChatAction] = read + [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute]
         if !topic.master {
             rest.append(topic.kept ? .unkeep : .keep)
             if topic.declared == nil { rest.append(topic.ephemeral ? .notEphemeral : .ephemeral) }

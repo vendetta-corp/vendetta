@@ -892,7 +892,8 @@ struct BoardSurface: View {
         guard let id = window.topic, let topic = model.listing.topics[id] else { return nil }
         return ChatAction.uiMenu(
             for: topic, title: topic.master ? "Master" : topic.title, interrupt: true, pinned: model.pins.pinned(chat: id),
-            interrupting: model.interrupting.contains(id), open: true, voice: model.listing.transcription
+            interrupting: model.interrupting.contains(id), open: true, voice: model.listing.transcription,
+            unread: model.hasUnread(chats: [id])
         ) { action in choose(action, for: id) }
     }
 

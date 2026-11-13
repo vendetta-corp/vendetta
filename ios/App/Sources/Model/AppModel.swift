@@ -1431,6 +1431,35 @@ final class AppModel {
         scheduleSave()
     }
 
+    /// Whether Mark as Read for these would mark anything.
+    func hasUnread(chats: [String] = [], projects: [String] = []) -> Bool {
+        state.readCovers(chats: chats, projects: projects).contains { state.unreadUpto($0) != nil }
+    }
+
+    /// Mark as Read for chats, managers, projects, or a selection: every chat
+    /// they cover, each once, as `ChatState.readCovers` says, sent in one
+    /// `read`. The toast says how many had anything unread.
+    @discardableResult
+    func markRead(chats: [String] = [], projects: [String] = []) -> Int {
+        var reads: [(topic: String, upto: UInt64)] = []
+        for topic in state.readCovers(chats: chats, projects: projects) {
+            if let upto = state.unreadUpto(topic) { reads.append((topic, upto)) }
+        }
+        if !reads.isEmpty {
+            change { state in
+                var changes = Changes()
+                for read in reads { changes.formUnion(state.markRead(read.topic, upto: read.upto)) }
+                return changes
+            }
+            send(["type": "read", "reads": .array(reads.map { ["topic": .string($0.topic), "upto": .string(String($0.upto))] })])
+            updateBadge()
+            scheduleSave()
+        }
+        Haptics.select()
+        toast = Toast(text: reads.isEmpty ? "Nothing unread" : reads.count == 1 ? "Marked 1 chat as read" : "Marked \(reads.count) chats as read")
+        return reads.count
+    }
+
     func setForeground(_ value: Bool) {
         foreground = value
         sendPresence()

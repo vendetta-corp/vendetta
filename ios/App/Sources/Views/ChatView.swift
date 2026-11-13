@@ -559,6 +559,13 @@ struct ChatView: View {
                             }
                             .accessibilityIdentifier("chat-managers")
                         }
+                        // A manager's team may still hold unread chats while its own is open.
+                        if model.hasUnread(chats: [topic]) {
+                            Button { model.markRead(chats: [topic]) } label: {
+                                Label(ChatAction.read.title, systemImage: ChatAction.read.symbol)
+                            }
+                            .accessibilityIdentifier("chat-read")
+                        }
                         if let info, info.manager, !info.master, !model.simple {
                             Button { choosingTeam = true } label: {
                                 Label(ChatAction.teamChoices.title, systemImage: ChatAction.teamChoices.symbol)

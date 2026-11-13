@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, and search. Its rows
 // and dialogs are TopicRow, HistoryRow, NewAgentDialog, AddToManagerDialog, and PinsDialog.
-import { AudioLines, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, LayoutGrid, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, stateLabel } from "../kit/models";
@@ -142,6 +142,8 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
       onClose={menu.close}
       items={[
         { label: "Open project", icon: <Folder size={15} />, onSelect: () => store.show({ kind: "project", project }) },
+        // Every chat the project shows, its teams wherever they run included.
+        ...(store.hasUnread({ projects: [project] }) ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => void store.markReadAll({ projects: [project] }) }] : []),
         ...(simple ? [] : [{ label: pinned ? "Unpin project" : "Pin project", icon: pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => store.pinProject(project, !pinned) }]),
         ...(start ? [{ label: "New agent here", icon: <Plus size={15} />, onSelect: start }] : []),
         ...(personalHub && !simple ? [{ label: "Project tasks", icon: <ListChecks size={15} />, onSelect: () => store.show({ kind: "tasks", project }) }] : []),
@@ -611,6 +613,10 @@ function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: re
             Remove from Manager
           </Button>
         )}
+        {/* A chosen manager's team with it, wherever it runs. */}
+        <Button size="sm" icon={<MailOpen size={14} />} disabled={!store.hasUnread({ chats: ids })} onClick={() => store.markReadAll({ chats: ids }) > 0 && store.endSelecting()}>
+          Mark as Read
+        </Button>
         <Button size="sm" variant="danger" icon={<Trash2 size={14} />} disabled={!ids.length} onClick={() => onConfirm(deleteChosen(ids))}>
           Delete
         </Button>

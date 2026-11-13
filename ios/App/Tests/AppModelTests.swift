@@ -1099,6 +1099,30 @@ final class AppModelTests: XCTestCase {
     /// manager's: it shows beneath each, oldest first. Adding a manager keeps
     /// the others; releasing from one keeps the rest; Managers… sets the
     /// exact set; a cycle is refused, changing nothing.
+    func testMarkAsReadMarksAProjectOrATeamWholeAndSaysHowMany() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        // A manager covers its team wherever it runs, a member under two managers once.
+        let team = model.state.readCovers(chats: ["t-lead"])
+        XCTAssertEqual(team.first, "t-lead")
+        XCTAssertTrue(team.contains("t-checklist"))
+        XCTAssertEqual(team.count, Set(team).count)
+        // A project covers what entering it shows, the teams of its managers included.
+        let covered = model.state.readCovers(projects: ["muxscope"])
+        XCTAssertTrue(covered.contains("t-running") && covered.contains("t-checklist"))
+        XCTAssertFalse(covered.contains("t-master"))
+        let unread = covered.filter { model.state.unreadUpto($0) != nil }.count
+        XCTAssertGreaterThan(unread, 0, "the mock has unread chats here")
+        XCTAssertTrue(model.hasUnread(projects: ["muxscope"]))
+        XCTAssertEqual(model.markRead(projects: ["muxscope"]), unread)
+        XCTAssertEqual(model.toast?.text, unread == 1 ? "Marked 1 chat as read" : "Marked \(unread) chats as read")
+        XCTAssertTrue(covered.allSatisfy { model.state.unreadUpto($0) == nil })
+        XCTAssertFalse(model.hasUnread(projects: ["muxscope"]))
+        XCTAssertEqual(model.markRead(projects: ["muxscope"]), 0)
+        XCTAssertEqual(model.toast?.text, "Nothing unread")
+    }
+
     func testDeleteAsksTheServerDirectlyAndShowsItsRefusals() async throws {
         let seeded = (MockSocket.teams, MockSocket.kept, MockSocket.deleted, MockSocket.deletedTopics)
         defer { (MockSocket.teams, MockSocket.kept, MockSocket.deleted, MockSocket.deletedTopics) = seeded }

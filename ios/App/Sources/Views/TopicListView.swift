@@ -92,7 +92,9 @@ struct TopicListView: View {
                             },
                             addToManager: { choosingManager = true },
                             remove: { release(chosen.filter { $0.manager || !$0.managers.isEmpty }) },
-                            delete: { deletingChosen = chosen.map { .chat($0.id, title: $0.title) } })
+                            delete: { deletingChosen = chosen.map { .chat($0.id, title: $0.title) } },
+                            read: model.hasUnread(chats: chosen.map(\.id))
+                                ? { if model.markRead(chats: chosen.map(\.id)) > 0 { withAnimation(.quietMotion) { selecting = false } } } : nil)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -561,6 +563,12 @@ struct TopicListView: View {
         Button { model.show(.project(project)) } label: {
             Label("Open Project", systemImage: "folder")
         }
+        if model.hasUnread(projects: [project]) {
+            Button { model.markRead(projects: [project]) } label: {
+                Label("Mark as Read", systemImage: "envelope.open")
+            }
+            .accessibilityIdentifier("project-read")
+        }
         if !model.simple {
             Button {
                 model.updatePins { $0.toggle(project: project) }
@@ -1019,6 +1027,8 @@ struct SelectionBar: View {
     var addToManager: () -> Void
     var remove: () -> Void
     var delete: () -> Void
+    /// Marks the chosen chats read, a manager's team with it; nil with nothing unread.
+    var read: (() -> Void)?
 
     var body: some View {
         // A manager joins a team as a sub-manager, keeping its own.
@@ -1036,6 +1046,8 @@ struct SelectionBar: View {
                 if inTeams {
                     action("Remove from Manager", symbol: "person.badge.minus", id: "selection-remove", enabled: true, remove)
                 }
+                action("Read", symbol: "envelope.open", id: "selection-read", enabled: read != nil) { read?() }
+                    .accessibilityLabel("Mark as Read")
                 action(
                     "Delete", symbol: "trash", id: "selection-delete",
                     enabled: joinable && selected.allSatisfy(\.access.manages), delete)
@@ -1089,6 +1101,7 @@ extension ChatAction {
         case .open: "Open Chat"
         case .interrupt: "Interrupt"
         case .voiceNote: "Send Voice Note"
+        case .read: "Mark as Read"
         case .pin: "Pin"
         case .unpin: "Unpin"
         case .mute: "Mute"
@@ -1126,6 +1139,7 @@ extension ChatAction {
         case .open: "bubble.left"
         case .interrupt: "hand.raised"
         case .voiceNote: "mic"
+        case .read: "envelope.open"
         case .pin: "pin"
         case .unpin: "pin.slash"
         case .mute: "bell.slash"
@@ -1153,11 +1167,11 @@ extension ChatAction {
     @MainActor
     static func uiMenu(
         for topic: Topic, title: String, interrupt: Bool, pinned: Bool, interrupting: Bool, open: Bool = false,
-        voice: Bool = true, choose: @escaping (ChatAction) -> Void
+        voice: Bool = true, unread: Bool = false, choose: @escaping (ChatAction) -> Void
     ) -> UIMenu {
         UIMenu(
             title: title,
-            children: menu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice).map { section in
+            children: menu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice, unread: unread).map { section in
                 UIMenu(
                     options: .displayInline,
                     children: section.map { action in
@@ -1303,7 +1317,7 @@ struct ChatActions: ViewModifier {
     @ViewBuilder private var items: some View {
         let sections = ChatAction.menu(
             for: topic, interrupt: interrupt, pinned: model.pins.pinned(chat: topic.id), voice: model.listing.transcription,
-            simple: model.simple)
+            simple: model.simple, unread: model.hasUnread(chats: [topic.id]))
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
             if index > 0 { Divider() }
             ForEach(section, id: \.self) { action in
@@ -1323,6 +1337,7 @@ struct ChatActions: ViewModifier {
             guard ChatAction.enabled(.interrupt, topic: topic, interrupting: model.interrupting.contains(topic.id)) else { return }
             Task { await model.interrupt(topic: topic.id) }
         case .voiceNote: recording = true
+        case .read: model.markRead(chats: [topic.id])
         case .pin, .unpin: model.updatePins { $0.toggle(chat: topic.id) }
         case .mute, .unmute: Task { await model.setMuted(topic: topic.id, action == .mute) }
         case .keep, .unkeep: Task { await model.setKept(topic: topic.id, action == .keep) }

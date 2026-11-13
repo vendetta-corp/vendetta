@@ -35,6 +35,12 @@ the browser can't decode, such as HEVC in some browsers, offers Save instead.
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
 
+**Mark as Read** in a chat's menu marks it read, and a manager's whole team with it,
+wherever its members run. A project's menu (its header, its row in the projects view,
+and its own screen) marks every chat the project shows, muted and exited ones included,
+and the bar of several chosen chats marks each, a chosen manager's team with it. A toast
+says how many chats it marked; every device follows.
+
 **Delete**, wherever a chat is offered (its menu, a row's, a project's page, the
 board, history, and several chats selected at once), asks right there, then stops
 the agent if it is idle and deletes it with its chat and history in Muxscope, its
