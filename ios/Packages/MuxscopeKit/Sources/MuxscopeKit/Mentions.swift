@@ -59,13 +59,17 @@ public struct MentionLink: Codable, Equatable, Sendable {
     public var kind: Mention.Kind
     /// The agent's conversation key, or the task's ID.
     public var id: String
+    /// What it opens: `muxscope://conversation/HASH`, the reference link to
+    /// the agent's chat, or `muxscope://task/ID`.
+    public var link: String
     /// Where the shown text has `@Name`, as UTF-16 start and end offsets.
     public var at: [[Int]]
 
-    public init(name: String, kind: Mention.Kind, id: String, at: [[Int]]) {
+    public init(name: String, kind: Mention.Kind, id: String, link: String, at: [[Int]]) {
         self.name = name
         self.kind = kind
         self.id = id
+        self.link = link
         self.at = at
     }
 
@@ -82,14 +86,17 @@ public struct MentionLink: Codable, Equatable, Sendable {
         return (shown.text, shown.mentions)
     }
 
-    /// The text with each mention's ranges as links, for an `AttributedString`
-    /// view: `link(mention)` gives each one's URL.
-    public static func ranges(in text: String, _ mentions: [MentionLink]) -> [(NSRange, MentionLink)] {
-        let length = (text as NSString).length
+    /// Where each mention's `@Name` is in `text`, the shown text or the start
+    /// of it, with the URL it opens; a name the text cuts off is left out.
+    public static func ranges(in text: String, _ mentions: [MentionLink]) -> [(NSRange, URL)] {
+        let string = text as NSString
         return mentions.flatMap { mention in
-            mention.at.compactMap { pair -> (NSRange, MentionLink)? in
-                guard pair.count == 2, pair[0] < pair[1], pair[1] <= length else { return nil }
-                return (NSRange(location: pair[0], length: pair[1] - pair[0]), mention)
+            mention.at.compactMap { pair -> (NSRange, URL)? in
+                guard pair.count == 2, pair[0] < pair[1], pair[1] <= string.length,
+                      let url = URL(string: mention.link)
+                else { return nil }
+                let range = NSRange(location: pair[0], length: pair[1] - pair[0])
+                return string.substring(with: range) == "@" + mention.name ? (range, url) : nil
             }
         }
         .sorted { $0.0.location < $1.0.location }

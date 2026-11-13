@@ -70,6 +70,9 @@ pub struct Link {
     pub kind: LinkKind,
     /// The agent's conversation key, or the task's ID.
     pub id: String,
+    /// What it opens: `muxscope://conversation/HASH`, the reference link to
+    /// the agent's chat, or `muxscope://task/ID`.
+    pub link: String,
     /// Where the shown text has `@Name`, as UTF-16 start and end offsets.
     pub at: Vec<[u32; 2]>,
 }
@@ -103,6 +106,7 @@ pub fn shown(text: &str) -> Option<(String, Vec<Link>)> {
                 name: name.to_owned(),
                 kind,
                 id: id.to_owned(),
+                link: link_to(kind, id),
                 at: Vec::new(),
             });
         }
@@ -125,4 +129,29 @@ pub fn shown(text: &str) -> Option<(String, Vec<Link>)> {
     }
     links.retain(|link| !link.at.is_empty());
     Some((shown.to_owned(), links))
+}
+
+/// The link a mention opens: an agent's chat by the reference link to its
+/// conversation (the first 32 hex digits of SHA-256 over its key), a task by
+/// the app's route to it.
+fn link_to(kind: LinkKind, id: &str) -> String {
+    use sha2::Digest;
+    match kind {
+        LinkKind::Agent => {
+            let digest = sha2::Sha256::digest(id.as_bytes());
+            let hash: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+            format!("muxscope://conversation/{hash}")
+        }
+        LinkKind::Task => {
+            let mut path = String::new();
+            for byte in id.bytes() {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    path.push(byte as char);
+                } else {
+                    path.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            format!("muxscope://task/{path}")
+        }
+    }
 }

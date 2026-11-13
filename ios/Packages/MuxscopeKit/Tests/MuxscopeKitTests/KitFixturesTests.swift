@@ -91,9 +91,22 @@ final class KitFixturesTests: XCTestCase {
             let wanted = (expected["mentions"].array ?? []).map { link in
                 MentionLink(
                     name: link["name"].string ?? "", kind: Mention.Kind(rawValue: link["kind"].string ?? "")!,
-                    id: link["id"].string ?? "", at: (link["at"].array ?? []).map { ($0.array ?? []).compactMap(\.int) })
+                    id: link["id"].string ?? "", link: link["link"].string ?? "",
+                    at: (link["at"].array ?? []).map { ($0.array ?? []).compactMap(\.int) })
             }
             XCTAssertEqual(shown?.mentions ?? [], wanted, text)
+            // Each name is found where it is, and a start that cuts one off leaves it out.
+            let full = shown?.text ?? text
+            let found = MentionLink.ranges(in: full, wanted)
+            XCTAssertEqual(found.count, wanted.reduce(0) { $0 + $1.at.count }, text)
+            for (range, url) in found {
+                XCTAssertTrue((full as NSString).substring(with: range).hasPrefix("@"))
+                XCTAssertTrue(url.absoluteString.hasPrefix("muxscope://"))
+            }
+            if let last = found.last {
+                let cut = (full as NSString).substring(to: last.0.location + last.0.length - 1)
+                XCTAssertEqual(MentionLink.ranges(in: cut, wanted).count, found.count - 1, text)
+            }
             var state = ChatState()
             for (seq, from) in ["owner", "agent"].enumerated() {
                 let message: JSON = ["id": .string("\(seq + 1)"), "topic": "t", "from": .string(from), "ts": 1, "kind": "text",
