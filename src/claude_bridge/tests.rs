@@ -1022,3 +1022,78 @@ fn companion_replacement_is_preserved_with_external_provenance() {
     assert!(control.exists());
     assert!(control.with_extension("owner").exists());
 }
+#[test]
+fn unknown_keeps_the_last_known_time_and_state() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let read = |host: &Host| -> NativeRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    host.persist().unwrap();
+    let idle = read(&host);
+    std::thread::sleep(Duration::from_millis(5));
+    host.invalidate();
+    host.persist().unwrap();
+    let unknown = read(&host);
+    assert_eq!(unknown.hook.state, State::Unknown);
+    assert_eq!(unknown.hook.updated_ms, idle.hook.updated_ms);
+    let known = unknown.known.unwrap();
+    assert_eq!((known.state, known.question), (State::Idle, false));
+    // The Mod back with the same state is no activity.
+    std::thread::sleep(Duration::from_millis(5));
+    host.healthy = Some(Instant::now());
+    host.snapshot = host_snapshot();
+    host.persist().unwrap();
+    assert_eq!(read(&host).hook.updated_ms, idle.hook.updated_ms);
+}
+
+fn host_snapshot() -> Option<Snapshot> {
+    host().snapshot
+}
+
+#[test]
+fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let own = std::process::id();
+    let own_start = crate::codex::process_start(own);
+    // An earlier helper of root 1 (started "1"), gone, last wrote unknown over idle.
+    let gone = dir.path().join("claude-native-1-1-999999999-5.json");
+    let mut earlier = host();
+    earlier.hook = gone.clone();
+    earlier.persist().unwrap();
+    let at = earlier.observed.as_ref().unwrap().3;
+    std::thread::sleep(Duration::from_millis(5));
+    earlier.invalidate();
+    earlier.hook_inode = None;
+    fs::remove_file(&gone).unwrap();
+    earlier.persist().unwrap();
+    // A live helper's record and another root's are never touched.
+    let live = dir
+        .path()
+        .join(format!("claude-native-1-1-{own}-{own_start}.json"));
+    fs::write(&live, b"{}").unwrap();
+    let other = dir.path().join("claude-native-2-1-999999999-5.json");
+    fs::write(&other, b"{}").unwrap();
+
+    let mut host = host();
+    host.hook = dir.path().join("claude-native-1-1-1-1.json");
+    let records = earlier_records(dir.path(), 1, "1", &host.hook);
+    assert_eq!(records.len(), 2);
+    host.observed = carried(&records, 1, "1");
+    std::thread::sleep(Duration::from_millis(5));
+    host.persist().unwrap();
+    let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    assert_eq!(record.hook.state, State::Idle);
+    assert_eq!(record.hook.updated_ms, at);
+    prune(&records);
+    assert!(!gone.exists());
+    assert!(live.exists());
+    assert!(other.exists());
+    // Another session is activity.
+    host.identity.session_id = "replacement".into();
+    host.snapshot.as_mut().unwrap().session_id = "replacement".into();
+    host.persist().unwrap();
+    let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    assert!(record.hook.updated_ms > at);
+}
