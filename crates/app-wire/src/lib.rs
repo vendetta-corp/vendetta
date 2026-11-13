@@ -1548,6 +1548,9 @@ pub struct Topic {
     pub muted: bool,
     /// The owner keeps the conversation: auto-delete never removes it.
     pub kept: bool,
+    /// It goes once idle for the server's `ephemeral_after_ms`; its
+    /// `deletes_ms`, live or stopped, is when, while it stays idle.
+    pub ephemeral: bool,
     /// Its session reloads for new tools the admin shared once it is idle;
     /// live state, never history.
     pub reload_pending: bool,
@@ -1700,6 +1703,9 @@ pub struct HistoryEntry {
     pub conversation_key: String,
     /// The owner keeps the conversation: auto-delete never removes it.
     pub kept: bool,
+    /// It goes once idle for the server's `ephemeral_after_ms`; its
+    /// `deletes_ms`, live or stopped, is when, while it stays idle.
+    pub ephemeral: bool,
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
@@ -1760,6 +1766,8 @@ pub struct TeamChoices {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchOptions {
     pub default_provider: String,
+    /// How long an ephemeral conversation stays idle before it goes.
+    pub ephemeral_after_ms: Millis,
     pub providers: Vec<LaunchProvider>,
 }
 
@@ -1803,6 +1811,9 @@ pub struct OverviewAgent {
     pub conversation_key: String,
     /// The owner keeps the conversation: auto-delete never removes it.
     pub kept: bool,
+    /// It goes once idle for the server's `ephemeral_after_ms`; its
+    /// `deletes_ms`, live or stopped, is when, while it stays idle.
+    pub ephemeral: bool,
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
@@ -1989,6 +2000,9 @@ pub struct CanvasWindow {
     pub exited: bool,
     /// The owner keeps the conversation: auto-delete never removes it.
     pub kept: bool,
+    /// It goes once idle for the server's `ephemeral_after_ms`; its
+    /// `deletes_ms`, live or stopped, is when, while it stays idle.
+    pub ephemeral: bool,
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,

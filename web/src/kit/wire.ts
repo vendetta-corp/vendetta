@@ -934,6 +934,11 @@ export interface Topic {
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;
 	/**
+	 * It goes once idle for the server's `ephemeral_after_ms`; its
+	 * `deletes_ms`, live or stopped, is when, while it stays idle.
+	 */
+	ephemeral: boolean;
+	/**
 	 * Its session reloads for new tools the admin shared once it is idle;
 	 * live state, never history.
 	 */
@@ -1032,6 +1037,11 @@ export interface HistoryEntry {
 	conversation_key: string;
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;
+	/**
+	 * It goes once idle for the server's `ephemeral_after_ms`; its
+	 * `deletes_ms`, live or stopped, is when, while it stays idle.
+	 */
+	ephemeral: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */
@@ -1084,6 +1094,8 @@ export interface TeamChoices {
  */
 export interface LaunchOptions {
 	default_provider: string;
+	/** How long an ephemeral conversation stays idle before it goes. */
+	ephemeral_after_ms: number;
 	providers: LaunchProvider[];
 }
 
@@ -1112,6 +1124,11 @@ export interface OverviewAgent {
 	conversation_key: string;
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;
+	/**
+	 * It goes once idle for the server's `ephemeral_after_ms`; its
+	 * `deletes_ms`, live or stopped, is when, while it stays idle.
+	 */
+	ephemeral: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */
@@ -1246,6 +1263,11 @@ export interface CanvasWindow {
 	exited?: boolean;
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;
+	/**
+	 * It goes once idle for the server's `ephemeral_after_ms`; its
+	 * `deletes_ms`, live or stopped, is when, while it stays idle.
+	 */
+	ephemeral: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */

@@ -1499,6 +1499,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let muted: Bool
 	/// The owner keeps the conversation: auto-delete never removes it.
 	public let kept: Bool
+	/// It goes once idle for the server's `ephemeral_after_ms`; its
+	/// `deletes_ms`, live or stopped, is when, while it stays idle.
+	public let ephemeral: Bool
 	/// Its session reloads for new tools the admin shared once it is idle;
 	/// live state, never history.
 	public let reload_pending: Bool
@@ -1514,7 +1517,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// Who this chat is shared with.
 	public let shares: [WireShareTo]?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, reload_pending: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managed_by: String?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -1529,6 +1532,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.pins = pins
 		self.muted = muted
 		self.kept = kept
+		self.ephemeral = ephemeral
 		self.reload_pending = reload_pending
 		self.deletes_ms = deletes_ms
 		self.machine = machine
@@ -1653,6 +1657,9 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let conversation_key: String
 	/// The owner keeps the conversation: auto-delete never removes it.
 	public let kept: Bool
+	/// It goes once idle for the server's `ephemeral_after_ms`; its
+	/// `deletes_ms`, live or stopped, is when, while it stays idle.
+	public let ephemeral: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
@@ -1662,7 +1669,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	/// Another person shares this conversation.
 	public let shared: WireSharedFrom?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -1672,6 +1679,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.topic = topic
 		self.conversation_key = conversation_key
 		self.kept = kept
+		self.ephemeral = ephemeral
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.declared = declared
@@ -1734,10 +1742,13 @@ public struct WireTeamChoices: Codable, Equatable, Sendable {
 /// launchable provider's choices.
 public struct WireLaunchOptions: Codable, Equatable, Sendable {
 	public let default_provider: String
+	/// How long an ephemeral conversation stays idle before it goes.
+	public let ephemeral_after_ms: Int64
 	public let providers: [WireLaunchProvider]
 
-	public init(default_provider: String, providers: [WireLaunchProvider]) {
+	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider]) {
 		self.default_provider = default_provider
+		self.ephemeral_after_ms = ephemeral_after_ms
 		self.providers = providers
 	}
 }
@@ -1774,6 +1785,9 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	public let conversation_key: String
 	/// The owner keeps the conversation: auto-delete never removes it.
 	public let kept: Bool
+	/// It goes once idle for the server's `ephemeral_after_ms`; its
+	/// `deletes_ms`, live or stopped, is when, while it stays idle.
+	public let ephemeral: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
@@ -1786,7 +1800,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	/// first, when it has a transcript.
 	public let peek: [WireOverviewMessage]?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, peek: [WireOverviewMessage]?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, peek: [WireOverviewMessage]?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -1797,6 +1811,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.topic = topic
 		self.conversation_key = conversation_key
 		self.kept = kept
+		self.ephemeral = ephemeral
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.declared = declared
@@ -1974,6 +1989,9 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 	public let exited: Bool?
 	/// The owner keeps the conversation: auto-delete never removes it.
 	public let kept: Bool
+	/// It goes once idle for the server's `ephemeral_after_ms`; its
+	/// `deletes_ms`, live or stopped, is when, while it stays idle.
+	public let ephemeral: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
@@ -1982,7 +2000,7 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 	/// Another person shares this agent; its frame is their project's.
 	public let shared: WireSharedFrom?
 
-	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?, shared: WireSharedFrom?) {
+	public init(key: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, parent: String?, x: Int32, y: Int32, w: UInt32, h: UInt32, terminal: Bool, exited: Bool?, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, peek: [WireOverviewMessage]?, shared: WireSharedFrom?) {
 		self.key = key
 		self.title = title
 		self.provider = provider
@@ -2000,6 +2018,7 @@ public struct WireCanvasWindow: Codable, Equatable, Sendable {
 		self.terminal = terminal
 		self.exited = exited
 		self.kept = kept
+		self.ephemeral = ephemeral
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.peek = peek
