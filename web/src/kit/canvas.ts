@@ -76,6 +76,7 @@ function parseWindow(value: unknown): CanvasWindow | undefined {
     terminal: bool(v.terminal) === true,
     ...(bool(v.exited) === true && { exited: true }),
     kept: bool(v.kept) === true,
+    ephemeral: bool(v.ephemeral) === true,
     deletes_ms: num(v.deletes_ms),
     ...(machine && { machine }),
     ...(shared && { shared }),

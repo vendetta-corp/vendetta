@@ -81,7 +81,7 @@ final class ProjectFilesTests: XCTestCase {
             HistoryEntry(
                 wire: WireHistoryEntry(
                     id: "h", title: "Lead", provider: "claude", project: "shop", state: .running, updated_ms: 0, topic: "t-lead",
-                    conversation_key: "claude:1", kept: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil)))
+                    conversation_key: "claude:1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil)))
         let placed = files.placing(section, project: "shop", history: history)!
         XCTAssertEqual(placed.rows.map(\.id), ["t-lead", "t-solo"])
         let team = placed.rows[0].team
@@ -148,7 +148,7 @@ final class ProjectFilesTests: XCTestCase {
     func testATopicKeepsItsDeclaration() throws {
         let fields: JSON = [
             "id": "t", "title": "API", "state": "idle", "master": false, "manager": false, "read": "0", "created_ms": 0,
-            "muted": true, "kept": false, "reload_pending": false, "declared": ["folder": "/src/shop", "id": "api", "paused": false],
+            "muted": true, "kept": false, "ephemeral": false, "reload_pending": false, "declared": ["folder": "/src/shop", "id": "api", "paused": false],
         ]
         let wire = try fields.decode(WireTopic.self)
         let topic = Topic(wire: wire)

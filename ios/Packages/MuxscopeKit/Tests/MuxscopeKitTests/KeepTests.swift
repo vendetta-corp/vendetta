@@ -11,7 +11,7 @@ final class KeepTests: XCTestCase {
     func topic(_ fields: [String: JSON] = [:]) -> JSON {
         var topic: [String: JSON] = [
             "id": "t1", "title": "coach", "state": "exited", "group": "g", "master": false, "manager": false, "read": "0",
-            "created_ms": 0, "muted": false, "kept": false, "reload_pending": false,
+            "created_ms": 0, "muted": false, "kept": false, "ephemeral": false, "reload_pending": false,
         ]
         for (key, value) in fields { topic[key] = value }
         return .object(topic)
@@ -20,7 +20,7 @@ final class KeepTests: XCTestCase {
     func entry(_ fields: [String: JSON] = [:]) -> WireHistoryEntry {
         var entry: [String: JSON] = [
             "id": "h1", "title": "coach", "provider": "claude", "project": "peak-coach", "state": "exited",
-            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false,
+            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false, "ephemeral": false,
         ]
         for (key, value) in fields { entry[key] = value }
         return try! JSON.object(entry).decode(WireHistoryEntry.self)
@@ -32,13 +32,13 @@ final class KeepTests: XCTestCase {
         let going = chat(["deletes_ms": .number(Double(nowMs + 50 * hour))])
         XCTAssertFalse(going.kept)
         XCTAssertEqual(going.deletesMs, nowMs + 50 * hour)
-        XCTAssertTrue(chat(["kept": true]).kept)
+        XCTAssertTrue(chat(["kept": true, "ephemeral": false]).kept)
         // Only a stopped chat that is not kept is ever deleted.
-        XCTAssertNil(chat(["kept": true, "deletes_ms": .number(Double(nowMs))]).deletesMs)
+        XCTAssertNil(chat(["kept": true, "ephemeral": false, "deletes_ms": .number(Double(nowMs))]).deletesMs)
         XCTAssertNil(chat(["state": "idle", "deletes_ms": .number(Double(nowMs))]).deletesMs)
         // Through a topic event, and saved with the chat.
         var state = ChatState()
-        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["kept": true])])
+        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["kept": true, "ephemeral": false])])
         XCTAssertEqual(state.topics["t1"]?.kept, true)
         _ = state.apply(["type": "topic", "seq": 2, "topic": topic(["deletes_ms": .number(Double(nowMs + hour))])])
         XCTAssertEqual(state.topics["t1"]?.kept, false)
@@ -55,12 +55,12 @@ final class KeepTests: XCTestCase {
     func testAHistoryEntryFollowsItsChatsNewerKeep() {
         let stale = HistoryEntry(wire: entry(["deletes_ms": .number(Double(nowMs + hour))]))
         XCTAssertEqual(stale.deletesMs, nowMs + hour)
-        XCTAssertNil(HistoryEntry(wire: entry(["kept": true, "deletes_ms": .number(Double(nowMs))])).deletesMs)
+        XCTAssertNil(HistoryEntry(wire: entry(["kept": true, "ephemeral": false, "deletes_ms": .number(Double(nowMs))])).deletesMs)
         XCTAssertNil(HistoryEntry(wire: entry(["state": "running", "deletes_ms": .number(Double(nowMs))])).deletesMs)
-        let kept = stale.following(chat(["kept": true]))
+        let kept = stale.following(chat(["kept": true, "ephemeral": false]))
         XCTAssertTrue(kept.kept)
         XCTAssertNil(kept.deletesMs)
-        let wasKept = HistoryEntry(wire: entry(["kept": true]))
+        let wasKept = HistoryEntry(wire: entry(["kept": true, "ephemeral": false]))
         let unkept = wasKept.following(chat(["deletes_ms": .number(Double(nowMs + 2 * hour))]))
         XCTAssertFalse(unkept.kept)
         XCTAssertEqual(unkept.deletesMs, nowMs + 2 * hour)
@@ -85,7 +85,7 @@ final class KeepTests: XCTestCase {
 
     func testKeepIsInEveryChatsMenuButTheMasters() {
         XCTAssertTrue(ChatAction.menu(for: chat(), interrupt: false, pinned: false).joined().contains(.keep))
-        let kept = ChatAction.menu(for: chat(["kept": true]), interrupt: false, pinned: false).joined()
+        let kept = ChatAction.menu(for: chat(["kept": true, "ephemeral": false]), interrupt: false, pinned: false).joined()
         XCTAssertTrue(kept.contains(.unkeep))
         XCTAssertFalse(kept.contains(.keep))
         let master = Topic(id: "m", title: "Master", state: .idle, master: true)

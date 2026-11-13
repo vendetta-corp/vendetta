@@ -6,7 +6,7 @@ final class OverviewTests: XCTestCase {
     func agent(_ state: String) -> JSON {
         [
             "id": "a", "title": "A", "provider": "codex", "project": "p", "state": .string(state), "detail": "",
-            "updated_ms": 1, "conversation_key": "k", "kept": false,
+            "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false,
         ]
     }
 
@@ -28,7 +28,7 @@ final class OverviewTests: XCTestCase {
         XCTAssertNil(full.wire.attention[0].peek)
         let working: JSON = [
             "id": "w", "title": "W", "provider": "codex", "project": "p", "state": "running", "detail": "",
-            "updated_ms": 1, "conversation_key": "k", "kept": false, "peek": [["owner": true, "response": false, "text": "Fix it", "ts_ms": 1]],
+            "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false, "peek": [["owner": true, "response": false, "text": "Fix it", "ts_ms": 1]],
         ]
         let peeked = try XCTUnwrap(Overview.parse(overview(attention: [], running: [working])))
         XCTAssertEqual(peeked.wire.running[0].peek, [WireOverviewMessage(owner: true, response: false, text: "Fix it", ts_ms: 1)])

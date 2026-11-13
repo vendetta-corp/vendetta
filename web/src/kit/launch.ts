@@ -18,13 +18,17 @@ function parseChoice(value: unknown): Wire.LaunchChoice {
 
 /** `agents options`, keeping only well-formed providers. */
 export function parseLaunchOptions(value: unknown): LaunchOptions {
-  const raw = (value ?? {}) as { default_provider?: unknown; providers?: unknown };
+  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown };
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
     return [{ provider: p.provider, models: strings(p.models), efforts: strings(p.efforts), team: parseChoice(p.team) }];
   });
-  return { default_provider: typeof raw.default_provider === "string" ? raw.default_provider : "", providers };
+  return {
+    default_provider: typeof raw.default_provider === "string" ? raw.default_provider : "",
+    ephemeral_after_ms: typeof raw.ephemeral_after_ms === "number" ? raw.ephemeral_after_ms : 30 * 60 * 1000,
+    providers,
+  };
 }
 
 /** A provider's choices; the empty provider is the server's default one. */

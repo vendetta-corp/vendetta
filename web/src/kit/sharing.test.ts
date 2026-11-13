@@ -41,7 +41,7 @@ import {
 } from "./sharing";
 import type * as Wire from "./wire";
 
-const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "shopper", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
+const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "shopper", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
 /** A received chat's `shared` as the wire carries it; any role or kind it still has is ignored. */
 const shared = { by: "Georgi", state: "linked" } as const;
@@ -319,7 +319,7 @@ describe("a share that ends", () => {
 
 describe("overview agents", () => {
   test("carry their share as chats do", () => {
-    const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "Meal plan", provider: "claude", project: "recipes", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ...fields });
+    const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "Meal plan", provider: "claude", project: "recipes", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
     const overview = parseOverview({
       attention: [],
       running: [agent({ shared: { by: "Ana", state: "linked" } as unknown as Wire.SharedFrom }), agent({ conversation_key: "k2" })],

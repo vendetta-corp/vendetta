@@ -22,7 +22,7 @@ final class ProjectSummaryTests: XCTestCase {
         HistoryEntry(
             wire: WireHistoryEntry(
                 id: id, title: id, provider: "claude", project: project, state: state, updated_ms: ms, topic: topic,
-                conversation_key: "conv-\(id)", kept: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
+                conversation_key: "conv-\(id)", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
     }
 
     func tree() -> Tree {

@@ -118,7 +118,7 @@ final class DecodingTests: XCTestCase {
     /// The auto-delete fields on chats, history entries, overview agents, and
     /// board windows, and a message's origin, read as JSONDecoder reads them.
     func testKeptDeletesAndOriginDecode() throws {
-        let topic = #"{"id":"t1","title":"A","state":"exited","group":"g","master":false,"manager":false,"read":"0","created_ms":5,"muted":false,"reload_pending":false"#
+        let topic = #"{"id":"t1","title":"A","state":"exited","group":"g","master":false,"manager":false,"read":"0","created_ms":5,"muted":false,"reload_pending":false,"ephemeral":false"#
         let kept = decoded(WireTopic.self, topic + #","kept":true}"#)
         XCTAssertEqual(kept?.kept, true)
         XCTAssertNil(kept?.deletes_ms)
@@ -131,15 +131,16 @@ final class DecodingTests: XCTestCase {
         XCTAssertNil(decoded(WireTopic.self, topic + #","kept":"yes"}"#))
         XCTAssertNil(decoded(WireTopic.self, topic + #","kept":true,"deletes_ms":1.5}"#))
 
-        let entry = #"{"id":"h1","title":"A","provider":"claude","project":"p","state":"exited","updated_ms":7,"topic":"t1","conversation_key":"c1""#
+        let entry = #"{"id":"h1","title":"A","provider":"claude","project":"p","state":"exited","updated_ms":7,"topic":"t1","conversation_key":"c1","ephemeral":false"#
         XCTAssertEqual(decoded(WireHistoryEntry.self, entry + #","kept":true}"#)?.kept, true)
         XCTAssertEqual(decoded(WireHistoryEntry.self, entry + #","kept":false,"deletes_ms":99}"#)?.deletes_ms, 99)
 
-        let agent = #"{"id":"h1","title":"A","provider":"omp","project":"p","state":"idle","detail":"","updated_ms":7,"topic":null,"conversation_key":"c1""#
+        let agent = #"{"id":"h1","title":"A","provider":"omp","project":"p","state":"idle","detail":"","updated_ms":7,"topic":null,"conversation_key":"c1","ephemeral":true"#
         XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":true,"peek":[]}"#)?.kept, true)
         XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":false,"deletes_ms":12}"#)?.deletes_ms, 12)
+        XCTAssertEqual(decoded(WireOverviewAgent.self, agent + #","kept":false}"#)?.ephemeral, true)
 
-        let window = #"{"key":"k","title":"A","provider":"omp","project":"p","state":"exited","detail":"","updated_ms":7,"topic":"t1","conversation_key":"c1","parent":null,"x":-3,"y":4,"w":80,"h":20,"terminal":false,"exited":true"#
+        let window = #"{"key":"k","title":"A","provider":"omp","project":"p","state":"exited","detail":"","updated_ms":7,"topic":"t1","conversation_key":"c1","parent":null,"x":-3,"y":4,"w":80,"h":20,"terminal":false,"exited":true,"ephemeral":false"#
         let board = decoded(WireCanvasWindow.self, window + #","kept":false,"deletes_ms":1793000000999}"#)
         XCTAssertEqual(board?.deletes_ms, 1_793_000_000_999)
         XCTAssertEqual(board?.x, -3)

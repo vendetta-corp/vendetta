@@ -10,7 +10,7 @@ final class MachineTests: XCTestCase {
     func topic(_ fields: [String: JSON] = [:]) -> JSON {
         var topic: [String: JSON] = [
             "id": "t1", "title": "cart", "state": "idle", "group": "g", "master": false, "manager": false, "read": "0",
-            "created_ms": 0, "muted": false, "kept": false, "reload_pending": false,
+            "created_ms": 0, "muted": false, "kept": false, "ephemeral": false, "reload_pending": false,
         ]
         for (key, value) in fields { topic[key] = value }
         return .object(topic)
@@ -53,7 +53,7 @@ final class MachineTests: XCTestCase {
     func testAHistoryEntryCarriesItsMachineAndFollowsItsChat() throws {
         let wire = try JSON.object([
             "id": "h1", "title": "cart", "provider": "claude", "project": "groceries", "state": "exited",
-            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false,
+            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false, "ephemeral": false,
             "machine": ["name": "groceries", "state": "stopped"],
         ]).decode(WireHistoryEntry.self)
         let entry = HistoryEntry(wire: wire)
@@ -66,7 +66,7 @@ final class MachineTests: XCTestCase {
     func testOverviewAgentsAndCanvasWindowsInAMachineHaveNoHostPane() throws {
         let agent: JSON = [
             "id": "a", "title": "A", "provider": "claude", "project": "groceries", "state": "running", "detail": "",
-            "updated_ms": 1, "conversation_key": "k", "kept": false, "pid": 0, "pane": "", "session": "",
+            "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false, "pid": 0, "pane": "", "session": "",
             "machine": ["name": "groceries", "state": "running"],
         ]
         let overview: JSON = [
@@ -84,13 +84,13 @@ final class MachineTests: XCTestCase {
                 "windows": [
                     [
                         "key": "k1", "title": "One", "provider": "claude", "project": "groceries", "state": "running",
-                        "detail": "", "updated_ms": 1, "conversation_key": "k1", "kept": false, "topic": "t1",
+                        "detail": "", "updated_ms": 1, "conversation_key": "k1", "kept": false, "ephemeral": false, "topic": "t1",
                         "x": 0, "y": 3, "w": 80, "h": 24, "terminal": true, "pid": 0, "pane": "",
                         "machine": ["name": "groceries", "state": "running"],
                     ],
                     [
                         "key": "k2", "title": "Two", "provider": "claude", "project": "groceries", "state": "exited",
-                        "detail": "", "updated_ms": 1, "conversation_key": "k2", "kept": false, "topic": "t2",
+                        "detail": "", "updated_ms": 1, "conversation_key": "k2", "kept": false, "ephemeral": false, "topic": "t2",
                         "x": 90, "y": 3, "w": 80, "h": 24, "terminal": false, "exited": true,
                         "machine": ["name": "groceries", "state": "stopped"],
                     ],

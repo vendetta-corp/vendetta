@@ -21,7 +21,7 @@ func topic(
 ) -> JSON {
     var object: [String: JSON] = [
         "id": .string(id), "title": .string(title), "state": .string(state), "master": .bool(master),
-        "manager": .bool(manager), "read": "0", "created_ms": 0, "muted": .bool(muted), "kept": false, "reload_pending": false,
+        "manager": .bool(manager), "read": "0", "created_ms": 0, "muted": .bool(muted), "kept": false, "ephemeral": false, "reload_pending": false,
     ]
     if let group { object["group"] = .string(group) }
     if let managedBy { object["managed_by"] = .string(managedBy) }

@@ -57,31 +57,31 @@ extension MockSocket {
     static func history(now: Double) -> [JSON] {
         let entries: [JSON] = [
             ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "muxscope",
-             "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running", "kept": false],
+             "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running", "kept": false, "ephemeral": false],
             ["id": "h-2", "title": "Refactor", "provider": "omp", "project": "muxscope",
-             "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor", "kept": false],
+             "state": "question", "updated_ms": .number(now - 300_000), "topic": "t-question", "conversation_key": "conv-refactor", "kept": false, "ephemeral": false],
             // An agent still starting: no activity yet.
             ["id": "h-5", "title": "Index rebuild", "provider": "claude", "project": "muxscope",
-             "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting", "kept": false],
+             "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting", "kept": false, "ephemeral": false],
             ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
-             "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach", "kept": false],
+             "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach", "kept": false, "ephemeral": false],
             ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
-             "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla", "kept": false],
+             "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla", "kept": false, "ephemeral": false],
             // Release lead's team: the manager, and its member in another project.
             ["id": "h-9", "title": "Release lead", "provider": "claude", "project": "muxscope", "state": "idle",
-             "updated_ms": .number(now - 180_000), "topic": "t-lead", "conversation_key": "conv-t-lead", "kept": false],
+             "updated_ms": .number(now - 180_000), "topic": "t-lead", "conversation_key": "conv-t-lead", "kept": false, "ephemeral": false],
             ["id": "h-11", "title": "Review the release checklist and notes", "provider": "claude", "project": "muxscope",
              "state": "idle", "updated_ms": .number(now - 200_000), "topic": "t-checklist", "conversation_key": "conv-t-checklist",
-             "kept": false],
+             "kept": false, "ephemeral": false],
             ["id": "h-10", "title": "Deploy", "provider": "omp", "project": "shop", "state": "approval",
-             "updated_ms": .number(now - 240_000), "topic": "t-approval", "conversation_key": "conv-t-approval", "kept": false],
+             "updated_ms": .number(now - 240_000), "topic": "t-approval", "conversation_key": "conv-t-approval", "kept": false, "ephemeral": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited",
-             "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
+             "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false, "ephemeral": false],
             ["id": "h-7", "title": "Grocery list", "provider": "claude", "project": "groceries", "state": "idle",
-             "updated_ms": .number(now - 120_000), "topic": "t-grocery", "conversation_key": "conv-t-grocery", "kept": false,
+             "updated_ms": .number(now - 120_000), "topic": "t-grocery", "conversation_key": "conv-t-grocery", "kept": false, "ephemeral": false,
              "machine": machines["t-grocery"]!],
             ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited",
-             "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false,
+             "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "machine": machines["t-pantry"]!],
         ]
         return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep)
@@ -108,7 +108,7 @@ extension MockSocket {
             let key = entry["conversation_key"].string ?? ""
             var window: [String: JSON] = [
                 "key": .string(key), "title": entry["title"], "provider": entry["provider"], "project": entry["project"],
-                "state": "exited", "detail": "", "updated_ms": entry["updated_ms"], "conversation_key": .string(key), "kept": false,
+                "state": "exited", "detail": "", "updated_ms": entry["updated_ms"], "conversation_key": .string(key), "kept": false, "ephemeral": false,
                 "terminal": false, "exited": true,
             ]
             if let topic = entry["topic"].string { window["topic"] = .string(topic) }
@@ -184,7 +184,7 @@ extension MockSocket {
                 "provider": .string(Self.providers[id] ?? "claude"),
                 "project": .string(Self.projects[topic["group"].string ?? ""] ?? ""), "state": topic["state"],
                 "detail": .string(topic["state"] == "question" ? "Which storage backend should the cache use?" : ""),
-                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string(key), "kept": false,
+                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string(key), "kept": false, "ephemeral": false,
                 "terminal": .bool(!Self.outsideTmux.contains(id)),
             ]
             let peek = Self.peek(id, now: now)
@@ -196,7 +196,7 @@ extension MockSocket {
         // A process before its provider names a conversation: no chat, so no screen to read.
         windows.append([
             "key": "proc-b1-48211-7731", "title": "aider", "provider": "aider", "project": "dot", "state": "running",
-            "detail": "", "updated_ms": .number(now - 240_000), "conversation_key": "", "kept": false, "terminal": true,
+            "detail": "", "updated_ms": .number(now - 240_000), "conversation_key": "", "kept": false, "ephemeral": false, "terminal": true,
             "parent": .string(Self.parents["proc-b1-48211-7731"] ?? ""),
         ])
         return (windows + Self.endedWindows(windows, all: exited, now: now)).map(Self.withKeep)
@@ -580,7 +580,7 @@ extension MockSocket {
                 "provider": .string(Self.providers[id] ?? "claude"),
                 "project": .string(Self.projects[topic["group"].string ?? ""] ?? ""), "state": topic["state"],
                 "detail": .string(topic["state"] == "question" ? "Which storage backend should the cache use?" : ""),
-                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string("conv-\(id)"), "kept": false,
+                "updated_ms": .number(now - 60_000), "topic": .string(id), "conversation_key": .string("conv-\(id)"), "kept": false, "ephemeral": false,
             ]
             let peek = Self.peek(id, now: now)
             if !peek.isEmpty { value["peek"] = .array(peek) }
@@ -592,11 +592,11 @@ extension MockSocket {
         let ready = topics.filter { $0["state"] == "idle" }.map(agent)
         let ended: [JSON] = [
             ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
-             "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach", "kept": false],
+             "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach", "kept": false, "ephemeral": false],
             ["id": "h-6", "title": "Docs pass", "provider": "claude", "project": "muxscope", "state": "exited", "detail": "",
-             "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false],
+             "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false, "ephemeral": false],
             ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited", "detail": "",
-             "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false,
+             "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "machine": Self.machines["t-pantry"]!],
         ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep)
         var projects: [JSON] = []

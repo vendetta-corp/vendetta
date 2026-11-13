@@ -41,6 +41,7 @@ final class NewAgentTests: XCTestCase {
 
     let options = LaunchOptions([
         "default_provider": "claude",
+        "ephemeral_after_ms": 1_800_000,
         "providers": [
             ["provider": "claude", "models": ["opus", "sonnet"], "efforts": ["low", "high", "max"], "team": ["effort": "high"]],
             ["provider": "codex", "models": [], "efforts": ["low", "high", "xhigh"], "team": [:]],
