@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseDeclared, startable } from "./models";
-import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, cronInWords, declaredTree, fileFolded, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen } from "./projectFiles";
+import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, cronInWords, declaredTree, fileFolded, placeDeclared, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen } from "./projectFiles";
 import { parseSchedule } from "./schedules";
 
 describe("project files", () => {
@@ -155,5 +155,25 @@ describe("a file's section", () => {
   it("sums up a declared agent's setup", () => {
     expect(agentSetup({ id: "a", state: "running", provider: "claude", model: "opus", effort: "medium" })).toBe("Claude Code · opus · medium effort");
     expect(agentSetup({ id: "a", state: "running", provider: "codex" })).toBe("Codex");
+  });
+});
+
+describe("declared agents among the project's agents, as iOS places them", () => {
+  const agent = (id: string, more: Partial<ProjectFile["agents"][number]> = {}) => ({ id, provider: "claude", state: "paused", ...more }) as ProjectFile["agents"][number];
+  const file = (agents: ProjectFile["agents"]): ProjectFile => ({ project: "shop", folder: "/p/shop", state: "trusted", trusted: true, hash: "h", agents, schedules: [], pending: [] }) as unknown as ProjectFile;
+  const row = (id: string, depth = 0, declared?: string) => ({ topic: { id, ...(declared ? { declared: { folder: "/p/shop", id: declared } } : {}) }, depth });
+  const shape = (placed: ReturnType<typeof placeDeclared>) => placed.map((p) => (p.kind === "chat" ? `${p.row.topic.id}@${p.row.depth}` : `+${p.agent.id}@${p.depth}`));
+
+  it("adds those no chat shows, beneath their manager's chat after its team, or at the end", () => {
+    const rows = [row("t-lead", 0, "lead"), row("t-a", 1), row("t-other", 0)];
+    const f = file([agent("lead", { manages: true }), agent("helper", { manager: "lead" }), agent("sub", { manager: "helper" }), agent("loner")]);
+    expect(shape(placeDeclared(rows, [f]))).toEqual(["t-lead@0", "t-a@1", "+helper@1", "+sub@2", "t-other@0", "+loner@0"]);
+  });
+  it("counts a chat history names by its conversation as showing it, and leaves superseded agents out", () => {
+    const rows = [row("t-x", 0)];
+    const f = file([agent("x", { conversation_key: "ck-x" }), agent("old", { state: "superseded" })]);
+    expect(shape(placeDeclared(rows, [f], new Map([["ck-x", "t-x"]])))).toEqual(["t-x@0"]);
+    // A chat among the project's exited ones shows its agent too.
+    expect(shape(placeDeclared([], [file([agent("y")])], new Map(), [{ id: "t-y", declared: { folder: "/p/shop", id: "y" } }]))).toEqual([]);
   });
 });

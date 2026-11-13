@@ -105,6 +105,8 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
   const note = fileNote(file);
   const pending = pendingCount(file);
   const pendingSchedules = file.pending.filter((p) => p.kind === "schedule");
+  const pendingAgents = file.state === "trusted" ? file.pending.filter((p) => p.kind === "agent") : [];
+  const superseded = file.agents.filter((a) => a.state === "superseded");
   const where = shortPath(file.folder);
   return (
     <section className={cx("project-group", "project-file", `is-${file.state}`, folded && "is-folded")} aria-label={`muxscope.toml in ${where}`}>
@@ -138,16 +140,22 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
         <>
           {note && <p className="muted small">{note}</p>}
           {file.error && <p className="project-file__error mono small">{file.error}</p>}
-          {file.agents.length > 0 && (
-            <div className="list" aria-label="Declared agents">
-              {declaredTree(file.agents).map(({ agent, depth }) => (
-                <DeclaredRow key={agent.id} file={file} agent={agent} depth={depth} onConfirm={onConfirm} />
-              ))}
-            </div>
-          )}
+          {/* What waits for the owner, and agents it no longer manages; the rest show among the project's agents, as on iOS. */}
+          {pendingAgents.map((p) => (
+            <PendingAgent key={p.id} file={file} item={p} onConfirm={onConfirm} />
+          ))}
           {pendingSchedules.map((p) => (
             <PendingSchedule key={p.id} file={file} item={p} onConfirm={onConfirm} />
           ))}
+          {superseded.length > 0 && (
+            <ul className="project-file__superseded small" aria-label="No longer managed">
+              {superseded.map((a) => (
+                <li key={a.id}>
+                  <span>{a.name ?? a.id}</span> <span className="muted">{DECLARED_LABEL[a.state]}{reasonText(a.reason) ? `: ${reasonText(a.reason)}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           {file.schedules.length > 0 && (
             <a className="project-file__schedules small" href={`#/schedules/${encodeURIComponent(file.project)}`}>
               <CalendarClock size={13} aria-hidden /> Schedules from the file: <span className="mono">{file.schedules.map((x) => x.id).join(", ")}</span>
@@ -280,7 +288,7 @@ function rowState(agent: DeclaredAgent, topic?: Topic): AgentState {
   return agent.state === "starting" || agent.state === "waiting" ? "starting" : agent.state === "running" ? "unknown" : "exited";
 }
 
-function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFile; agent: DeclaredAgent; depth: number; onConfirm: (c: Confirmation) => void }) {
+export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFile; agent: DeclaredAgent; depth: number; onConfirm: (c: Confirmation) => void }) {
   const topic = useApp((s) => Object.values(s.state.topics).find((t) => t.declared?.folder === file.folder && t.declared.id === agent.id));
   const busy = useApp((s) => s.fileBusy.has(`${file.folder} agent:${agent.id}`));
   const name = agent.name ?? agent.id;
@@ -324,6 +332,19 @@ function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFile; age
           Start
         </Button>
       )}
+    </div>
+  );
+}
+
+function PendingAgent({ file, item, onConfirm }: { file: ProjectFile; item: PendingItem; onConfirm: (c: Confirmation) => void }) {
+  const busy = useApp((s) => s.fileBusy.has(`${file.folder} agent:${item.id}`));
+  return (
+    <div className="project-file__pending">
+      <Play size={14} aria-hidden />
+      <span>{pendingLine(item, file.agents)}</span>
+      <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => onConfirm(approveConfirmation(file, item))}>
+        Approve
+      </Button>
     </div>
   );
 }

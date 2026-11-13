@@ -7,14 +7,14 @@ import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
-import { filesOf } from "../kit/projectFiles";
+import { filesOf, placeDeclared } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, ProjectTile, SkeletonRows } from "./common";
 import { HistoryRow } from "./HistoryRow";
 import { NewAgentDialog } from "./NewAgentDialog";
 import { LaunchRow, TopicRow, teamProps } from "./TopicRow";
 import { resumeConfirmation } from "./chatActions";
-import { ProjectFileCard } from "./ProjectFiles";
+import { DeclaredRow, ProjectFileCard } from "./ProjectFiles";
 import { ProjectSharing, useSharedStart } from "./Sharing";
 import { usePullToRefresh } from "./touch";
 
@@ -83,6 +83,11 @@ export function Project({ project }: { project: string }) {
   // Simple lists every chat together, running or not: one that is not resumes with the next message.
   const shownLive = simple ? flat([...live, ...exited]) : foldTeams(live, foldedTeams);
   const shownExited = simple ? flat([]) : foldTeams(exited, foldedTeams);
+  // Declared agents no chat shows yet sit among the agents, in their declared teams, as on iOS.
+  const chatOfKey = useMemo(() => new Map((history ?? []).flatMap((e) => (e.topic ? [[e.conversationKey, e.topic] as [string, string]] : []))), [history]);
+  const placed = simple
+    ? shownLive.rows.map((row) => ({ kind: "chat" as const, row }))
+    : placeDeclared(shownLive.rows, files, chatOfKey, all.map((r) => r.topic)).filter((p) => p.kind === "chat" || nameMatches(p.agent.name ?? p.agent.id, query));
   const row =
     (teams: typeof shownLive.teams) =>
     ({ topic, depth }: chat.TreeRow) =>
@@ -148,17 +153,17 @@ export function Project({ project }: { project: string }) {
               </button>
             )}
           </nav>
-          {!searching && !simple && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
-          {shownLive.rows.length + launches.length > 0 && (
+          {!simple && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
+          {placed.length + launches.length > 0 && (
             <section className="project-group" aria-label={simple ? "Chats" : "Agents"}>
               <h2>
-                {simple ? "Chats" : "Agents"} <span className="num muted">{shownLive.rows.length + launches.length}</span>
+                {simple ? "Chats" : "Agents"} <span className="num muted">{placed.length + launches.length}</span>
               </h2>
               <div className="list">
                 {launches.map((launch) => (
                   <LaunchRow key={launch.id} launch={launch} />
                 ))}
-                {shownLive.rows.map(row(shownLive.teams))}
+                {placed.map((p) => (p.kind === "chat" ? row(shownLive.teams)(p.row) : <DeclaredRow key={`${p.file.folder}#${p.agent.id}`} file={p.file} agent={p.agent} depth={p.depth} onConfirm={setConfirm} />))}
               </div>
             </section>
           )}
@@ -194,7 +199,7 @@ export function Project({ project }: { project: string }) {
               No agent in {project} matches “{query.trim()}”.
             </Empty>
           )}
-          {!searching && !topics.length && !launches.length && (simple || (!resumable.length && !loadingHistory && !files.some((f) => f.agents.length))) && (
+          {!searching && !topics.length && !launches.length && placed.length === 0 && (simple || (!resumable.length && !loadingHistory)) && (
             <Empty title="No agents" action={newHere && <Button variant="primary" icon={<Plus size={16} />} onClick={newHere}>New agent</Button>}>
               Nothing is running in {project} right now.
             </Empty>
