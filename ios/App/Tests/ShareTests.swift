@@ -19,29 +19,40 @@ final class ShareTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    func testDocumentKeepsItsNameAndType() throws {
-        let url = folder.appendingPathComponent("0-Report.pdf")
-        try Data("%PDF-1.4\n".utf8).write(to: url)
-        let attachment = try AppModel.shareAttachment(QueuedFile(stored: "0-Report.pdf", name: "Report.pdf", type: UTType.pdf.identifier), at: url)
+    private func write(_ stored: String, _ text: String = "%PDF-1.4\n") throws -> URL {
+        let url = folder.appendingPathComponent(stored)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    func testStagedUnderItsOwnName() throws {
+        let url = try write("0-Report.pdf")
+        let staged = try AppModel.stageShared(QueuedFile(stored: "0-Report.pdf", name: "Report.pdf", type: UTType.pdf.identifier), at: url)
+        defer { Staging.remove(staged) }
+        XCTAssertEqual(staged.lastPathComponent, "Report.pdf")
+        XCTAssertTrue(Staging.contains(staged))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "moved, never copied")
+    }
+
+    func testTypeGivesTheNameAnExtension() throws {
+        let url = try write("1-IMG_0042")
+        let staged = try AppModel.stageShared(QueuedFile(stored: "1-IMG_0042", name: "IMG_0042", type: UTType.pdf.identifier), at: url)
+        defer { Staging.remove(staged) }
+        XCTAssertEqual(staged.lastPathComponent, "IMG_0042.pdf")
+    }
+
+    func testNoFoldersOrHiddenNames() throws {
+        let staged = try AppModel.stageShared(QueuedFile(stored: "2-x", name: "a/../.secret"), at: try write("2-x"))
+        defer { Staging.remove(staged) }
+        XCTAssertEqual(staged.lastPathComponent, "2-x")
+    }
+
+    func testDocumentAttachesUnderItsName() async throws {
+        let staged = try AppModel.stageShared(QueuedFile(stored: "3-notes", name: "notes.txt"), at: try write("3-notes", "hello"))
+        let attachment = try await FilePreparation.attachment(at: staged, owned: true)
         XCTAssertEqual(attachment.kind, .document)
-        XCTAssertEqual(attachment.fileName, "Report.pdf")
-        XCTAssertEqual(attachment.mime, "application/pdf")
-    }
-
-    func testTypeFromTheNameWhenTheAppSaidNone() throws {
-        let url = folder.appendingPathComponent("1-notes")
-        try Data("hello".utf8).write(to: url)
-        let attachment = try AppModel.shareAttachment(QueuedFile(stored: "1-notes", name: "notes.txt"), at: url)
-        XCTAssertEqual(attachment.mime, "text/plain")
         XCTAssertEqual(attachment.fileName, "notes.txt")
-    }
-
-    func testTooLargeIsRefused() throws {
-        let url = folder.appendingPathComponent("2-big.mov")
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: url)
-        try handle.truncate(atOffset: UInt64(DocumentPreparation.maxBytes + 1))
-        try handle.close()
-        XCTAssertThrowsError(try AppModel.shareAttachment(QueuedFile(stored: "2-big.mov", name: "big.mov"), at: url))
+        XCTAssertEqual(attachment.mime, "text/plain")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path), "an inline document leaves nothing staged")
     }
 }
