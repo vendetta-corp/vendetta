@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// How often a prompt to a chat history lists as running looks for its
+/// agent again, and how long it waits between looks, before refusing.
+const RUNNING_RETRIES: u32 = 5;
+const RUNNING_RETRY_DELAY: Duration = Duration::from_millis(200);
+
 impl Router {
     pub(super) fn discover(&mut self) -> Result<Vec<Agent>> {
         // Persisted older topics may not have project metadata. Resolve the
@@ -281,6 +286,16 @@ impl Router {
         self.live_text.remove(&agent.conversation_key);
     }
 
+    /// Whether history lists the conversation as running.
+    fn history_running(&mut self, key: &str) -> Result<bool> {
+        let history = self.call("list_history", json!({"conversation_key": key}))?;
+        Ok(history["entries"].as_array().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry["conversation_key"] == key && entry["exited"] == false)
+        }))
+    }
+
     /// Only a newly claimed owner prompt may call this; polling never launches.
     pub(super) fn prompt_target(
         &mut self,
@@ -303,8 +318,30 @@ impl Router {
         );
         let key = topic.conversation_key.clone();
         let provider = topic.provider.clone();
-        let agents = self.discover()?;
-        if agents.iter().any(|agent| agent.conversation_key == key) {
+        let mut live = self
+            .discover()?
+            .iter()
+            .any(|agent| agent.conversation_key == key);
+        // History has it running, but this discovery did not name it: a scan
+        // that briefly lost the agent's session. The running agent gets the
+        // message; it is never resumed, nor the message refused.
+        if !live && self.history_running(&key)? {
+            for _ in 0..RUNNING_RETRIES {
+                std::thread::sleep(RUNNING_RETRY_DELAY);
+                live = self
+                    .discover()?
+                    .iter()
+                    .any(|agent| agent.conversation_key == key);
+                if live {
+                    break;
+                }
+            }
+            ensure!(
+                live,
+                "This chat's agent is running, but Muxscope could not reach it just now. Send it again"
+            );
+        }
+        if live {
             let agent = self.target(&key, false)?;
             ensure!(
                 bound_process.is_none_or(|process| process == agent.process_key),

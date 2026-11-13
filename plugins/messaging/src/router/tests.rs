@@ -11251,6 +11251,51 @@ fn dead_resume_refuses_ambiguous_missing_deleted_and_uncertain_identities() {
 }
 
 #[test]
+fn a_running_agent_a_listing_briefly_missed_gets_the_prompt_and_is_never_resumed() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        // History lists the conversation running; one discovery lost the
+        // agent's session and keyed it by its process.
+        let mut keyless = h.agents[0].clone();
+        keyless["conversation_key"] = keyless["process_key"].clone();
+        keyless["session_id"] = json!("");
+        h.listings.push_back(vec![keyless]);
+        h.history = vec![json!({
+            "id":"live-a", "provider":"omp", "conversation_key":"conversation-a",
+            "process_key":"process-a", "session_id":"session-a", "cwd":"/owned",
+            "exited":false, "resumed":false, "title":"Worker", "project":"project"
+        })];
+    }
+    let agent = router.prompt_target(0, 1, Duration::ZERO, None).unwrap();
+    assert_eq!(agent.conversation_key, "conversation-a");
+    assert!(resume_calls(&harness).is_empty());
+}
+
+#[test]
+fn a_running_agent_discovery_keeps_missing_is_refused_without_resuming() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.history = vec![json!({
+            "id":"live-a", "provider":"omp", "conversation_key":"conversation-a",
+            "process_key":"process-a", "session_id":"session-a", "cwd":"/owned",
+            "exited":false, "resumed":false, "title":"Worker", "project":"project"
+        })];
+    }
+    let error = router
+        .prompt_target(0, 1, Duration::ZERO, None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("running"), "{error}");
+    assert!(resume_calls(&harness).is_empty());
+    assert!(router.state.topics[0].pending.is_none());
+}
+
+#[test]
 fn dead_voice_uses_validated_transcription_after_exact_resume() {
     let (_directory, harness, mut router) = voice_fixture("idle", "literal /stop voice");
     prepare_dead_resume(&harness);
