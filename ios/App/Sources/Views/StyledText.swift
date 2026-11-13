@@ -402,6 +402,7 @@ extension PastingTextView {
     /// Shows `markdown` styled, the caret at its end.
     func setMarkdown(_ markdown: String) {
         attributedText = StyledText.attributed(markdown, font: baseFont)
+        selectedRange = NSRange(location: textStorage.length, length: 0)
         typingAttributes = StyledText.typingAttributes(textStorage, at: textStorage.length, font: baseFont)
         updatePlaceholder()
     }
