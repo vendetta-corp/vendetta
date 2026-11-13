@@ -2,3 +2,11 @@
 /node_modules/
 __pycache__/
 *.py[cod]
+*.p12
+*.p8
+*.mobileprovision
+*.pem
+.env
+.env.*
+/ci-out/
+/ios/ci-out/
