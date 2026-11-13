@@ -50,6 +50,14 @@ targets:
           - CFBundleURLName: dev.gngeorgiev.muxscope.pair
             CFBundleURLSchemes:
               - muxscope
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Video, photo, or PDF to send to an agent
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.movie
+              - public.image
+              - com.adobe.pdf
+        LSSupportsOpeningDocumentsInPlace: false
         NSCameraUsageDescription: Scan pairing codes and take photos to send to your agents.
         NSMicrophoneUsageDescription: Record voice messages for your agents.
         NSPhotoLibraryAddUsageDescription: Save photos and videos from your agents to your library.

@@ -49,7 +49,9 @@ struct RootView: View {
             }
             .onOpenURL { url in
                 guard model.hasCredentials else { return }
-                if url.scheme == "muxscope", url.host() == "voice" {
+                if url.isFileURL {
+                    model.receiveShared(url)
+                } else if url.scheme == "muxscope", url.host() == "voice" {
                     // muxscope://voice talks to Master from wherever you are;
                     // muxscope://voice/<topic> opens that agent's chat to talk there.
                     if let id = url.pathComponents.dropFirst().first {

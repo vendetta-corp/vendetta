@@ -44,4 +44,37 @@ final class PasteTests: XCTestCase {
         XCTAssertEqual(photo.mime, "image/jpeg")
         XCTAssertNotNil(photo.preview)
     }
+
+    func testAPastedVideoIsAFileNotDropped() {
+        let video = Data(repeating: 1, count: 64)
+        let pasted = PastedItems([
+            [UTType.mpeg4Movie.identifier: video],
+            [UTType.utf8PlainText.identifier: "caption"],
+        ])
+        XCTAssertTrue(pasted.images.isEmpty)
+        XCTAssertEqual(pasted.files.count, 1)
+        XCTAssertEqual(pasted.files.first?.type, .mpeg4Movie)
+        XCTAssertEqual(pasted.text, "caption")
+        XCTAssertEqual(pasted.dropped, 0)
+    }
+
+    func testAPastedVideoAttachesAsADocumentWithinTheLimit() throws {
+        let attachment = try DocumentPreparation.attachment(
+            data: Data(repeating: 1, count: 64), type: .quickTimeMovie, fileName: "Pasted video.mov")
+        XCTAssertEqual(attachment.kind, .document)
+        XCTAssertEqual(attachment.mime, "video/quicktime")
+        XCTAssertEqual(attachment.fileName, "Pasted video.mov")
+        XCTAssertThrowsError(
+            try DocumentPreparation.attachment(
+                data: Data(count: DocumentPreparation.maxBytes + 1), type: .mpeg4Movie, fileName: "long.mp4")
+        ) { error in
+            XCTAssertEqual(error.localizedDescription, "Attachments must be at most 20 MB.")
+        }
+    }
+
+    func testAPasteOfNothingAttachableIsCounted() {
+        let pasted = PastedItems([["com.example.unknown": 42]])
+        XCTAssertTrue(pasted.images.isEmpty && pasted.files.isEmpty && pasted.text.isEmpty)
+        XCTAssertEqual(pasted.dropped, 1)
+    }
 }

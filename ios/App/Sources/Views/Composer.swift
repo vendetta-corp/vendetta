@@ -86,7 +86,7 @@ struct Composer: View {
                     AttachButton(attachments: $attachments)
                     ComposerField(
                         text: $text, focused: $focused, placeholder: placeholder,
-                        multiline: { lines in withAnimation(.quietMotion) { multiline = lines } }, pastedImages: attach
+                        multiline: { lines in withAnimation(.quietMotion) { multiline = lines } }, pasted: attach
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
@@ -260,9 +260,9 @@ struct Composer: View {
         replyTo = nil
     }
 
-    /// Pasted images join the attachments as picked photos do, within the same ten.
-    private func attach(_ images: [UIImage]) {
-        AttachButton.attach(images, to: &attachments, model: model)
+    /// Pasted pictures, videos, and files join the attachments as picked ones do, within the same ten.
+    private func attach(_ pasted: PastedItems) {
+        AttachButton.attach(pasted, to: &attachments, model: model)
     }
 }
 
@@ -986,8 +986,8 @@ struct ComposerField: UIViewRepresentable {
     var editor: RichEditor? = nil
     /// Told whether the text takes more than one line, for the expand button.
     var multiline: ((Bool) -> Void)? = nil
-    /// Called with the images a paste carried, in pasteboard order.
-    var pastedImages: ([UIImage]) -> Void
+    /// Called with the pictures, videos, and files a paste carried, in pasteboard order.
+    var pasted: (PastedItems) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -1007,7 +1007,7 @@ struct ComposerField: UIViewRepresentable {
         view.alwaysBounceVertical = fills
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(fills ? .defaultLow : .defaultHigh, for: .vertical)
-        view.pastedImages = { context.coordinator.parent.pastedImages($0) }
+        view.pasted = { context.coordinator.parent.pasted($0) }
         view.setMarkdown(text)
         context.coordinator.markdown = text
         view.editor = editor
@@ -1106,10 +1106,10 @@ struct ComposerField: UIViewRepresentable {
     }
 }
 
-/// A text view whose Paste also accepts images, and which reads and writes
-/// its styled text as Markdown.
+/// A text view whose Paste also accepts images, videos, and files, and which
+/// reads and writes its styled text as Markdown.
 final class PastingTextView: UITextView {
-    var pastedImages: (([UIImage]) -> Void)?
+    var pasted: ((PastedItems) -> Void)?
     var placeholder = "" {
         didSet { placeholderLabel.text = placeholder }
     }
@@ -1208,21 +1208,21 @@ final class PastingTextView: UITextView {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        // `hasImages` only detects types: it reads nothing and asks nothing.
-        if action == #selector(paste(_:)), isEditable, UIPasteboard.general.hasImages { return true }
+        // `hasImages` and `contains` only detect types: they read nothing and ask nothing.
+        if action == #selector(paste(_:)), isEditable, PastedItems.hasMedia(UIPasteboard.general) { return true }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
-        guard board.hasImages else {
+        guard PastedItems.hasMedia(board) else {
             // Text goes in as Markdown, styled.
             if let string = board.string { return insertMarkdown(string) }
             return super.paste(sender)
         }
         let split = PastedItems(board.items)
         if !split.text.isEmpty { insertMarkdown(split.text) }
-        if !split.images.isEmpty { pastedImages?(split.images) }
+        if !split.images.isEmpty || !split.files.isEmpty || split.dropped > 0 { pasted?(split) }
     }
 
     /// What is copied is the selection's Markdown, so it pastes back styled.
@@ -1243,23 +1243,54 @@ final class PastingTextView: UITextView {
     }
 }
 
-/// A paste's items split into images and text: an item with an image is
-/// that image alone (a picture copied from Safari also carries its address),
-/// and the text of the others is joined by line, in pasteboard order.
+/// A paste's items split into images, files such as videos, and text: an
+/// item with an image is that image alone (a picture copied from Safari also
+/// carries its address), an item with a video or other file is that file, and
+/// the text of the others is joined by line, in pasteboard order. Items that
+/// are none of these are counted, so the paste can say what it left out.
 struct PastedItems {
+    struct File {
+        var data: Data
+        var type: UTType
+    }
+
     var images: [UIImage] = []
+    var files: [File] = []
     var text = ""
+    var dropped = 0
+
+    /// The types a paste attaches beyond images; detected without reading.
+    static let fileTypes: [UTType] = [.movie, .video, .mpeg4Movie, .quickTimeMovie, .appleProtectedMPEG4Video, .avi, .pdf]
+
+    static func hasMedia(_ board: UIPasteboard) -> Bool {
+        board.hasImages || board.contains(pasteboardTypes: fileTypes.map(\.identifier))
+    }
 
     init(_ items: [[String: Any]]) {
         var texts: [String] = []
         for item in items {
             if let image = Self.image(in: item) {
                 images.append(image)
+            } else if let file = Self.file(in: item) {
+                files.append(file)
             } else if let string = Self.text(in: item) {
                 texts.append(string)
+            } else if !item.isEmpty {
+                dropped += 1
             }
         }
         text = texts.joined(separator: "\n")
+    }
+
+    /// A video, a PDF, or another file's bytes; never text, a picture, or a link.
+    private static func file(in item: [String: Any]) -> File? {
+        for (identifier, value) in item {
+            guard let type = UTType(identifier), let data = value as? Data,
+                type.conforms(to: .data), !type.conforms(to: .text), !type.conforms(to: .image), !type.conforms(to: .url)
+            else { continue }
+            return File(data: data, type: type)
+        }
+        return nil
     }
 
     private static func image(in item: [String: Any]) -> UIImage? {

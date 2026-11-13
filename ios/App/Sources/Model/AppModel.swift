@@ -243,6 +243,20 @@ final class AppModel {
         return false
     }
     var toast: Toast?
+    /// Files shared to Muxscope from another app, waiting for a new chat to take them.
+    var shared: [OutgoingAttachment]?
+
+    /// A file another app shared or opened in Muxscope: a new chat opens with
+    /// it attached, or the reason it can't be attached shows.
+    func receiveShared(_ url: URL) {
+        defer { if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) } }
+        do {
+            let attachment = try DocumentPreparation.attachment(at: url)
+            shared = (shared ?? []).prefix(9) + [attachment]
+        } catch {
+            toast = Toast(text: "\(url.lastPathComponent): \(error.localizedDescription)", isError: true)
+        }
+    }
     var tasks: TaskList?
     var tasksLoading = false
     var history: [HistoryEntry] = []

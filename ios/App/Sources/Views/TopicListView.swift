@@ -132,6 +132,10 @@ struct TopicListView: View {
                 withAnimation(.quietMotion) { selecting = false }
             }
         }
+        // A file shared from another app starts a new chat with it attached.
+        .onChange(of: model.shared != nil, initial: true) { _, shared in
+            if shared, newAgent == nil { newAgent = .init() }
+        }
         .fullScreenCover(item: Binding(get: { newAgent.flatMap { $0.forTeam ? nil : $0 } }, set: { newAgent = $0 })) { target in
             NewChatScreen(project: target.project).environment(model)
         }

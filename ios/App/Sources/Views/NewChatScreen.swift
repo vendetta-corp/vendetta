@@ -145,6 +145,18 @@ struct NewChatScreen: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $makingProject, onDismiss: refreshProjects) { NewContainerProjectSheet() }
+        // Files shared from another app join the first message.
+        .onChange(of: model.shared != nil, initial: true) { _, shared in
+            guard shared, let files = model.shared else { return }
+            model.shared = nil
+            if managing {
+                model.toast = .init(text: "A manager's first message takes no attachments.", isError: true)
+                return
+            }
+            let room = max(0, 10 - attachments.count)
+            attachments += files.prefix(room)
+            if files.count > room { model.toast = AttachButton.tooMany }
+        }
         .task {
             chosen = project
             if model.launchOptions == nil { await model.refreshLaunchOptions() }
