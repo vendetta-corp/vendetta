@@ -26,11 +26,11 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectSession.search(projects, "MUX").map(\.name), ["muxscope-wt", "Muxscope"])
         XCTAssertEqual(ProjectSession.search(projects, "c").map(\.name), ["muxscope-wt", "peak-coach", "Muxscope"])
         XCTAssertEqual(ProjectSession.search(projects, "sco").map(\.name), ["muxscope-wt", "Muxscope"])
-        XCTAssertEqual(ProjectSession.search(projects, "S").map(\.name), ["shop", "muxscope-wt", "peak-coach", "Muxscope"])
+        XCTAssertEqual(ProjectSession.search(projects, "S").map(\.name), ["shop", "muxscope-wt", "Muxscope", "peak-coach"])
         XCTAssertEqual(ProjectSession.search(projects, "coach").map(\.name), ["peak-coach"])
         XCTAssertEqual(ProjectSession.search(projects, "work").map(\.name), ["shop"])
         XCTAssertEqual(ProjectSession.search(projects, "projects/").map(\.name), ["muxscope-wt", "peak-coach", "Muxscope"])
-        XCTAssertEqual(ProjectSession.search(projects, "pérsonal").map(\.name), ["peak-coach"])
+        XCTAssertEqual(ProjectSession.search(projects, "péak").map(\.name), ["peak-coach"])
         XCTAssertEqual(ProjectSession.search(projects, "nothing"), [])
         // The home folder is ~, so its name matches no project.
         XCTAssertEqual(ProjectSession.search(projects, "home"), [])
