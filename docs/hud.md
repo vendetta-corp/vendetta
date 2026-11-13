@@ -46,11 +46,18 @@ set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-
 set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-kitty" start' }
 ```
 
-The panel needs `kitten panel` on a local Hyprland desktop. If you run several
-desktops, set `HYPRLAND_INSTANCE_SIGNATURE` to pick one. Settings reload while it
-runs.
+It works only with tmux running inside Kitty on a local Hyprland desktop: it places
+itself over the focused Kitty window that shows a client of the worker's tmux server, and
+shows nothing for Kitty alone, other terminals, or other desktops. It needs `kitten panel`.
+Enabling the plugin is not enough: run `muxscope-hud-kitty start` (or the hooks above)
+to show the panel. If you run several desktops, set `HYPRLAND_INSTANCE_SIGNATURE` to pick
+one. Settings reload while it runs.
 
 ## Desktop HUD
+
+The desktop HUD runs on Hyprland and, through the Muxscope app, on macOS. Other Linux
+desktops are not supported. On Hyprland its colors come from Noctalia's theme
+(`~/.config/noctalia`) when there is one.
 
 Cards stack in one column in the top-right corner of the focused monitor, above
 normal windows (`layer = "overlay"` also covers fullscreen ones), in Noctalia's
@@ -77,7 +84,8 @@ On macOS, [the Muxscope app](../plugins/dictation-macos/README.md) draws the car
 from the same settings: `muxscope-hud` serves them on a private socket, and the
 app's dictation is the first card while it records, unless `sections` places it. An
 agent click opens it in
-the tmux client used most recently and brings its terminal forward.
+the tmux client used most recently and brings its terminal forward; an agent no tmux
+client shows, as in Kitty, opens through its own host.
 
 ```toml
 [plugins.hud]

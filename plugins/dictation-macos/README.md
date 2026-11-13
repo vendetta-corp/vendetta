@@ -16,6 +16,13 @@ With `[plugins.shortcuts]`, the app also holds the [desktop-wide keys](../../doc
 in front; the plugin runs the action. A key another app already holds is left out, and the
 keys go when the worker does.
 
+## Limits
+
+The app works on its own, even when a Muxscope worker runs on the Mac: it always pastes,
+never submits to an agent or Master, and transcribes with its own `[transcription]`, not
+the worker's [speech plugin](../../docs/voice.md#transcription). Submitting to agents is
+the Linux `dictation` plugin's.
+
 ## Build and install
 
 Install Xcode Command Line Tools, Swift 5.10 or newer, and a stable Rust toolchain,

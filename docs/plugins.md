@@ -538,9 +538,9 @@ directory, with one JSON line per request and per response:
 {"error":"That terminal has closed"}
 ```
 
-`Backend` in [crates/host](../crates/host/src/lib.rs) lists every method; `Request` in
-`rpc.rs` is its wire form, and `{"method":"hello"}` answers `{kind, persistent}`. Rust hosts
-implement `Backend` and call `muxscope_host::rpc::serve`.
+[Host protocol](hosts.md) is the wire contract: identities, types, and every method.
+Rust hosts implement `Backend` in [crates/host](../crates/host/src/lib.rs) and call
+`muxscope_host::rpc::serve`.
 
 The rules:
 

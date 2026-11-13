@@ -171,10 +171,30 @@ theirs there too, and `kept` lists them.
 
 ### Other desktops
 
-A frontend is any program `[plugins.dictation.frontend] command` names. The plugin
-starts it for each session with the shortcut's environment and talks JSON lines
-over its stdin and stdout, described in
-[crates/dictation/src/frontend.rs](../crates/dictation/src/frontend.rs); the table's
-other keys reach it as JSON in `MUXSCOPE_DICTATION_SETTINGS`. A display, such as
-the HUD, follows the worker's `dictation` events instead; see
+Muxscope ships dictation frontends for Hyprland and macOS only. A frontend for another
+desktop is any program `[plugins.dictation.frontend] command` names. The plugin starts it
+for each session with the shortcut's environment; the table's other keys reach it as JSON
+in `MUXSCOPE_DICTATION_SETTINGS`, and `MUXSCOPE_DICTATION_PLUGIN` names the plugin's
+executable, whose `cancel` subcommand a key can run. They talk one JSON object per line
+over the frontend's stdin and stdout, each line at most 256 KiB.
+
+From the plugin:
+
+| Line | Meaning |
+|---|---|
+| `{"type":"event","event":EVENT}` | What to show. `EVENT` has a `phase`: `listening` with `recording_ms`, `input_level` (0–1000), and `message` (or `null`); `transcribing`; `sending` with `agent`, the name it goes to; `completed` with `title` and `message`; `error` with `message`, and `kept`, the kept recording's name, when there is one; `canceled`. |
+| `{"type":"request","id":N,"request":{"kind":"release_keyboard"}}` | Give the keyboard back to the window that had focus as recording began. Answer within half a second, or the transcript only goes onto the clipboard. |
+| `{"type":"request","id":N,"request":{"kind":"deliver","transcript":TEXT,"intent":INTENT}}` | Put `TEXT` on the clipboard, and with `intent` `captured_target` also paste it into the window that had focus as recording began; `clipboard_only` copies only. Answer within 15 seconds. |
+| `{"type":"finished","ok":BOOL}` | The session ended. Show the ending, then exit; the plugin closes stdin and ends the frontend after 5 seconds. |
+
+From the frontend:
+
+| Line | Meaning |
+|---|---|
+| `{"type":"focus","pid":PID}` | Once, at the start: the process of the window that had focus. The plugin submits to the agent that window shows. |
+| `{"type":"control","control":C}` | `start`, `stop`, `toggle`, or `cancel`. |
+| `{"type":"response","id":N,"ok":BOOL,"outcome":O,"error":TEXT}` | The answer to request `N`. A delivery's `outcome` is `pasted`, `copied`, `focus_changed`, `multiline`, `blocked`, or `target_unavailable`; all but `pasted` leave the text on the clipboard. `error` says why when `ok` is false. |
+
+Unknown fields in the frontend's lines are refused. Never log a transcript. A display, such
+as the HUD, follows the worker's `dictation` events instead; see
 [docs/protocol.md](protocol.md).
