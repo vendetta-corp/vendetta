@@ -17,14 +17,14 @@ func messageEvent(_ seq: Int, _ fields: [String: JSON], type: String = "message"
 
 func topic(
     _ id: String, _ title: String, _ state: String, group: String? = nil, master: Bool = false, manager: Bool = false,
-    managedBy: String? = nil, muted: Bool = false
+    managers: [String] = [], muted: Bool = false
 ) -> JSON {
     var object: [String: JSON] = [
         "id": .string(id), "title": .string(title), "state": .string(state), "master": .bool(master),
         "manager": .bool(manager), "read": "0", "created_ms": 0, "muted": .bool(muted), "kept": false, "ephemeral": false, "reload_pending": false,
     ]
     if let group { object["group"] = .string(group) }
-    if let managedBy { object["managed_by"] = .string(managedBy) }
+    if !managers.isEmpty { object["managers"] = .array(managers.map(JSON.string)) }
     return .object(object)
 }
 
@@ -154,9 +154,9 @@ final class ChatStateTests: XCTestCase {
             snapshot(
                 topics: [
                     topic("lead", "lead", "idle", group: "g1", manager: true),
-                    topic("t1", "tests", "running", group: "g1", managedBy: "lead"),
+                    topic("t1", "tests", "running", group: "g1", managers: ["lead"]),
                     topic("t2", "docs", "approval", group: "g1"),
-                    topic("t3", "cart", "question", group: "g2", managedBy: "lead"),
+                    topic("t3", "cart", "question", group: "g2", managers: ["lead"]),
                     topic("tm", "Master", "idle", group: "g9", master: true),
                 ],
                 messages: [
@@ -169,7 +169,7 @@ final class ChatStateTests: XCTestCase {
     func testMembersNestUnderTheirManagerWhereverTheyRun() {
         let state = team()
         XCTAssertTrue(state.topics["lead"]?.manager == true)
-        XCTAssertEqual(state.topics["t3"]?.managedBy, "lead")
+        XCTAssertEqual(state.topics["t3"]?.managers, ["lead"])
         let tree = state.tree()
         XCTAssertEqual(tree.master?.id, "tm", "the Master stays the root")
         XCTAssertEqual(tree.sections.map(\.title), ["muxscope"], "a project whose chats are all in a team elsewhere goes")
@@ -198,9 +198,9 @@ final class ChatStateTests: XCTestCase {
 
     func testTeamsNestAtAnyDepthButNeverUnderTheMaster() {
         var state = team()
-        state.topics["t2"]?.managedBy = "tm"
+        state.topics["t2"]?.managers = ["tm"]
         state.topics["t2"]?.manager = true
-        state.topics["lead"]?.managedBy = "t2"
+        state.topics["lead"]?.managers = ["t2"]
         let tree = state.tree()
         // docs manages lead, which manages its own; nothing nests under the Master.
         XCTAssertEqual(tree.master?.id, "tm")
@@ -217,7 +217,7 @@ final class ChatStateTests: XCTestCase {
     func testAProjectShowsTeamsBeneathItsChatsAtAnyDepth() {
         var state = team()
         state.topics["t3"]?.manager = true
-        state.topics["t2"]?.managedBy = "t3"
+        state.topics["t2"]?.managers = ["t3"]
         // lead (muxscope) > cart (shop) > docs (muxscope)
         let muxscope = state.tree(project: "muxscope")
         XCTAssertEqual(muxscope.sections[0].rows.map(\.id), ["lead"])
@@ -233,8 +233,8 @@ final class ChatStateTests: XCTestCase {
     func testALoopingTeamNestsNowhere() {
         var state = team()
         state.topics["t1"]?.manager = true
-        state.topics["lead"]?.managedBy = "t1"
-        state.topics["t2"]?.managedBy = "t1"
+        state.topics["lead"]?.managers = ["t1"]
+        state.topics["t2"]?.managers = ["t1"]
         let rows = state.tree().sections.flatMap(\.rows)
         XCTAssertEqual(Set(rows.map(\.id)), ["lead", "t1"])
         XCTAssertEqual(rows.first { $0.id == "lead" }?.team.map(\.id), ["t3"])
@@ -249,7 +249,7 @@ final class ChatStateTests: XCTestCase {
         for level in 0...length {
             topics["c\(level)"] = Topic(
                 id: "c\(level)", title: "Chain \(level)", state: .idle, group: "g1", manager: level < length,
-                managedBy: level == 0 ? nil : "c\(level - 1)")
+                managers: level == 0 ? [] : ["c\(level - 1)"])
         }
         let tree = Tree(
             topics: topics, groups: ["g1": ProjectGroup(id: "g1", name: "p")], activity: { _ in 0 }, filter: "", exited: true,
@@ -275,11 +275,11 @@ final class ChatStateTests: XCTestCase {
     func testTopicEventsCarryTeamsAndSavedChatsKeepThem() throws {
         var state = team()
         _ = state.apply(["type": "topic", "seq": 9, "topic": topic("t3", "cart", "question", group: "g2")])
-        XCTAssertNil(state.topics["t3"]?.managedBy, "released")
+        XCTAssertEqual(state.topics["t3"]?.managers, [], "released")
         XCTAssertEqual(state.tree().sections.map(\.title), ["shop", "muxscope"])
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
         XCTAssertEqual(saved.topics["lead"]?.manager, true)
-        XCTAssertEqual(saved.topics["t1"]?.managedBy, "lead")
+        XCTAssertEqual(saved.topics["t1"]?.managers, ["lead"])
     }
 
     func testPinsOrderTeamsAndKeepMembersUnderTheirManager() {
@@ -292,10 +292,10 @@ final class ChatStateTests: XCTestCase {
         // Inside a sub-manager's team too.
         var state = team()
         state.topics["t2"]?.manager = true
-        state.topics["t2"]?.managedBy = "lead"
+        state.topics["t2"]?.managers = ["lead"]
         state.topics["t2"]?.state = .idle
-        state.topics["t1"]?.managedBy = "t2"
-        state.topics["t3"]?.managedBy = "t2"
+        state.topics["t1"]?.managers = ["t2"]
+        state.topics["t3"]?.managers = ["t2"]
         pins = Pins()
         pins.toggle(chat: "t1")
         let nested = pins.arrange(state.tree())
@@ -325,7 +325,7 @@ final class ChatStateTests: XCTestCase {
     func testASubManagersMenuAndCycles() {
         var state = team()
         state.topics["t2"]?.manager = true
-        state.topics["lead"]?.managedBy = "t2"
+        state.topics["lead"]?.managers = ["t2"]
         let actions = ChatAction.menu(for: state.topics["lead"]!, interrupt: false, pinned: false).flatMap { $0 }
         XCTAssertTrue(actions.contains(.removeFromManager))
         XCTAssertTrue(actions.contains(.teamChoices))
@@ -334,7 +334,7 @@ final class ChatStateTests: XCTestCase {
         XCTAssertTrue(state.under("lead", "t2"))
         XCTAssertFalse(state.under("t2", "lead"))
         XCTAssertFalse(state.under("t2", "t2"))
-        state.topics["t2"]?.managedBy = "t1"
+        state.topics["t2"]?.managers = ["t1"]
         XCTAssertFalse(state.under("t2", "tm"), "a loop ends the walk")
     }
 

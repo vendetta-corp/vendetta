@@ -108,18 +108,24 @@ public struct TeamLine: Equatable, Sendable, Identifiable {
     public var row: TreeRow
     /// 0 for a chat at the top, 1 for a member beneath its manager, and so on.
     public var depth: Int
+    /// The manager it is drawn beneath, nil at the top.
+    public var parent: String?
+    /// The chats above it and its own: a member of several managers is
+    /// listed beneath each, once on each path.
+    public var path: String
     public var topic: Topic { row.topic }
-    public var id: String { row.id }
+    public var id: String { path }
 }
 
 extension TreeRow {
     /// The chat and everyone a list shows beneath it, in order: nothing
     /// beneath a folded manager, at any depth, unless the list is searching,
     /// which shows every match.
-    public func lines(folded: FoldedTeams, searching: Bool, depth: Int = 0) -> [TeamLine] {
+    public func lines(folded: FoldedTeams, searching: Bool, depth: Int = 0, parent: String? = nil, path: String = "") -> [TeamLine] {
         let open = searching || !folded.contains(id)
-        return [TeamLine(row: self, depth: depth)]
-            + (open ? team.flatMap { $0.lines(folded: folded, searching: searching, depth: depth + 1) } : [])
+        let path = path.isEmpty ? id : path + "/" + id
+        return [TeamLine(row: self, depth: depth, parent: parent, path: path)]
+            + (open ? team.flatMap { $0.lines(folded: folded, searching: searching, depth: depth + 1, parent: id, path: path) } : [])
     }
 
     /// What folding keeps out of the list, or nil when it hides nothing:

@@ -87,8 +87,8 @@ final class ProjectSummaryTests: XCTestCase {
     /// beneath it.
     func testAProjectsSearchFindsAgentsByName() {
         let lead = Topic(id: "l", title: "Release lead", state: .idle, group: "g1", manager: true)
-        let fix = Topic(id: "x", title: "Fix flaky tests", state: .running, group: "g1", managedBy: "l")
-        let deploy = Topic(id: "y", title: "Deploy", state: .approval, group: "g1", managedBy: "l")
+        let fix = Topic(id: "x", title: "Fix flaky tests", state: .running, group: "g1", managers: ["l"])
+        let deploy = Topic(id: "y", title: "Deploy", state: .approval, group: "g1", managers: ["l"])
         let solo = Topic(id: "s", title: "Docs", state: .idle, group: "g1")
         let section = TreeSection(id: "g1", title: "muxscope", rows: [TreeRow(topic: lead, members: [fix, deploy]), TreeRow(topic: solo)])
         XCTAssertEqual(section.matching(""), section)
@@ -104,7 +104,7 @@ final class ProjectSummaryTests: XCTestCase {
     func testAMemberCountsWhereItRunsAndWithItsManager() {
         var topics = topics
         topics["lead"] = Topic(id: "lead", title: "Lead", state: .idle, group: "g1", manager: true)
-        topics["e"]?.managedBy = "lead"
+        topics["e"]?.managers = ["lead"]
         let tree = Tree(topics: topics, groups: groups, activity: { $0.createdMs }, filter: "", exited: true, starting: [], project: nil)
         func shown(_ project: String) -> [Topic] {
             Tree(topics: topics, groups: groups, activity: { $0.createdMs }, filter: "", exited: true, starting: [], project: project)

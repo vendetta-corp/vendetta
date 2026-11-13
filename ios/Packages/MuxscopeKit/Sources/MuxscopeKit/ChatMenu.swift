@@ -10,8 +10,11 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// it ends that, and making it ephemeral stops keeping it.
     case ephemeral, notEphemeral
     case status, terminal, rename, picture
-    /// Takes a member out of its manager's team.
+    /// Takes a member out of a team: beneath a manager, that manager's;
+    /// elsewhere, every team it is in.
     case removeFromManager
+    /// Chooses the agent's managers: adds and removes any (`managers`).
+    case managers
     /// What the agents a manager creates run with.
     case teamChoices
     /// Ends a manager's team; its members stay, free. A manager in another's
@@ -52,7 +55,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// composer), and anything about teams.
     public static let simpleHidden: Set<ChatAction> = [
         .interrupt, .pin, .unpin, .keep, .unkeep, .status, .terminal, .picture,
-        .removeFromManager, .teamChoices, .stopManaging, .start,
+        .removeFromManager, .managers, .teamChoices, .stopManaging, .start,
     ]
 
     static func fullMenu(
@@ -75,9 +78,10 @@ public enum ChatAction: String, CaseIterable, Sendable {
         let declared = topic.declared != nil
         if !topic.master && !declared { rest.append(.rename) }
         rest.append(.picture)
-        if !topic.master && !declared && topic.managedBy != nil { rest.append(.removeFromManager) }
+        if !topic.master && !declared && !topic.managers.isEmpty { rest.append(.removeFromManager) }
+        if !topic.master && !declared { rest.append(.managers) }
         if !topic.master && topic.manager {
-            rest += topic.managedBy == nil && !declared ? [.teamChoices, .stopManaging] : [.teamChoices]
+            rest += topic.managers.isEmpty && !declared ? [.teamChoices, .stopManaging] : [.teamChoices]
         }
         if topic.declared?.startable == true { rest.append(.start) }
         if topic.state != .exited { rest.append(declared ? .pause : .stop) }

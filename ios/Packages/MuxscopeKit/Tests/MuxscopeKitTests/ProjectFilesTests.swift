@@ -87,13 +87,13 @@ final class ProjectFilesTests: XCTestCase {
         let team = placed.rows[0].team
         XCTAssertEqual(team.map(\.topic.title), ["API", "web"])
         XCTAssertTrue(team.allSatisfy(\.topic.isPlaceholder))
-        XCTAssertEqual(team.map(\.topic.managedBy), ["t-lead", "t-lead"])
+        XCTAssertEqual(team.map(\.topic.managers), [["t-lead"], ["t-lead"]])
         XCTAssertEqual(team[0].topic.declared?.paused, true)
         XCTAssertEqual(team[0].topic.state, .exited)
         XCTAssertEqual(team[1].topic.declared?.failed, "crash_loop")
         XCTAssertTrue(team[0].topic.manager)
         XCTAssertEqual(team[0].team.map(\.topic.title), ["docs"])
-        XCTAssertEqual(team[0].team[0].topic.managedBy, team[0].topic.id)
+        XCTAssertEqual(team[0].team[0].topic.managers, [team[0].topic.id])
         let lines = placed.rows[0].lines(folded: FoldedTeams(), searching: false)
         XCTAssertEqual(lines.map(\.depth), [0, 1, 2, 1])
         // A superseded agent runs on as an ordinary chat: no placeholder.
@@ -121,7 +121,7 @@ final class ProjectFilesTests: XCTestCase {
     /// A declared agent is never renamed or moved between teams here; its stop
     /// is Pause, and Start shows while it is paused or failed.
     func testDeclaredAgentsMenusOfferOnlyWhatTheWorkerTakes() {
-        var topic = Topic(id: "a", title: "API", state: .idle, manager: true, managedBy: "lead")
+        var topic = Topic(id: "a", title: "API", state: .idle, manager: true, managers: ["lead"])
         topic.declared = WireDeclared(folder: "/src/shop", id: "api", paused: false, failed: nil)
         var actions = ChatAction.menu(for: topic, interrupt: false, pinned: false).flatMap { $0 }
         XCTAssertFalse(actions.contains(.rename))
