@@ -204,14 +204,15 @@ test("recolors the app from Settings and keeps the choice", async ({ page }) => 
   const original = await accent();
   await page.getByRole("radio", { name: "Teal" }).click();
   expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBe("teal");
-  expect(await accent()).not.toBe(original);
+  // The accent eases from one colour to the next.
+  await expect.poll(accent).not.toBe(original);
   await page.reload();
   expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBe("teal");
   await page.getByLabel("Custom color").fill("#cc3366");
   expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBe("custom");
   await page.getByRole("radio", { name: "Default" }).click();
   expect(await page.evaluate(() => document.documentElement.dataset.accent)).toBeUndefined();
-  expect(await accent()).toBe(original);
+  await expect.poll(accent).toBe(original);
 });
 
 test("shows a task's notes and edits them", async ({ page }) => {
