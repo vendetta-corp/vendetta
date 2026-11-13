@@ -31,11 +31,34 @@ extension AppModel {
     /// The dashboard for the overview and `filter`, laid out again only when either changed.
     func dashboard(_ filter: DashboardFilter) -> Dashboard {
         guard let wire = overview?.wire else { return Dashboard() }
+        let filter = filter.following(listing.topics)
         if let laidOut, laidOut.filter == filter, laidOut.overview == wire { return laidOut.dashboard }
         let dashboard = Dashboard.read(wire, filter: filter)
         laidOut = (wire, filter, dashboard)
         return dashboard
     }
+
+    /// Narrows the dashboard to a manager and its whole team, as its card's Show Team does.
+    func showTeam(_ manager: String) {
+        Haptics.select()
+        guard !dashboardFilter.managers.contains(manager) else { return }
+        withAnimation(.dashboardMove) { dashboardFilter.managers.append(manager) }
+    }
+
+    /// Drops one active part of the dashboard's filter.
+    func removeFilter(_ chip: DashboardFilter.Chip) {
+        Haptics.select()
+        withAnimation(.dashboardMove) { dashboardFilter = dashboardFilter.removing(chip) }
+    }
+
+    /// Drops every part of the dashboard's filter.
+    func clearFilters() {
+        Haptics.select()
+        withAnimation(.dashboardMove) { dashboardFilter = DashboardFilter() }
+    }
+
+    /// A team chip's or menu's name: its manager's title.
+    func teamName(_ manager: String) -> String { listing.topics[manager]?.title ?? manager }
 
     /// A lane's cards as shown: Needs you without those just answered here.
     func shown(_ lane: DashboardLane, in dashboard: Dashboard) -> [DashboardCard] {

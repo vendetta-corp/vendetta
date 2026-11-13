@@ -10,7 +10,9 @@ extension AppModelTests {
     func dashboardModel() async throws -> AppModel {
         MockSocket.extraAgents = 6
         MockSocket.extraStates = [:]
+        UserDefaults.standard.removeObject(forKey: AppModel.dashboardFilterKey)
         addTeardownBlock { @MainActor in
+            UserDefaults.standard.removeObject(forKey: AppModel.dashboardFilterKey)
             MockSocket.extraAgents = 0
             MockSocket.extraStates = [:]
             MockSocket.teams["t-x2"] = nil
@@ -119,5 +121,40 @@ extension AppModelTests {
         model.answered["conv-t-x0"] = DashboardAnswer(message: open.message.id, at: .now)
         model.settleAnswers()
         XCTAssertNotNil(model.answered["conv-t-x0"])
+    }
+
+    func testShowTeamNarrowsToTheManagerAndItsWholeTeam() async throws {
+        let model = try await dashboardModel()
+        XCTAssertTrue(model.dashboard(DashboardFilter()).managers.contains("t-x2"), "the team menu offers it")
+        model.showTeam("t-x2")
+        XCTAssertEqual(model.dashboardFilter.managers, ["t-x2"])
+        model.showTeam("t-x2")
+        XCTAssertEqual(model.dashboardFilter.managers, ["t-x2"], "once")
+        let team = model.dashboard(model.dashboardFilter)
+        XCTAssertEqual(Set(team.lanes.flatMap(\.cards).map(\.key)), ["conv-t-x2", "conv-t-x3", "conv-t-x4", "conv-t-x5"])
+        XCTAssertEqual(model.dashboardFilter.chips, [.team("t-x2")])
+        XCTAssertEqual(model.teamName("t-x2"), model.listing.topics["t-x2"]?.title)
+        // It combines with search and the other picks.
+        model.dashboardFilter.query = "scheduler"
+        XCTAssertTrue(model.dashboard(model.dashboardFilter).lanes.allSatisfy(\.cards.isEmpty))
+        model.removeFilter(.search("scheduler"))
+        model.dashboardFilter.providers = ["codex"]
+        XCTAssertTrue(model.dashboard(model.dashboardFilter).lanes.flatMap(\.cards).allSatisfy {
+            model.overview?.wire.agent($0)?.provider == "codex"
+        })
+        model.removeFilter(.team("t-x2"))
+        XCTAssertEqual(model.dashboardFilter, DashboardFilter(providers: ["codex"]))
+        model.clearFilters()
+        XCTAssertTrue(model.dashboardFilter.isEmpty)
+    }
+
+    func testTheFilterIsKeptOnThisDevice() async throws {
+        let first = try await dashboardModel()
+        first.dashboardFilter = DashboardFilter(projects: ["atlas-api"], providers: ["omp"], query: "cache", managers: ["t-x2"])
+        let second = model()
+        XCTAssertEqual(second.dashboardFilter, DashboardFilter(projects: ["atlas-api"], providers: ["omp"], managers: ["t-x2"]),
+            "the picks, not the search")
+        first.clearFilters()
+        XCTAssertTrue(model().dashboardFilter.isEmpty)
     }
 }

@@ -310,6 +310,18 @@ final class AppModel {
     var answered: [String: DashboardAnswer] = [:]
     /// Why a card's answer came back, by card key.
     var answerErrors: [String: String] = [:]
+    /// What the dashboard is narrowed to; its picks are kept on this device.
+    var dashboardFilter: DashboardFilter = AppModel.loadDashboardFilter() {
+        didSet {
+            guard dashboardFilter.kept != oldValue.kept else { return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(dashboardFilter.kept), forKey: Self.dashboardFilterKey)
+        }
+    }
+    static let dashboardFilterKey = "dashboardFilter"
+    static func loadDashboardFilter() -> DashboardFilter {
+        UserDefaults.standard.data(forKey: dashboardFilterKey).flatMap { try? JSONDecoder().decode(DashboardFilter.self, from: $0) }
+            ?? DashboardFilter()
+    }
     /// The dashboard last laid out, for the overview and filter it was laid out for.
     @ObservationIgnored var laidOut: (overview: WireOverview, filter: DashboardFilter, dashboard: Dashboard)?
     /// When the home list last read the overview for its project colours.
