@@ -954,6 +954,13 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     };
     let name = link.machine.name.clone();
     refuse_in_machine(args)?;
+    // A person's Master runs alone in its project, as the apps show no other there.
+    ensure!(
+        !(crate::person::is_person()
+            && crate::master_start::project_name().as_deref() == Some(name.as_str())
+            && !link.snapshot().agents.is_empty()),
+        "{name} is the Master's project: the Master runs alone there. Start agents in another project."
+    );
     if let Some(members) = args["members"].as_array()
         && !members.is_empty()
     {

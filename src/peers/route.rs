@@ -622,6 +622,11 @@ fn share(args: &Value) -> Result<Value> {
         args.person
     );
     let project = args.project.clone();
+    // The Master is the person's own: its project goes to nobody else.
+    ensure!(
+        crate::master_start::project_name().as_deref() != Some(project.as_str()),
+        "share_none: {project} is the Master's project, which is not shared"
+    );
     ensure!(
         crate::machines::link::links().is_some_and(|links| links.get(&project).is_some()),
         "not_container: {project} is not a container project"

@@ -393,6 +393,7 @@ pub struct KitScalars {
     pub web_push_key: Option<String>,
     pub admin: bool,
     pub providers_version: u32,
+    pub master_project: Option<String>,
     pub awaiting_copies: u32,
 }
 
@@ -584,6 +585,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
             web_push_key: f.web_push_key.clone(),
             admin: f.admin,
             providers_version: f.providers_version,
+            master_project: f.master_project.clone(),
             awaiting_copies: state.awaiting.len() as u32,
         },
         topics,

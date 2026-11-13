@@ -39,7 +39,8 @@ struct NewChatScreen: View {
     private var launchProjects: [ProjectSession] {
         ProjectSession.launchable(
             model.projects, containers: model.containerProjects[""] ?? [],
-            received: managing ? [] : (model.shares?.received ?? []), jobs: model.jobs)
+            received: managing ? [] : (model.shares?.received ?? []), jobs: model.jobs,
+            masterProject: model.listing.masterProject)
     }
 
     /// The chosen project, else the one it opened from, else conversations, else the first.

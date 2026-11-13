@@ -42,9 +42,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const received = useApp((s) => s.state.shares?.received);
   const jobs = useApp((s) => s.state.jobs);
   const admin = useApp((s) => s.state.admin);
+  const masterProject = useApp((s) => s.state.masterProject);
   const projects = useMemo(
-    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], manager ? [] : (received ?? []), jobs) : undefined),
-    [listed, containers, received, manager, jobs],
+    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], manager ? [] : (received ?? []), jobs, masterProject) : undefined),
+    [listed, containers, received, manager, jobs, masterProject],
   );
   /** A project made here, then offered with the others. */
   const [making, setMaking] = useState(false);

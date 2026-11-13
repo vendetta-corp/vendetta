@@ -36,6 +36,8 @@ pub struct Features {
     pub admin: bool,
     /// The providers layer's version; 0 when the server has none.
     pub providers_version: u32,
+    /// The project the Master runs in, which the lists show as no project.
+    pub master_project: Option<String>,
 }
 
 impl Features {
@@ -50,6 +52,7 @@ impl Features {
         self.web_push_key = features.web_push_key;
         self.admin = features.admin;
         self.providers_version = features.providers.unwrap_or(0);
+        self.master_project = features.master_project;
     }
 }
 

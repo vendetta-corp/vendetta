@@ -996,6 +996,12 @@ listen = "{relay_socket}"
                           f'{name}\'s Master', timeout=180)
             assert master['title'] == 'Master', master
             control.close()
+        # The Master runs alone in its project, which goes to nobody else.
+        refused = person(ana, 'agent', 'create', '--project', 'master', '--provider', 'claude', check=False)
+        assert refused.returncode != 0 and 'the Master runs alone there' in refused.stderr, refused.stderr
+        refused = person(ana, 'share', 'project', 'master', '--with', bo, check=False)
+        assert refused.returncode != 0 and 'is the Master\'s project' in refused.stdout + refused.stderr, refused
+        print('PASS the Master alone in its project, never shared')
         # The same project name for both: their own containers.
         for name in (ana, bo):
             person(name, 'machine', 'project', 'add', 'demo', '--new')

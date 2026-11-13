@@ -1001,6 +1001,11 @@ export interface Features {
 	 * sources); absent from a server without it.
 	 */
 	providers?: number;
+	/**
+	 * The project the Master runs in: the apps list it as no project, as the
+	 * Master's own row stands for it. Absent without a Master.
+	 */
+	master_project?: string;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */

@@ -1592,8 +1592,11 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The providers layer's version (Settings → Connections, project
 	/// sources); absent from a server without it.
 	public let providers: UInt32?
+	/// The project the Master runs in: the apps list it as no project, as the
+	/// Master's own row stands for it. Absent without a Master.
+	public let master_project: String?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, providers: UInt32?, master_project: String?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -1602,6 +1605,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.web_push_key = web_push_key
 		self.admin = admin
 		self.providers = providers
+		self.master_project = master_project
 	}
 }
 
