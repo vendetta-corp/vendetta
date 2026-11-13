@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { Asterisk, BellOff, Bookmark, Flame, Braces, Check as CheckIcon, CodeXml, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
+import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Users } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -10,6 +10,7 @@ import { deletesIn, initials } from "../kit/support";
 import { clip, isManager, memberTags, teamSize } from "../kit/teams";
 import { boardColors, managerColor } from "../kit/colors";
 import { PROJECT_COLOR_NAMES, projectColor } from "../kit/canvas";
+import { PROVIDER_LOGOS } from "./providerLogos";
 import { type ReceivedShare, groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { holdFor } from "./press";
@@ -840,7 +841,6 @@ export function ManagerMark({ topic, state, dim }: { topic: string; state?: Agen
   );
 }
 
-const PROVIDER_ICONS: Record<string, typeof Cpu> = { claude: Asterisk, codex: CodeXml, omp: Terminal, opencode: Braces, gemini: Sparkle, aider: WandSparkles };
 const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
 
 /** A provider's name, as the lists spelled it. */
@@ -848,13 +848,23 @@ export function providerName(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
 
-/** A provider as its icon, in the surrounding text's colour; its name is the label. */
+/** A provider as its own mark (any other as a chip), in the surrounding text's colour; its name is the label. */
 export function ProviderIcon({ provider, size = 12, className }: { provider: string; size?: number; className?: string }) {
-  const Icon = PROVIDER_ICONS[provider] ?? Cpu;
+  const logo = PROVIDER_LOGOS[provider];
   const name = providerName(provider);
   return (
-    <span className={cx("provider-icon", className)} role="img" aria-label={name} title={name}>
-      <Icon size={size} strokeWidth={2} aria-hidden />
+    <span className={cx("provider-icon", className)} role="img" aria-label={name} title={name} data-provider={logo ? provider : undefined}>
+      {logo ? (
+        <svg width={size} height={size} viewBox={logo.viewBox} fill="currentColor" aria-hidden>
+          <g transform={logo.transform}>
+            {logo.paths.map((p, i) => (
+              <path key={i} d={p.d} fillRule={p.rule} fillOpacity={p.opacity} />
+            ))}
+          </g>
+        </svg>
+      ) : (
+        <Cpu size={size} strokeWidth={2} aria-hidden />
+      )}
     </span>
   );
 }
