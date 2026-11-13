@@ -950,7 +950,7 @@ fn ephemeral_names_a_chats_or_history_entrys_conversation_to_the_worker() {
 }
 
 #[test]
-fn create_with_attachments_sends_the_photos_with_the_first_message() {
+fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let calls = fake_control(socket_path.clone(), |method, params| match method {
@@ -960,18 +960,11 @@ fn create_with_attachments_sends_the_photos_with_the_first_message() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let destination = app.create("✓ omp / New", None).unwrap();
-    let thread = destination.thread.clone().unwrap();
-    // The router binds the new agent's chat.
-    std::fs::write(
-        fixture.directory.join("messaging-app-native-owner.json"),
-        json!({"topics":[{"conversation_key":"conv-new","destination":{"channel":"app","thread":thread}}]})
-            .to_string(),
-    )
-    .unwrap();
     let (mut socket, _, _) = pair(&fixture);
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
     let photo = json!({"kind":"photo","mime":"image/png","data":png});
+    let notes = json!({"kind":"document","mime":"text/plain","file_name":"notes.txt",
+        "data":STANDARD.encode(b"file body")});
     // Refused before anything starts.
     for (args, why) in [
         (
@@ -999,24 +992,92 @@ fn create_with_attachments_sends_the_photos_with_the_first_message() {
     write(
         &mut socket,
         json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp","project":"p",
-            "ephemeral":true,"prompt":"What is in this picture?","attachments":[photo]}}),
+            "ephemeral":true,"prompt":"What is in these?","attachments":[photo, notes]}}),
     );
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
     let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
-    assert_eq!(created.topic.as_deref(), Some(thread.as_str()));
+    assert_eq!(created.topic, None, "no chat yet");
     assert_eq!(created.prompted, Some(true));
     assert!(created.ephemeral);
-    // The worker sends the photo with the first message once the agent takes input.
+    // The worker sends the photo with the first message; the document is a
+    // private file the prompt names, as a chat's send gives it.
+    let calls = calls.lock().unwrap().clone();
+    let [(method, sent)] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(method, "create_agent");
     assert_eq!(
-        *calls.lock().unwrap(),
-        [(
-            "create_agent".to_owned(),
-            json!({"cwd":"/tmp","project":"p","ephemeral":true,"prompt":"What is in this picture?",
-                "images":[{"mime_type":"image/png","data":png}]})
-        )]
+        sent["images"],
+        json!([{"mime_type":"image/png","data":png}])
     );
-    assert!(fixture.hub.lock().incoming.is_empty());
+    let prompt = sent["prompt"].as_str().unwrap();
+    assert!(
+        prompt.starts_with("Current document:\nOriginal filename (quoted): \"notes.txt\""),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with("\n\nCurrent message:\nWhat is in these?"),
+        "{prompt}"
+    );
+    let path: String = serde_json::from_str(
+        prompt
+            .lines()
+            .find_map(|line| line.strip_prefix("Private local path (quoted): "))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"file body");
+    assert!(
+        fixture.hub.lock().incoming.is_empty(),
+        "nothing is delivered twice"
+    );
+    // Once the router binds its chat, the chat shows the owner's message.
+    let destination = app.create("✓ omp / New", None).unwrap();
+    let thread = destination.thread.clone().unwrap();
+    fixture.hub.lock().set_chats(vec![crate::app::BoundChat {
+        topic: thread.clone(),
+        conversation_key: "conv-new".into(),
+        ..Default::default()
+    }]);
+    fixture.hub.show_firsts();
+    let shown = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(shown["topic"], thread.as_str());
+    assert_eq!(shown["from"], "owner");
+    assert_eq!(shown["kind"], "album");
+    assert_eq!(shown["text"], "What is in these?");
+    let blobs = shown["blobs"].as_array().unwrap();
+    assert_eq!(blobs.len(), 2, "{shown}");
+    assert_eq!(blobs[1]["file_name"], "notes.txt");
+    // Its key is the transcript prompt's, so the history copy is this message.
+    let mut history = wire::Message::new(
+        "h".into(),
+        Some(thread.clone()),
+        wire::Sender::Owner,
+        0,
+        wire::Kind::Text,
+        "What is in these?".into(),
+    );
+    crate::app_wire::derive(&mut history);
+    let same: Vec<String> = serde_json::from_value(shown["same"].clone()).unwrap();
+    assert!(
+        history.same.iter().all(|key| same.contains(key)),
+        "{same:?}"
+    );
+    // Shown once.
+    fixture.hub.show_firsts();
+    assert_eq!(
+        fixture
+            .hub
+            .lock()
+            .messages
+            .get(&Some(thread))
+            .map_or(0, |messages| messages
+                .iter()
+                .filter(|m| m.from == wire::Sender::Owner)
+                .count()),
+        1
+    );
 }
 
 #[test]

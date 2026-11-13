@@ -837,18 +837,20 @@ The chat's `topic` event brings the new title; its reply is `{conversation_key, 
 #### A new agent's first message
 
 `create` may carry `attachments`, `[{kind, mime, data, file_name?, duration?}]` as
-`send` takes them (photos, or one voice note; the same formats and limits; no `marks`;
-documents are refused), with `prompt` as their caption. They are checked, and a voice note
-transcribed, before anything starts; a refused one starts nothing. The server starts the
-agent and, once it takes input, sends the first message through the worker's guards, as a
-chat's send would reach it: photos natively where the provider takes images (OMP,
-OpenCode), else as private local files the prompt names (Codex, Claude); a voice note as
-its transcript, its first `features.voice_max_seconds` heard. A voice note goes alone,
-without `prompt`. The reply (`CreatedAgent`) carries `prompted: true`, or `prompt_error`
-when the message was not sent (the agent runs either way), and `topic` when the new chat
-already exists: a transcript provider's chat comes once it names its conversation, for OMP
-after its first turn, so find it by `conversation_key`. The chat's history shows the first
-message as the provider recorded it, in text; its photos are not shown there.
+`send` takes them (photos and documents together, or one voice note; the same formats and
+limits; no `marks`), with `prompt` as their caption. They are checked, documents saved and a
+voice note transcribed, before anything starts; a refused one starts nothing. The server
+starts the agent and, once it takes input, sends the first message through the worker's
+guards as a chat's send would reach it: photos natively where the provider takes images
+(OMP, OpenCode), else as private local files the prompt names (Codex, Claude); each
+document as a private local file the prompt names with its quoted metadata; a voice note as
+its transcript, its first `features.voice_max_seconds` heard. The reply (`CreatedAgent`)
+carries `prompted: true`, or `prompt_error` when the message was not sent (the agent runs
+either way), and `topic` when the new chat already exists: a transcript provider's chat
+comes once it names its conversation, for OMP after its first turn, so find it by
+`conversation_key`. When the chat appears, it shows the first message as the owner's, as
+a sent message looks (the caption, its photos and files, or the voice note with its
+`transcript`); the transcript's copy of the prompt shares its `same` key, so it shows once.
 Refused with `manager: true` (a manager's first message is its `task`) and a terminal
 placement.
 

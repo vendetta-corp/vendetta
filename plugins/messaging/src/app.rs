@@ -26,8 +26,8 @@ use std::{
 };
 
 pub(crate) const CHANNEL: &str = "app";
-const ACCOUNT: &str = "native";
-const OWNER: &str = "owner";
+pub(crate) const ACCOUNT: &str = "native";
+pub(crate) const OWNER: &str = "owner";
 const TOPICS_FILE: &str = "app-topics.json";
 /// Replayable events kept for reconnecting devices.
 const MAX_EVENTS: usize = 4000;
@@ -248,6 +248,8 @@ pub(crate) struct State {
     /// Each bound chat by its conversation's reference hash, as the router
     /// last reported them. Never persisted.
     chats: HashMap<String, String>,
+    /// New agents' first messages, by conversation, until their chats appear.
+    first_messages: HashMap<String, FirstMessage>,
     /// The chats whose agent is muted, as the router last reported them.
     muted: HashSet<String>,
     /// The chats whose conversation is kept from auto-delete, as the router
@@ -369,6 +371,7 @@ impl Hub {
                 pins_checked: None,
                 teams: HashMap::new(),
                 chats: HashMap::new(),
+                first_messages: HashMap::new(),
                 muted: HashSet::new(),
                 kept: HashSet::new(),
                 ephemeral: HashSet::new(),
@@ -3112,6 +3115,8 @@ impl Transport for App {
         state.set_chats(chats);
         drop(state);
         self.hub.changed.notify_all();
+        // A new agent's first message shows once its chat is there.
+        self.hub.show_firsts();
     }
 
     fn render_progress(&self, text: &str) -> Result<Rendered> {
@@ -4308,6 +4313,21 @@ impl crate::AudioSender for AppAudio {
 }
 
 /// Owner input decoded by the server, already authenticated.
+/// How long a new agent's first message waits for its chat.
+const FIRST_MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// New agents' first messages held at once.
+const MAX_FIRST_MESSAGES: usize = 16;
+
+/// A new agent's first message as its chat will show it.
+pub(crate) struct FirstMessage {
+    pub text: Option<String>,
+    /// A voice note's transcript, which went as the prompt.
+    pub transcript: Option<String>,
+    pub attachments: Vec<Attachment>,
+    pub ts_ms: i64,
+    pub at: std::time::Instant,
+}
+
 pub(crate) struct OwnerInput {
     pub client_id: String,
     pub topic: Option<String>,
@@ -4636,6 +4656,135 @@ impl Hub {
         })
     }
 
+    /// Keeps an owner's attachment as its chat shows it: a photo pinned like
+    /// the agent's, so it can be marked later (`pin`), else a blob of its own.
+    fn keep_owner_attachment(
+        &self,
+        state: &mut State,
+        id: u64,
+        index: usize,
+        attachment: Attachment,
+        topic: &Option<String>,
+        pin: bool,
+    ) -> Result<wire::BlobRef> {
+        if attachment.kind == AttachmentKind::Photo && pin {
+            let image = muxscope_media::Image::from_bytes(attachment.bytes)?;
+            let mut media = self.media();
+            let id = media.pin_image(&image, attachment.file_name, topic.as_deref(), true)?;
+            return media.blob_ref(&id).context("The photo was not kept");
+        }
+        let blob = format!("b{id}x{index}");
+        let reference = wire::BlobRef {
+            id: blob.clone(),
+            mime: attachment.mime.clone(),
+            size: attachment.bytes.len() as u32,
+            width: None,
+            height: None,
+            file_name: attachment.file_name.clone(),
+            duration: attachment.duration,
+            subtitles: Vec::new(),
+            duration_ms: None,
+            frame_rate: None,
+        };
+        state.add_blob(
+            blob,
+            Blob {
+                bytes: Arc::new(attachment.bytes),
+                mime: attachment.mime,
+                owner: true,
+                topic: topic.clone(),
+                file_name: attachment.file_name,
+                duration: attachment.duration,
+            },
+        )?;
+        Ok(reference)
+    }
+
+    /// Holds a new agent's first message, which went through the worker, to
+    /// show in its chat once that appears: the provider names its
+    /// conversation, for OMP after its first turn.
+    pub(crate) fn expect_first(&self, conversation_key: String, first: FirstMessage) {
+        {
+            let mut state = self.lock();
+            state
+                .first_messages
+                .retain(|_, held| held.at.elapsed() < FIRST_MESSAGE_WAIT);
+            if state.first_messages.len() >= MAX_FIRST_MESSAGES {
+                return;
+            }
+            state.first_messages.insert(conversation_key, first);
+        }
+        self.show_firsts();
+    }
+
+    /// Shows each held first message whose chat has appeared, as the owner's
+    /// message, never delivered again. Its text is the prompt's, so the
+    /// transcript's copy of it is the same message to clients.
+    pub(crate) fn show_firsts(&self) {
+        let ready: Vec<(String, FirstMessage)> = {
+            let mut state = self.lock();
+            if state.first_messages.is_empty() {
+                return;
+            }
+            let keys: Vec<(String, String)> = state
+                .first_messages
+                .keys()
+                .filter_map(|key| {
+                    let topic = state
+                        .chats
+                        .get(&muxscope_protocol::reference::conversation_hash(key))?;
+                    Some((key.clone(), topic.clone()))
+                })
+                .collect();
+            keys.into_iter()
+                .filter_map(|(key, topic)| Some((topic, state.first_messages.remove(&key)?)))
+                .collect()
+        };
+        for (topic, first) in ready {
+            if let Err(error) = self.show_first(Some(topic), first) {
+                eprintln!("app: a new agent's first message was not shown: {error:#}");
+            }
+        }
+    }
+
+    fn show_first(&self, topic: Option<String>, first: FirstMessage) -> Result<()> {
+        let mut state = self.lock();
+        ensure!(
+            topic.as_deref().is_some_and(|id| state.topic(id).is_some()),
+            "Its chat is gone"
+        );
+        let id = state.next_id();
+        let mut blobs = Vec::new();
+        for (index, attachment) in first.attachments.into_iter().enumerate() {
+            let kind = attachment.kind;
+            blobs.push((
+                kind,
+                self.keep_owner_attachment(&mut state, id, index, attachment, &topic, true)?,
+            ));
+        }
+        let kind = match blobs.as_slice() {
+            [] => Kind::Text,
+            [(AttachmentKind::Photo, _)] => Kind::Image,
+            [(AttachmentKind::Voice, _)] => Kind::Voice,
+            [(AttachmentKind::Document, _)] => Kind::Document,
+            _ => Kind::Album,
+        };
+        let mut message = wire::Message::new(
+            id.to_string(),
+            topic,
+            Sender::Owner,
+            first.ts_ms,
+            kind,
+            first.text.unwrap_or_default(),
+        );
+        message.blobs = blobs.into_iter().map(|(_, blob)| blob).collect();
+        message.transcript = first.transcript;
+        state.push_message(message);
+        drop(state);
+        self.changed.notify_all();
+        Ok(())
+    }
+
     pub(crate) fn submit(&self, mut input: OwnerInput) -> Result<String> {
         let mut state = self.lock();
         let destination = state
@@ -4845,40 +4994,20 @@ impl Hub {
         let mut blobs = Vec::new();
         for (index, attachment) in input.attachments.into_iter().enumerate() {
             let size = attachment.bytes.len() as u64;
-            // Photos are kept like the agent's, so they can be marked later.
-            let pinned = if attachment.kind == AttachmentKind::Photo && marked.is_none() {
-                let image = muxscope_media::Image::from_bytes(attachment.bytes.clone())?;
-                let mut media = self.media();
-                let id = media.pin_image(
-                    &image,
-                    attachment.file_name.clone(),
-                    input.topic.as_deref(),
-                    true,
-                )?;
-                Some(media.blob_ref(&id).context("The photo was not kept")?)
-            } else {
-                None
-            };
-            let blob = pinned
-                .as_ref()
-                .map_or_else(|| format!("b{id}x{index}"), |pinned| pinned.id.clone());
-            blobs.push((
-                attachment.kind,
-                pinned.clone().unwrap_or(wire::BlobRef {
-                    id: blob.clone(),
-                    mime: attachment.mime.clone(),
-                    size: size as u32,
-                    width: None,
-                    height: None,
-                    file_name: attachment.file_name.clone(),
-                    duration: attachment.duration,
-                    subtitles: Vec::new(),
-                    duration_ms: None,
-                    frame_rate: None,
-                }),
-            ));
+            let kind = attachment.kind;
+            let duration = attachment.duration;
+            let reference = self.keep_owner_attachment(
+                &mut state,
+                id,
+                index,
+                attachment,
+                &input.topic,
+                marked.is_none(),
+            )?;
+            let blob = reference.id.clone();
+            blobs.push((kind, reference.clone()));
             let mut update = incoming(destination.clone());
-            match attachment.kind {
+            match kind {
                 AttachmentKind::Photo => {
                     update.photo = Some(RemotePhoto {
                         id: blob.clone(),
@@ -4891,8 +5020,8 @@ impl Hub {
                         id: blob.clone(),
                         unique_id: blob.clone(),
                         size: Some(size),
-                        file_name: attachment.file_name.clone(),
-                        mime_type: Some(attachment.mime.clone()),
+                        file_name: reference.file_name.clone(),
+                        mime_type: Some(reference.mime.clone()),
                     })
                 }
                 AttachmentKind::Voice => {
@@ -4900,22 +5029,9 @@ impl Hub {
                         id: blob.clone(),
                         unique_id: blob.clone(),
                         size: Some(size),
-                        duration: attachment.duration.unwrap_or(0),
+                        duration: duration.unwrap_or(0),
                     })
                 }
-            }
-            if pinned.is_none() {
-                state.add_blob(
-                    blob,
-                    Blob {
-                        bytes: Arc::new(attachment.bytes),
-                        mime: attachment.mime,
-                        owner: true,
-                        topic: input.topic.clone(),
-                        file_name: attachment.file_name,
-                        duration: attachment.duration,
-                    },
-                )?;
             }
             update.media_group_id = group.clone();
             // Every member is queued here at once: nothing more will arrive.
