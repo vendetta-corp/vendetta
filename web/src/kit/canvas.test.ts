@@ -73,6 +73,7 @@ const win = (key: string, project: string, x: number, y: number, extra: Partial<
   h: 24,
   terminal: true,
   kept: false,
+  ephemeral: false,
   ...extra,
 });
 

@@ -6,7 +6,7 @@ import { countsLabel, matchingProjects, matchingRows, nameMatches, projectSummar
 import { type HistoryEntry, arrange } from "./support";
 import type * as Wire from "./wire";
 
-const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
+const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
 /**
  * muxscope: lead (a manager) with a and b beneath it, c running, d exited.

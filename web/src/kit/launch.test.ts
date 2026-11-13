@@ -16,7 +16,7 @@ describe("launch options", () => {
     expect(options.default_provider).toBe("claude");
     expect(options.providers.map((p) => p.provider)).toEqual(["claude", "codex", "opencode"]);
     expect(options.providers[0].team).toEqual({ model: "sonnet" });
-    expect(parseLaunchOptions(undefined)).toEqual({ default_provider: "", providers: [] });
+    expect(parseLaunchOptions(undefined)).toEqual({ default_provider: "", ephemeral_after_ms: 30 * 60 * 1000, providers: [] });
   });
 
   it("finds the default provider's choices for the empty provider", () => {

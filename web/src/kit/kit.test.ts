@@ -15,7 +15,7 @@ function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">)
   return { ts: 0, kind: "text", text: "", format: "plain", ...fields };
 }
 
-const topic = (id: string, title: string, state: Wire.TopicState, group?: string, master = false): Wire.Topic => ({ id, title, state, group, master, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false });
+const topic = (id: string, title: string, state: Wire.TopicState, group?: string, master = false): Wire.Topic => ({ id, title, state, group, master, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false });
 
 const snapshot: Wire.Snapshot & { type: string } = {
   type: "snapshot",
@@ -579,7 +579,7 @@ describe("projects and mentions", () => {
 });
 
 describe("overview", () => {
-  const agent = (state: Wire.TopicState): Wire.OverviewAgent => ({ id: "a", title: "A", provider: "codex", project: "p", state, detail: "", updated_ms: 1, conversation_key: "k", kept: false });
+  const agent = (state: Wire.TopicState): Wire.OverviewAgent => ({ id: "a", title: "A", provider: "codex", project: "p", state, detail: "", updated_ms: 1, conversation_key: "k", kept: false, ephemeral: false });
   const overview = (attention: Wire.OverviewAgent[], running: Wire.OverviewAgent[]): Overview => ({
     as_of_ms: 0,
     attention,

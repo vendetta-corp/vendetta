@@ -153,6 +153,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// What new agents can run with, as `agents options` lists it.
     static let launchOptions: JSON = [
         "default_provider": "claude",
+        "ephemeral_after_ms": 1_800_000,
         "providers": [
             ["provider": "claude", "models": ["opus", "sonnet", "haiku"], "efforts": ["low", "medium", "high", "xhigh", "max"],
              "team": ["model": "sonnet", "effort": "high"]],

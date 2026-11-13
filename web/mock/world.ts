@@ -517,6 +517,7 @@ export const PROJECTS = [
 /** `agents options`, as the worker's defaults list them, with a team model and effort configured for Claude. */
 export const LAUNCH_OPTIONS = {
   default_provider: "claude",
+  ephemeral_after_ms: 30 * 60 * 1000,
   providers: [
     { provider: "claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], team: { model: "sonnet", effort: "high" } },
     { provider: "codex", models: [], efforts: ["minimal", "low", "medium", "high", "xhigh"], team: {} },

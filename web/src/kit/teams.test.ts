@@ -6,7 +6,7 @@ import { type Launch, arrange, pendingLaunches, withLaunches } from "./support";
 import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTag, rowMemberTag, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
 
-const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
+const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
 /**
  * muxscope: lead manages a and b; c is free. shop: cart runs on its own, and

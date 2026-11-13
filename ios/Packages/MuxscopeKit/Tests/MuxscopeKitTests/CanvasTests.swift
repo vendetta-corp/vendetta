@@ -8,7 +8,7 @@ func window(
 ) -> WireCanvasWindow {
     var fields: [String: JSON] = [
         "key": .string(key), "title": .string(key), "provider": "claude", "project": .string(project),
-        "state": .string(state.rawValue), "detail": "", "updated_ms": 0, "conversation_key": .string(key), "kept": false,
+        "state": .string(state.rawValue), "detail": "", "updated_ms": 0, "conversation_key": .string(key), "kept": false, "ephemeral": false,
         "x": .number(Double(x)), "y": .number(Double(y)), "w": 80, "h": .number(Double(h)), "terminal": .bool(terminal),
     ]
     if let topic = topic == "" ? "t-\(key)" : topic { fields["topic"] = .string(topic) }
@@ -91,7 +91,7 @@ final class CanvasFrameTests: XCTestCase {
             "as_of_ms": 5,
             "windows": [[
                 "key": "k1", "title": "One", "provider": "codex", "project": "p", "state": "question", "detail": "",
-                "updated_ms": 1, "conversation_key": "k1", "kept": false, "x": 0, "y": 3, "w": 80, "h": 24, "terminal": false,
+                "updated_ms": 1, "conversation_key": "k1", "kept": false, "ephemeral": false, "x": 0, "y": 3, "w": 80, "h": 24, "terminal": false,
                 "peek": [["owner": true, "response": false, "text": "hi", "ts_ms": 1]],
             ]],
             "frames": [["project": "p", "state": "attention", "color": 7, "parent": "hub", "x": -2, "y": 0, "w": 84, "h": 28]],
@@ -115,7 +115,7 @@ final class CanvasFrameTests: XCTestCase {
             "as_of_ms": 5,
             "windows": [[
                 "key": "k1", "title": "Health check", "provider": "claude", "project": "p", "state": "exited", "detail": "",
-                "updated_ms": 1, "conversation_key": "k1", "kept": false, "parent": "note:daily:p", "x": 0, "y": 12, "w": 80, "h": 24,
+                "updated_ms": 1, "conversation_key": "k1", "kept": false, "ephemeral": false, "parent": "note:daily:p", "x": 0, "y": 12, "w": 80, "h": 24,
                 "terminal": false, "exited": true,
             ]],
             "frames": [["project": "p", "state": "unknown", "color": 0, "x": -2, "y": -3, "w": 84, "h": 40]],

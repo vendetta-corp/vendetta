@@ -1600,7 +1600,7 @@ struct OverviewLists: View {
                 resuming = HistoryEntry(
                     wire: WireHistoryEntry(
                         id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
-                        updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept,
+                        updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept, ephemeral: agent.ephemeral,
                         deletes_ms: deletes, machine: machine, declared: agent.declared, shared: agent.shared))
             } else if let topic = agent.topic, model.listing.topics[topic] != nil {
                 model.push(.topic(topic))

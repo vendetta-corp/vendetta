@@ -6,8 +6,8 @@ import { parseOverview } from "./overview";
 import { parseHistory, shownEntry } from "./support";
 import type * as Wire from "./wire";
 
-const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "fixer", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, reload_pending: false, ...fields });
-const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "fixer", provider: "claude", project: "groceries", state: "idle", updated_ms: 0, conversation_key: "k1", kept: false, ...fields });
+const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "fixer", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
+const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "fixer", provider: "claude", project: "groceries", state: "idle", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
 
 describe("project machines", () => {
   test("a machine has a name Muxscope would give; a state this client does not know reads unreachable", () => {
@@ -31,7 +31,7 @@ describe("project machines", () => {
     expect(inside.machine).toEqual({ name: "groceries", state: "stopped" });
     expect("machine" in local).toBe(false);
 
-    const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "fixer", provider: "claude", project: "groceries", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ...fields });
+    const agent = (fields: Partial<Wire.OverviewAgent>): Wire.OverviewAgent => ({ id: "", title: "fixer", provider: "claude", project: "groceries", state: "running", detail: "", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
     const overview = parseOverview({
       attention: [],
       running: [agent({ machine: { name: "groceries", state: "running" } }), agent({ conversation_key: "k2" })],
