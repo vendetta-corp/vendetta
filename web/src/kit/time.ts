@@ -114,8 +114,16 @@ export function stamp(date: Date): string {
   return new Date(Math.floor(date.getTime() / 1000) * 1000).toISOString().replace(".000Z", "Z");
 }
 
+/** formatTime's formatters by zone: making one costs far more than formatting with it. */
+const timeFormats = new Map<string, Intl.DateTimeFormat>();
+
 export function formatTime(date: Date, zone?: string): string {
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone && validZone(zone) ? zone : undefined }).format(date);
+  let f = timeFormats.get(zone ?? "");
+  if (!f) {
+    f = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone && validZone(zone) ? zone : undefined });
+    timeFormats.set(zone ?? "", f);
+  }
+  return f.format(date);
 }
 
 /** Compact days: "Today", "Tomorrow", "Fri 30 Oct", with the year when it differs. */
@@ -144,8 +152,10 @@ export function relative(ts: number, now = Date.now()): string {
   if (hours < 24) return `${hours}h`;
   const days = Math.round(hours / 24);
   if (days < 7) return `${days}d`;
-  return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(ts));
+  shortDate ??= new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+  return shortDate.format(new Date(ts));
 }
+let shortDate: Intl.DateTimeFormat | undefined;
 
 export function clock(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
