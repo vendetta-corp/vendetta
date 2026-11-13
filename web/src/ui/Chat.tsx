@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
+import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, rowsFrom, sameRun, windowStart, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { groupingQuestions } from "../kit/question";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
@@ -195,7 +195,14 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
   const [flash, setFlash] = useState<string>();
 
   const list = all ?? [];
-  const start = Math.max(0, list.length - shown);
+  // The window holds `shown` rows as drawn, never raw messages: a long run of folded
+  // in-between responses or hidden thinking never pushes the rest behind Show earlier.
+  const show = useCallback((m: Message) => displayed(m, showThinking, showToolCalls), [showThinking, showToolCalls]);
+  const folding = foldResponses && finding === null;
+  const start = useMemo(() => windowStart(list, shown, show, folding), [list, shown, show, folding]);
+  /** How the window counts rows, for a jump to an older reply. */
+  const counting = useRef({ show, folding });
+  counting.current = { show, folding };
   const running = info?.state === "running";
   const expanded = useMemo(() => list.slice(start).flatMap((m) => displayed(m, showThinking, showToolCalls)), [list, start, showThinking, showToolCalls]);
   // A turn's working state and plan live in a bar above the composer, not in the list.
@@ -336,7 +343,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
       const index = held.findIndex((m) => m.id === id);
       bottom.current = false;
       setFinding(null);
-      setShown((n) => Math.max(n, held.length - index));
+      setShown((n) => Math.max(n, rowsFrom(held, index, counting.current.show, counting.current.folding) + 1));
       setTarget(id);
     })();
   }, [focus, topic, known, scrollToBottom]);

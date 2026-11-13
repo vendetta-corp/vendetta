@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Message, displayed, foldingResponses, fromWire, isStatus, latestLine, preview, rowMessages, rowPreview, spoken } from "./models";
+import { type Message, displayed, foldingResponses, fromWire, isStatus, latestLine, preview, rowMessages, rowPreview, rowsFrom, spoken, windowStart } from "./models";
 import type * as Wire from "./wire";
 
 function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from">): Wire.Message {
@@ -80,5 +80,33 @@ describe("thinking", () => {
     expect(rowPreview(displayed(onlyThinking)[0], "idle")).toBe("Ready");
     expect(rowPreview(turn, "idle")).toBe("Found it");
     expect(rowPreview(undefined, "idle")).toBe("Ready");
+  });
+});
+
+describe("the chat's window", () => {
+  const plain = (id: string, from: "owner" | "agent" = "agent") => fromWire(wire({ id, from, text: `said ${id}` }));
+  const step = (id: string) => fromWire(wire({ id, from: "agent", format: "progress", text: `step ${id}` }));
+  const shown = (m: Message) => displayed(m);
+
+  it("counts a folded run of in-between responses as one row, so a short chat shows whole", () => {
+    // The brief, a manager's message, then 60 in-between responses: three rows, all shown.
+    const list = [plain("brief", "owner"), plain("manager"), ...Array.from({ length: 60 }, (_, i) => step(`s${i}`))];
+    expect(windowStart(list, 60, shown, true)).toBe(0);
+    // Unfolded, each response is a row: the window takes the newest 60.
+    expect(windowStart(list, 60, shown, false)).toBe(2);
+  });
+
+  it("takes no room for what shows nothing, and starts after the newest rows only when older ones exist", () => {
+    const hidden = fromWire(wire({ id: "h", from: "agent", format: "progress", responses: ["Considering"], thinking: [0], history: true }));
+    const list = [plain("a"), hidden, hidden, plain("b"), plain("c")];
+    expect(windowStart(list, 2, (m) => displayed(m, false), true)).toBe(1);
+    expect(windowStart(list, 3, (m) => displayed(m, false), true)).toBe(0);
+    expect(windowStart([plain("a"), plain("b")], 60, shown, true)).toBe(0);
+  });
+
+  it("counts the rows from a message on, so a jump there fits in the window", () => {
+    const list = [plain("a"), step("1"), step("2"), plain("b"), plain("c")];
+    expect(rowsFrom(list, 1, shown, true)).toBe(3);
+    expect(windowStart(list, rowsFrom(list, 1, shown, true), shown, true)).toBeLessThanOrEqual(1);
   });
 });

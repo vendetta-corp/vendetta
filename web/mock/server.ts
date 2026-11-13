@@ -290,6 +290,12 @@ Bun.serve({
       audioReply(url.searchParams.get("topic") ?? "t4");
       return new Response("sent");
     }
+    if (url.pathname === "/steps") {
+      // In-between responses of an agent's turn, as history: each its own progress message.
+      const topic = url.searchParams.get("topic") ?? "t4";
+      for (let i = 0; i < Number(url.searchParams.get("n") ?? 1); i++) add({ topic, from: "agent", ts: Date.now() + i, text: `Step ${i + 1}`, format: "progress" });
+      return new Response("added");
+    }
     if (url.pathname === "/say") {
       // An agent's Markdown reply, as a live event.
       const message = add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "" });
