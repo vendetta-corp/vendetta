@@ -1,3 +1,4 @@
+# The worker applies this file when it is saved; `muxscope config check` validates it.
 # Native cron and one-time schedules use `muxscope schedule --help`.
 # Cron uses UTC unless --timezone names a zone; one-time dates use RFC3339 with an explicit UTC offset.
 # Both are durable and run under the scheduler: its installed service, `schedule start`, or `schedule run`.

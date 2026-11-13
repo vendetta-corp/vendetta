@@ -130,7 +130,7 @@ eval`). The recording shows in the [desktop HUD](hud.md#desktop-hud), so enable
 `[plugins.hud]` too; `install.sh` builds both when GTK layer shell is installed. Dictation
 offers `dictation:toggle`, `dictation:master`, while it records or transcribes
 `dictation:cancel`, and while a failed dictation is kept `dictation:retry`; the
-[shortcuts plugin](terminals.md#anywhere-on-the-desktop) gives them keys. Enable both, then restart the worker:
+[shortcuts plugin](terminals.md#anywhere-on-the-desktop) gives them keys. Enable both:
 
 ```toml
 [plugins.dictation]

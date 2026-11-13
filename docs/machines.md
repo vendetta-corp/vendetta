@@ -24,7 +24,6 @@ memory = "2g"
 ```
 
 ```sh
-muxscope notify stop; muxscope notify start   # after adding the plugin
 muxscope machine project add --existing ~/projects/groceries  # or --new NAME, --clone URL
 ```
 

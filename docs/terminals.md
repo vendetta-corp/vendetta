@@ -63,8 +63,7 @@ Kitty passes a key it does not handle to the tmux in front of it.
 # tab_label_width = 42                # longest title in a label, in columns
 ```
 
-Restart the worker with `muxscope notify stop; muxscope notify start`. The worker runs
-`muxscope-host-tmux`, so tmux works while the worker runs. Without the table, or with
+The worker runs `muxscope-host-tmux`, so tmux works while the worker runs. Without the table, or with
 `enabled = false`, Muxscope sees no tmux. It uses one tmux server, the one in `socket`.
 
 The host writes the bindings to `~/.local/state/muxscope/tmux/muxscope.conf` and has the
@@ -95,7 +94,7 @@ host = "kitty"          # where agents go when nothing says otherwise
 # sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux; required on macOS
 ```
 
-Restart the worker. The host writes the bindings to
+The host writes the bindings to
 `~/.local/state/muxscope/kitty/muxscope.conf`, adds a line including it at the end of
 `kitty.conf` if none does, and has every running Kitty reload its config whenever the keys
 change. The file sets `allow_remote_control socket-only`. The plugin also needs a socket:

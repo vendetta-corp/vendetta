@@ -32,7 +32,8 @@ plugin reads them. Without the HUD, turn on `desktop` or [ntfy](#ntfy). Desktop 
 cover the HUD, so they are off unless `desktop = true`.
 
 Start the worker from your graphical session so desktop alerts reach D-Bus.
-Restart it after changing configuration or credentials.
+It applies a changed config by itself ([Configuration](configuration.md#configuration));
+restart it after changing credentials.
 
 To run it at login on Linux, write a systemd user service around `muxscope notify run`
 with `Restart=always` and `RestartSec=5`. Stop or restart it through

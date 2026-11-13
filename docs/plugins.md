@@ -61,7 +61,7 @@ needs: set its settings (for Proton Pass, `PROTON_PASS_KEY_PROVIDER` and
 `PROTON_PASS_LINUX_KEYRING`) in `env`. A command that fails is not run again for 30
 seconds; git sees `502` and the plugin's log says the login is unavailable. A token the host
 refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until then.
-Change the command to change the token, then restart the worker.
+Change the command to change the token; the plugin restarts with it.
 
 Each target (a machine, an instance's host, an instance's machine) gets `git.sock` and a
 `gitconfig` beside `claude.sock`. The `gitconfig` sends each listed host's `https://`,
@@ -275,11 +275,11 @@ holds each role, so turn Muxscope's off (`enabled = false`) when yours takes it.
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](protocol.md#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
 
-The worker reads the config when it starts, so restart it after a change (through
-`systemctl --user` if a service manager runs it), then check the plugin's state:
+The worker applies a saved config by itself: it starts a plugin turned on, stops one
+turned off, and restarts one whose table changed
+([Configuration](configuration.md#configuration)). Check the plugin's state:
 
 ```sh
-muxscope notify stop; muxscope notify start
 muxscope notify status
 ```
 

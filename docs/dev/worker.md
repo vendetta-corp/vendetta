@@ -5,6 +5,7 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
 ## Files
 
 - `src/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status.
+- `src/config_reload.rs`: config reload: watches `config.toml` (inotify on its directory, compared at least every 5 s, applied once quiet for 1 s), reads it whole, and plans what changed; `notifications::run` applies the plan (dispatcher, `master_start`/`harnesses`/`terminal` settings, `Supervisor::apply`) or, for a tmux socket or `[person]` change, re-executes the worker in place. An invalid file changes nothing and alerts the owner once per error. `muxscope config check`/`reload`.
 - `src/control_server.rs`: the worker's private control socket, change events (`choosers` as a registered chooser's connections open and end), and supervised-plugin authorization.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown), and each plugin's manifest (`host_only`, `delivers_alerts`, and the roles `exposes` and `proxies`, which gate `expose_*` and `proxy_*`): `SHIPPED` for Muxscope's own, the table's for any other; the core names a plugin nowhere else to decide what it is.
 - `crates/protocol`: wire types, blocking client, and data shared by the core and plugins (providers, questions, keys, process identity, state directory).
@@ -26,7 +27,20 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
   name no task plugin: they find the `tasks` service in `services {}`.
 - `install.sh`: local binary, initial config, and integration installation.
 
+## Config reload
+
+Settings the worker holds are applied by `reload` in `src/notifications.rs`; everything
+else reads the config where it is used. A new setting the worker reads once at startup
+needs a line there, or a reason in `Plan::new` to restart the worker. Fallible steps come
+before any change, so a failed reload leaves the running config whole. Plugins read
+`[master]` and `icons` besides their own table (`SHARED`); a plugin that reads another
+section must add it there.
+
 ## Validation
+
+Config reload changes also run `python3 tests/config_reload.py`, which edits the config of
+an owned worker running two scripted plugins: off and on, one table changed, an invalid
+edit, a burst of edits, `muxscope config reload`, and a socket change restarting the worker.
 
 Services, `raise_event`, or plugin schedule changes also run `python3 tests/services.py`, which has an
 owned worker supervise two scripted plugins: one serving a service and keeping schedules, one calling it,

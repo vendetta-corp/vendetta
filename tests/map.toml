@@ -585,6 +585,11 @@ paths = ["src/plugins.rs", "src/control_server.rs", "crates/protocol/**", "docs/
 before = ["release"]
 
 [[test]]
+run = "python3 tests/config_reload.py"
+paths = ["src/config_reload.rs", "src/config.rs", "src/plugins.rs", "src/notifications.rs", "src/file_wake.rs"]
+before = ["release"]
+
+[[test]]
 run = "python3 tests/services.py"
 paths = ["src/services.rs", "src/scheduling.rs"]
 before = ["release"]
