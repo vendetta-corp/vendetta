@@ -325,11 +325,22 @@ test("attaches photos by dropping or pasting files", async ({ page }) => {
     canvas.getContext("2d")!.fillRect(0, 0, 40, 30);
     return canvas.toDataURL("image/png").split(",")[1];
   });
-  await page.locator("input[type=file][accept='image/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
-  await page.locator("input[type=file][accept='image/*']:not([capture])").setInputFiles({ name: "b.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await page.locator("input[type=file][accept='image/*,video/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+  await page.locator("input[type=file][accept='image/*,video/*']:not([capture])").setInputFiles({ name: "b.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
   await expect(page.locator(".tray__item")).toHaveCount(2);
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.locator(".message--owner .images .tile")).toHaveCount(2);
+});
+
+test("a video picked from Photos attaches as a file, and one over 20 MB says so", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  const library = page.locator("input[type=file][accept='image/*,video/*']:not([capture])");
+  await library.setInputFiles({ name: "clip.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096, 1) });
+  await expect(page.locator(".tray__item")).toHaveCount(1);
+  await expect(page.locator(".tray__item")).toContainText("clip.mp4");
+  await library.setInputFiles({ name: "long.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 1) });
+  await expect(page.locator(".toast--error")).toHaveText("long.mov is over 20 MB.");
+  await expect(page.locator(".tray__item")).toHaveCount(1);
 });
 
 test("copies a link from a message's menu", async ({ page }) => {

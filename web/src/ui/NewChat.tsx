@@ -283,7 +283,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
           )}
         </footer>
       </div>
-      <input ref={photos} type="file" accept="image/*" multiple hidden onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
+      <input ref={photos} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
       <input ref={files} type="file" multiple hidden onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
       <input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label="Take a photo" onChange={(e) => void attach([...(e.target.files ?? [])]).then(() => (e.target.value = ""))} />
       {attachMenu.at && (

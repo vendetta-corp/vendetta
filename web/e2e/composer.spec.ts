@@ -89,7 +89,7 @@ for (const size of [
         canvas.width = canvas.height = 8;
         return canvas.toDataURL("image/png").split(",")[1];
       });
-      await page.locator("input[type=file][accept='image/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+      await page.locator("input[type=file][accept='image/*,video/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
       await expect(page.getByLabel("Attachments").locator(".tray__item")).toHaveCount(1);
       await row(page).getByRole("button", { name: "Send", exact: true }).click({ button: "right" });
       expect((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.trim())).toEqual(["Stop"]);
