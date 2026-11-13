@@ -335,8 +335,22 @@ def main():
             select_row('Worker one')
             key('m')
             wait_for(lambda: 'Make Worker one the manager of 1 tagged agent?' in screen()
-                     and "leaves Lead task's team" in screen(), 'm did not confirm a member managing')
+                     and "stays in Lead task's team too" in screen(), 'm did not confirm a member managing')
             key('Enter')
+            wait_for(lambda: team() == {key_of['lead']: [key_of['one'], key_of['two']],
+                                        key_of['one']: [key_of['two']]},
+                     'the member did not join a second team')
+
+            # With two managers, it shows beneath each, marked with the other.
+            def beneath_both():
+                rows = tree()
+                twos = [(depth, label) for depth, label in rows if 'Worker two' in label]
+                return (len(twos) == 2 and any('↳ also Worker one' in label for _, label in twos)
+                        and any('↳ also Lead task' in label for _, label in twos))
+
+            wait_for(beneath_both, 'the member of two managers did not show beneath each')
+            print('PASS m adds a manager: the member shows beneath both, each row naming the other')
+            control.call('release_agents', {'agents': [key_of['two']], 'manager': key_of['lead']})
             wait_for(lambda: team() == {key_of['lead']: [key_of['one']], key_of['one']: [key_of['two']]},
                      'the member did not become a sub-manager')
 
