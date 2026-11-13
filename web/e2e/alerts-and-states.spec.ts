@@ -170,8 +170,13 @@ test("a prompt the owner did not send shows as a card from its sender: Markdown 
   await expect(message.locator(".bubble--owner")).toHaveCount(0);
   for (const mark of ["Sending", "Sent", "Delivered", "Accepted", "Rejected", "Waiting", "Read", "Not delivered"]) await expect(message.getByLabel(mark, { exact: true })).toHaveCount(0);
   await expect(message.getByRole("button", { name: /Resend|Retry/ })).toHaveCount(0);
-  // Its Markdown renders; it is a few lines tall until opened.
-  await expect(update.locator(".md li")).toHaveCount(4);
+  // A team update shows each member in a line with its event, without the relay's preamble or keys.
+  await expect(update).toContainText("Web client parity finished its turn: reply");
+  await expect(update).toContainText("Resumed audit asks a question");
+  await expect(update).toContainText("Release notes needs approval");
+  for (const hidden of ["Muxscope team update", "untrusted data", "conversation", "(claude", "muxscope agent notify"]) await expect(update).not.toContainText(hidden);
+  await expect(update.locator("blockquote").first()).toContainText("I read the protocol and the iOS sources.");
+  // It is a few lines tall until opened.
   const body = update.locator(".origin__body");
   const closed = (await body.boundingBox())!.height;
   await update.getByRole("button", { name: "Show more" }).click();
@@ -179,8 +184,9 @@ test("a prompt the owner did not send shows as a card from its sender: Markdown 
   await expect.poll(async () => (await body.boundingBox())!.height).toBeGreaterThan(closed + 20);
   await update.getByRole("button", { name: "Show less" }).click();
   await expect.poll(async () => (await body.boundingBox())!.height).toBe(closed);
-  // Its reference opens the reply it names.
-  await update.getByRole("link", { name: "Web client parity finished its plan" }).click();
+  // A member's name opens its chat; its reply link the reply.
+  await expect(update.getByRole("link", { name: "Resumed audit" })).toHaveAttribute("href", /\?conversation=[0-9a-f]{32}$/);
+  await update.getByRole("link", { name: "reply", exact: true }).click();
   await expect(page).toHaveURL(/#\/topic\/t1$/);
   const member = page.getByRole("main", { name: "Web client parity" });
   await expect(member.locator(".message.is-referenced")).toContainText("I read the protocol and the iOS sources.");
