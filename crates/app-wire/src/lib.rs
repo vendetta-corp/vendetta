@@ -1760,6 +1760,53 @@ pub struct TeamChoices {
     pub choices: std::collections::HashMap<String, LaunchChoice>,
 }
 
+/// What an owner's attachment is.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadKind {
+    Photo,
+    Voice,
+    Document,
+}
+
+/// A photo, voice note, or document a request carries, as `agents create`
+/// takes them; `send`'s are these with `marks`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Upload {
+    pub kind: UploadKind,
+    pub mime: String,
+    /// The file, base64.
+    pub data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// A voice note's length in seconds, as the device measured it; the
+    /// server measures it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+}
+
+/// `agents create`'s reply, as far as clients read it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedAgent {
+    /// Present once the agent's conversation is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    /// The new agent's chat, when a first message with attachments went to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub ephemeral: bool,
+    /// The first message was sent; absent when there was none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompted: Option<bool>,
+    /// Why the first message was not sent; the agent runs either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_error: Option<String>,
+}
+
 /// `agents options`: the provider preselected for a new agent, and each
 /// launchable provider's choices.
 #[typeshare]

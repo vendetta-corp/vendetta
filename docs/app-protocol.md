@@ -827,11 +827,27 @@ with an app chat carries it as `topic`), `create` (`create_agent`; an optional
 project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral, and
 the reply carries `ephemeral`; `prompt`, its first message, is sent
 once it takes input, through the usual guards, and the reply waits for that, up to
-about 30 s, with `prompted` and `prompt_error`), `resume`
+about 30 s, with `prompted` and `prompt_error`; see [below](#a-new-agents-first-message)
+for photos and voice), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
+
+#### A new agent's first message
+
+`create` may carry `attachments`, `[{kind, mime, data, file_name?, duration?}]` as
+`send` takes them (photos, documents, or one voice note; the same formats and limits; no
+`marks`), with `prompt` as their caption. They are checked before anything starts, and a
+refused one starts nothing. The server starts the agent, waits up to about 30 s for it to
+take input and for its chat, then sends `prompt` and the attachments into that chat as the
+owner's message, exactly as `send` does: an album goes at once, each photo as its provider
+takes images, a voice note transcribed and sent as its text. A voice note goes alone, without
+`prompt`. The reply (`CreatedAgent`) adds `topic`, the new chat, and `prompted: true`, or
+`prompt_error` when the message was not sent; the agent runs either way, and its chat shows
+the message as any sent one, with its `accepted` or `rejected` state for a voice note.
+Refused with `manager: true` (a manager's first message is its `task`) and a terminal
+placement.
 
 `mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
 and replies `{conversation_key, muted}`; every device gets the chat's `topic`
