@@ -45,7 +45,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
   control socket or another person's. Their Master is an agent in their `master` container
   project, alone there: the worker refuses a second agent in it and sharing it, and the apps
-  list it as no project, from `features.master_project`, never a literal name. Removal plans list each machine and goes only as planned; `--keep-state` exports
+  list it as no project, from `features.master_project`, never a literal name. Each person
+  has a Master unless the admin turns theirs off (`--master off`, the People switch, which
+  asks first): their config's `[master] project` is then empty, their Master's machine is
+  stopped and kept, and nothing anywhere treats a chat as the Master. Removal plans list each machine and goes only as planned; `--keep-state` exports
   volumes first.
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
   and machine targets; history: the history and overview; both with the shares; providers: their

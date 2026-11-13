@@ -108,7 +108,10 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 /// The configured Master's live agent in `agents`: one process and pane,
 /// with its durable conversation, or none; never a guess among several.
 pub(crate) fn unique_master<'a>(agents: &'a [Value], project: &str) -> Result<Option<&'a Value>> {
-    ensure!(!project.is_empty(), "No configured master project");
+    ensure!(
+        !project.is_empty(),
+        "There is no Master here: no [master] project is set"
+    );
     let mut found: Option<&Value> = None;
     for agent in agents
         .iter()

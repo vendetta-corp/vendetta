@@ -472,12 +472,11 @@ fn instance_share(args: &Value) -> Result<Value> {
         .iter()
         .any(|row| row["name"] == name.as_str());
     ensure!(known, "{name} is not a person Muxscope added");
-    let mode = if on { "proxy" } else { "own" };
     let argv = [
         "instance",
         "update",
         capability.flag(),
-        mode,
+        capability.value(on),
         "--",
         name.as_str(),
     ];

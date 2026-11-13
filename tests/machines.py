@@ -1002,6 +1002,22 @@ listen = "{relay_socket}"
         refused = person(ana, 'share', 'project', 'master', '--with', bo, check=False)
         assert refused.returncode != 0 and 'is the Master\'s project' in refused.stdout + refused.stderr, refused
         print('PASS the Master alone in its project, never shared')
+
+        # Her Master off: stopped, its machine kept, her config without one.
+        config = people.root(ana) / 'config/muxscope/config.toml'
+        status = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
+        people.instance('update', '--master', 'off', '--', ana)
+        assert status(f'muxscope.{ana}.master') == 'exited', status(f'muxscope.{ana}.master')
+        assert '[master]\nproject = ""' in config.read_text(), config.read_text()
+        assert status(f'muxscope.{bo}.master') == 'running', 'his Master stopped too'
+        # On again: a Master of hers runs, as after add.
+        people.instance('update', '--master', 'on', '--', ana)
+        assert '[master]\nproject = "master"' in config.read_text(), config.read_text()
+        control = owned_worker.Control(envs[ana])
+        wait(lambda: any(a.get('machine') and a['project'] == 'master' and a['title'] == 'Master'
+                         for a in control.call('list_agents')['agents']), 'her Master back', timeout=180)
+        control.close()
+        print('PASS her Master off stops it and keeps its machine; on again it runs')
         # The same project name for both: their own containers.
         for name in (ana, bo):
             person(name, 'machine', 'project', 'add', 'demo', '--new')

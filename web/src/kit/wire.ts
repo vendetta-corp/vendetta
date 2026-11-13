@@ -650,6 +650,8 @@ export interface Provider {
 	offers: ProviderOffer[];
 	/** Rows beneath it, such as each skill and MCP server the admin may share. */
 	items?: ProviderEntry[];
+	/** Turning it off (`unshare`) asks first, with this sentence. */
+	confirm_off?: string;
 }
 
 /** One person, as the admin's People screen lists it. */

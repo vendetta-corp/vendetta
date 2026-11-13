@@ -1,7 +1,7 @@
 // Providers on screen (docs/app-protocol.md "Providers"): Settings → Connections,
 // and the project source picker New project opens. Everything shown comes from
 // the provider's own data; nothing here names one.
-import { Box, ChevronRight, Cloud, Code, Copy, ExternalLink, GitBranch, KeyRound, Lock, Mic, Search, Server, Sparkles, UserRound, UsersRound } from "lucide-react";
+import { Box, ChevronRight, Cloud, Code, Copy, Crown, ExternalLink, GitBranch, KeyRound, Lock, Mic, Search, Server, Sparkles, UserRound, UsersRound } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import {
   type ButtonAction,
@@ -37,6 +37,7 @@ const SYMBOLS: Record<ProviderSymbol, ComponentType<{ size?: number; "aria-hidde
   sparkles: Sparkles,
   server: Server,
   person: UserRound,
+  crown: Crown,
   box: Box,
 };
 

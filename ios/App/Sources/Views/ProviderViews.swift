@@ -409,19 +409,23 @@ struct ProviderItemsPicker: View {
 
 /// A provider the admin gives a person: on, they take it from the admin.
 /// Switching sends `share` and waits for its job; the switch shows the
-/// registry again once the job ended.
+/// registry again once the job ended. One with `confirm_off` asks before off.
 struct ProviderToggle: View {
     @Environment(AppModel.self) private var model
     var person: WireInstance
     var provider: WireProvider
     /// Simple: the name and its hint, without what it gives.
     var simple = false
+    @State private var confirmingOff = false
 
     var body: some View {
         let shown = model.providerSwitches.shown(provider, instance: person.name, jobs: model.jobs)
         Toggle(isOn: Binding(get: { shown.on }, set: { on in
-            let share = ProviderShare(instance: person.name, provider: provider.id, name: provider.name, on: on)
-            Task { await model.shareProvider(share) }
+            if !on, provider.confirm_off != nil {
+                confirmingOff = true
+            } else {
+                share(on)
+            }
         })) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -438,6 +442,18 @@ struct ProviderToggle: View {
         }
         .disabled(shown.busy)
         .accessibilityIdentifier("person-provider-\(person.name)-\(provider.id)")
+        .confirmationDialog(
+            "Turn off \(provider.name) for \(person.display_name)?", isPresented: $confirmingOff, titleVisibility: .visible
+        ) {
+            Button("Turn Off", role: .destructive) { share(false) }
+        } message: {
+            Text(provider.confirm_off ?? "")
+        }
+    }
+
+    private func share(_ on: Bool) {
+        let share = ProviderShare(instance: person.name, provider: provider.id, name: provider.name, on: on)
+        Task { await model.shareProvider(share) }
     }
 }
 

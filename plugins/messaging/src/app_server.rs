@@ -187,6 +187,7 @@ pub(crate) fn start(
         ))
     });
     let web = crate::app_web::root(settings.web.as_deref())?;
+    hub.lock().has_master = !options.master_project.is_empty();
     hub.voice_max_seconds.store(
         options.voice_max_seconds,
         std::sync::atomic::Ordering::Relaxed,

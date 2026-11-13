@@ -938,6 +938,9 @@ pub struct Provider {
     /// Rows beneath it, such as each skill and MCP server the admin may share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<ProviderEntry>>,
+    /// Turning it off (`unshare`) asks first, with this sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_off: Option<String>,
 }
 
 /// One row beneath a provider: grouped by `subtitle`, with a switch from

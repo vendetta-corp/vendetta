@@ -3215,7 +3215,10 @@ impl Control {
     /// Terminal-control guards reject a Master ancestor and so do not apply
     /// here; this authorizes the exact Master, not every pane's descendants.
     pub(crate) fn caller_is_master(&mut self, project: &str) -> Result<bool> {
-        ensure!(!project.is_empty(), "No configured master project");
+        ensure!(
+            !project.is_empty(),
+            "There is no Master here: no [master] project is set"
+        );
         let id = self
             .master_handle(project)?
             .context("No exact configured master is running")?;

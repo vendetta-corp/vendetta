@@ -417,6 +417,7 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
   const simple = useApp((s) => s.simple);
   const [asked, setAsked] = useState<{ id: string; on: boolean; job?: string }>();
   const [refusal, setRefusal] = useState<string>();
+  const [confirm, setConfirm] = useState<Confirmation>();
   const job = useJob(asked?.job);
   const sending = useApp((s) => !!asked && s.sharingBusy.has(`share:${instance.name}:${asked.id}`));
   const working = sending || job?.state === "running" || (!!asked?.job && !job);
@@ -469,7 +470,12 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
                     {note && <span className="small muted">{note}</span>}
                   </div>
                   {(pending || rereading === p.id) && <Spinner size={13} label="Working" />}
-                  <Switch checked={pending ? pending.on : p.state.status === "shared"} label={p.name} disabled={working || !!rereading} onChange={(on) => void share(p.id, on)} />
+                  <Switch
+                    checked={pending ? pending.on : p.state.status === "shared"}
+                    label={p.name}
+                    disabled={working || !!rereading}
+                    onChange={(on) => (!on && p.confirm_off ? setConfirm(switchOffConfirmation(p, instance, () => void share(p.id, false))) : void share(p.id, on))}
+                  />
                 </li>
               );
             })}
@@ -490,8 +496,20 @@ function PersonCapabilities({ instance }: { instance: Instance }) {
           {refusal}
         </p>
       )}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </div>
   );
+}
+
+/** Asks before a provider that says so is turned off for a person, in its own words. */
+export function switchOffConfirmation(provider: Pick<Provider, "name" | "confirm_off">, instance: Pick<Instance, "display_name">, off: () => void): Confirmation {
+  return {
+    title: `Turn off ${provider.name} for ${instance.display_name}?`,
+    message: provider.confirm_off,
+    confirm: "Turn Off",
+    danger: true,
+    onConfirm: off,
+  };
 }
 
 /**

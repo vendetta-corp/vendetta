@@ -1026,8 +1026,10 @@ public struct WireProvider: Codable, Equatable, Sendable {
 	public let offers: [WireProviderOffer]
 	/// Rows beneath it, such as each skill and MCP server the admin may share.
 	public let items: [WireProviderEntry]?
+	/// Turning it off (`unshare`) asks first, with this sentence.
+	public let confirm_off: String?
 
-	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], offers: [WireProviderOffer], items: [WireProviderEntry]?) {
+	public init(id: String, name: String, description: String?, icon: WireProviderIcon, origin: String, state: WireProviderState, actions: [String], offers: [WireProviderOffer], items: [WireProviderEntry]?, confirm_off: String?) {
 		self.id = id
 		self.name = name
 		self.description = description
@@ -1037,6 +1039,7 @@ public struct WireProvider: Codable, Equatable, Sendable {
 		self.actions = actions
 		self.offers = offers
 		self.items = items
+		self.confirm_off = confirm_off
 	}
 }
 
