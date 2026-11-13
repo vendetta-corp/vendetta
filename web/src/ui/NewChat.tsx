@@ -1,7 +1,7 @@
 // The new chat screen: one big composer, the project and ephemeral at its top, and
 // what the agent runs on as chips. Send starts an agent with the text as its first
 // message; To Master sends it to the Master's chat instead.
-import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Timer } from "lucide-react";
+import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Flame } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
 import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
@@ -200,13 +200,13 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
             title={ephemeral ? `Ephemeral: deletes after ${after} idle` : "Ephemeral: delete this chat once idle"}
             onClick={() => setEphemeral(!ephemeral)}
           >
-            <Timer size={18} aria-hidden />
+            <Flame size={18} aria-hidden />
           </button>
           <ProjectPicker projects={projects} chosen={project} runs={(p) => !machineOnly(p) || !provider || MACHINE_PROVIDERS.includes(provider)} onPick={(p) => setPicked(launchKey(p))} onMake={() => setMaking(true)} simple={simple} />
         </header>
         {ephemeral && (
           <p className="new-chat__note" role="status">
-            <Timer size={13} aria-hidden /> Deletes after {after} idle
+            <Flame size={13} aria-hidden /> Deletes after {after} idle
           </p>
         )}
         <FormatBar field={field} className="new-chat__format" />
@@ -221,7 +221,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
               value={text}
               onChange={setText}
               label={managing ? "Request" : "First message"}
-              placeholder={managing ? "What should the team get done?" : "What should it do?"}
+              placeholder={managing ? "What should it get done?" : "What should it do?"}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                   event.preventDefault();

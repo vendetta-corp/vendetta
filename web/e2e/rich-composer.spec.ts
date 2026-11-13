@@ -159,3 +159,67 @@ test("pasted Markdown keeps its styles in the field and in what is sent", async 
   await field.press("Enter");
   await expect.poll(() => sent).toContain("Plan:\n- **first** step\n- second\n> quoted");
 });
+
+test("spaces around a styled word stay, as drawn and as sent", async ({ page }) => {
+  const sent = sentTexts(page);
+  await open(page);
+  const field = page.getByLabel("Message", { exact: true });
+  await field.click();
+  await field.pressSequentially("the ");
+  await page.keyboard.press("Control+b");
+  await field.pressSequentially("flaky");
+  await page.keyboard.press("Control+b");
+  await field.pressSequentially(" test");
+  await expect(field.locator("b, strong")).toHaveText("flaky");
+  // Drawn with its spaces: the words never run together.
+  expect(await field.evaluate((el) => (el as HTMLElement).innerText.replace(/ /g, " "))).toBe("the flaky test");
+  const words = await field.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return [...range.getClientRects()].map((r) => ({ left: r.left, right: r.right }));
+  });
+  for (let i = 1; i < words.length; i++) expect(words[i].left).toBeGreaterThanOrEqual(words[i - 1].left);
+  await field.press("Enter");
+  await expect.poll(() => sent).toContain("the **flaky** test");
+  await expect(page.locator(".bubble--owner").last()).toHaveText("the flaky test");
+});
+
+for (const size of [
+  { name: "phone", viewport: { width: 390, height: 844 } },
+  { name: "desktop", viewport: { width: 1600, height: 1000 } },
+]) {
+  test(`the text keeps its inset, and Expand has its own corner with no text under it (${size.name})`, async ({ page }) => {
+    await page.setViewportSize(size.viewport);
+    await open(page);
+    const field = page.getByLabel("Message", { exact: true });
+    const textLeft = () =>
+      field.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects()[0].left - el.getBoundingClientRect().left;
+      });
+    await field.fill("one line");
+    const inset = await textLeft();
+    expect(inset).toBeGreaterThanOrEqual(4);
+    expect(inset).toBeLessThanOrEqual(14);
+    await field.press("End");
+    await field.press("Shift+Enter");
+    await field.pressSequentially("a second line long enough to reach the right edge of the field where the button sits, and then some more words");
+    const expand = page.getByRole("button", { name: "Expand" });
+    await expect(expand).toBeVisible();
+    // The same inset with the button there.
+    expect(await textLeft()).toBe(inset);
+    const button = (await expand.boundingBox())!;
+    const lines = await field.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return [...range.getClientRects()].map((r) => ({ x: r.left, y: r.top, right: r.right, bottom: r.bottom }));
+    });
+    // No line of text runs under it.
+    for (const line of lines) {
+      const overlaps = line.right > button.x && line.x < button.x + button.width && line.bottom > button.y && line.y < button.y + button.height;
+      expect(overlaps, JSON.stringify({ line, button })).toBe(false);
+    }
+    await shot(page, `expand-corner-${size.name}`);
+  });
+}

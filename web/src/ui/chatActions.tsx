@@ -1,5 +1,5 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Timer, TimerOff, Hand, ImageIcon, Gauge, Info, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, Info, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import * as chat from "../kit/chatState";
@@ -183,7 +183,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: topic.kept ? "Don’t keep" : "Keep", icon: topic.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping, onSelect: () => void store.keepAgent({ topic: topic.id }, !topic.kept) };
       case "ephemeral":
         // Ephemeral and kept exclude each other: Muxscope clears the other.
-        return { label: topic.ephemeral ? "Not ephemeral" : "Ephemeral", icon: topic.ephemeral ? <TimerOff size={15} /> : <Timer size={15} />, disabled: ephemeraling, onSelect: () => void store.ephemeralAgent({ topic: topic.id }, !topic.ephemeral) };
+        return { label: topic.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: topic.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling, onSelect: () => void store.ephemeralAgent({ topic: topic.id }, !topic.ephemeral) };
       case "read":
         return { label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markRead(topic.id) };
       case "status":

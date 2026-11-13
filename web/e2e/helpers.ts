@@ -143,7 +143,7 @@ export const sized = (page: Page) => expect.poll(() => page.locator('[data-windo
 export const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 
 /** Checkout copy's window menu: its chat and a voice note first, then its chat's actions in their order. */
-export const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mute", "Keep", "Ephemeral", "Mark as read", "Check status", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Stop agent", "Delete agent and chat"];
+export const WINDOW_MENU = ["Open chat", "Voice note", "Interrupt", "Pin", "Mute", "Keep", "Make Ephemeral", "Mark as read", "Check status", "Usage & Context", "View terminal", "Voice mode", "Rename", "Change picture…", "Stop agent", "Delete agent and chat"];
 
 /** A menu opened where the pointer was: pointer events come in whole pixels. */
 export async function expectMenuAt(page: Page, at: { x: number; y: number }) {

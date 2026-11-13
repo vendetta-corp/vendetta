@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { Asterisk, BellOff, Bookmark, Timer, Braces, Check as CheckIcon, CodeXml, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
+import { Asterisk, BellOff, Bookmark, Flame, Braces, Check as CheckIcon, CodeXml, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Sparkle, Terminal, Users, WandSparkles } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -145,7 +145,7 @@ export function KeptMark({ className }: { className?: string }) {
 export function EphemeralMark({ className }: { className?: string }) {
   return (
     <span className={cx("ephemeral-mark", className)} role="img" aria-label="Ephemeral" title="Ephemeral: deleted after a while idle">
-      <Timer size={12} aria-hidden />
+      <Flame size={12} aria-hidden />
     </span>
   );
 }

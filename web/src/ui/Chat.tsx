@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Timer, TimerOff, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, FoldVertical, Gauge, Hand, ImageIcon, Images, Info, MessageSquareText, MoreHorizontal, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, displayed, foldingResponses, interruptedAt, groupingImages, inFlight, isFinal, isStatus, latestLine, machineDown, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -97,8 +97,8 @@ const SIMPLE_HIDDEN: ReadonlySet<string> = new Set([
   "Team model & effort…",
   "Keep",
   "Don’t keep",
-  "Ephemeral",
-  "Not ephemeral",
+  "Make Ephemeral",
+  "Not Ephemeral",
 ]);
 
 /** A menu with no rule first, last, or twice. */
@@ -414,8 +414,8 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
                   ? []
                   : [
                       {
-                        label: info?.ephemeral ? "Not ephemeral" : "Ephemeral",
-                        icon: info?.ephemeral ? <TimerOff size={15} /> : <Timer size={15} />,
+                        label: info?.ephemeral ? "Not Ephemeral" : "Make Ephemeral",
+                        icon: info?.ephemeral ? <Lasting size={15} /> : <Flame size={15} />,
                         disabled: ephemeraling,
                         onSelect: () => void store.ephemeralAgent({ topic }, !info?.ephemeral),
                       },
@@ -533,7 +533,7 @@ export function Chat({ topic, inspector }: { topic?: string; inspector: boolean 
             )}
             {info?.ephemeral && (
               <span className="chat__chip" role="img" aria-label="Ephemeral" title="Ephemeral: deleted after a while idle">
-                <Chip active icon={<Timer size={12} aria-hidden />}>Ephemeral</Chip>
+                <Chip active icon={<Flame size={12} aria-hidden />}>Ephemeral</Chip>
               </span>
             )}
             {info?.reloadPending && (
