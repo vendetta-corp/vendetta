@@ -195,7 +195,7 @@ struct InspectionSheet: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle(title)
+                .navigationTitle("Terminal")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -204,7 +204,7 @@ struct InspectionSheet: View {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             Haptics.select()
-                            model.inspect(current.kind, topic: current.topic)
+                            model.inspect(topic: current.topic)
                         } label: {
                             Image(systemName: "arrow.clockwise")
                         }
@@ -217,39 +217,15 @@ struct InspectionSheet: View {
         .presentationDragIndicator(.visible)
     }
 
-    private var title: String {
-        switch current.kind {
-        case .status: return "Status"
-        case .terminal: return "Terminal"
-        }
-    }
-
     @ViewBuilder
     private var content: some View {
         if let reply = current.reply {
-            switch current.kind {
-            case .terminal:
-                TerminalView(text: reply.text)
-            case .status:
-                ScrollView {
-                    VStack(spacing: 14) {
-                        if let topic = current.topic.flatMap({ model.state.topics[$0] }) {
-                            StateBadge(state: topic.state, size: 64)
-                            Text(topic.state.label).font(.title3.weight(.semibold))
-                        }
-                        Text(reply.text)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(24)
-                }
-            }
+            TerminalView(text: reply.text)
         } else if let failed = current.failed {
             ContentUnavailableView {
                 Label(failed, systemImage: "exclamationmark.triangle")
             } actions: {
-                Button("Try Again") { model.inspect(current.kind, topic: current.topic) }
+                Button("Try Again") { model.inspect(topic: current.topic) }
                     .buttonStyle(.bordered)
             }
         } else {

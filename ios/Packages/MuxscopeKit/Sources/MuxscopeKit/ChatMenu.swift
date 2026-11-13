@@ -9,7 +9,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// Makes the conversation go once idle for a while, or no longer; keeping
     /// it ends that, and making it ephemeral stops keeping it.
     case ephemeral, notEphemeral
-    case status, terminal, rename, picture
+    case terminal, rename, picture
     /// Takes a member out of a team: beneath a manager, that manager's;
     /// elsewhere, every team it is in.
     case removeFromManager
@@ -27,7 +27,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
     case stop, delete
 
     /// A chat's menu in sections: Interrupt where the agent's terminal shows,
-    /// then voice note, pin or unpin, mute or unmute, its status and terminal, rename and
+    /// then voice note, pin or unpin, mute or unmute, its terminal, rename and
     /// picture, its team (a manager's model and effort for it too), and stop and delete. Where nothing else opens the chat, as on
     /// the board, Open Chat and the voice note come first, before Interrupt.
     /// The Master is never renamed, kept, or deleted (auto-delete never removes
@@ -50,11 +50,11 @@ public enum ChatAction: String, CaseIterable, Sendable {
             .filter { !$0.isEmpty }
     }
 
-    /// What Simple mode leaves to Advanced: pins, keeping, an agent's status and
+    /// What Simple mode leaves to Advanced: pins, keeping, an agent's
     /// terminal, its picture, interrupting from a menu (Stop sits in the
     /// composer), and anything about teams.
     public static let simpleHidden: Set<ChatAction> = [
-        .interrupt, .pin, .unpin, .keep, .unkeep, .status, .terminal, .picture,
+        .interrupt, .pin, .unpin, .keep, .unkeep, .terminal, .picture,
         .removeFromManager, .managers, .teamChoices, .stopManaging, .start,
     ]
 
@@ -64,7 +64,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
         let access = topic.access
         if !access.manages {
             let drives = access.drives
-            var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute, .status, .terminal]
+            var rest: [ChatAction] = [pinned ? .unpin : .pin, topic.muted ? .unmute : .mute, .terminal]
             if !open && voice && drives { rest.insert(.voiceNote, at: 0) }
             return [open ? (voice && drives ? [.open, .voiceNote] : [.open]) : [], interrupt && drives ? [.interrupt] : [], rest]
                 .filter { !$0.isEmpty }
@@ -74,7 +74,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
             rest.append(topic.kept ? .unkeep : .keep)
             if topic.declared == nil { rest.append(topic.ephemeral ? .notEphemeral : .ephemeral) }
         }
-        rest += [.status, .terminal]
+        rest += [.terminal]
         let declared = topic.declared != nil
         if !topic.master && !declared { rest.append(.rename) }
         rest.append(.picture)
