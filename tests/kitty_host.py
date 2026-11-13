@@ -333,6 +333,12 @@ def handle_result(args, answer, target_window_id, boss):
 '''
 
 
+# No host binds a key its table does not name.
+TABLE = ('chooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\nmaster = "alt+shift+a"\n'
+         'previous = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
+KEYS = f'[plugins.host-kitty.keys]\n{TABLE}[plugins.host-tmux.keys]\n{TABLE}'
+
+
 def shortcuts(kitty, env, socket, config, temp):
     """Each host's keys table reaches its terminal, and a change reaches it again."""
     probe = temp / 'mappings.py'
@@ -354,9 +360,10 @@ def shortcuts(kitty, env, socket, config, temp):
                  + subprocess.run([*tmux, 'list-keys', '-T', 'root'], env=env, capture_output=True, text=True).stdout[-800:]
                  + (generated.read_text()[:300] if generated.exists() else 'no generated file'))
     print('PASS each host binds its keys table in its terminal')
-    with Path(config).open('a') as settings:
-        settings.write('[plugins.host-kitty.keys]\nchooser = "alt+x"\nagents = ""\n'
-                       '[plugins.host-tmux.keys]\nchooser = "alt+x"\n')
+    text = Path(config).read_text()
+    assert KEYS in text
+    Path(config).write_text(text.replace(KEYS, '[plugins.host-kitty.keys]\nchooser = "alt+x"\n'
+                                               '[plugins.host-tmux.keys]\nchooser = "alt+x"\n'))
     wait_for(lambda: 'route alt+x chooser overlay ' in mappings(), 'Kitty did not take the new key')
     assert 'route alt+s chooser' not in mappings() and ' agents ' not in mappings(), mappings()
     wait_for(lambda: 'muxscope' in bound('M-x'), 'tmux did not take the new key')
@@ -546,7 +553,7 @@ def main():
             f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n'
             # A panel would take the owner's focus; the overlay stays in the owned Kitty.
             f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\npopup = "overlay"\n'
-            + owned_worker.TREE_LAYOUT)
+            + owned_worker.TREE_LAYOUT + KEYS)
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
                 path = host_socket(env)

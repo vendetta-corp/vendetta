@@ -15,6 +15,9 @@ native channels; see [Without a host](chooser.md#without-a-host).
 
 ## Shortcuts
 
+No key is bound until you name it in a host's `keys` table. The keys below are the
+suggested ones:
+
 | Key | Action |
 |---|---|
 | Alt+S | Chooser |
@@ -30,7 +33,7 @@ you were on, and again shows the one in focus alone: that one, or the one you mo
 From another tab of the project it shows the Agents tab side by side. tmux zooms and
 unzooms the pane; Kitty switches the tab between its stack layout and the one before.
 
-Each host binds them in its terminal from its own `keys` table, and binds them again
+Each host binds the keys its `keys` table names in its terminal, and binds them again
 whenever you change it, with no restart:
 
 ```toml
@@ -67,6 +70,10 @@ Restart the worker with `muxscope notify stop; muxscope notify start`. The worke
 The host writes the bindings to `~/.local/state/muxscope/tmux/muxscope.conf` and has the
 server read it, again whenever the keys change or the server restarts; your `tmux.conf`
 needs nothing. Leave Muxscope's keys out of it, or a reload of it brings back old ones.
+While a key is bound, the host also sets the server's `extended-keys` to `on` with the
+`csi-u` format, so apps can tell Shift+Enter from Enter, and hooks that record recently
+focused panes for the previous-agent key. With no key bound it changes nothing in the
+server.
 See [tmux setup](install.md#tmux-setup) for recommended terminal settings.
 
 With `tab_labels`, a window holding agents is titled after them, with their provider and

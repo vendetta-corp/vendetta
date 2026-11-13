@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The tmux host keeps [plugins.host-tmux.keys] bound in its server: from the start,
+"""The tmux host binds nothing and leaves the server alone with no keys table, and keeps
+[plugins.host-tmux.keys] bound in its server: from the start,
 after the table changes, and after the server restarts, on an owned server. Alt+Z
 toggles a project's Agents window between one agent and all of them, there with
 fixture agents."""
@@ -220,23 +221,36 @@ def main():
 
         start()
         config = temp / 'config.toml'
-        config.write_text(owned_worker.tmux_table(socket) + '[plugins.host-tmux.keys]\nchooser = "alt+x"\n')
+        config.write_text(owned_worker.tmux_table(socket))
+        keys = ('[plugins.host-tmux.keys]\nchooser = "alt+x"\nmaster = "alt+shift+a"\n'
+                'previous = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
+        server = lambda: subprocess.run([*tmux, 'show-options', '-s'], env=env, capture_output=True,
+                                        text=True).stdout + subprocess.run(
+            [*tmux, 'show-hooks', '-g'], env=env, capture_output=True, text=True).stdout
+        untouched = server()
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
+                generated = Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf'
+                wait_for(generated.exists, 'The host wrote no bindings file')
+                time.sleep(2.5)
+                assert 'bind-key' not in generated.read_text(), generated.read_text()
+                assert not bound('M-s') and not bound('M-a'), bound('M-s') + bound('M-a')
+                assert server() == untouched, f'{untouched}\n---\n{server()}'
+                print('PASS with no keys table the host binds nothing and leaves the server alone')
+                config.write_text(owned_worker.tmux_table(socket) + keys)
                 wait_for(lambda: 'display-popup' in bound('M-x'), 'The chooser key was not bound')
                 assert not bound('M-s'), bound('M-s')
                 assert str(BINARY) in bound('M-x') and str(config) in bound('M-x'), bound('M-x')
                 assert 'last-agent' in bound('M-D') and 'master-focus' in bound('M-A')
                 assert subprocess.run([*tmux, 'show-options', '-sv', 'extended-keys'], env=env,
                                       capture_output=True, text=True).stdout.strip() == 'on'
-                generated = Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf'
                 assert 'bind-key -n M-x ' in generated.read_text()
                 print('PASS the tmux host binds its keys table in its server')
                 desktop_key(tmux, env, config)
                 assert 'agents-layout' in bound('M-z'), bound('M-z')
                 layout_key(tmux, env, temp, config)
                 config.write_text(owned_worker.tmux_table(socket)
-                                  + '[plugins.host-tmux.keys]\nchooser = "alt+y"\nagents = ""\n')
+                                  + keys.replace('alt+x', 'alt+y').replace('agents = "alt+a"', 'agents = ""'))
                 wait_for(lambda: 'display-popup' in bound('M-y'), 'The changed key was not bound')
                 wait_for(lambda: not bound('M-x') and not bound('M-a'), 'Keys no longer in the table stayed bound')
                 print('PASS a changed or emptied key reaches tmux without a restart, and the old one is gone')
@@ -244,7 +258,7 @@ def main():
                 config.write_text(owned_worker.tmux_table(socket) + '[plugins.host-tmux.keys]\nchooser = 1\n')
                 time.sleep(2.5)
                 assert 'display-popup' in bound('M-y'), bound('M-y')
-                config.write_text(owned_worker.tmux_table(socket) + '[plugins.host-tmux.keys]\nchooser = "alt+y"\n')
+                config.write_text(owned_worker.tmux_table(socket) + keys.replace('alt+x', 'alt+y'))
                 subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
                 start()
                 wait_for(lambda: 'display-popup' in bound('M-y') and 'select-window' in bound('M-a'),

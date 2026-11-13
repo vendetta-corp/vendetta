@@ -10,8 +10,9 @@ use std::{
     time::SystemTime,
 };
 
-/// A host's `keys` table: each action's key, as `alt+s` or `alt+shift+a`.
-#[derive(Clone, Debug, Deserialize)]
+/// A host's `keys` table: each action's key, as `alt+s` or `alt+shift+a`. An
+/// action the table does not name, or names with an empty key, is unbound.
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GlobalKeys {
     /// The chooser.
@@ -27,20 +28,6 @@ pub struct GlobalKeys {
     pub agents: String,
     /// This project's Agents: the one in view alone, or all of them side by side.
     pub layout: String,
-}
-
-impl Default for GlobalKeys {
-    fn default() -> Self {
-        Self {
-            chooser: "alt+s".into(),
-            history: "alt+d".into(),
-            overview: "alt+w".into(),
-            master: "alt+shift+a".into(),
-            previous: "alt+shift+d".into(),
-            agents: "alt+a".into(),
-            layout: "alt+z".into(),
-        }
-    }
 }
 
 impl GlobalKeys {
@@ -276,10 +263,11 @@ mod tests {
     #[test]
     fn an_empty_key_is_unbound() {
         let keys = GlobalKeys {
-            agents: String::new(),
+            chooser: "alt+s".into(),
+            history: "alt+d".into(),
             ..GlobalKeys::default()
         };
-        assert_eq!(keys.bindings().len(), 6);
+        assert_eq!(keys.bindings().len(), 2);
         assert!(
             !keys
                 .bindings()
