@@ -120,7 +120,7 @@ sub-manager whose team still has members.
 A muted member's finished turns, questions, approvals, errors, and exit reach each of
 its managers instead of you: one prompt per manager for whatever happens within 20 s,
 with a link to each agent and reply. The managers tell you what matters, grouped, with
-those links. When none of them takes the prompt, or none is running, you get those
+those links, and answer a status-only one in a line or not at all. Members are told to end a turn only with a finished report, a blocker, or a question, so the prompts stay few. When none of them takes the prompt, or none is running, you get those
 alerts yourself. A muted agent with no manager alerts nobody. A muted sub-manager's
 events reach its own managers, never one further up.
 

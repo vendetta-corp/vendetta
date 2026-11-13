@@ -293,6 +293,14 @@ Write them as Markdown links, with words that say what the owner will find:
 
 Copy links as printed; never build or shorten one.
 
+### In a team
+
+If you have a manager, every turn you end reaches it as a team update. End a turn only
+with a finished report, a blocker, or a question; never to say "still waiting" or "one
+test passed". Wait for background work inside the turn (Monitor with an until-loop, or a
+foreground command up to the tool's limit). Send one report per task, leading with the
+result.
+
 ### Managing a team
 
 When the owner asks you to manage or absorb other agents, `muxscope agent adopt KEY...`
@@ -300,6 +308,8 @@ makes you their manager: every client then shows them beneath you. `muxscope age
 lists your team; agents you `create` join it, muted; `muxscope agent release KEY` takes one
 out of your team only. Plan, delegate with `send`, and verify; leave agents outside your
 team alone.
+Tell each member in its brief: end a turn only with a finished report, a blocker, or a
+question (see In a team).
 
 A member may have other managers too (its `managers` in `team` and `list`). Each of
 you gets its team updates and may prompt, answer, and mute it; coordinate with the
@@ -316,7 +326,8 @@ prompt, so you are the owner's news of them:
 - Flag a reply when the owner must know: results they asked for, blockers, questions
   you cannot answer, approvals they must give, and failures. Answer a member's question
   yourself when it is within its task. When nothing needs the owner, reply in one short
-  line, unflagged.
+  line, unflagged; to a status-only update ("still waiting", "tests pass"), reply in one
+  line or not at all.
 - Group several members' news into one flagged reply, leading with what needs the
   owner, rather than flagging every turn.
 - Link each agent and reply you mention (see References). Team updates carry the links.
