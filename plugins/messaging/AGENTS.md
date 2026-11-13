@@ -122,7 +122,7 @@ continues a turn past 8,000 units in a new message below, never dropping a
 response it showed.
 OMP/Claude thinking text and readable Codex reasoning summaries are eligible; never
 export encrypted/redacted reasoning, signatures, or tool output. Tool calls appear
-only with opt-in `tool_calls` (off by default; the app may override it), as one
+only with opt-in `tool_calls` (off by default; the app always gets them), as one
 shortened `⏺ Tool(summary)` line each.
 Telegram/Discord render reasoning in quote blocks without a heading; keep commentary outside them.
 Do not emit tool start/finish/failure notices. Final answers stay separate.

@@ -271,7 +271,6 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.messaging.app]
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
-# tool_calls = true # The app's progress shows tool calls like Claude Code; overrides [plugins.messaging.progress].
 # The same port serves the web client; install.sh builds it into ~/.local/share/muxscope/web.
 # web = "~/.local/share/muxscope/web"
 # Optional push through APNs (requires curl with HTTP/2). The .p8 key is read on demand.

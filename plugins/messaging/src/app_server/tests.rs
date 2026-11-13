@@ -46,7 +46,6 @@ fn fixture_with(control: Option<&str>) -> Fixture {
         public_url: "wss://example.invalid/v1".into(),
         apns: None,
         web_push: Default::default(),
-        tool_calls: None,
         web: Some(web),
     };
     let options = Options {
