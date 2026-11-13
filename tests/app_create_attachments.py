@@ -2,9 +2,10 @@
 """An app's `agents create` with a photo, through the real messaging plugin
 and an owned worker on an owned tmux server: refusals start nothing; the
 worker starts a fixture Codex agent (a provider without native images) and
-sends the caption and photo as its first message once it takes input, ephemeral
-as asked: a provider without native images gets the photo as the private local
-file messaging uses, byte for byte. Never
+sends the caption, a photo, and a document as its first message once it takes
+input, ephemeral as asked: a provider without native images gets the photo and
+the document as the private local files messaging uses, byte for byte; and the
+new chat, once it appears, shows the owner's message with both. Never
 touches the owner's agents, chats, or state."""
 import base64
 import json
@@ -92,16 +93,18 @@ def main():
                              {**base, 'manager': True, 'attachments': [attachment]},
                              {**base, 'prompt': 'Hear this', 'attachments': [
                                  {'kind': 'voice', 'mime': 'audio/wav', 'data': attachment['data']}]},
-                             {**base, 'attachments': [{'kind': 'document', 'mime': 'text/plain',
-                                                       'data': base64.b64encode(b'notes').decode()}]}):
+                             {**base, 'attachments': [attachment] * 11}):
                     refused = create(args)
                     assert refused['type'] == 'error', refused
                 time.sleep(1)
                 assert rpc.call('list_agents')['agents'] == [], 'a refused create started an agent'
-                print('PASS refused attachments start nothing: a bad photo, a manager, a voice note with text, a document')
+                print('PASS refused attachments start nothing: a bad photo, a manager, a voice note with text, eleven')
 
-                created = create({**base, 'ephemeral': True, 'prompt': CAPTION, 'attachments': [attachment]},
-                                 timeout=120)
+                notes = b'owner notes for the agent\n'
+                document = {'kind': 'document', 'mime': 'text/plain', 'file_name': 'notes.txt',
+                            'data': base64.b64encode(notes).decode()}
+                created = create({**base, 'ephemeral': True, 'prompt': CAPTION,
+                                  'attachments': [attachment, document]}, timeout=120)
                 assert created['type'] == 'agents_result' and created['ok'], created
                 value = created['value']
                 assert value['prompted'] is True and value['ephemeral'] is True, value
@@ -124,7 +127,29 @@ def main():
                 path = json.loads(re.search(r'not a native attachment\): ("[^"]+")', text).group(1))
                 assert Path(path).read_bytes() == photo, 'the photo file differs'
                 assert text.count(CAPTION) == 1, 'the caption was sent twice'
-                print('PASS the agent gets the caption and the photo, as a private file byte for byte, once')
+                kept = json.loads(re.search(r'Private local path \(quoted\): ("[^"]+")', text).group(1))
+                assert Path(kept).read_bytes() == notes, 'the document file differs'
+                assert '"notes.txt"' in text, text
+                print('PASS the agent gets the caption, the photo, and the document as private files, byte for byte, once')
+
+                # Its chat, once there, shows the owner's message with both, as a sent one looks.
+                chat = wait_for(lambda: next((topic for topic, binding in (
+                    (b['destination']['thread'], b) for path in Path(env['XDG_STATE_HOME']).rglob(
+                        'messaging-app-*.json') for b in json.loads(path.read_text()).get('topics', []))
+                    if binding['conversation_key'] == value['conversation_key']), None),
+                    'The new agent got no chat', timeout=60)
+                shown = next((f['message'] for f in seen if f['type'] == 'message'
+                              and f['message'].get('topic') == chat and f['message']['from'] == 'owner'), None) \
+                    or client.until(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
+                                    and f['message']['from'] == 'owner', 'the first message in its chat',
+                                    timeout=30)['message']
+                assert shown['text'] == CAPTION and shown['kind'] == 'album', shown
+                assert [blob.get('file_name') for blob in shown['blobs']][1] == 'notes.txt', shown
+                assert not shown.get('history'), shown
+                client.send({'type': 'fetch', 'blob': shown['blobs'][1]['id'], 'request': 'notes'})
+                fetched = client.until(lambda f: f['type'] in ('blob', 'error'), 'the document fetch')
+                assert base64.b64decode(fetched['data']) == notes, fetched
+                print('PASS its chat shows the owner\'s message with the photo and the document, fetched back whole')
                 client.close()
                 rpc.close()
         finally:

@@ -77,6 +77,7 @@ mod fence_expiry;
 mod idle_timeout;
 #[path = "input.rs"]
 mod input;
+pub(crate) use input::{document_entry, with_documents};
 #[path = "machines.rs"]
 mod machines;
 #[path = "recovery.rs"]

@@ -1907,15 +1907,17 @@ fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
     Ok(json!({"conversation_key": conversation, "kept": reply.kept}))
 }
 
-/// A new agent's first message's voice note, to transcribe into its text;
-/// its photos go in the worker's arguments.
+/// A new agent's first message, checked: its caption, its photos (also in
+/// the worker's arguments), documents, or a voice note to transcribe.
 struct FirstMessage {
-    voice: Option<Vec<u8>>,
+    text: Option<String>,
+    attachments: Vec<Attachment>,
 }
 
 /// `create` with attachments: everything checked here, before anything
-/// starts. Photos go to the worker's `create_agent` with the first message;
-/// a voice note is transcribed first, in [`create_and_send`].
+/// starts, with `send`'s limits. Photos go to the worker's `create_agent`
+/// with the first message; documents and a voice note are handled in
+/// [`create_and_send`].
 fn create_with_attachments(shared: &Shared, args: &Value) -> Result<(Value, FirstMessage)> {
     ensure!(
         args["manager"] != true,
@@ -1933,34 +1935,33 @@ fn create_with_attachments(shared: &Shared, args: &Value) -> Result<(Value, Firs
         "A new agent's first message has no marks"
     );
     ensure!(attachments.len() <= 10, "At most ten attachments");
+    let text = args["prompt"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned);
+    let voice = attachments
+        .iter()
+        .any(|attachment| attachment.kind == AttachmentKind::Voice);
+    ensure!(
+        !voice || (attachments.len() == 1 && text.is_none()),
+        "A voice note must be sent on its own"
+    );
     ensure!(
         attachments
             .iter()
-            .all(|attachment| attachment.kind != AttachmentKind::Document),
-        "Attach documents in the chat once the agent has started"
+            .filter(|attachment| attachment.kind == AttachmentKind::Document)
+            .map(|attachment| attachment.bytes.len())
+            .sum::<usize>()
+            <= 40 * 1024 * 1024,
+        "Documents exceed the combined 40 MiB limit"
     );
-    let has_text = args["prompt"]
-        .as_str()
-        .is_some_and(|text| !text.trim().is_empty());
-    let mut voice = None;
-    let mut images = Vec::new();
-    for attachment in attachments {
-        match attachment.kind {
-            AttachmentKind::Voice => {
-                ensure!(
-                    voice.is_none() && !has_text,
-                    "A voice note must be sent on its own"
-                );
-                voice = Some(attachment.bytes);
-            }
-            _ => images.push(json!({"mime_type": attachment.mime,
-                "data": STANDARD.encode(&attachment.bytes)})),
-        }
-    }
-    ensure!(
-        voice.is_none() || images.is_empty(),
-        "A voice note must be sent on its own"
-    );
+    let images: Vec<Value> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::Photo)
+        .map(|attachment| {
+            json!({"mime_type": attachment.mime, "data": STANDARD.encode(&attachment.bytes)})
+        })
+        .collect();
     let mut arguments = create_args(shared, args)?;
     if let Some(fields) = arguments.as_object_mut() {
         fields.remove("attachments");
@@ -1968,14 +1969,21 @@ fn create_with_attachments(shared: &Shared, args: &Value) -> Result<(Value, Firs
             fields.insert("images".into(), json!(images));
         }
     }
-    Ok((arguments, FirstMessage { voice }))
+    Ok((arguments, FirstMessage { text, attachments }))
 }
 
-/// Transcribes a voice note into the first message, before anything starts,
-/// then starts the agent with it, as `create` with `prompt` does. The agent
-/// runs whatever becomes of the message.
+/// Starts the agent with its first message as a chat's send would deliver
+/// it: a voice note transcribed and documents saved privately, the prompt
+/// naming them, before anything starts. Once the message went, its chat shows
+/// it as the owner's when the chat appears. The agent runs whatever becomes
+/// of the message.
 fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -> Result<Value> {
-    if let Some(voice) = first.voice {
+    let mut transcript = None;
+    if let Some(voice) = first
+        .attachments
+        .iter()
+        .find(|attachment| attachment.kind == AttachmentKind::Voice)
+    {
         let client = client(worker)?;
         let transcriber =
             muxscope_transcription::Worker::offered(&client, worker.control.clone(), "messaging")?
@@ -1986,7 +1994,7 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
             .load(std::sync::atomic::Ordering::Relaxed);
         let heard = muxscope_transcription::Transcriber::transcribe_up_to(
             &transcriber,
-            muxscope_transcription::Audio::from_bytes(voice)?,
+            muxscope_transcription::Audio::from_bytes(voice.bytes.clone())?,
             max_seconds,
             &worker.stop,
         )?;
@@ -1995,9 +2003,57 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
             "Nothing was heard in the voice note"
         );
         arguments["prompt"] = json!(heard.text);
+        transcript = Some(heard.text);
+    }
+    // Documents as a chat's send gives them: private files in the app
+    // router's cache, the prompt naming each after its quoted metadata.
+    let documents: Vec<&Attachment> = first
+        .attachments
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::Document)
+        .collect();
+    if !documents.is_empty() {
+        let mut cache = crate::photo_cache::Cache::new(worker.directory.join(format!(
+            "messaging-app-{}-{}.media",
+            crate::app::ACCOUNT,
+            crate::app::OWNER
+        )))?;
+        let mut entries = Vec::new();
+        for document in documents {
+            let path = cache.put_document(&document.bytes, document.file_name.as_deref())?;
+            // The caption belongs to the first attachment, as in an album.
+            let caption = std::ptr::eq(document, &first.attachments[0])
+                .then_some(first.text.as_deref())
+                .flatten();
+            entries.push(crate::router::document_entry(
+                "Current document",
+                document.file_name.as_deref(),
+                Some(&document.mime),
+                caption,
+                &path,
+            )?);
+        }
+        arguments["prompt"] = json!(crate::router::with_documents(
+            &entries,
+            first.text.as_deref().unwrap_or_default()
+        ));
     }
     let mut value = muxscope_protocol::Client::connect(&worker.control, "messaging")?
         .call_timeout("create_agent", arguments, RUN_TIMEOUT)?;
+    if value["prompted"] == true
+        && let Some(conversation) = value["conversation_key"].as_str()
+    {
+        worker.hub.expect_first(
+            conversation.to_owned(),
+            crate::app::FirstMessage {
+                text: first.text,
+                transcript,
+                attachments: first.attachments,
+                ts_ms: crate::app_devices::now_ms(),
+                at: std::time::Instant::now(),
+            },
+        );
+    }
     if let Some(conversation) = value["conversation_key"].as_str()
         && let Some(topic) = chats(worker).remove(conversation)
     {
