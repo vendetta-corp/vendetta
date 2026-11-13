@@ -161,3 +161,23 @@ fn slash_commands_match_as_on_ios() {
         assert_eq!(label, case["label"].as_str(), "{case}");
     }
 }
+
+#[test]
+fn team_updates_show_each_member_in_a_line() {
+    for case in fixture("team_updates").as_array().unwrap() {
+        let text = str_of(&case["text"]);
+        assert_eq!(
+            muxscope_kit::team::shown(text).as_deref(),
+            case["shown"].as_str(),
+            "{text}"
+        );
+        // A worker's prompt is Markdown, an update in its shown form.
+        let message = muxscope_kit::models::Message::from_json(serde_json::json!({
+            "id": "1", "from": "owner", "ts": 0, "kind": "text", "format": "plain", "rev": 0,
+            "text": text, "origin": {"kind": "worker", "name": "Team update"},
+        }))
+        .unwrap();
+        assert_eq!(message.format, muxscope_app_wire::TextFormat::Markdown);
+        assert_eq!(message.text, case["shown"].as_str().unwrap_or(text));
+    }
+}

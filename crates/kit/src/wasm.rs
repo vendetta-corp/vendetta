@@ -70,6 +70,12 @@ pub fn mention_shown(text: &str) -> Option<String> {
         .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
 }
 
+/// A team update as the apps show it, as Markdown; null when the text is not one.
+#[wasm_bindgen(js_name = teamShown)]
+pub fn team_shown(text: &str) -> Option<String> {
+    crate::team::shown(text)
+}
+
 #[wasm_bindgen(js_name = slashTyping)]
 pub fn slash_typing(text: &str) -> Option<String> {
     commands::typing(text).map(str::to_owned)

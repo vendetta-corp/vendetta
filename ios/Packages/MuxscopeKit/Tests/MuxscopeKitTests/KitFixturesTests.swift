@@ -80,6 +80,21 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
+    /// A team update shows each member in a line; Muxscope's prompts are Markdown.
+    func testTeamUpdatesShowEachMemberInALine() throws {
+        for item in try fixture("team_updates").array ?? [] {
+            let text = item["text"].string ?? ""
+            XCTAssertEqual(teamShown(text: text), item["shown"].string, text)
+            var state = ChatState()
+            _ = state.apply(["type": "message", "seq": 1, "message": [
+                "id": "1", "topic": "t", "from": "owner", "ts": 1, "kind": "text", "format": "plain",
+                "text": .string(text), "origin": ["kind": "worker", "name": "Team update"]]])
+            let message = state.messages["t"]?.first
+            XCTAssertEqual(message?.format, .markdown)
+            XCTAssertEqual(message?.text, item["shown"].string ?? text)
+        }
+    }
+
     /// An owner message shows without the server's references block, each name
     /// it lists a link; an agent's text is left as it came.
     func testOwnerMessagesShowWithoutTheReferencesBlock() throws {

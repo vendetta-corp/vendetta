@@ -367,6 +367,14 @@ impl Message {
             });
             shown.delivery = None;
             shown.receipt = None;
+            // Muxscope's own prompts are Markdown; a team update shows its
+            // members' events without what only the manager needs.
+            if origin.kind == wire::OriginKind::Worker {
+                shown.format = wire::TextFormat::Markdown;
+                if let Some(text) = crate::team::shown(&shown.text) {
+                    shown.text = text;
+                }
+            }
         }
         shown
     }

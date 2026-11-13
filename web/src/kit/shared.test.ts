@@ -81,6 +81,15 @@ describe("the shared kit's cases", () => {
     }
   });
 
+  it("shows a team update with each member in a line, and Muxscope's prompts as Markdown", () => {
+    for (const { text, shown } of fixture("team_updates") as { text: string; shown: string | null }[]) {
+      expect(kit.teamShown(text) ?? null, text).toBe(shown);
+      const message = { id: "1", topic: "t", from: "owner", ts: 1, kind: "text", format: "plain", text, rev: 0, origin: { kind: "worker", name: "Team update" } };
+      const [owner] = chat.apply(chat.emptyState(), { type: "message", seq: 1, message })[0].messages["t"] ?? [];
+      expect([owner.format, owner.text]).toEqual(["markdown", shown ?? text]);
+    }
+  });
+
   it("types and matches slash commands", () => {
     const cases = fixture("commands");
     for (const { text, name } of cases.typing) expect(slashQuery(text), text).toBe(name ?? undefined);
