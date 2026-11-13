@@ -1304,7 +1304,8 @@ pub(crate) struct Router {
     speech_job: Option<SpeechJob>,
     speech_stop: Arc<AtomicBool>,
     master_project: String,
-    master_start: Option<muxscope_protocol::MasterStart>,
+    /// The worker can start the Master (`[master.start]` is set).
+    master_start: bool,
     master_start_timeout: Duration,
     stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
@@ -1444,7 +1445,7 @@ impl Router {
             speech_job: None,
             speech_stop: Arc::new(AtomicBool::new(false)),
             master_project,
-            master_start: None,
+            master_start: false,
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
@@ -1529,11 +1530,8 @@ impl Router {
         );
     }
 
-    pub(crate) fn configure_master_start(
-        &mut self,
-        settings: Option<muxscope_protocol::MasterStart>,
-    ) {
-        self.master_start = settings;
+    pub(crate) fn configure_master_start(&mut self, startable: bool) {
+        self.master_start = startable;
     }
 
     pub(crate) fn configure_default_provider(&mut self, provider: Provider) {

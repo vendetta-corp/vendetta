@@ -1136,11 +1136,12 @@ impl Runtime {
                                 .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);
                             let mut router = router::Router::open(path, backend.clone(), transport,
                                 master.project.clone(), shutdown.clone(), transcriber)?;
-                            router.configure_default_provider(default_provider(&client));
+                            let options = client.call("launch_options", serde_json::json!({}))?;
+                            router.configure_default_provider(default_provider(&options));
+                            router.configure_master_start(options["master_start"] == true);
                             router.configure_speech(speech.as_ref()
                                 .map(crate::speech::create).transpose()?);
                             router.configure_progress(progress);
-                            router.configure_master_start(master.start.clone());
                             router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);
                             router.configure_voice(voice);
@@ -1262,15 +1263,10 @@ const TICK: Duration = Duration::from_millis(500);
 /// runtime ends. A closed connection still wakes the router to notice it.
 /// The provider new sessions start with, as the worker's `launch_options`
 /// says; Claude when it cannot say.
-fn default_provider(client: &muxscope_protocol::Client) -> muxscope_protocol::Provider {
-    client
-        .call("launch_options", serde_json::json!({}))
-        .ok()
-        .and_then(|options| {
-            options["default_provider"]
-                .as_str()
-                .and_then(muxscope_protocol::Provider::parse)
-        })
+fn default_provider(options: &serde_json::Value) -> muxscope_protocol::Provider {
+    options["default_provider"]
+        .as_str()
+        .and_then(muxscope_protocol::Provider::parse)
         .unwrap_or(muxscope_protocol::Provider::Claude)
 }
 

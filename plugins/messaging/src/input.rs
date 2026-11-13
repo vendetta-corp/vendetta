@@ -382,7 +382,7 @@ impl Router {
             let agents = self.input_preflight(update, agents)?;
             if let Some(master) = self.master(&agents) {
                 let master = master.clone();
-                if self.master_start.is_some()
+                if self.master_start
                     && !slash
                     && update.callback.is_none()
                     && update.reply_to.is_none()
@@ -397,7 +397,7 @@ impl Router {
                     self.input_preflight(update, confirmation)?;
                 }
                 master.conversation_key.clone()
-            } else if self.master_start.is_some()
+            } else if self.master_start
                 && !self.master_project.is_empty()
                 && !agents
                     .iter()
@@ -799,7 +799,7 @@ impl Router {
         let baseline = (|| -> Result<()> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
             if current.provider.has_transcripts() && self.state.topics[index].cursor.is_none() {
-                if root && self.master_start.is_some() {
+                if root && self.master_start {
                     let baseline =
                         self.call("prepare_agent_messages", json!({"id": current.id}))?;
                     ensure!(

@@ -18,6 +18,7 @@ use std::{
 struct Configuration {
     socket: Option<PathBuf>,
     project: String,
+    start: Option<Settings>,
     path: Option<PathBuf>,
 }
 
@@ -48,6 +49,7 @@ pub(crate) fn configure(
         .set(Configuration {
             socket,
             project: settings.project.clone(),
+            start: settings.start.clone(),
             path,
         })
         .map_err(|_| anyhow::anyhow!("Master configuration was already initialized"))
@@ -77,30 +79,33 @@ pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
 
 pub(crate) use muxscope_protocol::MasterStart as Settings;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Request {
-    pub(crate) project: String,
-    pub(crate) cwd: PathBuf,
-    pub(crate) command: Vec<String>,
+/// What `start_master` launches: the configured `[master]` project and
+/// `[master.start]`, checked again now that the directory may have changed.
+pub(crate) fn settings() -> Result<(String, Settings)> {
+    let config = CONFIGURATION
+        .get()
+        .context("Master configuration is not loaded")?;
+    let start = config
+        .start
+        .clone()
+        .context("Configure master.start before starting the Master")?;
+    let project = &config.project;
+    ensure!(
+        !project.is_empty()
+            && !project.starts_with('-')
+            && !project.contains(':')
+            && !project.chars().any(char::is_control),
+        "Invalid Master project name"
+    );
+    start.validate()?;
+    Ok((project.clone(), start))
 }
 
-impl Request {
-    pub(crate) fn settings(self) -> Result<(String, Settings)> {
-        ensure!(
-            !self.project.is_empty()
-                && !self.project.starts_with('-')
-                && !self.project.contains(':')
-                && !self.project.chars().any(char::is_control),
-            "Invalid Master project name"
-        );
-        let settings = Settings {
-            cwd: self.cwd,
-            command: self.command,
-        };
-        settings.validate()?;
-        Ok((self.project, settings))
-    }
+/// Whether `start_master` can launch the Master: `[master.start]` is set.
+pub(crate) fn startable() -> bool {
+    CONFIGURATION
+        .get()
+        .is_some_and(|config| config.start.is_some() && !config.project.is_empty())
 }
 
 /// The lock file is permanent: unlinking it would split concurrent lock owners.

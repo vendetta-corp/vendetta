@@ -470,19 +470,8 @@ fn main() -> Result<()> {
                     == Some(config.master.project.as_str()),
                 "Master startup requires the configured master socket"
             );
-            let start = config
-                .master
-                .start
-                .as_ref()
-                .context("Configure master.start before starting the Master")?;
-            let receipt = mcp_control::Control::new(hosts.clone()).call(
-                "start_master",
-                serde_json::json!({
-                    "project":config.master.project,
-                    "cwd":start.cwd,
-                    "command":start.command,
-                }),
-            )?;
+            let receipt = mcp_control::Control::new(hosts.clone())
+                .call("start_master", serde_json::json!({}))?;
             println!("{}", receipt);
             Ok(())
         }

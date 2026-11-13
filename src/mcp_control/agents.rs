@@ -61,7 +61,9 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
 /// What creating an agent offers: providers, models, and efforts.
 fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    Ok(crate::harnesses::options())
+    let mut options = crate::harnesses::options();
+    options["master_start"] = json!(crate::master_start::startable());
+    Ok(options)
 }
 
 fn list_tmux_sessions(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
