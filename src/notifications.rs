@@ -31,8 +31,6 @@ use std::{
 
 const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
-/// The plugins Muxscope ships that deliver alerts, which `notify test` expects.
-const DELIVERERS: [&str; 1] = ["ntfy"];
 /// How long `muxscope notify test` waits for each plugin that delivers alerts.
 pub(crate) const TEST_WAIT: Duration = Duration::from_secs(30);
 /// How long an observed transition waits for a hook alert to supersede it.
@@ -156,8 +154,8 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 }
             }
             // An enabled plugin that delivers alerts but is not running fails too.
-            for (name, _) in crate::plugins::enabled_plugins(&config) {
-                if DELIVERERS.contains(&name.as_str())
+            for (name, plugin) in crate::plugins::enabled_plugins(&config) {
+                if plugin.manifest(name).delivers_alerts
                     && !deliveries
                         .iter()
                         .any(|delivery| delivery["plugin"] == **name)
