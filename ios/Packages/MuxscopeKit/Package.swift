@@ -12,10 +12,16 @@ let ffi: Target = .binaryTarget(name: "MuxscopeKitFFI", path: "FFI/MuxscopeKitFF
 let package = Package(
     name: "MuxscopeKit",
     platforms: [.iOS(.v17), .macOS(.v14)],
-    products: [.library(name: "MuxscopeKit", targets: ["MuxscopeKit"])],
+    products: [
+        .library(name: "MuxscopeKit", targets: ["MuxscopeKit"]),
+        // The share extension's handoff to the app, without the Rust kit.
+        .library(name: "ShareQueue", targets: ["ShareQueue"]),
+    ],
     targets: [
         ffi,
         .target(name: "MuxscopeKit", dependencies: ["MuxscopeKitFFI"]),
+        .target(name: "ShareQueue"),
         .testTarget(name: "MuxscopeKitTests", dependencies: ["MuxscopeKit"]),
+        .testTarget(name: "ShareQueueTests", dependencies: ["ShareQueue"]),
     ]
 )
