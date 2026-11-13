@@ -172,7 +172,7 @@ def scenario(fixture, control, admin_port):
     (base / 'approved').write_text('muxscope.test.ts.net\n')
     sync()
     time.sleep(1)
-    check(moved(their_state) == name_url, 'one miss switched back')
+    check(moved(their_state) == name_url, f'one miss switched back: {moved(their_state)}')
     for _ in range(3):
         sync()
         time.sleep(0.5)
