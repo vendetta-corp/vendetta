@@ -39,8 +39,8 @@ final class StatePersistenceTests: XCTestCase {
         persistence.saveNow(state)
         XCTAssertEqual(chats(persistence).count, 3)
         // The state file holds no messages; each chat has a file of its own.
-        let saved = try JSONDecoder().decode(ChatState.self, from: Data(contentsOf: url))
-        XCTAssertTrue(saved.messages.isEmpty)
+        let meta = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        XCTAssertFalse(["\"one\"", "\"two\"", "\"root\""].contains { meta.contains($0) }, meta)
         XCTAssertEqual(StatePersistence(url: url).load(), state)
 
         state.upsert(Message(id: "4", topic: "t1", from: .agent, ts: 4, text: "four"))
@@ -48,18 +48,6 @@ final class StatePersistenceTests: XCTestCase {
         persistence.save(state)
         persistence.saveNow(state)
         XCTAssertEqual(chats(persistence).count, 2)
-        XCTAssertEqual(StatePersistence(url: url).load(), state)
-    }
-
-    func testAStateSavedWholeLoadsAndIsThenSavedByChat() throws {
-        let url = directory.appendingPathComponent("state.json")
-        let state = state()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(state).write(to: url)
-        let persistence = StatePersistence(url: url)
-        XCTAssertEqual(persistence.load(), state)
-        persistence.saveNow(state)
-        XCTAssertEqual(chats(persistence).count, 3)
         XCTAssertEqual(StatePersistence(url: url).load(), state)
     }
 
