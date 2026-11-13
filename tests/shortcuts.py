@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import socket as sockets
+import subprocess
 import sys
 import tempfile
 import time
@@ -123,6 +124,44 @@ def hyprland():
             desktop.close()
 
 
+def absent():
+    """With no Hyprland the plugin says it is unavailable, and why, and binds the
+    keys once one starts."""
+    with tempfile.TemporaryDirectory(prefix='muxscope-shortcuts-absent-') as temporary:
+        temp = Path(temporary)
+        runtime = temp / 'runtime'
+        runtime.mkdir(mode=0o700)
+        env = {key: value for key, value in os.environ.items()
+               if key not in ('TMUX', 'TMUX_PANE', 'WAYLAND_DISPLAY')}
+        env.update(HYPRLAND_INSTANCE_SIGNATURE='owned', XDG_RUNTIME_DIR=str(runtime),
+                   XDG_STATE_HOME=str(temp / 'state'))
+        socket = temp / 'tmux.sock'
+        config = temp / 'config.toml'
+        config.write_text('[plugins.shortcuts]\n[plugins.shortcuts.keys]\n"muxscope:chooser" = "alt+s"\n')
+        log = temp / 'worker.log'
+        notify = [str(BINARY), '--socket', str(socket), '--config', str(config), 'notify', 'status']
+
+        def status():
+            return subprocess.run(notify, env=env, capture_output=True, text=True, timeout=20).stdout
+
+        desktop = None
+        try:
+            with owned_worker.worker(BINARY, socket, config, env, log):
+                wait_for(lambda: 'shortcuts=unavailable' in status(), 'No Hyprland did not read unavailable')
+                wait_for(lambda: 'No running Hyprland' in log.read_text(errors='replace'),
+                         'The log did not say why the keys are unavailable')
+                desktop = Hyprland(runtime)
+                wait_for(lambda: 'hl.bind("ALT + S",' in desktop.last(), 'Keys were not bound once Hyprland started')
+                wait_for(lambda: 'shortcuts=running' in status(), 'A started Hyprland did not read running')
+            print('PASS with no Hyprland the plugin is unavailable, and binds once one starts')
+        except BaseException:
+            print(log.read_text(errors='replace')[-3000:])
+            raise
+        finally:
+            if desktop:
+                desktop.close()
+
+
 def macos():
     """The keys as the Muxscope app gets them on macOS: a line of keys, again
     on each change, and a press that runs the action told the app in front."""
@@ -185,6 +224,7 @@ def macos():
 def main():
     assert BINARY.is_file() and BINARY.with_name('muxscope-shortcuts').is_file(), 'Build the release binaries first'
     hyprland()
+    absent()
     macos()
 
 
