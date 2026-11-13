@@ -458,7 +458,7 @@ fn read_markers_sync_and_drive_unread_counts() {
         .unwrap();
     assert_eq!(hub.lock().unread(), 2);
     hub.lock()
-        .mark_read(destination.thread.as_deref(), first.parse().unwrap())
+        .mark_reads(&[(destination.thread.clone(), first.parse().unwrap())])
         .unwrap();
     assert_eq!(hub.lock().unread(), 1);
 }

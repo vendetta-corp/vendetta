@@ -1851,10 +1851,6 @@ impl State {
         Ok(())
     }
 
-    pub(crate) fn mark_read(&mut self, topic: Option<&str>, upto: u64) -> Result<()> {
-        self.mark_reads(&[(topic.map(str::to_owned), upto)])
-    }
-
     /// Marks each chat read up to its message, saving once: a project's or a
     /// team's Mark as Read. Each chat that moved gets its own `read` event.
     pub(crate) fn mark_reads(&mut self, reads: &[(Option<String>, u64)]) -> Result<()> {
