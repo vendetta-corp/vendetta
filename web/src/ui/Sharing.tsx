@@ -28,7 +28,6 @@ import {
   folderName,
   machineName,
   targetName,
-  tokens,
   type LoginTarget,
   plainJobFailure,
   machineError,
@@ -38,6 +37,7 @@ import {
   type Instance,
   OWN_MACHINES,
 } from "../kit/sharing";
+import * as kit from "../kit/rust";
 import { relative } from "../kit/time";
 import { type Provider, type ProviderEntry, type ProviderItem, isSwitch, needsReload, ownLine, projectSources, reloadSummary, statusLine, statusTone } from "../kit/providers";
 import { type RequestOutcome, store, useApp } from "../model/store";
@@ -51,7 +51,7 @@ import { ProviderEntries, ProviderGlyph, ProviderItemsLink, SourcePicker } from 
 export function SharedMark({ shared, className }: { shared?: SharedFrom; className?: string }) {
   if (!shared) return null;
   const down = shared.state !== "linked";
-  const title = `Shared by ${shared.by}${down ? ` · ${shared.by}’s Muxscope is not reachable` : ""}`;
+  const title = kit.sharingAccessibility(shared.by, !down);
   return (
     <span className={cx("shared-mark", down && "is-down", className)} title={title} aria-label={title} role="img">
       <ArrowLeftRight size={11} aria-hidden />
@@ -319,15 +319,15 @@ export function People() {
                   <strong>{i.display_name}</strong>
                   {simple ? <span className="small muted">{i.projects.length === 1 ? "1 project" : `${i.projects.length} projects`}</span> : <span className="small muted mono">{i.name}</span>}
                 </div>
-                <span className={cx("person__state small", i.worker_running && i.link === "linked" ? "tone-live-text" : "tone-alarm-text")}>{i.worker_running && i.link === "linked" ? "Up" : i.worker_running ? "Not linked" : "Down"}</span>
-                {!simple && <span className={cx("small", i.current ? "muted" : "tone-ask-text")}>{i.current ? "Current" : "Behind"}</span>}
+                {/* As iOS: Simple says whether they are up, Advanced the whole status, toned by whether they are current. */}
+                <span className={cx("person__state small", i.worker_running && i.link === "linked" ? (simple || i.current ? "tone-live-text" : "tone-ask-text") : "tone-alarm-text")}>
+                  {simple ? (i.worker_running && i.link === "linked" ? "Up" : "Not reachable") : kit.sharingInstanceStatus(i.worker_running, i.link === "linked", i.current, i.state)}
+                </span>
               </div>
-              {i.state && i.state !== "ready" && <p className="small tone-alarm-text">{i.state}</p>}
               {/* Simple shows a person's address only while it needs the admin. */}
               {i.address && (!simple || i.address.state === "waiting" || i.address.state === "unavailable") && (
                 <p className={cx("small person__address", i.address.state === "waiting" ? "tone-ask-text" : i.address.state === "unavailable" ? "tone-alarm-text" : "muted")}>
-                  {i.address.state === "waiting" && <strong>Waiting for approval. </strong>}
-                  {i.address.note}
+                  {kit.sharingAddressShown(i.address.state, i.address.note)}
                 </p>
               )}
               {i.address?.policy && !simple && (
@@ -854,14 +854,6 @@ function RemovePersonDialog({ name, display, plan, onClose }: { name: string; di
 
 // MARK: Machine panel
 
-const CONTAINER_STATE: Record<ContainerProject["state"], string> = {
-  running: "Running",
-  stopped: "Stopped",
-  unreachable: "Not reachable",
-  unavailable: "Unavailable",
-  absent: "Not finished",
-};
-
 /** A container project's machine: its state and what can be done to it. Another person's opens from People, never their chats. */
 export function MachinePanel({ project, instance, owner, onClose }: { project: string; instance?: string; owner?: string; onClose: () => void }) {
   const list = useApp((s) => s.containers[instance ?? ""]);
@@ -882,7 +874,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   }, [instance]);
   /** What an action or job asked of the machine, shown plainly until the list agrees, as the worker's list lags. */
   const [expecting, setExpecting] = useState<{ state: "running" | "stopped"; label: string; until: number }>();
-  const expect = (state: "running" | "stopped") => setExpecting({ state, label: state === "running" ? "Starting…" : "Stopping…", until: Date.now() + 45_000 });
+  const expect = (state: "running" | "stopped") => setExpecting({ state, label: kit.machineChangeLabel(state === "running" ? "starting" : "stopping"), until: Date.now() + 45_000 });
   useEffect(() => {
     if (!job || job.state === "running") return;
     void store.refreshContainers(instance);
@@ -926,7 +918,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             <div>
               <dt>Machine</dt>
               <dd className={cx(expecting ? "muted" : running ? "tone-live-text" : p.state === "stopped" ? "muted" : "tone-alarm-text")} aria-live="polite">
-                {expecting ? expecting.label : CONTAINER_STATE[p.state]}
+                {expecting ? expecting.label : kit.machineStateLabel(p.state)}
               </dd>
             </div>
             {!simple && (
@@ -1600,8 +1592,6 @@ export function PeopleRow() {
 }
 
 const LOGIN_TONE: Record<LoginTarget["state"], string> = { waiting: "muted", ready: "muted", active: "tone-live-text", refused: "tone-alarm-text", error: "tone-alarm-text" };
-const LOGIN_LABEL: Record<LoginTarget["state"], string> = { waiting: "Waiting", ready: "Ready", active: "Active", refused: "Refused a caller", error: "Error" };
-const REFRESH_LABEL: Record<string, string> = { ok: "last refresh worked", running: "refreshing now", failed: "the last refresh failed" };
 
 /** Settings' Claude login (admin): the source's expiry and refresh, and each target's state and use; never a token. */
 export function ClaudeLoginPanel() {
@@ -1624,11 +1614,7 @@ export function ClaudeLoginPanel() {
           <span className={cx("small", source && (!source.present || source.refresh === "failed") ? "tone-alarm-text" : "muted")}>
             {!login
               ? error ?? "Reading…"
-              : login.unavailable || !source
-                ? "The Claude proxy isn’t running: people and machines keep their own logins."
-                : !source.present
-                  ? "Missing on this computer: sign in to Claude here."
-                  : `Access expires ${source.expires_ms ? until(source.expires_ms) : "at an unknown time"}${source.refresh ? `; ${REFRESH_LABEL[source.refresh]}` : ""}${source.refreshed_ms ? `, ${relative(source.refreshed_ms)} ago` : ""}. Your own Claude refreshes it.`}
+              : kit.loginSourceLine(login.unavailable || !source, source?.present, source?.expires_ms, source?.refreshed_ms, source?.refresh ?? undefined, Date.now())}
           </span>
         </div>
         <Button size="sm" variant="ghost" label="Refresh" icon={<RotateCw size={14} />} onClick={() => void store.refreshClaudeLogin()} />
@@ -1642,12 +1628,12 @@ export function ClaudeLoginPanel() {
               <span className="screen__spacer" />
               {t.requests > 0 && (
                 <span className="small muted mono" title={`${t.input_tokens} tokens in, ${t.output_tokens} out`}>
-                  {t.requests} req · {tokens(t.input_tokens)}/{tokens(t.output_tokens)}
+                  {kit.loginUsage(t.requests, t.input_tokens, t.output_tokens)}
                 </span>
               )}
               {t.last_used_ms !== undefined && <span className="small muted">{relative(t.last_used_ms)}</span>}
               <span className={cx("small", LOGIN_TONE[t.state])} title={t.error}>
-                {LOGIN_LABEL[t.state]}
+                {kit.loginStateLabel(t.state)}
               </span>
             </li>
           ))}

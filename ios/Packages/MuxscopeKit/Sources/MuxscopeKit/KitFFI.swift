@@ -752,6 +752,87 @@ public func FfiConverterTypeKitCommand_lower(_ value: KitCommand) -> RustBuffer 
 }
 
 
+/**
+ * Simple mode's confirmation of updating a machine.
+ */
+public struct KitConfirm {
+    public var title: String
+    public var message: String
+    public var button: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, message: String, button: String) {
+        self.title = title
+        self.message = message
+        self.button = button
+    }
+}
+
+#if compiler(>=6)
+extension KitConfirm: Sendable {}
+#endif
+
+
+extension KitConfirm: Equatable, Hashable {
+    public static func ==(lhs: KitConfirm, rhs: KitConfirm) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.message != rhs.message {
+            return false
+        }
+        if lhs.button != rhs.button {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(message)
+        hasher.combine(button)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitConfirm: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitConfirm {
+        return
+            try KitConfirm(
+                title: FfiConverterString.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf), 
+                button: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitConfirm, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterString.write(value.button, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitConfirm_lift(_ buf: RustBuffer) throws -> KitConfirm {
+    return try FfiConverterTypeKitConfirm.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitConfirm_lower(_ value: KitConfirm) -> RustBuffer {
+    return FfiConverterTypeKitConfirm.lower(value)
+}
+
+
 public struct KitCurve {
     public var from: KitPoint
     public var control1: KitPoint
@@ -1096,6 +1177,160 @@ public func FfiConverterTypeKitGlide_lift(_ buf: RustBuffer) throws -> KitGlide 
 #endif
 public func FfiConverterTypeKitGlide_lower(_ value: KitGlide) -> RustBuffer {
     return FfiConverterTypeKitGlide.lower(value)
+}
+
+
+/**
+ * A job step as the app lists it: its words, and `done`, `running`, `failed`, or `waiting`.
+ */
+public struct KitJobStep {
+    public var title: String
+    public var status: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, status: String) {
+        self.title = title
+        self.status = status
+    }
+}
+
+#if compiler(>=6)
+extension KitJobStep: Sendable {}
+#endif
+
+
+extension KitJobStep: Equatable, Hashable {
+    public static func ==(lhs: KitJobStep, rhs: KitJobStep) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(status)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitJobStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitJobStep {
+        return
+            try KitJobStep(
+                title: FfiConverterString.read(from: &buf), 
+                status: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitJobStep, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJobStep_lift(_ buf: RustBuffer) throws -> KitJobStep {
+    return try FfiConverterTypeKitJobStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJobStep_lower(_ value: KitJobStep) -> RustBuffer {
+    return FfiConverterTypeKitJobStep.lower(value)
+}
+
+
+/**
+ * What the machine panel offers in a state.
+ */
+public struct KitMachineOffers {
+    public var start: Bool
+    public var stop: Bool
+    public var fetch: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(start: Bool, stop: Bool, fetch: Bool) {
+        self.start = start
+        self.stop = stop
+        self.fetch = fetch
+    }
+}
+
+#if compiler(>=6)
+extension KitMachineOffers: Sendable {}
+#endif
+
+
+extension KitMachineOffers: Equatable, Hashable {
+    public static func ==(lhs: KitMachineOffers, rhs: KitMachineOffers) -> Bool {
+        if lhs.start != rhs.start {
+            return false
+        }
+        if lhs.stop != rhs.stop {
+            return false
+        }
+        if lhs.fetch != rhs.fetch {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(start)
+        hasher.combine(stop)
+        hasher.combine(fetch)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitMachineOffers: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitMachineOffers {
+        return
+            try KitMachineOffers(
+                start: FfiConverterBool.read(from: &buf), 
+                stop: FfiConverterBool.read(from: &buf), 
+                fetch: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitMachineOffers, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.start, into: &buf)
+        FfiConverterBool.write(value.stop, into: &buf)
+        FfiConverterBool.write(value.fetch, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMachineOffers_lift(_ buf: RustBuffer) throws -> KitMachineOffers {
+    return try FfiConverterTypeKitMachineOffers.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMachineOffers_lower(_ value: KitMachineOffers) -> RustBuffer {
+    return FfiConverterTypeKitMachineOffers.lower(value)
 }
 
 
@@ -2085,6 +2320,31 @@ fileprivate struct FfiConverterSequenceTypeKitEntryGroup: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitJobStep: FfiConverterRustBuffer {
+    typealias SwiftType = [KitJobStep]
+
+    public static func write(_ value: [KitJobStep], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitJobStep.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitJobStep] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitJobStep]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitJobStep.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitMention: FfiConverterRustBuffer {
     typealias SwiftType = [KitMention]
 
@@ -2420,6 +2680,111 @@ public func kitVersion() -> String  {
     )
 })
 }
+public func loginSourceLine(unavailable: Bool, present: Bool?, expiresMs: Int64?, refreshedMs: Int64?, refresh: String?, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_login_source_line(
+        FfiConverterBool.lower(unavailable),
+        FfiConverterOptionBool.lower(present),
+        FfiConverterOptionInt64.lower(expiresMs),
+        FfiConverterOptionInt64.lower(refreshedMs),
+        FfiConverterOptionString.lower(refresh),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+public func loginStateLabel(state: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_login_state_label(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func loginTargetTitle(id: String, person: String?, machine: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_login_target_title(
+        FfiConverterString.lower(id),
+        FfiConverterOptionString.lower(person),
+        FfiConverterOptionString.lower(machine),$0
+    )
+})
+}
+public func loginUsage(requests: Int64, input: Int64, output: Int64) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_login_usage(
+        FfiConverterInt64.lower(requests),
+        FfiConverterInt64.lower(input),
+        FfiConverterInt64.lower(output),$0
+    )
+})
+}
+public func machineChangeLabel(change: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_change_label(
+        FfiConverterString.lower(change),$0
+    )
+})
+}
+public func machineChangeSettled(change: String, state: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_change_settled(
+        FfiConverterString.lower(change),
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func machineFolderName(path: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_folder_name(
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func machineOffers(state: String) -> KitMachineOffers  {
+    return try!  FfiConverterTypeKitMachineOffers_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_offers(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func machineOriginLabel(origin: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_origin_label(
+        FfiConverterString.lower(origin),$0
+    )
+})
+}
+public func machineShownError(state: String, error: String?, change: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_shown_error(
+        FfiConverterString.lower(state),
+        FfiConverterOptionString.lower(error),
+        FfiConverterOptionString.lower(change),$0
+    )
+})
+}
+public func machineShownState(state: String, change: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_shown_state(
+        FfiConverterString.lower(state),
+        FfiConverterOptionString.lower(change),$0
+    )
+})
+}
+public func machineStateLabel(state: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_state_label(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func machineUpdateConfirm(project: String, running: Bool) -> KitConfirm  {
+    return try!  FfiConverterTypeKitConfirm_lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_machine_update_confirm(
+        FfiConverterString.lower(project),
+        FfiConverterBool.lower(running),$0
+    )
+})
+}
 public func markFitted(note: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_muxscope_kit_fn_func_mark_fitted(
@@ -2741,6 +3106,89 @@ public func providerSwitchOn(actions: [String], status: String) -> Bool?  {
     )
 })
 }
+public func sharingAccessibility(by: String, linked: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_accessibility(
+        FfiConverterString.lower(by),
+        FfiConverterBool.lower(linked),$0
+    )
+})
+}
+public func sharingAddressShown(state: String, note: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_address_shown(
+        FfiConverterString.lower(state),
+        FfiConverterString.lower(note),$0
+    )
+})
+}
+public func sharingComposerNote(by: String, linked: Bool) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_composer_note(
+        FfiConverterString.lower(by),
+        FfiConverterBool.lower(linked),$0
+    )
+})
+}
+public func sharingInstanceStatus(workerRunning: Bool, linked: Bool, current: Bool, state: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_instance_status(
+        FfiConverterBool.lower(workerRunning),
+        FfiConverterBool.lower(linked),
+        FfiConverterBool.lower(current),
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func sharingJobSteps(steps: [String], labels: [String], step: String?, state: String) -> [KitJobStep]  {
+    return try!  FfiConverterSequenceTypeKitJobStep.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_job_steps(
+        FfiConverterSequenceString.lower(steps),
+        FfiConverterSequenceString.lower(labels),
+        FfiConverterOptionString.lower(step),
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func sharingJobTitle(kind: String, target: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_job_title(
+        FfiConverterString.lower(kind),
+        FfiConverterString.lower(target),$0
+    )
+})
+}
+public func sharingNameTaken(typed: String, taken: [String]) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_name_taken(
+        FfiConverterString.lower(typed),
+        FfiConverterSequenceString.lower(taken),$0
+    )
+})
+}
+public func sharingPeerStateLabel(state: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_peer_state_label(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func sharingPlainJobFailure(kind: String, error: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_plain_job_failure(
+        FfiConverterString.lower(kind),
+        FfiConverterOptionString.lower(error),$0
+    )
+})
+}
+public func sharingStateNote(by: String, linked: Bool) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_sharing_state_note(
+        FfiConverterString.lower(by),
+        FfiConverterBool.lower(linked),$0
+    )
+})
+}
 /**
  * Where the query shows in the name.
  */
@@ -2862,6 +3310,37 @@ public func videoFramePlayStart(time: Double, duration: Double, durationMs: Int6
     )
 })
 }
+public func wordsAgo(ms: Int64, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_words_ago(
+        FfiConverterInt64.lower(ms),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+public func wordsCountdown(atMs: Int64, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_words_countdown(
+        FfiConverterInt64.lower(atMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+public func wordsDeletesIn(deletesMs: Int64, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_words_deletes_in(
+        FfiConverterInt64.lower(deletesMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+public func wordsTokens(count: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_muxscope_kit_fn_func_words_tokens(
+        FfiConverterInt64.lower(count),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -2936,6 +3415,45 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_kit_version() != 16941) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_login_source_line() != 32364) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_login_state_label() != 16712) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_login_target_title() != 62172) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_login_usage() != 5061) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_change_label() != 54924) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_change_settled() != 32358) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_folder_name() != 5810) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_offers() != 50251) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_origin_label() != 62932) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_shown_error() != 36077) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_shown_state() != 20935) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_state_label() != 55896) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_machine_update_confirm() != 64916) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_mark_fitted() != 31914) {
@@ -3055,6 +3573,36 @@ private let initializationResult: InitializationResult = {
     if (uniffi_muxscope_kit_checksum_func_provider_switch_on() != 39519) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_muxscope_kit_checksum_func_sharing_accessibility() != 24) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_address_shown() != 27514) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_composer_note() != 9882) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_instance_status() != 50552) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_job_steps() != 26672) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_job_title() != 10124) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_name_taken() != 30807) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_peer_state_label() != 10752) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_plain_job_failure() != 61856) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_sharing_state_note() != 18983) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_muxscope_kit_checksum_func_slash_matched() != 42400) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3095,6 +3643,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_muxscope_kit_checksum_func_video_frame_play_start() != 42104) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_words_ago() != 44508) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_words_countdown() != 21877) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_words_deletes_in() != 14046) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_muxscope_kit_checksum_func_words_tokens() != 5473) {
         return InitializationResult.apiChecksumMismatch
     }
 

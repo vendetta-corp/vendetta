@@ -27,8 +27,7 @@ public struct ChatAccess: Equatable, Sendable {
 
     /// Why there is no composer, in place of it; nil when there is one.
     public var composerNote: String? {
-        guard let shared, shared.state != .linked else { return nil }
-        return "\(shared.by)'s Muxscope is not reachable. What shows is the last it sent."
+        shared.flatMap { sharingComposerNote(by: $0.by, linked: $0.state == .linked) }
     }
 }
 
@@ -36,15 +35,8 @@ extension WireSharedFrom {
     /// "Shared by Georgi".
     public var label: String { "Shared by \(by)" }
     /// "Georgi's Muxscope is not reachable", while it is not.
-    public var stateNote: String? {
-        switch state {
-        case .linked: nil
-        case .unreachable: "\(by)'s Muxscope is not reachable"
-        }
-    }
-    public var accessibilityLabel: String {
-        "Shared by \(by)" + (stateNote.map { ", \($0)" } ?? "")
-    }
+    public var stateNote: String? { sharingStateNote(by: by, linked: state == .linked) }
+    public var accessibilityLabel: String { sharingAccessibility(by: by, linked: state == .linked) }
 }
 
 /// "Shared with Ana", "Shared with Ana and Ben", "Shared with Ana, Ben, and 2 others".
@@ -85,31 +77,21 @@ extension WireJob {
     /// failed, or done, and the rest waiting. A running job with no step yet is
     /// starting: every step waits.
     public var progress: [JobStep] {
-        let at = step.flatMap { steps.firstIndex(of: $0) } ?? (state == .done ? steps.count - 1 : step == nil && state == .running ? -1 : 0)
-        return steps.enumerated().map { index, name in
-            let status: JobStep.Status
-            if index < at || state == .done {
-                status = .done
-            } else if index == at {
-                status = state == .failed ? .failed : .running
-            } else {
-                status = .waiting
-            }
-            return JobStep(id: name, title: labels.flatMap { index < $0.count ? $0[index] : nil } ?? name, status: status)
+        let read = sharingJobSteps(steps: steps, labels: labels ?? [], step: step, state: state.rawValue)
+        return zip(steps, read).map { name, step in
+            let status: JobStep.Status =
+                switch step.status {
+                case "done": .done
+                case "running": .running
+                case "failed": .failed
+                default: .waiting
+                }
+            return JobStep(id: name, title: step.title, status: status)
         }
     }
 
     /// What the job does, as its row says: "Adding Ana", "Creating groceries".
-    public var title: String {
-        switch kind {
-        case .instanceAdd: "Adding \(target)"
-        case .instanceUpdate: target.isEmpty ? "Updating everyone" : "Updating \(target)"
-        case .instanceRemove: "Removing \(target)"
-        case .projectCreate: "Creating \(target)"
-        case .projectRemove: "Removing \(target)"
-        case .machineRecreate: "Recreating \(target)"
-        }
-    }
+    public var title: String { sharingJobTitle(kind: kind.rawValue, target: target) }
 
     public var running: Bool { state == .running }
 
@@ -170,12 +152,7 @@ public struct People: Equatable, Sendable {
 }
 
 extension WirePeerState {
-    public var label: String {
-        switch self {
-        case .linked: "Linked"
-        case .unreachable: "Not reachable"
-        }
-    }
+    public var label: String { sharingPeerStateLabel(state: rawValue) }
 }
 
 extension WireInstance {
@@ -184,10 +161,7 @@ extension WireInstance {
 
     /// The row's second line: up or down, current or behind, and state when incomplete.
     public var status: String {
-        var parts: [String] = [up ? "Up" : worker_running ? "Not reachable" : "Worker down"]
-        parts.append(current ? "Current" : "Update available")
-        if state != "ready" { parts.append(state) }
-        return parts.joined(separator: " · ")
+        sharingInstanceStatus(workerRunning: worker_running, linked: link == .linked, current: current, state: state)
     }
 
     /// The instances, each with only the providers this app can read: one a
@@ -222,7 +196,7 @@ extension WireInstanceAddress {
     public var waiting: Bool { state == "waiting" }
 
     /// The plugin's sentence, led by what to do while it waits.
-    public var shown: String { waiting ? "Waiting for approval. \(note)" : note }
+    public var shown: String { sharingAddressShown(state: state, note: note) }
 }
 
 /// A display name the worker takes: 1 to 40 characters, with no newline,
@@ -240,10 +214,8 @@ public func instanceNameProblem(_ name: String) -> String? {
 /// Whether a name typed for a new person is someone's already: a name
 /// or a display name of a person or an instance, ignoring case.
 public func personNameTaken(_ typed: String, people: [WirePerson], instances: [WireInstance]) -> Bool {
-    let name = typed.trimmingCharacters(in: .whitespaces)
-    guard !name.isEmpty else { return false }
-    let taken = people.flatMap { [$0.name, $0.display_name] } + instances.flatMap { [$0.name, $0.display_name] }
-    return taken.contains { $0.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+    sharingNameTaken(
+        typed: typed, taken: people.flatMap { [$0.name, $0.display_name] } + instances.flatMap { [$0.name, $0.display_name] })
 }
 
 /// What Add Person says of a name someone has already.
@@ -285,15 +257,7 @@ public struct RemovalPlan: Equatable, Sendable {
 // MARK: Container projects
 
 extension WireContainerState {
-    public var label: String {
-        switch self {
-        case .running: "Running"
-        case .stopped: "Stopped"
-        case .unreachable: "Not reachable"
-        case .unavailable: "Unavailable"
-        case .absent: "Not finished"
-        }
-    }
+    public var label: String { machineStateLabel(state: rawValue) }
 }
 
 /// A start or stop the machine panel asked for, until the machine's listed
@@ -301,21 +265,13 @@ extension WireContainerState {
 public enum MachineChange: Equatable, Sendable {
     case starting, stopping
 
-    public var label: String {
-        switch self {
-        case .starting: "Starting…"
-        case .stopping: "Stopping…"
-        }
-    }
+    var name: String { self == .starting ? "starting" : "stopping" }
+
+    public var label: String { machineChangeLabel(change: name) }
 
     /// Whether the listed state shows it done. A machine being stopped reads
     /// unreachable first, as its link ends: still stopping.
-    public func settled(_ state: WireContainerState) -> Bool {
-        switch self {
-        case .starting: state == .running || state == .unavailable
-        case .stopping: state == .stopped || state == .absent || state == .unavailable
-        }
-    }
+    public func settled(_ state: WireContainerState) -> Bool { machineChangeSettled(change: name, state: state.rawValue) }
 }
 
 extension WireContainerProject {
@@ -325,32 +281,21 @@ extension WireContainerProject {
 
     /// The state the machine panel shows: a change it asked for until it
     /// settles, else the listed state, never the link's own error.
-    public func shownState(_ change: MachineChange?) -> String {
-        if let change, !change.settled(state) { return change.label }
-        return state.label
-    }
+    public func shownState(_ change: MachineChange?) -> String { machineShownState(state: state.rawValue, change: change?.name) }
 
     /// The error worth showing beside the state: none while a change settles,
     /// and none for a link that merely ended, which the state already says.
     public func shownError(_ change: MachineChange?) -> String? {
-        guard let error, !error.isEmpty, change.map({ $0.settled(state) }) ?? true else { return nil }
-        if state == .unreachable && error.localizedCaseInsensitiveContains("channel closed") { return nil }
-        return error
+        machineShownError(state: state.rawValue, error: error, change: change?.name)
     }
 
     /// What the machine panel offers in its state.
     /// One never finished has no machine to start: it is finished instead.
-    public var canStart: Bool { state == .stopped }
-    public var canStop: Bool { state == .running || state == .unreachable }
-    public var canFetch: Bool { state == .running || state == .stopped }
+    public var canStart: Bool { machineOffers(state: state.rawValue).start }
+    public var canStop: Bool { machineOffers(state: state.rawValue).stop }
+    public var canFetch: Bool { machineOffers(state: state.rawValue).fetch }
 
-    public var originLabel: String {
-        switch origin {
-        case .existing: "Existing folder"
-        case .new: "New repository"
-        case .clone: "Cloned"
-        }
-    }
+    public var originLabel: String { machineOriginLabel(origin: origin.rawValue) }
 }
 
 /// Where a new container project comes from.
@@ -374,7 +319,7 @@ public enum ProjectSource: Equatable, Sendable {
     /// The project's name as typed, or its folder's or URL's.
     public var typed: String {
         switch self {
-        case .existing(let folder): URL(fileURLWithPath: folder).lastPathComponent
+        case .existing(let folder): machineFolderName(path: folder)
         case .new(let name): name
         case .clone(let url, let name): name ?? Self.cloneName(url)
         }
@@ -548,33 +493,15 @@ public struct ClaudeLogin: Equatable, Sendable {
 
         /// "groceries", "Ana", or "Ana · garden", with people's display names.
         public func title(_ people: People) -> String {
-            let person = instance.flatMap { people.displayName($0) }
-            switch (person, machine) {
-            case (let person?, let machine?): return "\(person) · \(machine)"
-            case (let person?, nil): return person
-            case (nil, let machine?): return machine
-            case (nil, nil): return id
-            }
+            loginTargetTitle(id: id, person: instance.flatMap { people.displayName($0) }, machine: machine)
         }
 
-        public var stateLabel: String {
-            switch state {
-            case "waiting": "Waiting"
-            case "ready": "Ready"
-            case "active": "Active"
-            case "refused": "Refused a connection"
-            case "error": "Error"
-            default: state.prefix(1).uppercased() + state.dropFirst()
-            }
-        }
+        public var stateLabel: String { loginStateLabel(state: state) }
 
         public var trouble: Bool { state == "refused" || state == "error" }
 
         /// "42 requests · 120k in · 8k out", when it was used.
-        public var usage: String? {
-            guard requests > 0 else { return nil }
-            return "\(requests) request\(requests == 1 ? "" : "s") · \(AgentInfo.tokens(inputTokens)) in · \(AgentInfo.tokens(outputTokens)) out"
-        }
+        public var usage: String? { loginUsage(requests: Int64(requests), input: Int64(inputTokens), output: Int64(outputTokens)) }
     }
 
     /// Whether the admin's login is there; nil when the proxy is not running.
@@ -610,40 +537,16 @@ public struct ClaudeLogin: Equatable, Sendable {
 
     /// The source's line: "Expires in 3h 20m · refreshed 2h ago", or what is wrong.
     public func sourceLine(now: Date = Date()) -> String {
-        if unavailable { return "The Claude proxy is not running." }
-        guard present == true else { return present == false ? "Not logged in. Run /login in your own Claude." : "Unknown" }
-        var parts: [String] = []
-        if let expiresMs {
-            let left = Double(expiresMs) / 1000 - now.timeIntervalSince1970
-            parts.append(left <= 0 ? "Expired" : "Expires in \(AgentInfo.countdown(to: expiresMs, from: now))")
-        }
-        switch refresh {
-        case "running": parts.append("refreshing")
-        case "failed": parts.append("refresh failed: run /login in your own Claude")
-        default:
-            if let refreshedMs, refreshedMs > 0 {
-                let ago = Overview.ago(refreshedMs, now: now)
-                parts.append(ago == "now" ? "refreshed just now" : "refreshed \(ago) ago")
-            }
-        }
-        return parts.isEmpty ? "Logged in" : parts.joined(separator: " · ")
+        loginSourceLine(
+            unavailable: unavailable, present: present, expiresMs: expiresMs, refreshedMs: refreshedMs, refresh: refresh,
+            nowMs: Int64(now.timeIntervalSince1970 * 1000))
     }
 }
 
 /// A failed job in plain words, for Simple mode: what went wrong, without the
 /// step's command and output (which stay behind Details).
 public func plainJobFailure(kind: WireJobKind, error: String?) -> String {
-    let error = (error ?? "").lowercased()
-    switch kind {
-    case .projectCreate:
-        let unreachable = ["not found", "could not read username", "authentication failed", "403", "401"]
-        if unreachable.contains(where: error.contains) { return "That repository wasn't found, or you can't reach it." }
-        if error.contains("already exists") { return "A project with that name already exists." }
-        if error.contains("no space left") { return "This computer is out of disk space." }
-        return "Making the project didn't work."
-    default:
-        return "That didn't work."
-    }
+    sharingPlainJobFailure(kind: kind.rawValue, error: error)
 }
 
 /// Simple mode's confirmation of updating a machine (a recreate on the new image).
@@ -653,9 +556,7 @@ public struct MachineUpdateConfirm: Equatable, Sendable {
     public var button: String
 
     public init(project: String, running: Bool) {
-        title = "Update \(project)?"
-        message = (running ? "It stops first, so its agents end. " : "")
-            + "It starts again with the new version, keeping its conversations and files."
-        button = running ? "Stop and Update" : "Update"
+        let confirm = machineUpdateConfirm(project: project, running: running)
+        (title, message, button) = (confirm.title, confirm.message, confirm.button)
     }
 }

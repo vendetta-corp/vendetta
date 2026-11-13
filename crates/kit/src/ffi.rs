@@ -788,3 +788,204 @@ pub fn origin_label(kind: String, name: Option<String>) -> KitOriginLabel {
     let (lead, name) = crate::models::origin_label(&crate::models::origin(&kind, name));
     KitOriginLabel { lead, name }
 }
+
+#[uniffi::export]
+pub fn sharing_composer_note(by: String, linked: bool) -> Option<String> {
+    crate::sharing::composer_note(&by, linked)
+}
+
+#[uniffi::export]
+pub fn sharing_state_note(by: String, linked: bool) -> Option<String> {
+    crate::sharing::shared_state_note(&by, linked)
+}
+
+#[uniffi::export]
+pub fn sharing_accessibility(by: String, linked: bool) -> String {
+    crate::sharing::shared_accessibility(&by, linked)
+}
+
+#[uniffi::export]
+pub fn sharing_peer_state_label(state: String) -> String {
+    crate::sharing::peer_state_label(&state).to_owned()
+}
+
+#[uniffi::export]
+pub fn sharing_job_title(kind: String, target: String) -> String {
+    crate::sharing::job_title(&kind, &target)
+}
+
+/// A job step as the app lists it: its words, and `done`, `running`, `failed`, or `waiting`.
+#[derive(uniffi::Record)]
+pub struct KitJobStep {
+    pub title: String,
+    pub status: String,
+}
+
+#[uniffi::export]
+pub fn sharing_job_steps(
+    steps: Vec<String>,
+    labels: Vec<String>,
+    step: Option<String>,
+    state: String,
+) -> Vec<KitJobStep> {
+    let (steps, labels) = (strs(&steps), strs(&labels));
+    crate::sharing::job_steps(&steps, step.as_deref(), &state)
+        .into_iter()
+        .enumerate()
+        .map(|(index, status)| KitJobStep {
+            title: crate::sharing::step_label(&steps, &labels, index).to_owned(),
+            status: status.name().to_owned(),
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn sharing_instance_status(
+    worker_running: bool,
+    linked: bool,
+    current: bool,
+    state: String,
+) -> String {
+    crate::sharing::instance_status(worker_running, linked, current, &state)
+}
+
+#[uniffi::export]
+pub fn sharing_address_shown(state: String, note: String) -> String {
+    crate::sharing::address_shown(&state, &note)
+}
+
+#[uniffi::export]
+pub fn sharing_name_taken(typed: String, taken: Vec<String>) -> bool {
+    crate::sharing::person_name_taken(&typed, &strs(&taken))
+}
+
+#[uniffi::export]
+pub fn machine_state_label(state: String) -> String {
+    crate::sharing::container_state_label(&state).to_owned()
+}
+
+#[uniffi::export]
+pub fn machine_change_label(change: String) -> String {
+    crate::sharing::machine_change_label(&change).to_owned()
+}
+
+#[uniffi::export]
+pub fn machine_change_settled(change: String, state: String) -> bool {
+    crate::sharing::machine_change_settled(&change, &state)
+}
+
+#[uniffi::export]
+pub fn machine_shown_state(state: String, change: Option<String>) -> String {
+    crate::sharing::machine_shown_state(&state, change.as_deref()).to_owned()
+}
+
+#[uniffi::export]
+pub fn machine_shown_error(
+    state: String,
+    error: Option<String>,
+    change: Option<String>,
+) -> Option<String> {
+    crate::sharing::machine_shown_error(&state, error.as_deref(), change.as_deref())
+        .map(str::to_owned)
+}
+
+/// What the machine panel offers in a state.
+#[derive(uniffi::Record)]
+pub struct KitMachineOffers {
+    pub start: bool,
+    pub stop: bool,
+    pub fetch: bool,
+}
+
+#[uniffi::export]
+pub fn machine_offers(state: String) -> KitMachineOffers {
+    let (start, stop, fetch) = crate::sharing::machine_offers(&state);
+    KitMachineOffers { start, stop, fetch }
+}
+
+#[uniffi::export]
+pub fn machine_origin_label(origin: String) -> String {
+    crate::sharing::container_origin_label(&origin).to_owned()
+}
+
+#[uniffi::export]
+pub fn machine_folder_name(path: String) -> String {
+    crate::sharing::folder_name(&path).to_owned()
+}
+
+#[uniffi::export]
+pub fn sharing_plain_job_failure(kind: String, error: Option<String>) -> String {
+    crate::sharing::plain_job_failure(&kind, error.as_deref().unwrap_or("")).to_owned()
+}
+
+/// Simple mode's confirmation of updating a machine.
+#[derive(uniffi::Record)]
+pub struct KitConfirm {
+    pub title: String,
+    pub message: String,
+    pub button: String,
+}
+
+#[uniffi::export]
+pub fn machine_update_confirm(project: String, running: bool) -> KitConfirm {
+    let (title, message, button) = crate::sharing::machine_update_confirm(&project, running);
+    KitConfirm {
+        title,
+        message,
+        button: button.to_owned(),
+    }
+}
+
+#[uniffi::export]
+pub fn login_target_title(id: String, person: Option<String>, machine: Option<String>) -> String {
+    crate::sharing::login_target_title(&id, person.as_deref(), machine.as_deref())
+}
+
+#[uniffi::export]
+pub fn login_state_label(state: String) -> String {
+    crate::sharing::login_state_label(&state)
+}
+
+#[uniffi::export]
+pub fn login_usage(requests: i64, input: i64, output: i64) -> Option<String> {
+    crate::sharing::login_usage(requests, input, output)
+}
+
+#[uniffi::export]
+pub fn login_source_line(
+    unavailable: bool,
+    present: Option<bool>,
+    expires_ms: Option<i64>,
+    refreshed_ms: Option<i64>,
+    refresh: Option<String>,
+    now_ms: i64,
+) -> String {
+    let source = crate::sharing::LoginSource {
+        unavailable,
+        present,
+        expires_ms,
+        refreshed_ms,
+        refresh: refresh.as_deref(),
+    };
+    crate::sharing::login_source_line(&source, now_ms)
+}
+
+#[uniffi::export]
+pub fn words_tokens(count: i64) -> String {
+    crate::words::tokens(count)
+}
+
+#[uniffi::export]
+pub fn words_countdown(at_ms: i64, now_ms: i64) -> String {
+    crate::words::countdown(at_ms, now_ms)
+}
+
+#[uniffi::export]
+pub fn words_ago(ms: i64, now_ms: i64) -> String {
+    crate::words::ago(ms, now_ms)
+}
+
+#[uniffi::export]
+pub fn words_deletes_in(deletes_ms: i64, now_ms: i64) -> String {
+    crate::words::deletes_in(deletes_ms, now_ms)
+}

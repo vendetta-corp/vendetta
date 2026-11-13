@@ -30,14 +30,7 @@ public struct Overview: Equatable, Sendable {
 
     /// How long ago, briefly; nothing when the time is unknown.
     public static func ago(_ ms: Int64, now: Date = Date()) -> String {
-        guard ms > 0 else { return "" }
-        let seconds = max(0, Int64(now.timeIntervalSince1970 * 1000) - ms) / 1000
-        switch seconds {
-        case ..<60: return "now"
-        case ..<3600: return "\(seconds / 60)m"
-        case ..<86_400: return "\(seconds / 3600)h"
-        default: return "\(seconds / 86_400)d"
-        }
+        wordsAgo(ms: ms, nowMs: Int64(now.timeIntervalSince1970 * 1000))
     }
 
     /// A coming time: the hour today, else its day too, and how soon.

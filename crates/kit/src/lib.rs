@@ -15,8 +15,10 @@ pub mod mentions;
 pub mod models;
 pub mod names;
 pub mod providers;
+pub mod sharing;
 pub mod speakable;
 mod text;
+pub mod words;
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

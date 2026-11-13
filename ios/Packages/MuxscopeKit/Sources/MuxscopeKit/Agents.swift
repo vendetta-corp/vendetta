@@ -485,27 +485,11 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
     }
 
     /// A count of tokens as 950, 12.3k, or 4.5M.
-    public static func tokens(_ count: Int) -> String {
-        func short(_ value: Double, _ unit: String) -> String {
-            let text = value < 100 ? String(format: "%.1f", value) : String(format: "%.0f", value)
-            return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + unit
-        }
-        switch count {
-        case ..<1000: return "\(count)"
-        case ..<1_000_000: return short(Double(count) / 1000, "k")
-        default: return short(Double(count) / 1_000_000, "M")
-        }
-    }
+    public static func tokens(_ count: Int) -> String { wordsTokens(count: Int64(count)) }
 
     /// How long until a limit resets: "2h 14m", "3d 4h", or "now".
     public static func countdown(to resetsAtMs: Int64, from now: Date = Date()) -> String {
-        let seconds = Int((Double(resetsAtMs) / 1000 - now.timeIntervalSince1970).rounded())
-        guard seconds > 59 else { return "now" }
-        let minutes = seconds / 60
-        let (days, hours) = (minutes / 1440, minutes / 60 % 24)
-        if days > 0 { return hours > 0 ? "\(days)d \(hours)h" : "\(days)d" }
-        if minutes >= 60 { return minutes % 60 > 0 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes / 60)h" }
-        return "\(minutes)m"
+        wordsCountdown(atMs: resetsAtMs, nowMs: Int64(now.timeIntervalSince1970 * 1000))
     }
 
     /// A plan as people write it: "max 20x" is "Max 20x".
@@ -518,10 +502,5 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
 /// days, in hours under a day, in minutes under an hour, each rounded down,
 /// and "Deletes soon" once due; nil without a time.
 public func deletesIn(_ deletesMs: Int64?, now: Date = Date()) -> String? {
-    guard let deletesMs else { return nil }
-    let whole = Int(((Double(deletesMs) - now.timeIntervalSince1970 * 1000) / 60_000).rounded(.down))
-    if whole < 1 { return "Deletes soon" }
-    if whole < 60 { return "Deletes in \(whole)m" }
-    if whole < 1440 { return "Deletes in \(whole / 60)h" }
-    return "Deletes in \(whole / 1440)d"
+    deletesMs.map { wordsDeletesIn(deletesMs: $0, nowMs: Int64(now.timeIntervalSince1970 * 1000)) }
 }
