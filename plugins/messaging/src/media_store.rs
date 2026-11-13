@@ -143,6 +143,17 @@ pub(crate) struct Staged {
     meta: Meta,
 }
 
+impl Staged {
+    /// The staged file, until it is committed.
+    pub(crate) fn path(&self) -> &Path {
+        &self.temporary
+    }
+
+    pub(crate) fn meta(&self) -> &Meta {
+        &self.meta
+    }
+}
+
 impl Drop for Staged {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.temporary);
@@ -646,6 +657,104 @@ impl Store {
         Ok(staged)
     }
 
+    /// Hashes an owner's upload in place and, for a video, checks it as a
+    /// linked video is checked once copied.
+    pub(crate) fn check_upload(
+        path: &Path,
+        video: bool,
+        mime: &str,
+        file_name: Option<String>,
+    ) -> Result<(String, Meta)> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .context("The upload is unreadable")?;
+        let total = file.metadata().context("The upload is unreadable")?.len();
+        ensure!(
+            total > 0 && total <= video::MAX_VIDEO_BYTES,
+            "Uploads must be at most 256 MiB"
+        );
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; 256 * 1024];
+        loop {
+            let read = file.read(&mut buffer).context("The upload is unreadable")?;
+            if read == 0 {
+                break;
+            }
+            digest.update(&buffer[..read]);
+        }
+        let mut meta = Meta {
+            mime: mime.to_owned(),
+            size: total,
+            width: 0,
+            height: 0,
+            duration_ms: None,
+            frame_rate: None,
+            name: file_name,
+            cues: None,
+            topics: Vec::new(),
+            owner: true,
+            pinned_ms: now_ms(),
+        };
+        if video {
+            file.seek(SeekFrom::Start(0))?;
+            let info = match video::probe_linked(video::Linked::Video, &mut file, total) {
+                Ok(video::Probed::Video(info)) => info,
+                _ => anyhow::bail!(
+                    "Videos must be MP4 or MOV, H.264 or HEVC, with AAC audio or none"
+                ),
+            };
+            meta.mime = info.mime.into();
+            meta.width = info.width;
+            meta.height = info.height;
+            meta.duration_ms = Some(info.duration_ms);
+            meta.frame_rate = info.frame_rate;
+        }
+        Ok((hex(&digest.finalize()), meta))
+    }
+
+    /// A checked upload staged to keep: linked here, so the upload itself
+    /// may go or be sent again.
+    pub(crate) fn stage_upload(
+        directory: &Path,
+        path: &Path,
+        sha: &str,
+        meta: &Meta,
+    ) -> Result<Staged> {
+        let suffix = hex(&crate::app_devices::random_bytes::<8>()?);
+        let temporary = directory.join(format!(".pin-{suffix}.tmp"));
+        if fs::hard_link(path, &temporary).is_err() {
+            let mut source = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)
+                .context("The upload is gone")?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&temporary)
+                .context("Cannot keep the video")?;
+            std::io::copy(&mut source, &mut output).context("Cannot keep the video")?;
+            output.sync_all()?;
+        }
+        let staged = Staged {
+            temporary,
+            sha: sha.to_owned(),
+            meta: Meta {
+                pinned_ms: now_ms(),
+                ..meta.clone()
+            },
+        };
+        let size = fs::metadata(&staged.temporary)
+            .context("The upload is gone")?
+            .len();
+        ensure!(size == meta.size, "The upload changed");
+        Ok(staged)
+    }
+
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
     }
@@ -910,9 +1019,9 @@ fn file_name(sha: &str, meta: &Meta) -> String {
     format!("{sha}.{}", extension(&meta.mime))
 }
 
-/// Whether a copy has a picture: audio has no width or height.
+/// Whether a copy has a picture: audio and documents have no width or height.
 fn visual(mime: &str) -> bool {
-    !mime.starts_with("audio/")
+    mime.starts_with("image/") || mime.starts_with("video/") || mime == "text/vtt"
 }
 
 fn reference(sha: &str, meta: &Meta) -> wire::BlobRef {

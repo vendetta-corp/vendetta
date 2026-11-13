@@ -3257,6 +3257,13 @@ impl Transport for App {
         Ok(bytes.to_vec())
     }
 
+    fn kept_file(&mut self, document: &RemoteDocument) -> Result<std::path::PathBuf> {
+        self.hub
+            .media()
+            .path(&document.id)
+            .context("The file is no longer kept")
+    }
+
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<muxscope_transcription::Audio> {
         let bytes = self.blob(&voice.id)?;
         muxscope_transcription::Audio::from_bytes(bytes.to_vec())
@@ -4332,6 +4339,18 @@ pub(crate) struct Attachment {
     pub duration: Option<u32>,
     /// A marked picture: the numbers of the marks it shows.
     pub marks: Vec<u32>,
+    /// A video's or document's checked upload, staged to keep; `bytes` is
+    /// then empty.
+    pub video: Option<crate::media_store::Staged>,
+}
+
+impl Attachment {
+    fn size(&self) -> u64 {
+        match &self.video {
+            Some(staged) => staged.meta().size,
+            None => self.bytes.len() as u64,
+        }
+    }
 }
 
 /// A marked send, checked: what the owner's message keeps, and the block
@@ -4346,6 +4365,7 @@ pub(crate) enum AttachmentKind {
     Photo,
     Voice,
     Document,
+    Video,
 }
 
 impl Hub {
@@ -4651,6 +4671,11 @@ impl Hub {
         topic: &Option<String>,
         pin: bool,
     ) -> Result<wire::BlobRef> {
+        if let Some(staged) = attachment.video {
+            let mut media = self.media();
+            let id = media.commit(staged, topic.as_deref())?;
+            return media.blob_ref(&id).context("The video was not kept");
+        }
         if attachment.kind == AttachmentKind::Photo && pin {
             let image = muxscope_media::Image::from_bytes(attachment.bytes)?;
             let mut media = self.media();
@@ -4751,6 +4776,7 @@ impl Hub {
             [(AttachmentKind::Photo, _)] => Kind::Image,
             [(AttachmentKind::Voice, _)] => Kind::Voice,
             [(AttachmentKind::Document, _)] => Kind::Document,
+            [(AttachmentKind::Video, _)] => Kind::Video,
             _ => Kind::Album,
         };
         let mut message = wire::Message::new(
@@ -4898,6 +4924,9 @@ impl Hub {
                                 size,
                                 file_name: blob.file_name.clone(),
                                 mime_type: Some(blob.mime.clone()),
+                                // An uploaded document is a kept file.
+                                kept: crate::media_store::is_pinned(&blob.id),
+                                video: false,
                             },
                             caption,
                         })
@@ -4977,8 +5006,9 @@ impl Hub {
         let mut updates = Vec::new();
         let mut blobs = Vec::new();
         for (index, attachment) in input.attachments.into_iter().enumerate() {
-            let size = attachment.bytes.len() as u64;
+            let size = attachment.size();
             let kind = attachment.kind;
+            let kept_upload = attachment.video.is_some();
             let duration = attachment.duration;
             let reference = self.keep_owner_attachment(
                 &mut state,
@@ -4999,13 +5029,15 @@ impl Hub {
                         size: Some(size),
                     })
                 }
-                AttachmentKind::Document => {
+                AttachmentKind::Document | AttachmentKind::Video => {
                     update.document = Some(RemoteDocument {
                         id: blob.clone(),
                         unique_id: blob.clone(),
                         size: Some(size),
                         file_name: reference.file_name.clone(),
                         mime_type: Some(reference.mime.clone()),
+                        kept: kept_upload,
+                        video: kind == AttachmentKind::Video,
                     })
                 }
                 AttachmentKind::Voice => {
@@ -5053,6 +5085,7 @@ impl Hub {
             [(AttachmentKind::Photo, _)] => Kind::Image,
             [(AttachmentKind::Voice, _)] => Kind::Voice,
             [(AttachmentKind::Document, _)] => Kind::Document,
+            [(AttachmentKind::Video, _)] => Kind::Video,
             _ => Kind::Album,
         };
         let mut message = wire::Message::new(
@@ -5148,6 +5181,7 @@ pub(crate) fn validate_upload(kind: AttachmentKind, mime: &str, bytes: &[u8]) ->
         AttachmentKind::Voice => {
             muxscope_transcription::Audio::from_bytes(bytes.to_vec()).map(|_| ())
         }
+        AttachmentKind::Video => bail!("A video is uploaded first"),
         AttachmentKind::Document => {
             ensure!(
                 !bytes.is_empty() && bytes.len() <= crate::MAX_DOCUMENT_BYTES,

@@ -8135,6 +8135,8 @@ fn remote_document(id: &str) -> super::super::RemoteDocument {
         size: None,
         file_name: Some("../../private \"file\"\n.zip".into()),
         mime_type: Some("application/zip".into()),
+        kept: false,
+        video: false,
     }
 }
 

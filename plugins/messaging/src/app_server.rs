@@ -104,6 +104,8 @@ struct Shared {
     /// Media streams, up to `app_media::CONNECTIONS`.
     media_active: AtomicUsize,
     media_urls: Mutex<crate::app_media::Grants>,
+    /// Owner videos uploading, by device.
+    uploads: Mutex<crate::app_upload::Uploads>,
     /// The VAPID public key browsers subscribe with, while Web Push is on.
     web_push_key: Option<String>,
     /// This person is the admin, as the worker's `people` last said.
@@ -216,6 +218,9 @@ pub(crate) fn start(
         app_active: AtomicUsize::new(0),
         media_active: AtomicUsize::new(0),
         media_urls: Mutex::new(Default::default()),
+        uploads: Mutex::new(crate::app_upload::Uploads::open(
+            options.directory.join("uploads"),
+        )?),
         web_push_key,
         admin: AtomicBool::new(false),
         master_project: options.master_project.clone(),
@@ -1082,7 +1087,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     .context("Missing client message ID")?
                     .to_owned();
                 let outcome = (|| -> Result<String> {
-                    let attachments = attachments(shared, &value["attachments"])?;
+                    let attachments = attachments(shared, device, &value["attachments"])?;
                     shared.hub.submit(OwnerInput {
                         client_id: client_id.clone(),
                         topic: topic_arg(value)?,
@@ -1117,6 +1122,45 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     }
                 }))
             }
+            "upload_start" | "upload_chunk" => {
+                let upload = value["upload"].as_str().unwrap_or_default().to_owned();
+                let status = (|| -> Result<wire::UploadStatus> {
+                    if kind == "upload_start" {
+                        let start: wire::UploadStart =
+                            serde_json::from_value(value.clone()).context("Invalid upload")?;
+                        return shared.uploads().start(device, start);
+                    }
+                    let chunk: wire::UploadChunk =
+                        serde_json::from_value(value.clone()).context("Invalid upload piece")?;
+                    ensure!(
+                        chunk.data.len() <= crate::app_upload::MAX_CHUNK / 3 * 4 + 4,
+                        "Upload pieces are at most 4 MiB"
+                    );
+                    let bytes = STANDARD
+                        .decode(&chunk.data)
+                        .context("Invalid upload encoding")?;
+                    shared
+                        .uploads()
+                        .chunk(device, chunk.offset, &chunk.upload, &bytes)
+                })();
+                let status = status.unwrap_or_else(|error| wire::UploadStatus {
+                    upload,
+                    received: 0,
+                    size: 0,
+                    chunk: crate::app_upload::CHUNK,
+                    complete: false,
+                    message: Some(format!("{error:#}")),
+                });
+                let mut reply = serde_json::to_value(status)?;
+                reply["type"] = json!("upload_status");
+                Ok(Some(reply))
+            }
+            "upload_cancel" => {
+                let cancel: wire::UploadCancel =
+                    serde_json::from_value(value.clone()).context("Invalid upload")?;
+                shared.uploads().cancel(device, &cancel.upload);
+                Ok(None)
+            }
             "press" => {
                 let message = value["message"].as_str().context("Missing message")?;
                 let data = value["data"].as_str().context("Missing choice")?;
@@ -1144,7 +1188,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                         .context("The attachment is no longer available")?;
                     ensure!(
                         meta.mime.starts_with("image/"),
-                        "Use media for videos and audio"
+                        "Use media for videos, audio, and uploaded files"
                     );
                     let (bytes, meta) = media
                         .read_image(id)
@@ -1447,7 +1491,8 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                         .as_array()
                         .is_some_and(|list| !list.is_empty())
                 {
-                    let (arguments, first) = create_with_attachments(shared, &value["args"])?;
+                    let (arguments, first) =
+                        create_with_attachments(shared, device, &value["args"])?;
                     spawn_request(
                         shared,
                         connection,
@@ -1966,7 +2011,11 @@ struct FirstMessage {
 /// starts, with `send`'s limits. Photos go to the worker's `create_agent`
 /// with the first message; documents and a voice note are handled in
 /// [`create_and_send`].
-fn create_with_attachments(shared: &Shared, args: &Value) -> Result<(Value, FirstMessage)> {
+fn create_with_attachments(
+    shared: &Shared,
+    device: &str,
+    args: &Value,
+) -> Result<(Value, FirstMessage)> {
     ensure!(
         args["manager"] != true,
         "A manager's first message is its request"
@@ -1975,7 +2024,7 @@ fn create_with_attachments(shared: &Shared, args: &Value) -> Result<(Value, Firs
         args["placement"] != "terminal",
         "A first message needs the project's Agents tab, not a terminal window"
     );
-    let attachments = attachments(shared, &args["attachments"])?;
+    let attachments = attachments(shared, device, &args["attachments"])?;
     ensure!(
         attachments
             .iter()
@@ -2059,7 +2108,12 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
     let documents: Vec<&Attachment> = first
         .attachments
         .iter()
-        .filter(|attachment| attachment.kind == AttachmentKind::Document)
+        .filter(|attachment| {
+            matches!(
+                attachment.kind,
+                AttachmentKind::Document | AttachmentKind::Video
+            )
+        })
         .collect();
     if !documents.is_empty() {
         let mut cache = crate::photo_cache::Cache::new(worker.directory.join(format!(
@@ -2069,14 +2123,26 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
         )))?;
         let mut entries = Vec::new();
         for document in documents {
-            let path = cache.put_document(&document.bytes, document.file_name.as_deref())?;
+            let path = match &document.video {
+                Some(staged) => cache.put_file(
+                    staged.path(),
+                    document.kind == AttachmentKind::Video,
+                    &document.mime,
+                    document.file_name.as_deref(),
+                )?,
+                None => cache.put_document(&document.bytes, document.file_name.as_deref())?,
+            };
             written.push(path.clone());
             // The caption belongs to the first attachment, as in an album.
             let caption = std::ptr::eq(document, &first.attachments[0])
                 .then_some(first.text.as_deref())
                 .flatten();
             entries.push(crate::router::document_entry(
-                "Current document",
+                if document.kind == AttachmentKind::Video {
+                    "Current video"
+                } else {
+                    "Current document"
+                },
                 document.file_name.as_deref(),
                 Some(&document.mime),
                 caption,
@@ -2126,16 +2192,54 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
     Ok(value)
 }
 
-/// An owner's attachments, checked and measured as `send` takes them.
-fn attachments(shared: &Shared, list: &Value) -> Result<Vec<Attachment>> {
+/// An owner's attachments, checked and measured as `send` takes them; a
+/// video, or a document that names an upload, is the device's complete
+/// upload, staged to keep.
+fn attachments(shared: &Shared, device: &str, list: &Value) -> Result<Vec<Attachment>> {
     let mut attachments = Vec::new();
+    let mut uploaded_bytes = 0u64;
     for attachment in list.as_array().into_iter().flatten() {
         let kind = match attachment["kind"].as_str() {
             Some("photo") => AttachmentKind::Photo,
             Some("voice") => AttachmentKind::Voice,
             Some("document") => AttachmentKind::Document,
+            Some("video") => AttachmentKind::Video,
             _ => bail!("Unsupported attachment"),
         };
+        if let Some(upload) = attachment["upload"].as_str() {
+            ensure!(
+                matches!(kind, AttachmentKind::Video | AttachmentKind::Document),
+                "Only videos and documents are uploaded"
+            );
+            let checked = shared.uploads().checked(device, upload)?;
+            ensure!(
+                checked.video == (kind == AttachmentKind::Video),
+                "That upload is not a {}",
+                if checked.video { "document" } else { "video" }
+            );
+            uploaded_bytes += checked.meta.size;
+            ensure!(
+                uploaded_bytes <= MAX_SEND_UPLOAD_BYTES,
+                "Uploads exceed the combined 1 GiB limit"
+            );
+            let directory = shared.hub.media().directory().to_path_buf();
+            let staged = crate::media_store::Store::stage_upload(
+                &directory,
+                &checked.path,
+                &checked.sha,
+                &checked.meta,
+            )?;
+            attachments.push(Attachment {
+                kind,
+                mime: checked.meta.mime.clone(),
+                bytes: Vec::new(),
+                file_name: checked.meta.name.clone(),
+                duration: None,
+                marks: Vec::new(),
+                video: Some(staged),
+            });
+            continue;
+        }
         let mime = attachment["mime"]
             .as_str()
             .unwrap_or("application/octet-stream")
@@ -2166,6 +2270,7 @@ fn attachments(shared: &Shared, list: &Value) -> Result<Vec<Attachment>> {
                     .filter(|marks| marks.len() <= crate::marks::MAX_MARKS)
                     .context("Invalid picture marks")?,
             },
+            video: None,
         });
     }
     Ok(attachments)
@@ -2588,6 +2693,17 @@ fn cancel_timer(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<
 
 /// Drops the shared control connection after a lost reply, so the next
 /// request opens a fresh one.
+/// A send's uploaded videos and documents together.
+const MAX_SEND_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
+
+impl Shared {
+    fn uploads(&self) -> std::sync::MutexGuard<'_, crate::app_upload::Uploads> {
+        self.uploads
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 fn forget_client(shared: &Shared) {
     *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }

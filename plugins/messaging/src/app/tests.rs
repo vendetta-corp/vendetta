@@ -506,6 +506,7 @@ fn albums_share_a_group_and_exact_member_ids() {
         file_name: Some(name.into()),
         duration: None,
         marks: Vec::new(),
+        video: None,
     };
     let id = hub
         .submit(OwnerInput {
@@ -2212,6 +2213,7 @@ fn marks_name_media_of_the_message_they_reply_to() {
                 file_name: None,
                 duration: None,
                 marks: vec![1],
+                video: None,
             }],
             marks: vec![mark(blob)],
         })

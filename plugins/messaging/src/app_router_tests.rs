@@ -421,6 +421,7 @@ fn app_voice_notes_show_their_transcription() {
             file_name: None,
             duration: Some(1),
             marks: Vec::new(),
+            video: None,
         }],
             marks: Vec::new(),
         })
@@ -485,6 +486,7 @@ fn app_photos_reach_native_image_providers() {
             file_name: None,
             duration: None,
             marks: Vec::new(),
+            video: None,
         }],
             marks: Vec::new(),
         })
@@ -504,6 +506,119 @@ fn app_photos_reach_native_image_providers() {
             .unwrap(),
         png
     );
+}
+
+#[test]
+fn app_uploaded_videos_and_large_documents_reach_the_agent_as_private_files() {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let video = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"))
+        .unwrap();
+    // Past the 20 MiB an inline document may be.
+    let large: Vec<u8> = (0..21 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let mut uploads = crate::app_upload::Uploads::open(directory.path().join("uploads")).unwrap();
+    let mut attachments = Vec::new();
+    for (id, kind, mime, name, bytes) in [
+        ("v", crate::app_wire::UploadKind::Video, "video/mp4", "clip.mp4", &video),
+        ("d", crate::app_wire::UploadKind::Document, "application/zip", "logs.zip", &large),
+    ] {
+        uploads
+            .start(
+                "dev",
+                crate::app_wire::UploadStart {
+                    upload: id.into(),
+                    kind,
+                    mime: mime.into(),
+                    size: bytes.len() as u32,
+                    file_name: Some(name.into()),
+                },
+            )
+            .unwrap();
+        let mut offset = 0;
+        for piece in bytes.chunks(crate::app_upload::CHUNK as usize) {
+            offset = uploads.chunk("dev", offset, id, piece).unwrap().received;
+        }
+        let checked = uploads.checked("dev", id).unwrap();
+        let staged = crate::media_store::Store::stage_upload(
+            hub.media().directory(),
+            &checked.path,
+            &checked.sha,
+            &checked.meta,
+        )
+        .unwrap();
+        attachments.push(crate::app::Attachment {
+            kind: if checked.video {
+                crate::app::AttachmentKind::Video
+            } else {
+                crate::app::AttachmentKind::Document
+            },
+            mime: checked.meta.mime.clone(),
+            bytes: Vec::new(),
+            file_name: checked.meta.name.clone(),
+            duration: None,
+            marks: Vec::new(),
+            video: Some(staged),
+        });
+    }
+    let id = hub
+        .submit(crate::app::OwnerInput {
+            client_id: "files".into(),
+            topic: Some(topic.clone()),
+            text: Some("look at these".into()),
+            reply_to: None,
+            page: None,
+            attachments,
+            marks: Vec::new(),
+        })
+        .unwrap();
+    // Uploads go once sent: the kept copies are the message's.
+    uploads.cancel("dev", "v");
+    uploads.cancel("dev", "d");
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let calls = harness.lock().calls.clone();
+    let send = calls
+        .iter()
+        .find(|(name, _)| name == "send_message")
+        .unwrap_or_else(|| panic!("{:?} {:?}", calls, app_messages(&hub)));
+    let prompt = send.1["text"].as_str().unwrap();
+    assert!(prompt.starts_with("Current video:\nOriginal filename (quoted): \"clip.mp4\""), "{prompt}");
+    assert!(prompt.contains("Current document:\nOriginal filename (quoted): \"logs.zip\""), "{prompt}");
+    assert!(
+        prompt.trim_end().ends_with("Album member 1 caption (quoted): \"look at these\"\nAlbum member 2 caption (quoted): \"\""),
+        "{prompt}"
+    );
+    let paths: Vec<PathBuf> = prompt
+        .lines()
+        .filter_map(|line| line.strip_prefix("Private local path (quoted): "))
+        .map(|path| serde_json::from_str(path).unwrap())
+        .collect();
+    assert_eq!(paths.len(), 2);
+    assert!(paths[0].to_string_lossy().ends_with(".mp4"), "{paths:?}");
+    assert_eq!(fs::read(&paths[0]).unwrap(), video);
+    assert!(paths[1].to_string_lossy().ends_with(".zip"), "{paths:?}");
+    assert_eq!(fs::read(&paths[1]).unwrap(), large);
+    // The chat shows a playable video and a file, both kept copies.
+    let owner = app_messages(&hub)
+        .into_iter()
+        .find(|message| message["id"] == id)
+        .unwrap();
+    assert_eq!(owner["kind"], "album", "{owner}");
+    assert_eq!(owner["outcome"], "accepted", "{owner}");
+    let blobs = owner["blobs"].as_array().unwrap();
+    assert_eq!(blobs[0]["mime"], "video/mp4");
+    assert!(blobs[0]["duration_ms"].as_u64().unwrap() > 0, "{owner}");
+    assert!(blobs[0]["width"].as_u64().unwrap() > 0, "{owner}");
+    assert_eq!(blobs[1]["mime"], "application/zip");
+    assert_eq!(blobs[1]["size"], large.len());
+    assert!(blobs[1].get("width").is_none(), "{owner}");
+    for blob in blobs {
+        let id = blob["id"].as_str().unwrap();
+        assert!(crate::media_store::is_pinned(id), "{blob}");
+        assert!(hub.media().shown_in(id, Some(&topic)));
+    }
 }
 
 #[test]
@@ -1682,6 +1797,7 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
         file_name: None,
         duration: None,
         marks,
+        video: None,
     };
     let send = |marks: Vec<crate::app_wire::Mark>, pictures: Vec<crate::app::Attachment>| {
         hub.submit(crate::app::OwnerInput {
@@ -1814,6 +1930,7 @@ fn app_albums_go_without_waiting_for_more_members() {
         file_name: None,
         duration: None,
         marks: Vec::new(),
+        video: None,
     };
     hub.submit(crate::app::OwnerInput {
         client_id: "album".into(),
@@ -2072,6 +2189,7 @@ fn clip(tag: u16, marks: Vec<u32>) -> crate::app::Attachment {
         file_name: None,
         duration: Some(1),
         marks,
+        video: None,
     }
 }
 
@@ -2775,6 +2893,7 @@ fn a_photo_refused_for_a_question_shows_its_card() {
                 file_name: None,
                 duration: None,
                 marks: Vec::new(),
+                video: None,
             }],
             marks: Vec::new(),
         })

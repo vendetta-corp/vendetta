@@ -10,7 +10,8 @@ use std::{
 use muxscope_media::Image;
 
 const RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
-const MAX_BYTES: u64 = 128 * 1024 * 1024;
+/// Photos and documents, and an owner's videos beside them (1 GiB).
+const MAX_BYTES: u64 = 1152 * 1024 * 1024;
 const MAX_FILES: usize = 256;
 // Matching the worker's other private-file handling.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
@@ -66,20 +67,69 @@ impl Cache {
             bytes.len() <= super::MAX_DOCUMENT_BYTES,
             "Document exceeds size limit"
         );
-        let extension = file_name
-            .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
-            .filter(|extension| safe_extension(extension))
-            .unwrap_or("bin");
-        self.put_bytes(bytes, "document-", extension)
+        self.put_bytes(bytes, "document-", document_extension(file_name))
+    }
+
+    /// An owner's uploaded video or document, copied from its kept file
+    /// without holding it.
+    pub(super) fn put_file(
+        &mut self,
+        source: &std::path::Path,
+        video: bool,
+        mime: &str,
+        file_name: Option<&str>,
+    ) -> Result<PathBuf> {
+        let mut input = OpenOptions::new()
+            .read(true)
+            .custom_flags(NOFOLLOW)
+            .open(source)
+            .context("The file is no longer kept")?;
+        let size = input
+            .metadata()
+            .context("The file is no longer kept")?
+            .len();
+        ensure!(
+            size <= muxscope_media::video::MAX_VIDEO_BYTES,
+            "File exceeds size limit"
+        );
+        let (prefix, extension) = if video {
+            (
+                "video-",
+                if mime == "video/quicktime" {
+                    "mov"
+                } else {
+                    "mp4"
+                },
+            )
+        } else {
+            ("document-", document_extension(file_name))
+        };
+        self.put_with(size, prefix, extension, |file| {
+            let copied = std::io::copy(&mut input, file).context("Cannot copy the file")?;
+            ensure!(copied == size, "The file changed while being copied");
+            Ok(())
+        })
     }
 
     fn put_bytes(&mut self, payload: &[u8], prefix: &str, extension: &str) -> Result<PathBuf> {
+        self.put_with(payload.len() as u64, prefix, extension, |file| {
+            file.write_all(payload).context("Cannot write cached image")
+        })
+    }
+
+    fn put_with(
+        &mut self,
+        size: u64,
+        prefix: &str,
+        extension: &str,
+        mut write: impl FnMut(&mut File) -> Result<()>,
+    ) -> Result<PathBuf> {
         let directory = self
             .directory(true)?
             .context("Photo cache is unavailable")?;
         let (count, bytes) = self.clean(&directory, SystemTime::now())?;
         ensure!(
-            count < MAX_FILES && payload.len() as u64 <= MAX_BYTES.saturating_sub(bytes),
+            count < MAX_FILES && size <= MAX_BYTES.saturating_sub(bytes),
             "Photo cache is full; retained attachments cannot be evicted before 24 hours"
         );
         for _ in 0..8 {
@@ -101,14 +151,13 @@ impl Cache {
                 .context("Cannot inspect newly cached image")?;
             let result = (|| -> Result<()> {
                 validate_file(&created, self.owner)?;
-                file.write_all(payload)
-                    .context("Cannot write cached image")?;
+                write(&mut file)?;
                 file.sync_all().context("Cannot sync cached image")?;
                 let current =
                     fs::symlink_metadata(&anchored).context("Cannot recheck cached image")?;
                 validate_file(&current, self.owner)?;
                 ensure!(
-                    same_file(&created, &current) && current.len() == payload.len() as u64,
+                    same_file(&created, &current) && current.len() == size,
                     "Cached image changed while being written"
                 );
                 self.validate_directory(&directory)?;
@@ -291,6 +340,11 @@ fn recognized_name(name: &str) -> bool {
             return false;
         }
         nonce
+    } else if let Some(nonce) = stem.strip_prefix("video-") {
+        if !matches!(extension, "mp4" | "mov") {
+            return false;
+        }
+        nonce
     } else if let Some(nonce) = stem.strip_prefix("document-") {
         if !safe_extension(extension) {
             return false;
@@ -303,6 +357,13 @@ fn recognized_name(name: &str) -> bool {
         && nonce
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn document_extension(file_name: Option<&str>) -> &str {
+    file_name
+        .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
+        .filter(|extension| safe_extension(extension))
+        .unwrap_or("bin")
 }
 
 fn safe_extension(extension: &str) -> bool {
