@@ -75,4 +75,35 @@ public enum VideoKeeping {
 
     /// A download is kept only when it is as long as the blob says.
     public static func whole(bytes: Int64, size: Int) -> Bool { size > 0 && bytes == Int64(size) }
+
+    /// What to do with an answer to a request for the bytes from `offset` on.
+    public enum Answer: Equatable, Sendable {
+        /// The bytes asked for: add them to what is there.
+        case append
+        /// The whole file from its start: what is there goes.
+        case restart
+        case refused
+    }
+
+    /// Reads a download's answer: `206` from exactly `offset`, or `200` with
+    /// the whole file. Anything else, a range starting elsewhere included, is refused.
+    public static func answer(status: Int, contentRange: String?, offset: Int64) -> Answer {
+        switch status {
+        case 200: return .restart
+        case 206:
+            guard let range = contentRange?.trimmingCharacters(in: .whitespaces),
+                range.lowercased().hasPrefix("bytes "),
+                let start = Int64(range.dropFirst(6).prefix { $0.isNumber })
+            else { return .refused }
+            return start == offset ? .append : .refused
+        default: return .refused
+        }
+    }
+
+    /// Failed tries in a row, none of them adding a byte, after which a
+    /// download stops; what it has stays for the next play to go on from.
+    public static let tries = 4
+
+    /// How long to wait before the next try after `failures` in a row.
+    public static func backoff(_ failures: Int) -> Double { min(8, Double(1 << max(0, failures - 1))) }
 }

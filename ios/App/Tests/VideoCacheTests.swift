@@ -16,25 +16,39 @@ final class VideoCacheTests: XCTestCase {
     var size = 0
     var models: [AppModel] = []
 
-    /// Counts downloads; `cut` keeps only part of each, as a dropped connection does.
+    /// Counts tries and where each began; `cut` ends each try after that
+    /// many bytes, as a dropped connection does, and `failAfter` fails every
+    /// try past that many.
     final class Fetcher: @unchecked Sendable {
         let lock = NSLock()
         private var count = 0
-        var cut = false
+        private var starts: [Int64] = []
+        var cut: Int?
         var fails = false
-        /// Seconds each download takes.
+        var failAfter: Int?
+        /// Seconds each try takes.
         var slow: Double = 0
         var downloads: Int { lock.withLock { count } }
+        var offsets: [Int64] { lock.withLock { starts } }
 
-        func fetch(_ url: URL) async throws -> URL {
-            lock.withLock { count += 1 }
-            if slow > 0 { try? await Task.sleep(nanoseconds: UInt64(slow * 1e9)) }
-            if fails { throw URLError(.networkConnectionLost) }
-            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("fetch-\(UUID().uuidString)")
-            var data = try Data(contentsOf: url)
-            if cut { data = data.prefix(data.count / 2) }
-            try data.write(to: temp)
-            return temp
+        func fetch(_ url: URL, _ part: URL) async throws {
+            let index = lock.withLock { () -> Int in
+                count += 1
+                return count
+            }
+            if slow > 0 { try await Task.sleep(nanoseconds: UInt64(slow * 1e9)) }
+            if fails || (failAfter.map { index > $0 } ?? false) { throw URLError(.networkConnectionLost) }
+            let data = try Data(contentsOf: url)
+            if !FileManager.default.fileExists(atPath: part.path) {
+                guard FileManager.default.createFile(atPath: part.path, contents: nil) else { throw URLError(.cannotCreateFile) }
+            }
+            let handle = try FileHandle(forWritingTo: part)
+            defer { try? handle.close() }
+            let offset = Int(try handle.seekToEnd())
+            lock.withLock { starts.append(Int64(offset)) }
+            let end = min(data.count, offset + (cut ?? data.count))
+            try handle.write(contentsOf: data[offset..<end])
+            if end < data.count { throw URLError(.networkConnectionLost) }
         }
     }
 
@@ -59,7 +73,9 @@ final class VideoCacheTests: XCTestCase {
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
-        model.videoCache = VideoCache(directory: directory.appendingPathComponent("videos"), cap: cap, fetch: { try await fetcher.fetch($0) })
+        model.videoCache = VideoCache(directory: directory.appendingPathComponent("videos"), cap: cap, fetch: { try await fetcher.fetch($0, $1) })
+        model.videoCache.pause = 0.02
+        model.videoCache.backoffUnit = 0.01
         model.start()
         let deadline = Date().addingTimeInterval(5)
         while !model.isOnline && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
@@ -126,27 +142,71 @@ final class VideoCacheTests: XCTestCase {
         shown.stop()
     }
 
-    func testATruncatedDownloadLeavesNoCopyAndPlaybackStreams() async {
+    /// A download cut again and again goes on each time from what it has,
+    /// to the exact copy.
+    func testACutDownloadGoesOnFromWhatItHas() async throws {
         let fetcher = Fetcher()
-        fetcher.cut = true
+        fetcher.cut = size / 3 + 1
+        let model = await online(fetcher)
+        let kept = await model.videoCache.keep(blob, from: source).value
+        XCTAssertEqual(kept, model.videoCache.target(blob))
+        XCTAssertEqual(fetcher.offsets, [0, Int64(size / 3 + 1), Int64(2 * (size / 3 + 1))])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(kept)), try Data(contentsOf: source))
+        XCTAssertEqual(files(), [model.videoCache.target(blob).lastPathComponent], "no part left")
+    }
+
+    /// One that keeps failing stops without a copy, playback streams on, and
+    /// the next play goes on from the part.
+    func testAFailingDownloadKeepsItsPartForTheNextPlay() async throws {
+        let fetcher = Fetcher()
+        fetcher.cut = size / 3
+        fetcher.failAfter = 1
         let model = await online(fetcher)
         let playback = VideoPlayback(blob: blob)
         await playback.start(model: model, play: true)
         let kept = await model.videoCache.downloading(blob.id)?.value
         XCTAssertNil(kept)
         XCTAssertNil(model.videoCache.file(blob))
-        XCTAssertEqual(files(), [], "nothing left behind, no partial file")
+        XCTAssertEqual(fetcher.downloads, VideoKeeping.tries, "stops after its tries")
+        XCTAssertGreaterThan(MockSocket.mediaAsks[blob.id] ?? 0, 1, "asked for a new URL after a failure")
+        XCTAssertEqual(files(), [model.videoCache.part(blob).lastPathComponent])
         XCTAssertEqual(playback.asset?.url, source, "still streaming")
         XCTAssertNotNil(playback.player.currentItem)
         XCTAssertTrue(playback.playing)
         playback.stop()
 
-        // A failed one too.
-        fetcher.cut = false
-        fetcher.fails = true
+        fetcher.failAfter = nil
+        fetcher.cut = nil
         let again = await model.videoCache.keep(blob, from: source).value
-        XCTAssertNil(again)
-        XCTAssertEqual(files(), [])
+        XCTAssertEqual(fetcher.offsets.last, Int64(size / 3), "went on from the part")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(again)), try Data(contentsOf: source))
+
+        // Failing from the first byte: nothing kept.
+        var other = blob
+        other.id = "m-vid-other"
+        fetcher.fails = true
+        let none = await model.videoCache.keep(other, from: source).value
+        XCTAssertNil(none)
+        XCTAssertNil(model.videoCache.file(other))
+    }
+
+    /// While the stream is short of data its download waits, its try
+    /// cancelled and not counted as a failure; let go, it finishes.
+    func testADownloadWaitsWhileItsStreamIsShortOfData() async throws {
+        let fetcher = Fetcher()
+        fetcher.slow = 0.5
+        let model = await online(fetcher)
+        let download = model.videoCache.keep(blob, from: source)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        model.videoCache.hold(blob.id, true)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertEqual(fetcher.downloads, 1, "no new try while held")
+        XCTAssertNil(model.videoCache.file(blob))
+        fetcher.slow = 0
+        model.videoCache.hold(blob.id, false)
+        let kept = await download.value
+        XCTAssertEqual(kept, model.videoCache.target(blob))
+        XCTAssertEqual(fetcher.downloads, 2)
     }
 
     func testOneDownloadPerBlob() async {

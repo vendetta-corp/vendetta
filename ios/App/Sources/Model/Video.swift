@@ -166,6 +166,7 @@ final class VideoPlayback {
     @ObservationIgnored private var observer: Any?
     @ObservationIgnored private var refresh: Task<Void, Never>?
     @ObservationIgnored private var status: NSKeyValueObservation?
+    @ObservationIgnored private var waiting: NSKeyValueObservation?
     @ObservationIgnored private var ended: NSObjectProtocol?
     @ObservationIgnored private var retries = 0
     @ObservationIgnored private var loading: Task<Void, Never>?
@@ -219,6 +220,8 @@ final class VideoPlayback {
         if let observer { player.removeTimeObserver(observer) }
         observer = nil
         status = nil
+        waiting = nil
+        if streaming != nil, model?.videoCache.isHeld(blob.id) == true { model?.videoCache.hold(blob.id, false) }
         pendingSeek = nil
         player.replaceCurrentItem(with: nil)
         asset = nil
@@ -269,6 +272,7 @@ final class VideoPlayback {
         guard let model else { return }
         // Kept whole on this device: no request, no stream.
         if !fresh, let file = model.videoCache.file(blob) {
+            if streaming != nil, model.videoCache.isHeld(blob.id) { model.videoCache.hold(blob.id, false) }
             streaming = nil
             if !playsCopy { model.videoCache.opened(blob.id) }
             playsCopy = true
@@ -295,7 +299,15 @@ final class VideoPlayback {
     /// Played: kept whole for next time, downloaded beside the stream. A
     /// player already open goes on streaming; the next one plays the copy.
     private func keepCopy() {
-        if playing, let streaming { model?.videoCache.keep(blob, from: streaming) }
+        guard playing, let streaming, let model else { return }
+        let id = blob.id
+        model.videoCache.keep(blob, from: streaming) { [weak model] in await model?.media(id, fresh: true).url }
+    }
+
+    /// Whether the stream is short of data: the copy's download waits meanwhile.
+    private func starving(_ waiting: Bool) {
+        guard streaming != nil, let model else { return }
+        if waiting != model.videoCache.isHeld(blob.id) { model.videoCache.hold(blob.id, waiting) }
     }
 
     private func open(_ asset: AVURLAsset, at: Double, play: Bool) {
@@ -333,6 +345,10 @@ final class VideoPlayback {
     }
 
     private func watch(_ item: AVPlayerItem) {
+        waiting = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            Task { @MainActor in self?.starving(waiting) }
+        }
         status = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let failed = item.status == .failed
             let ready = item.status == .readyToPlay
@@ -661,13 +677,19 @@ final class SubtitleStore {
 /// Whole copies of the videos the owner played, one per blob under Caches,
 /// named by blob: a blob names its content, so a copy is never stale. A
 /// download begins when a video plays, never just because it was shown,
-/// goes to a temporary file, and is kept only once whole. At most
-/// `VideoKeeping.cap` is kept, the least recently used going first; iOS may
-/// also purge Caches.
+/// goes to a part file beside the copy, and is kept only once whole. A cut
+/// download goes on by range from what it has, with a new URL after a
+/// failure; one that keeps failing stops, and the next play goes on from
+/// its part. It waits while the video's own stream is short of data. At
+/// most `VideoKeeping.cap` is kept, the least recently used going first;
+/// iOS may also purge Caches.
 @MainActor
 final class VideoCache {
-    /// Downloads `url` whole; returns a temporary file the caller owns.
-    typealias Fetch = @Sendable (URL) async throws -> URL
+    /// Adds the bytes `url` serves to `part`, from its length on (from the
+    /// start when the server sends the whole file), until the answer ends.
+    typealias Fetch = @Sendable (_ url: URL, _ part: URL) async throws -> Void
+    /// A new URL for a blob after a failed try.
+    typealias Refresh = @MainActor () async -> URL?
 
     let directory: URL
     let cap: Int64
@@ -677,12 +699,31 @@ final class VideoCache {
     private(set) var fetches: [String: Int] = [:]
     /// Copies open in a player, by blob, with how many: never evicted.
     private var playing: [String: Int] = [:]
+    /// Blobs whose stream is short of data: their downloads wait.
+    private var held: Set<String> = []
+    /// The try under way for each download, cancelled when it is held.
+    private var tries: [String: Task<Void, Error>] = [:]
+    /// Seconds between checks while held, and the backoff's unit: tests shorten them.
+    var pause: Double = 0.5
+    var backoffUnit: Double = 1
 
     func opened(_ id: String) { playing[id, default: 0] += 1 }
 
     func closed(_ id: String) {
         playing[id] = (playing[id] ?? 1) > 1 ? playing[id]! - 1 : nil
     }
+
+    /// Holds a blob's download while its stream waits for data, so the
+    /// player gets the link; lets it go on once the player plays again.
+    func hold(_ id: String, _ on: Bool) {
+        if on {
+            if held.insert(id).inserted { tries[id]?.cancel() }
+        } else {
+            held.remove(id)
+        }
+    }
+
+    func isHeld(_ id: String) -> Bool { held.contains(id) }
 
     nonisolated static var standard: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("videos", isDirectory: true)
@@ -694,19 +735,35 @@ final class VideoCache {
         self.fetch = fetch
     }
 
-    nonisolated static func download(_ url: URL) async throws -> URL {
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("video-\(UUID().uuidString)")
+    nonisolated static func download(_ url: URL, into part: URL) async throws {
+        if !FileManager.default.fileExists(atPath: part.path) {
+            FileManager.default.createFile(atPath: part.path, contents: nil)
+        }
+        let handle = try FileHandle(forWritingTo: part)
+        defer { try? handle.close() }
         if url.isFileURL {
-            try FileManager.default.copyItem(at: url, to: temp)
-            return temp
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: Data(contentsOf: url))
+            return
         }
-        let (file, response) = try await URLSession.shared.download(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            try? FileManager.default.removeItem(at: file)
-            throw URLError(.badServerResponse)
+        let offset = try handle.seekToEnd()
+        var request = URLRequest(url: url)
+        request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let receiver = PartReceiver(handle: handle, offset: Int64(offset))
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: request)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                receiver.onFinish { continuation.resume(with: $0) }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
         }
-        try FileManager.default.moveItem(at: file, to: temp)
-        return temp
     }
 
     private func folder(_ id: String) -> URL { directory.appendingPathComponent(id, isDirectory: true) }
@@ -743,37 +800,67 @@ final class VideoCache {
     /// The download under way for a blob, if any.
     func downloading(_ id: String) -> Task<URL?, Never>? { downloads[id] }
 
+    /// Its part file, where a download grows until it is whole.
+    func part(_ blob: Blob) -> URL {
+        let target = target(blob)
+        return target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).part")
+    }
+
+    private static func length(_ url: URL) -> Int64? {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value
+    }
+
     /// Downloads the whole video once, in the background, from the URL it
-    /// streams from; one download per blob. The copy, once kept.
+    /// streams from, asking `refresh` for a new one after a failed try; one
+    /// download per blob. The copy, once kept.
     @discardableResult
-    func keep(_ blob: Blob, from url: URL) -> Task<URL?, Never> {
+    func keep(_ blob: Blob, from url: URL, refresh: Refresh? = nil) -> Task<URL?, Never> {
         if let download = downloads[blob.id] { return download }
         if let file = file(blob) { return Task { file } }
         fetches[blob.id, default: 0] += 1
-        let fetch = fetch
         let target = target(blob)
+        let part = part(blob)
         let generation = generation
         let task = Task { [weak self] () -> URL? in
-            guard let temp = try? await fetch(url) else { return nil }
-            defer { try? FileManager.default.removeItem(at: temp) }
-            // Cleared while it downloaded (a reset): nothing is kept.
-            guard generation == self?.generation else { return nil }
-            let size = (try? FileManager.default.attributesOfItem(atPath: temp.path))?[.size] as? NSNumber
-            // A short or long download is no copy at all.
-            guard let size, VideoKeeping.whole(bytes: size.int64Value, size: blob.size) else { return nil }
-            let folder = target.deletingLastPathComponent()
-            let part = folder.appendingPathComponent(".\(target.lastPathComponent).part")
+            guard let self else { return nil }
+            var url = url
+            var failures = 0
+            try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            while true {
+                // Cleared while it downloaded (a reset): nothing is kept.
+                guard generation == self.generation, !Task.isCancelled else { return nil }
+                let had = Self.length(part) ?? 0
+                if VideoKeeping.whole(bytes: had, size: blob.size) { break }
+                // Longer than the blob: not its bytes.
+                if had > Int64(blob.size) { try? FileManager.default.removeItem(at: part) }
+                if self.held.contains(blob.id) {
+                    try? await Task.sleep(nanoseconds: UInt64(self.pause * 1e9))
+                    continue
+                }
+                let fetch = self.fetch
+                let attempt = Task.detached { try await fetch(url, part) }
+                self.tries[blob.id] = attempt
+                let result = await attempt.result
+                self.tries[blob.id] = nil
+                let grew = (Self.length(part) ?? 0) > had
+                if case .success = result, VideoKeeping.whole(bytes: Self.length(part) ?? 0, size: blob.size) { break }
+                // Held for the player: no failure, it goes on once let go.
+                if self.held.contains(blob.id) { continue }
+                failures = grew ? 1 : failures + 1
+                guard failures < VideoKeeping.tries else { return nil }
+                try? await Task.sleep(nanoseconds: UInt64(VideoKeeping.backoff(failures) * self.backoffUnit * 1e9))
+                guard generation == self.generation else { return nil }
+                if let fresh = await refresh?() { url = fresh }
+            }
+            guard generation == self.generation else { return nil }
             do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try? FileManager.default.removeItem(at: part)
-                try FileManager.default.moveItem(at: temp, to: part)
                 try? FileManager.default.removeItem(at: target)
                 try FileManager.default.moveItem(at: part, to: target)
             } catch {
                 try? FileManager.default.removeItem(at: part)
                 return nil
             }
-            self?.trim(keeping: blob.id)
+            self.trim(keeping: blob.id)
             return target
         }
         downloads[blob.id] = task
@@ -814,6 +901,72 @@ final class VideoCache {
 
     /// One more each clear: a download begun before it keeps nothing after.
     private var generation = 0
+}
+
+/// Writes a download's answer into its part file as it arrives, so a cut
+/// leaves every byte that came.
+private final class PartReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let handle: FileHandle
+    private let offset: Int64
+    private let lock = NSLock()
+    private var failure: Error?
+    private var finish: ((Result<Void, Error>) -> Void)?
+
+    init(handle: FileHandle, offset: Int64) {
+        self.handle = handle
+        self.offset = offset
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        let http = response as? HTTPURLResponse
+        switch VideoKeeping.answer(status: http?.statusCode ?? 0, contentRange: http?.value(forHTTPHeaderField: "Content-Range"), offset: offset) {
+        case .append:
+            completionHandler(.allow)
+        case .restart:
+            do {
+                try handle.truncate(atOffset: 0)
+                completionHandler(.allow)
+            } catch {
+                fail(error)
+                completionHandler(.cancel)
+            }
+        case .refused:
+            fail(URLError(.badServerResponse))
+            completionHandler(.cancel)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        do {
+            try handle.write(contentsOf: data)
+        } catch {
+            fail(error)
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let finish = lock.withLock { () -> ((Result<Void, Error>) -> Void)? in
+            defer { self.finish = nil }
+            return self.finish
+        }
+        if let failure = lock.withLock({ self.failure }) ?? error {
+            finish?(.failure(failure))
+        } else {
+            finish?(.success(()))
+        }
+    }
+
+    func onFinish(_ finish: @escaping (Result<Void, Error>) -> Void) {
+        lock.withLock { self.finish = finish }
+    }
+
+    private func fail(_ error: Error) {
+        lock.withLock { if failure == nil { failure = error } }
+    }
 }
 
 // MARK: Posters and frames

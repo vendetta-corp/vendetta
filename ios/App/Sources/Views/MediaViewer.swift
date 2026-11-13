@@ -207,7 +207,9 @@ enum MediaFiles {
         if let download = model.videoCache.downloading(blob.id), let file = await download.value { return file }
         for fresh in [false, true] {
             guard let url = await model.media(blob.id, fresh: fresh).url else { return nil }
-            if let file = await model.videoCache.keep(blob, from: url).value { return file }
+            let id = blob.id
+            let refresh: VideoCache.Refresh = { [weak model] in await model?.media(id, fresh: true).url }
+            if let file = await model.videoCache.keep(blob, from: url, refresh: refresh).value { return file }
             model.dropGrant(blob.id)
         }
         return nil

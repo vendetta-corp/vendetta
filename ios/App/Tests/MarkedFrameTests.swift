@@ -39,7 +39,7 @@ final class MarkedFrameTests: XCTestCase {
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
-        model.videoCache = VideoCache(directory: directory.appendingPathComponent("videos"), fetch: { _ in throw URLError(.cancelled) })
+        model.videoCache = VideoCache(directory: directory.appendingPathComponent("videos"), fetch: { _, _ in throw URLError(.cancelled) })
         model.start()
         let deadline = Date().addingTimeInterval(5)
         while !model.isOnline && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
