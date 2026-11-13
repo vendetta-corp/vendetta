@@ -1,4 +1,5 @@
 import MuxscopeKit
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -26,6 +27,38 @@ final class StyledTextTests: XCTestCase {
         let code = (view.text as NSString).range(of: "ls -la")
         let mono = view.textStorage.attribute(.font, at: code.location, effectiveRange: nil) as? UIFont
         XCTAssertTrue(mono?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == true)
+    }
+
+    /// Typed as on the keyboard, the spaces around a bold word stay, both in
+    /// what is drawn and in the Markdown the composer sends.
+    func testTypingAroundABoldWordKeepsItsSpaces() {
+        var sent = ""
+        let field = ComposerField(
+            text: Binding(get: { sent }, set: { sent = $0 }), focused: .constant(true), placeholder: "Message"
+        ) { _ in }
+        let coordinator = field.makeCoordinator()
+        let view = self.field()
+        view.delegate = coordinator
+        view.insertText("the ")
+        view.apply(.bold)
+        view.insertText("flaky")
+        view.apply(.bold)
+        view.insertText(" test")
+        XCTAssertEqual(view.text, "the flaky test")
+        XCTAssertEqual(view.markdown, "the **flaky** test")
+        XCTAssertEqual(sent, "the **flaky** test")
+        func bold(_ word: String) -> Bool {
+            let at = (view.text as NSString).range(of: word).location
+            let font = view.textStorage.attribute(.font, at: at, effectiveRange: nil) as? UIFont
+            return font?.fontDescriptor.symbolicTraits.contains(.traitBold) == true
+        }
+        XCTAssertTrue(bold("flaky"))
+        XCTAssertFalse(bold("the"))
+        XCTAssertFalse(bold("test"))
+        // The space after the bold word is plain, drawn as a space.
+        let space = (view.text as NSString).range(of: " test").location
+        XCTAssertEqual(StyledText.paragraphs(view.textStorage)[0].runs.last, RichRun(" test"))
+        XCTAssertEqual(view.textStorage.attribute(.richStyle, at: space, effectiveRange: nil) as? Int, 0)
     }
 
     func testFormatsToggleOnTheSelection() {
