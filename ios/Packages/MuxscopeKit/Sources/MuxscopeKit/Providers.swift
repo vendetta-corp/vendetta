@@ -85,31 +85,21 @@ public enum ProviderFlow: Equatable, Sendable {
     public static let updateNote = "Update the app to connect this"
 
     public init(_ flow: WireProviderFlow) {
-        let url = flow.url.flatMap(Self.webURL)
-        switch flow.kind {
+        let read = providerFlow(
+            flow: KitFlow(
+                kind: flow.kind, code: flow.code, url: flow.url, expiresMs: flow.expires_ms, label: flow.label,
+                placeholder: flow.placeholder, helpUrl: flow.help_url))
+        let url = read.url.flatMap(URL.init(string:))
+        switch read.kind {
         case "device_code":
-            if let code = flow.code, !code.isEmpty, let url {
-                self = .deviceCode(code: code, url: url, expiresMs: flow.expires_ms)
-            } else {
-                self = .unknown(flow.kind)
-            }
+            if let code = read.code, let url { self = .deviceCode(code: code, url: url, expiresMs: read.expiresMs) } else { self = .unknown(flow.kind) }
         case "open_url":
-            if let url { self = .openURL(url: url, expiresMs: flow.expires_ms) } else { self = .unknown(flow.kind) }
+            if let url { self = .openURL(url: url, expiresMs: read.expiresMs) } else { self = .unknown(flow.kind) }
         case "secret":
-            self = .secret(
-                label: flow.label.flatMap { $0.isEmpty ? nil : $0 } ?? "Secret", placeholder: flow.placeholder,
-                helpURL: flow.help_url.flatMap(Self.webURL))
+            self = .secret(label: read.label ?? "Secret", placeholder: read.placeholder, helpURL: read.helpUrl.flatMap(URL.init(string:)))
         default:
             self = .unknown(flow.kind)
         }
-    }
-
-    /// Only web addresses are opened: a provider's data names no other scheme.
-    static func webURL(_ text: String) -> URL? {
-        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            return nil
-        }
-        return url
     }
 
     /// "Expires in 9 min", from now; nil without an expiry or once past.
@@ -119,11 +109,7 @@ public enum ProviderFlow: Equatable, Sendable {
         case .deviceCode(_, _, let ms), .openURL(_, let ms): expires = ms
         default: expires = nil
         }
-        guard let expires else { return nil }
-        let seconds = Double(expires) / 1000 - now.timeIntervalSince1970
-        guard seconds > 0 else { return "Expired" }
-        if seconds < 60 { return "Expires in \(Int(seconds.rounded(.up))) s" }
-        return "Expires in \(Int((seconds / 60).rounded(.up))) min"
+        return providerExpiry(expiresMs: expires, nowMs: now.timeIntervalSince1970 * 1000)
     }
 }
 
@@ -159,9 +145,7 @@ extension WireProvider {
 
     /// The actions this app knows, in the order given, each once.
     public var knownActions: [ProviderAction] {
-        var seen: [ProviderAction] = []
-        for action in actions.compactMap(ProviderAction.init(rawValue:)) where !seen.contains(action) { seen.append(action) }
-        return seen
+        providerKnownActions(actions: actions).compactMap(ProviderAction.init(rawValue:))
     }
 
     /// The flow to show while connecting.
@@ -173,33 +157,13 @@ extension WireProvider {
     /// The buttons beside it: connect, disconnect, and cancel; a flow shown
     /// carries its own Cancel. Providers from the admin have none.
     public var buttons: [ProviderAction] {
-        guard !fromAdmin else { return [] }
-        return knownActions.filter { action in
-            switch action {
-            case .connect, .disconnect: true
-            case .cancel: flow == nil
-            default: false
-            }
-        }
+        providerButtons(origin: origin, actions: actions, showingFlow: flow != nil).compactMap(ProviderAction.init(rawValue:))
     }
 
     /// Its status in words, with `detail` after it; an unknown status is its
     /// `detail`, else "Unavailable".
     public var statusLine: String {
-        let detail = state.detail.flatMap { $0.isEmpty ? nil : $0 }
-        let base: String
-        switch status {
-        case .notConnected: base = "Not connected"
-        case .connecting: base = "Connecting"
-        case .connected: base = state.account.flatMap { $0.isEmpty ? nil : "Connected as \($0)" } ?? "Connected"
-        case .error: base = "Error"
-        case .shared: base = "On"
-        case .off: base = "Off"
-        case .unavailable: base = "Unavailable"
-        case .own: base = "Theirs wins"
-        case .other: return detail ?? "Unavailable"
-        }
-        return detail.map { "\(base) · \($0)" } ?? base
+        providerStatusLine(status: state.status, account: state.account, detail: state.detail)
     }
 
     /// Whether the status line says something is wrong.
@@ -207,22 +171,19 @@ extension WireProvider {
 
     /// The admin's People screen line for a person's own provider: "Name: connected as octo".
     public var personLine: String {
-        let line = statusLine
-        return "\(name): \(line.prefix(1).lowercased() + line.dropFirst())"
+        providerPersonLine(name: name, status: state.status, account: state.account, detail: state.detail)
     }
 
     /// A switch the admin turns for a person: present when its actions say
     /// `share` or `unshare`; on while it is `shared`.
     public var switchOn: Bool? {
-        guard knownActions.contains(.share) || knownActions.contains(.unshare) else { return nil }
-        return status == .shared
+        providerSwitchOn(actions: actions, status: state.status)
     }
 
     /// The `project_source` it offers, while connected.
     public var projectSource: ProviderSource? {
-        guard status == .connected, let offer = offers.first(where: { $0.kind == "project_source" }) else { return nil }
-        let label = offer.label.flatMap { $0.isEmpty ? nil : $0 } ?? name
-        return ProviderSource(provider: id, label: label, icon: icon)
+        providerProjectSource(status: state.status, name: name, kinds: offers.map(\.kind), labels: offers.map(\.label))
+            .map { ProviderSource(provider: id, label: $0, icon: icon) }
     }
 
     /// The providers in a list, each decoded on its own: one this app cannot
@@ -458,10 +419,7 @@ extension WireProviderEntry {
     /// Its switch, from `share` (off) or `unshare` (on); locked on while it is
     /// shared with everyone. Nil: no switch.
     public var switchOn: Bool? {
-        if forEveryone { return true }
-        if knownActions.contains(.unshare) { return true }
-        if knownActions.contains(.share) { return false }
-        return nil
+        providerEntrySwitch(actions: actions, everyone: forEveryone)
     }
 
     /// The switch cannot be turned: everyone has it.
@@ -469,32 +427,18 @@ extension WireProviderEntry {
 
     /// "Share with everyone", from `share_all` (off) or `unshare_all` (on); nil without either.
     public var everyoneOn: Bool? {
-        if knownActions.contains(.unshareAll) { return true }
-        if knownActions.contains(.shareAll) { return false }
-        return nil
+        providerEntryEveryone(actions: actions)
     }
 
     /// Its status in words; nil for one this app does not know, which its detail stands for.
     public var statusLabel: String? {
-        switch state {
-        case .shared: "On"
-        case .off: "Off"
-        case .unavailable: "Unavailable"
-        case .own: "Theirs wins"
-        case .error: "Error"
-        case .connected: "Connected"
-        case .notConnected: "Not connected"
-        case .connecting: "Connecting"
-        case .other: nil
-        }
+        providerEntryStatus(status: status)
     }
 
     /// The line under its title: `detail`, and for an unknown status its detail
     /// alone, or "Unavailable" with none.
     public var detailLine: String? {
-        let detail = detail.flatMap { $0.isEmpty ? nil : $0 }
-        if case .other = state { return detail ?? "Unavailable" }
-        return detail
+        providerEntryDetail(status: status, detail: detail)
     }
 
     /// Turning it on asks whether to reload the person's sessions now: the row
@@ -502,9 +446,7 @@ extension WireProviderEntry {
     public var asksReload: Bool { reload == true }
 
     public func matches(_ query: String) -> Bool {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return true }
-        return [title, subtitle ?? "", detail ?? ""].contains { $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        !providerEntryGroups(titles: [title], subtitles: [subtitle], details: [detail], query: query).isEmpty
     }
 }
 
@@ -519,16 +461,9 @@ public struct ProviderEntryGroup: Equatable, Sendable, Identifiable {
     public static let searchAbove = 8
 
     public static func groups(_ rows: [WireProviderEntry], query: String = "") -> [ProviderEntryGroup] {
-        var groups: [ProviderEntryGroup] = []
-        for row in rows where row.matches(query) {
-            let title = row.subtitle.flatMap { $0.isEmpty ? nil : $0 }
-            if let at = groups.firstIndex(where: { $0.title == title }) {
-                groups[at].rows.append(row)
-            } else {
-                groups.append(ProviderEntryGroup(title: title, rows: [row]))
-            }
-        }
-        return groups
+        providerEntryGroups(
+            titles: rows.map(\.title), subtitles: rows.map(\.subtitle), details: rows.map(\.detail), query: query
+        ).map { ProviderEntryGroup(title: $0.title, rows: $0.rows.map { rows[Int($0)] }) }
     }
 }
 
@@ -601,24 +536,5 @@ public struct ProviderEntrySwitches: Equatable, Sendable {
 
 /// `reload`'s answer in words: "2 reloaded · 1 reloads when idle".
 public func reloadSummary(_ value: JSON) -> String {
-    var counts: [String: Int] = [:]
-    var order: [String] = []
-    for session in value["sessions"].array ?? [] {
-        let state = session["state"].string ?? ""
-        if counts[state] == nil { order.append(state) }
-        counts[state, default: 0] += 1
-    }
-    guard !order.isEmpty else { return "No running conversations to reload" }
-    return order.map { state in
-        let count = counts[state] ?? 0
-        let one = count == 1
-        switch state {
-        case "reloaded": return "\(count) reloaded"
-        case "pending": return "\(count) \(one ? "reloads" : "reload") when idle"
-        case "by_hand": return "\(count) started by hand, told to restart"
-        case "uncertain": return "\(count) uncertain"
-        case "failed": return "\(count) failed"
-        default: return "\(count) \(state.replacingOccurrences(of: "_", with: " "))"
-        }
-    }.joined(separator: " · ")
+    providerReloadSummary(states: (value["sessions"].array ?? []).map { $0["state"].string ?? "" })
 }

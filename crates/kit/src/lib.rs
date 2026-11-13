@@ -12,6 +12,8 @@ mod json;
 pub mod markdown;
 pub mod marks;
 pub mod mentions;
+pub mod names;
+pub mod providers;
 pub mod speakable;
 mod text;
 

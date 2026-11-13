@@ -62,7 +62,7 @@ test.describe("shared tools on People", () => {
     // A skill needs no reload: nothing asks.
     await expect(origami).toBeChecked();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(ana.getByText(/^4 shared/)).toBeVisible();
+    await expect(ana.getByText(/^On · 4 shared/)).toBeVisible();
     expect((await picks()).people.ana).toContain("skill:origami");
     await origami.click();
     await expect(origami).not.toBeChecked();
@@ -124,7 +124,7 @@ test.describe("shared tools on People", () => {
     // Shared with everyone already: on and locked.
     await expect(entry(ana, "mapmaking").getByRole("switch")).toBeChecked();
     await expect(entry(ana, "mapmaking").getByRole("switch")).toBeDisabled();
-    await expect(entry(ana, "mapmaking").getByText("Shared with everyone")).toBeVisible();
+    await expect(entry(ana, "mapmaking").getByText("On", { exact: true })).toBeVisible();
     await expect(entry(ana, "mapmaking").getByRole("button", { name: "Share mapmaking with everyone" })).toHaveAttribute("aria-pressed", "true");
     const sundials = entry(ana, "sundials").getByRole("button", { name: "Share sundials with everyone" });
     await expect(sundials).toHaveAttribute("aria-pressed", "false");

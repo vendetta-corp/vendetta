@@ -478,3 +478,193 @@ pub fn video_frame_play_start(time: f64, duration: f64, duration_ms: Option<f64>
 pub fn video_frame_attempts(time: f64, fps: f64, tries: u32) -> Vec<f64> {
     marks::frames::attempts(time, fps, tries)
 }
+
+// MARK: Names, sharing, and providers.
+
+use crate::{names, providers};
+
+fn strs(list: &[String]) -> Vec<&str> {
+    list.iter().map(String::as_str).collect()
+}
+
+#[wasm_bindgen(js_name = machineName)]
+pub fn machine_name(typed: &str) -> Option<String> {
+    names::machine_name(typed)
+}
+
+#[wasm_bindgen(js_name = displayNameProblem)]
+pub fn display_name_problem(name: &str) -> Option<String> {
+    names::display_name_problem(name).map(str::to_owned)
+}
+
+#[wasm_bindgen(js_name = instanceNameProblem)]
+pub fn instance_name_problem(name: &str) -> Option<String> {
+    names::instance_name_problem(name).map(str::to_owned)
+}
+
+#[wasm_bindgen(js_name = cloneName)]
+pub fn clone_name(url: &str) -> String {
+    names::clone_name(url)
+}
+
+#[wasm_bindgen(js_name = sharedWith)]
+pub fn shared_with(list: Vec<String>) -> Option<String> {
+    names::shared_with(&strs(&list))
+}
+
+#[wasm_bindgen(js_name = providerStatusLine)]
+pub fn provider_status_line(
+    status: &str,
+    account: Option<String>,
+    detail: Option<String>,
+) -> String {
+    providers::status_line(status, account.as_deref(), detail.as_deref())
+}
+
+#[wasm_bindgen(js_name = providerPersonLine)]
+pub fn provider_person_line(
+    name: &str,
+    status: &str,
+    account: Option<String>,
+    detail: Option<String>,
+) -> String {
+    providers::person_line(name, status, account.as_deref(), detail.as_deref())
+}
+
+#[wasm_bindgen(js_name = providerButtons)]
+pub fn provider_buttons(origin: &str, actions: Vec<String>, showing_flow: bool) -> Vec<String> {
+    providers::buttons(origin, &strs(&actions), showing_flow)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[wasm_bindgen(js_name = providerSwitchOn)]
+pub fn provider_switch_on(actions: Vec<String>, status: &str) -> Option<bool> {
+    providers::switch_on(&strs(&actions), status)
+}
+
+/// `[kind, code, url, label, placeholder, help_url]`, empty strings for none.
+#[wasm_bindgen(js_name = providerFlow)]
+pub fn provider_flow(
+    kind: &str,
+    code: Option<String>,
+    url: Option<String>,
+    label: Option<String>,
+    placeholder: Option<String>,
+    help_url: Option<String>,
+) -> Vec<String> {
+    let flow = providers::flow(&providers::FlowIn {
+        kind,
+        code: code.as_deref(),
+        url: url.as_deref(),
+        expires_ms: None,
+        label: label.as_deref(),
+        placeholder: placeholder.as_deref(),
+        help_url: help_url.as_deref(),
+    });
+    let row = |kind: &str, code: &str, url: &str, label: &str, placeholder: &str, help: &str| {
+        [kind, code, url, label, placeholder, help]
+            .map(str::to_owned)
+            .to_vec()
+    };
+    match flow {
+        providers::Flow::DeviceCode { code, url, .. } => {
+            row("device_code", &code, &url, "", "", "")
+        }
+        providers::Flow::OpenUrl { url, .. } => row("open_url", "", &url, "", "", ""),
+        providers::Flow::Secret {
+            label,
+            placeholder,
+            help_url,
+        } => row(
+            "secret",
+            "",
+            "",
+            &label,
+            placeholder.as_deref().unwrap_or_default(),
+            help_url.as_deref().unwrap_or_default(),
+        ),
+        providers::Flow::Unknown => row("unknown", "", "", "", "", ""),
+    }
+}
+
+#[wasm_bindgen(js_name = providerExpiry)]
+pub fn provider_expiry(expires_ms: Option<f64>, now_ms: f64) -> Option<String> {
+    providers::expiry(expires_ms.map(|ms| ms as i64), now_ms)
+}
+
+/// `labels` empty strings for none.
+#[wasm_bindgen(js_name = providerProjectSource)]
+pub fn provider_project_source(
+    status: &str,
+    name: &str,
+    kinds: Vec<String>,
+    labels: Vec<String>,
+) -> Option<String> {
+    let offers: Vec<(&str, Option<&str>)> = kinds
+        .iter()
+        .zip(&labels)
+        .map(|(kind, label)| (kind.as_str(), (!label.is_empty()).then_some(label.as_str())))
+        .collect();
+    providers::project_source(status, name, &offers).map(str::to_owned)
+}
+
+#[wasm_bindgen(js_name = providerEntryStatus)]
+pub fn provider_entry_status(status: &str) -> Option<String> {
+    providers::entry_status(status).map(str::to_owned)
+}
+
+#[wasm_bindgen(js_name = providerEntryDetail)]
+pub fn provider_entry_detail(status: &str, detail: Option<String>) -> Option<String> {
+    providers::entry_detail(status, detail.as_deref()).map(str::to_owned)
+}
+
+#[wasm_bindgen(js_name = providerEntrySwitch)]
+pub fn provider_entry_switch(actions: Vec<String>, everyone: bool) -> Option<bool> {
+    providers::entry_switch(&strs(&actions), everyone)
+}
+
+#[wasm_bindgen(js_name = providerEntryEveryone)]
+pub fn provider_entry_everyone(actions: Vec<String>) -> Option<bool> {
+    providers::entry_everyone(&strs(&actions))
+}
+
+/// For each row, the index of its group (`-1` when the query leaves it out);
+/// groups in the order they first appear. Subtitles and details empty for none.
+#[wasm_bindgen(js_name = providerEntryGroups)]
+pub fn provider_entry_groups(
+    titles: Vec<String>,
+    subtitles: Vec<String>,
+    details: Vec<String>,
+    query: &str,
+) -> Vec<i32> {
+    let rows: Vec<providers::EntryIn> = titles
+        .iter()
+        .zip(&subtitles)
+        .zip(&details)
+        .map(|((title, subtitle), detail)| providers::EntryIn {
+            title,
+            subtitle: (!subtitle.is_empty()).then_some(subtitle.as_str()),
+            detail: (!detail.is_empty()).then_some(detail.as_str()),
+            status: "",
+            actions: &[],
+            everyone: false,
+        })
+        .collect();
+    let mut group = vec![-1; rows.len()];
+    for (index, (_, members)) in providers::entry_groups(&rows, query)
+        .into_iter()
+        .enumerate()
+    {
+        for row in members {
+            group[row] = index as i32;
+        }
+    }
+    group
+}
+
+#[wasm_bindgen(js_name = providerReloadSummary)]
+pub fn provider_reload_summary(states: Vec<String>) -> String {
+    providers::reload_summary(&strs(&states))
+}

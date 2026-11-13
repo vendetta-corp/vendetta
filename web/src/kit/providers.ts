@@ -2,6 +2,7 @@
 // given, rendered from this data alone. Nothing here names a provider: labels,
 // icons, statuses, flows, actions, and offers all come from the wire, and what
 // this client does not know is skipped or shown plainly, never guessed.
+import * as kit from "./rust";
 import { arr, num, obj, str } from "./models";
 import type * as Wire from "./wire";
 
@@ -111,50 +112,37 @@ export function parseEntries(value: unknown): ProviderEntry[] {
   });
 }
 
-/** What a row's status reads; one this client does not know reads as its detail. */
-const ENTRY_STATUS: Record<string, string> = {
-  shared: "Shared",
-  off: "Off",
-  unavailable: "Unavailable",
-  own: "Theirs wins",
-};
-
-/** A row's status line and tone: a known status's words, or an unknown one's own detail (none without one). */
+/** A row's status line and tone: a known status's words, or an unknown one's own detail ("Unavailable" without one). */
 export function entryStatus(entry: ProviderEntry): { text?: string; tone: StatusTone; known: boolean } {
-  const known = ENTRY_STATUS[entry.status];
+  const known = kit.providerEntryStatus(entry.status);
   const tone: StatusTone = entry.status === "shared" ? "live" : "muted";
-  if (known) return { text: entry.everyone && entry.status === "shared" ? "Shared with everyone" : known, tone, known: true };
-  return { text: entry.detail, tone, known: false };
+  return known !== undefined ? { text: known, tone, known: true } : { text: kit.providerEntryDetail(entry.status, entry.detail ?? undefined), tone, known: false };
 }
 
 /** A row's switch: shown with `share`/`unshare` (or while shared with everyone), on when picked, locked while everyone has it. */
 export function entrySwitch(entry: ProviderEntry): { on: boolean; locked: boolean } | undefined {
-  const share = entry.actions.includes("share");
-  const unshare = entry.actions.includes("unshare");
-  if (!share && !unshare && !entry.everyone) return undefined;
-  return { on: entry.everyone === true || unshare, locked: entry.everyone === true };
+  const on = kit.providerEntrySwitch(entry.actions, entry.everyone === true);
+  return on === undefined ? undefined : { on, locked: entry.everyone === true };
 }
 
 /** "Share with everyone": on with `unshare_all`, off with `share_all`, none with neither. */
 export function entryEveryone(entry: ProviderEntry): { on: boolean } | undefined {
-  if (entry.actions.includes("unshare_all")) return { on: true };
-  if (entry.actions.includes("share_all")) return { on: false };
-  return undefined;
+  const on = kit.providerEntryEveryone(entry.actions);
+  return on === undefined ? undefined : { on };
 }
 
 /** Whether turning it on takes a reload to reach running conversations, as the row says. */
 export const needsReload = (entry: ProviderEntry): boolean => entry.reload === true;
 
-/** Rows grouped by `subtitle` in first-seen order, those matching `query` (title, detail, or group) only. */
+/** Rows grouped by `subtitle` in first-seen order, those matching `query` (title, detail, or group, ignoring case and diacritics) only. */
 export function entryGroups(entries: readonly ProviderEntry[], query = ""): { title: string; entries: ProviderEntry[] }[] {
-  const q = query.trim().toLowerCase();
-  const groups = new Map<string, ProviderEntry[]>();
-  for (const e of entries) {
-    const title = e.subtitle ?? "";
-    if (q && ![e.title, e.detail ?? "", title].some((t) => t.toLowerCase().includes(q))) continue;
-    groups.set(title, [...(groups.get(title) ?? []), e]);
-  }
-  return [...groups].map(([title, entries]) => ({ title, entries }));
+  const of = kit.providerEntryGroups(entries.map((e) => e.title), entries.map((e) => e.subtitle ?? ""), entries.map((e) => e.detail ?? ""), query);
+  const groups: { title: string; entries: ProviderEntry[] }[] = [];
+  entries.forEach((entry, i) => {
+    if (of[i] < 0) return;
+    (groups[of[i]] ??= { title: entry.subtitle ?? "", entries: [] }).entries.push(entry);
+  });
+  return groups;
 }
 
 /** Rows past this many get a search box. */
@@ -165,25 +153,7 @@ export function reloadSummary(value: unknown): string {
   const v = obj(value);
   // A share with `reload` answers per person (`reloads`); `reload` answers one.
   const answers = Array.isArray(v.reloads) ? arr(v.reloads).map(obj) : [v];
-  const counts = new Map<string, number>();
-  let failed = 0;
-  for (const a of answers) {
-    if (str(a.error)) failed += 1;
-    for (const s of arr(a.sessions)) {
-      const state = str(obj(s).state) ?? "unknown";
-      counts.set(state, (counts.get(state) ?? 0) + 1);
-    }
-  }
-  const words: Record<string, (n: number) => string> = {
-    reloaded: (n) => `${n} reloaded`,
-    pending: (n) => `${n} ${n === 1 ? "reloads" : "reload"} when idle`,
-    by_hand: (n) => `${n} started by hand, told to restart`,
-    uncertain: (n) => `${n} uncertain`,
-    failed: (n) => `${n} failed`,
-  };
-  const parts = [...counts].map(([state, n]) => (words[state] ?? ((m: number) => `${m} ${state.replace(/_/g, " ")}`))(n));
-  if (failed) parts.push(failed === 1 ? "1 person not reached" : `${failed} people not reached`);
-  return parts.length ? parts.join(" · ") : "No running conversation needed a reload";
+  return kit.providerReloadSummary(answers.flatMap((a) => arr(a.sessions).map((s) => str(obj(s).state) ?? "")));
 }
 
 /** A list of providers, each id once, in the worker's order. */
@@ -204,26 +174,10 @@ export function parseProviders(value: unknown): Wire.Providers | undefined {
   return { version: num(v.version) ?? 1, providers: parseProviderList(v.providers) };
 }
 
-const KNOWN_STATUS: Record<string, string> = {
-  not_connected: "Not connected",
-  connecting: "Connecting",
-  connected: "Connected",
-  error: "Something went wrong",
-  shared: "Shared with you",
-  off: "Off",
-  unavailable: "Unavailable",
-};
-
 /** What a provider's row says of it: its status, its account, and the provider's own words. */
 export function statusLine(provider: Provider): string {
   const { status, account, detail } = provider.state;
-  if (status === "connected") {
-    const base = account ? `Connected as ${account}` : "Connected";
-    return detail ? `${base} · ${detail}` : base;
-  }
-  if (status === "not_connected" || status === "connecting") return detail ? `${KNOWN_STATUS[status]} · ${detail}` : KNOWN_STATUS[status];
-  // The rest say it in their own words when they have them.
-  return detail ?? KNOWN_STATUS[status] ?? "Unavailable";
+  return kit.providerStatusLine(status, account ?? undefined, detail ?? undefined);
 }
 
 export type StatusTone = "live" | "alarm" | "muted";
@@ -237,17 +191,13 @@ export function statusTone(provider: Provider): StatusTone {
 
 /** A person's own provider on the admin's People screen: "Name: connected as account". */
 export function ownLine(provider: Provider): string {
-  const { status, account } = provider.state;
-  const known = KNOWN_STATUS[status];
-  if (status === "connected") return `${provider.name}: ${account ? `connected as ${account}` : "connected"}`;
-  const text = known && status !== "error" ? known.toLowerCase() : provider.state.detail ?? known?.toLowerCase() ?? "unavailable";
-  return `${provider.name}: ${text}`;
+  const { status, account, detail } = provider.state;
+  return kit.providerPersonLine(provider.name, status, account ?? undefined, detail ?? undefined);
 }
 
-/** The buttons a provider shows now: its known actions this client has a button for; a given provider has none. */
+/** The buttons beside a provider: connect, disconnect, and cancel, a flow shown carrying its own Cancel; the admin's have none. */
 export function buttons(provider: Provider): ButtonAction[] {
-  if (provider.origin !== "own") return [];
-  return BUTTON_ACTIONS.filter((a) => provider.actions.includes(a));
+  return kit.providerButtons(provider.origin, provider.actions, flowOf(provider) !== undefined) as ButtonAction[];
 }
 
 /** How to connect while `connecting`, as the iOS Kit's `ProviderFlow`. A known kind missing
@@ -272,50 +222,45 @@ export function webUrl(text: string | undefined): URL | undefined {
 }
 
 export function connectFlow(flow: ProviderFlow): ConnectFlow {
-  const url = webUrl(flow.url);
-  const expires = flow.expires_ms !== undefined ? { expiresMs: flow.expires_ms } : {};
-  switch (flow.kind) {
+  const [kind, code, url, label, placeholder, help] = kit.providerFlow(flow.kind, flow.code ?? undefined, flow.url ?? undefined, flow.label ?? undefined, flow.placeholder ?? undefined, flow.help_url ?? undefined);
+  const expires = flow.expires_ms != null ? { expiresMs: flow.expires_ms } : {};
+  const link = webUrl(url);
+  const helpUrl = webUrl(help);
+  switch (kind) {
     case "device_code":
-      return flow.code && url ? { kind: "device_code", code: flow.code, url, ...expires } : { kind: "unknown" };
+      return link ? { kind, code, url: link, ...expires } : { kind: "unknown" };
     case "open_url":
-      return url ? { kind: "open_url", url, ...expires } : { kind: "unknown" };
-    case "secret": {
-      const help = webUrl(flow.help_url);
-      return { kind: "secret", label: flow.label || "Secret", ...(flow.placeholder ? { placeholder: flow.placeholder } : {}), ...(help ? { helpUrl: help } : {}) };
-    }
+      return link ? { kind, url: link, ...expires } : { kind: "unknown" };
+    case "secret":
+      return { kind, label, ...(placeholder ? { placeholder } : {}), ...(helpUrl ? { helpUrl } : {}) };
     default:
       return { kind: "unknown" };
   }
 }
 
-/** The flow to walk through while connecting: only one's own provider, only while connecting. */
+/** The flow to walk through while connecting. */
 export function flowOf(provider: Provider): ConnectFlow | undefined {
   const flow = provider.state.flow;
-  if (provider.state.status !== "connecting" || !flow || provider.origin !== "own") return undefined;
+  if (provider.state.status !== "connecting" || !flow) return undefined;
   return connectFlow(flow);
 }
 
 /** "Expires in 9 min" from now; "Expired" once past; nothing without an expiry. */
 export function expiry(flow: ConnectFlow, now = Date.now()): string | undefined {
   const ms = flow.kind === "device_code" || flow.kind === "open_url" ? flow.expiresMs : undefined;
-  if (ms === undefined) return undefined;
-  const seconds = ms / 1000 - now / 1000;
-  if (seconds <= 0) return "Expired";
-  if (seconds < 60) return `Expires in ${Math.ceil(seconds)} s`;
-  return `Expires in ${Math.ceil(seconds / 60)} min`;
+  return kit.providerExpiry(ms, now);
 }
 
 /** Whether the admin's switch shows for it, and where: on when it is shared. */
 export function isSwitch(provider: Provider): boolean {
-  return provider.actions.includes("share") || provider.actions.includes("unshare");
+  return kit.providerSwitchOn(provider.actions, provider.state.status) !== undefined;
 }
 
-/** One New project entry per connected provider that offers a project source. */
+/** One New project entry per connected provider that offers a project source: its label, else the provider's name. */
 export function projectSources(providers: readonly Provider[]): { provider: string; label: string }[] {
   return providers.flatMap((p) => {
-    if (p.origin !== "own" || p.state.status !== "connected") return [];
-    const offer = p.offers.find((o) => o.kind === "project_source");
-    return offer?.label ? [{ provider: p.id, label: offer.label }] : [];
+    const label = kit.providerProjectSource(p.state.status, p.name, p.offers.map((o) => o.kind), p.offers.map((o) => o.label ?? ""));
+    return label === undefined ? [] : [{ provider: p.id, label }];
   });
 }
 

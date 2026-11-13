@@ -64,39 +64,9 @@ pub fn conversation_key(
     }
 }
 
-/// The machine name what a person typed becomes: lowercase ASCII letters,
-/// digits, '_', '.', and '-' kept; every run of anything else, spaces
-/// included, one '-'; trimmed of separators at either end; at most 63 bytes.
-/// `None` when nothing usable is left. Clients preview it with the same
-/// folding (`fixtures/machine-names.json`).
-pub fn machine_name(typed: &str) -> Option<String> {
-    let mut folded = String::new();
-    for c in typed.chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-') {
-            folded.push(c);
-        } else if !folded.ends_with('-') {
-            folded.push('-');
-        }
-    }
-    let separator = |c: char| matches!(c, '_' | '.' | '-');
-    let mut name = folded.trim_matches(separator).to_owned();
-    name.truncate(63);
-    let name = name.trim_end_matches(separator).to_owned();
-    valid_machine_name(&name).then_some(name)
-}
-
-/// Whether `name` can name a project machine: what a container name allows,
-/// lowercase, at most 63 bytes.
-pub fn valid_machine_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 63
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'.' | b'-')
-        })
-}
+/// A typed project name folded to a machine name, as clients preview it;
+/// the shared kit holds the rules (`fixtures/machine-names.json`).
+pub use muxscope_kit::names::{machine_name, valid_machine_name, valid_person_name};
 
 /// A key naming one of a machine's own process or conversation keys, which
 /// the host wraps around every key that machine reports. `None` for an
@@ -114,18 +84,6 @@ pub fn machine_identity(key: &str) -> Option<(&str, &str)> {
 
 fn inner_key(key: &str) -> bool {
     process_identity(key).is_some() || serialized_parts::<2>(key, "conversation").is_some()
-}
-
-/// Whether `name` can name a person: an instance's Linux user name, or the
-/// admin's, as `muxscope instance` allows them.
-pub fn valid_person_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 32
-        && bytes[0].is_ascii_lowercase()
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-        })
 }
 
 /// A key naming one of another person's keys, which a worker wraps around

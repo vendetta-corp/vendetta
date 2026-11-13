@@ -1,0 +1,182 @@
+{
+  "clones": [
+    {
+      "name": "groceries",
+      "url": "https://host/me/groceries.git"
+    },
+    {
+      "name": "groceries",
+      "url": "https://host/me/groceries/"
+    },
+    {
+      "name": "site",
+      "url": "git@host:me/site.git"
+    },
+    {
+      "name": "plain",
+      "url": "  plain  "
+    },
+    {
+      "name": "",
+      "url": ""
+    },
+    {
+      "name": "",
+      "url": ".git"
+    },
+    {
+      "name": "host",
+      "url": "https://host/"
+    },
+    {
+      "name": "repo",
+      "url": "host:repo"
+    }
+  ],
+  "display_names": [
+    {
+      "name": "",
+      "problem": "Give a name."
+    },
+    {
+      "name": "   ",
+      "problem": "Give a name."
+    },
+    {
+      "name": "Ana",
+      "problem": null
+    },
+    {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "problem": null
+    },
+    {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "problem": "At most 40 characters."
+    },
+    {
+      "name": "Quote\"d",
+      "problem": "No quotes or line breaks."
+    },
+    {
+      "name": "Line\nbreak",
+      "problem": "No quotes or line breaks."
+    },
+    {
+      "name": "Tab\there",
+      "problem": "No quotes or line breaks."
+    },
+    {
+      "name": "  Spaced  ",
+      "problem": null
+    },
+    {
+      "name": "éééééééééééééééééééééééééééééééééééééééé",
+      "problem": null
+    }
+  ],
+  "instance_names": [
+    {
+      "name": "",
+      "problem": "Give a name."
+    },
+    {
+      "name": "ana",
+      "problem": null
+    },
+    {
+      "name": "Ana",
+      "problem": "Start with a lowercase letter."
+    },
+    {
+      "name": "1ana",
+      "problem": "Start with a lowercase letter."
+    },
+    {
+      "name": "ana-b_c2",
+      "problem": null
+    },
+    {
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "problem": "At most 31 characters."
+    },
+    {
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "problem": "At most 31 characters."
+    },
+    {
+      "name": "ana.b",
+      "problem": "Lowercase letters, digits, dashes, and underscores."
+    },
+    {
+      "name": "анна",
+      "problem": "Start with a lowercase letter."
+    },
+    {
+      "name": "ana b",
+      "problem": "Lowercase letters, digits, dashes, and underscores."
+    },
+    {
+      "name": "root",
+      "problem": "root is the computer's own."
+    },
+    {
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "problem": null
+    }
+  ],
+  "shared": [
+    {
+      "label": null,
+      "names": []
+    },
+    {
+      "label": "Shared with Ana",
+      "names": [
+        "Ana"
+      ]
+    },
+    {
+      "label": "Shared with Ana and Bo",
+      "names": [
+        "Ana",
+        "Bo"
+      ]
+    },
+    {
+      "label": "Shared with Ana and Bo",
+      "names": [
+        "Ana",
+        "Bo",
+        "Ana"
+      ]
+    },
+    {
+      "label": "Shared with Ana, Bo, and Cy",
+      "names": [
+        "Ana",
+        "Bo",
+        "Cy"
+      ]
+    },
+    {
+      "label": "Shared with Ana, Bo, and 2 others",
+      "names": [
+        "Ana",
+        "Bo",
+        "Cy",
+        "Di"
+      ]
+    },
+    {
+      "label": "Shared with Ana, Bo, and 3 others",
+      "names": [
+        "Ana",
+        "Bo",
+        "Cy",
+        "Di",
+        "Ed"
+      ]
+    }
+  ]
+}

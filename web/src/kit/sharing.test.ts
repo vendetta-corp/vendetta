@@ -91,7 +91,7 @@ describe("shared chats", () => {
     expect(sharedWith(undefined)).toBeUndefined();
     expect(sharedWith([{ id: "a", name: "Ana" }])).toBe("Shared with Ana");
     expect(sharedWith([{ id: "a", name: "Ana" }, { id: "b", name: "Ana" }, { id: "c", name: "Ben" }])).toBe("Shared with Ana and Ben");
-    expect(sharedWith(["Ana", "Ben", "Cy"].map((name, i) => ({ id: String(i), name })))).toBe("Shared with Ana and 2 others");
+    expect(sharedWith(["Ana", "Ben", "Cy"].map((name, i) => ({ id: String(i), name })))).toBe("Shared with Ana, Ben, and Cy");
   });
 
   test("a person's prompt is a card labelled with their name", () => {
