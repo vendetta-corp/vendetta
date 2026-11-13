@@ -274,7 +274,9 @@ pub fn serve(
     let (activate, activations) = std::sync::mpsc::channel();
     let (clicks, failed): (Clicks, Receiver<(usize, String)>) = open::clicks(move |pane| {
         let pids = agent(pane)?;
-        let _ = activate.send(pids);
+        if !pids.is_empty() {
+            let _ = activate.send(pids);
+        }
         Ok(())
     })?;
     let settings = Output::Settings {

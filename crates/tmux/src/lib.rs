@@ -7,9 +7,11 @@ use muxscope_protocol::process::process_start;
 use std::{
     borrow::Cow,
     collections::HashMap,
+    io::Read,
     path::PathBuf,
-    process::Command,
-    sync::{LazyLock, Mutex, PoisonError},
+    process::{Command, Output, Stdio},
+    sync::{LazyLock, Mutex, PoisonError, mpsc},
+    time::{Duration, Instant},
 };
 
 mod backend;
@@ -24,6 +26,51 @@ pub use muxscope_host::{
     LaunchDestination, LaunchReceipt, Pane, Root, Screen, Session, TerminalRef, is_shell,
     server_namespace, server_parts, validate_session,
 };
+
+/// The longest a tmux command may take before it is killed; a server that
+/// does not answer by then is wedged.
+pub const CALL: Duration = Duration::from_secs(10);
+
+/// What `command` printed, with no input; past `limit` it is killed.
+fn bounded(mut command: Command, limit: Duration) -> Result<Output> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("Could not run tmux")?;
+    let (stdout, stderr) = (
+        child.stdout.take().context("No tmux output")?,
+        child.stderr.take().context("No tmux errors")?,
+    );
+    // Both pipes close when tmux exits; the readers say so.
+    let (done, finished) = mpsc::channel();
+    let reader = |mut pipe: Box<dyn Read + Send>, done: mpsc::Sender<()>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = pipe.read_to_end(&mut text);
+            let _ = done.send(());
+            text
+        })
+    };
+    let out = reader(Box::new(stdout), done.clone());
+    let err = reader(Box::new(stderr), done);
+    let deadline = Instant::now() + limit;
+    for _ in 0..2 {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if finished.recv_timeout(left).is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("tmux did not answer within {} seconds", limit.as_secs());
+        }
+    }
+    let status = child.wait()?;
+    Ok(Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
+}
 
 /// A window's name as a format, its tabs spaces: tmux 3.5 lets a new
 /// window's name hold them, and fields are tab-separated.
@@ -188,8 +235,27 @@ impl Tmux {
         cmd
     }
 
+    /// The server at exactly `socket`, as the worker names it to its plugins.
+    pub fn exact(socket: impl Into<PathBuf>) -> Self {
+        Self {
+            socket: socket.into(),
+        }
+    }
+
+    /// Run one command queue, killed if tmux has not answered within [`CALL`].
     pub fn call(&self, args: &[&str]) -> Result<String> {
-        let output = self.command().args(args).output()?;
+        self.call_within(args, Some(CALL))
+    }
+
+    /// Run one command queue, waiting `limit` at most; `None` waits for as long
+    /// as the command runs, as a popup does until the owner closes it.
+    fn call_within(&self, args: &[&str], limit: Option<Duration>) -> Result<String> {
+        let mut command = self.command();
+        command.args(args);
+        let output = match limit {
+            Some(limit) => bounded(command, limit)?,
+            None => command.stdin(Stdio::null()).output()?,
+        };
         if !output.status.success() {
             bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
         }
@@ -674,7 +740,7 @@ impl Tmux {
             "--",
         ];
         args.extend_from_slice(command);
-        self.call(&args)?;
+        self.call_within(&args, None)?;
         Ok(())
     }
 
@@ -931,6 +997,23 @@ fn parse_pane_fields<A>(p: &[&str]) -> Result<Pane<A>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_that_does_not_answer_is_killed() {
+        let mut echo = Command::new("sh");
+        echo.args(["-c", "printf out; printf err >&2"]);
+        let output = bounded(echo, Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            (&output.stdout[..], &output.stderr[..]),
+            (&b"out"[..], &b"err"[..])
+        );
+        let started = Instant::now();
+        let mut sleep = Command::new("sleep");
+        sleep.arg("30");
+        let error = bounded(sleep, Duration::from_millis(200)).unwrap_err();
+        assert!(error.to_string().contains("did not answer"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn client_viewers_track_native_window_zoom_and_input_without_session_wide_exclusion() {

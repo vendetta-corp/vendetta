@@ -2,15 +2,16 @@
 //! a client of the worker's tmux server switches that client to the agent's
 //! pane, through `muxscope agent-focus`, and takes focus.
 use anyhow::{Context, Result, ensure};
+use muxscope_tmux::Tmux;
+use muxscope_ui_common::desktop::descendant;
 use muxscope_ui_common::hyprland;
-use muxscope_ui_common::{desktop::descendant, tmux::Tmux};
 use std::{path::Path, process::Command};
 
 pub fn open(socket: &Path, pane: &str) -> Result<()> {
     let mut windows: Vec<hyprland::Window> = hyprland::query("clients")?;
     windows.retain(|window| window.pid > 0 && window.focus_history >= 0);
     windows.sort_by_key(|window| window.focus_history);
-    let listed = Tmux::new(socket)
+    let listed = Tmux::exact(socket)
         .call(&["list-clients", "-F", "#{client_pid}\t#{client_name}"])
         .unwrap_or_default();
     let clients: Vec<(u32, &str)> = listed
@@ -21,7 +22,7 @@ pub fn open(socket: &Path, pane: &str) -> Result<()> {
         })
         .collect();
     // A pane no tmux client can show is its own terminal's to bring forward.
-    if !pane[1..].bytes().all(|byte| byte.is_ascii_digit()) {
+    if !crate::open::tmux_pane(pane) {
         return crate::open::agent_anywhere(socket, pane);
     }
     let (window, client) = windows

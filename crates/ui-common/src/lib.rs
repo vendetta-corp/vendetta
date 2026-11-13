@@ -12,5 +12,4 @@ pub mod rank;
 pub mod runtime;
 pub mod safe_file;
 pub mod team;
-pub mod tmux;
 pub mod visibility;

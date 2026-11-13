@@ -1,4 +1,7 @@
-//! Hyprland's request socket, for the desktop this process runs on.
+//! Hyprland's request socket, for the desktop this process runs on or one
+//! named by its [`Connection`]: the one Hyprland client, bounded in time and
+//! size, with no `hyprctl` to run.
+use crate::desktop::Connection;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
@@ -19,10 +22,7 @@ static INSTANCE: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// runs, else the one serving this Wayland display, else the only one. A
 /// compositor restart leaves long-lived services with an old signature.
 fn resolve() -> Result<PathBuf> {
-    let hypr = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .context("XDG_RUNTIME_DIR is not set")?
-        .join("hypr");
+    let hypr = instances()?;
     let socket = |instance: &PathBuf| instance.join(".socket.sock");
     if let Some(signature) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
         let named = hypr.join(signature);
@@ -52,6 +52,37 @@ fn resolve() -> Result<PathBuf> {
         [] => bail!("No running Hyprland desktop found"),
         _ => bail!("Several Hyprland desktops are running; set HYPRLAND_INSTANCE_SIGNATURE"),
     }
+}
+
+/// Where Hyprland keeps its instances.
+fn instances() -> Result<PathBuf> {
+    Ok(std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .context("XDG_RUNTIME_DIR is not set")?
+        .join("hypr"))
+}
+
+/// The live desktop, as [`resolve`] finds it, to hand to programs started for it.
+pub fn connection() -> Result<Connection> {
+    let socket = resolve()?;
+    let instance = socket
+        .parent()
+        .context("Hyprland's socket has no instance")?;
+    let lock = fs::read_to_string(instance.join("hyprland.lock"))
+        .context("Hyprland's lock file is unreadable")?;
+    let wl_socket = lock
+        .lines()
+        .nth(1)
+        .filter(|display| !display.is_empty() && !display.contains('/'))
+        .context("Hyprland's lock file names no Wayland display")?;
+    Ok(Connection {
+        instance: instance
+            .file_name()
+            .context("Hyprland's instance has no name")?
+            .to_string_lossy()
+            .into_owned(),
+        wl_socket: wl_socket.to_owned(),
+    })
 }
 
 /// The live desktop's Wayland socket, from the display its lock file names,
@@ -92,7 +123,10 @@ fn connect() -> Result<UnixStream> {
 
 /// One request, such as `j/monitors`, and Hyprland's whole reply.
 pub fn request(command: &str) -> Result<Vec<u8>> {
-    let mut stream = connect()?;
+    exchange(connect()?, command)
+}
+
+fn exchange(mut stream: UnixStream, command: &str) -> Result<Vec<u8>> {
     stream.set_read_timeout(Some(IO_TIME))?;
     stream.set_write_timeout(Some(IO_TIME))?;
     stream.write_all(command.as_bytes())?;
@@ -110,6 +144,21 @@ pub fn query<T: DeserializeOwned>(what: &str) -> Result<T> {
         .with_context(|| format!("Hyprland returned invalid {what}"))
 }
 
+/// [`query`] on the desktop `connection` names.
+pub fn query_at<T: DeserializeOwned>(connection: &Connection, what: &str) -> Result<T> {
+    ensure!(
+        !connection.instance.is_empty()
+            && !connection.instance.contains('/')
+            && connection.instance != ".."
+            && connection.instance != ".",
+        "Invalid Hyprland instance"
+    );
+    let path = instances()?.join(&connection.instance).join(".socket.sock");
+    let stream = UnixStream::connect(&path).context("Hyprland's socket is unavailable")?;
+    serde_json::from_slice(&exchange(stream, &format!("j/{what}"))?)
+        .with_context(|| format!("Hyprland returned invalid {what}"))
+}
+
 /// Run one dispatcher expression, such as `hl.dsp.focus({ ... })`.
 pub fn dispatch(expression: &str) -> Result<()> {
     let reply = request(&format!("dispatch {expression}"))?;
@@ -123,6 +172,8 @@ pub fn dispatch(expression: &str) -> Result<()> {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Monitor {
+    #[serde(default)]
+    pub id: i32,
     pub name: String,
     #[serde(default)]
     pub x: i32,
@@ -139,20 +190,28 @@ pub struct Monitor {
     /// Room other surfaces reserve: left, top, right, bottom.
     #[serde(default)]
     pub reserved: [i32; 4],
+    /// Odd turns it a quarter, swapping width and height.
+    #[serde(default)]
+    pub transform: u8,
 }
 
 fn one() -> f64 {
     1.0
 }
 
-#[derive(Clone, Debug, Deserialize)]
+/// A window; `activewindow` with none focused answers with every field missing.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Window {
     pub address: String,
-    #[serde(default)]
     pub pid: i64,
     /// 0 is the focused window, then older focus; -1 never had it.
-    #[serde(default, rename = "focusHistoryID")]
+    #[serde(rename = "focusHistoryID")]
     pub focus_history: i64,
+    pub at: [i32; 2],
+    pub size: [i32; 2],
+    pub monitor: i32,
+    pub hidden: bool,
 }
 
 /// A window address safe to name in a dispatcher expression.
@@ -173,6 +232,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(monitors[0].reserved[1], 36);
+        let none: Window = serde_json::from_str("{}").unwrap();
+        assert_eq!((none.pid, none.hidden), (0, false));
+        let window: Window = serde_json::from_str(
+            r#"{"address":"0x1","pid":42,"at":[10,20],"size":[800,600],"monitor":1,"hidden":false,"focusHistoryID":0}"#,
+        )
+        .unwrap();
+        assert_eq!((window.pid, window.at, window.monitor), (42, [10, 20], 1));
         assert!(valid_address("0x55ad39459e30"));
         assert!(!valid_address("0x1\" }) os.execute(\"x\")"));
         assert!(!valid_address("55ad"));

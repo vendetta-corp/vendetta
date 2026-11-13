@@ -7,11 +7,11 @@ use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use config::Loaded;
 use muxscope_protocol::AgentInfo;
+use muxscope_tmux::Tmux;
 use muxscope_ui_common::{
     desktop::{self as hyprland, Connection},
     plugin::{Feed, terminating, watch_termination},
     runtime::runtime_file,
-    tmux::Tmux,
 };
 use std::{
     fs::{self, File},
@@ -176,7 +176,7 @@ fn serve(explicit: Option<&Path>) -> Result<()> {
     muxscope_protocol::exit_on_panic();
     watch_termination()?;
     let mut loaded = config::load(explicit)?;
-    let tmux = Tmux::new(&loaded.socket);
+    let tmux = Tmux::exact(&loaded.socket);
     let mut feed = Feed::connect("hud-kitty")?;
     feed.client().call(
         "set_actions",

@@ -2,10 +2,11 @@
 //! its lifecycle.
 use crate::config::Hud;
 use anyhow::{Context, Result};
+use muxscope_tmux::Tmux;
 use muxscope_ui_common::{
-    desktop::{Connection, Monitor, Window, descendant, query},
+    desktop::{Connection, descendant},
+    hyprland::{Monitor, Window, query_at},
     process::process_start,
-    tmux::Tmux,
 };
 use std::{
     fs,
@@ -103,8 +104,11 @@ fn desired(
     if rows == 0 {
         return Ok(None);
     }
-    let window: Window = query(Some(connection), &["-j", "activewindow"])?;
-    if window.pid == 0 || window.hidden {
+    let window: Window = query_at(connection, "activewindow")?;
+    let Some(pid) = u32::try_from(window.pid).ok().filter(|pid| *pid > 0) else {
+        return Ok(None);
+    };
+    if window.hidden {
         return Ok(None);
     }
     let clients = tmux.call(&[
@@ -119,7 +123,7 @@ fn desired(
             f.len() == 5
                 && f[1].parse::<u16>().unwrap_or(0) >= config.min_width
                 && f[2].parse::<u16>().unwrap_or(0) >= config.min_height
-                && descendant(f[0].parse().unwrap_or(0), window.pid)
+                && descendant(f[0].parse().unwrap_or(0), pid)
         })
         .map(|f| (f[3], f[4], f[2].parse::<u16>().unwrap_or(1)))
         .collect();
@@ -136,10 +140,7 @@ fn desired(
         .as_ref()
         .is_none_or(|(updated, _)| updated.elapsed() >= Duration::from_secs(1))
     {
-        *monitors = Some((
-            Instant::now(),
-            query(Some(connection), &["-j", "monitors"])?,
-        ));
+        *monitors = Some((Instant::now(), query_at(connection, "monitors")?));
     }
     let monitors = &monitors.as_ref().expect("monitor cache initialized").1;
     Ok(monitors
@@ -400,13 +401,15 @@ mod tests {
             height: 2160,
             scale: 1.25,
             transform: 0,
+            focused: true,
+            reserved: [0; 4],
         };
         let window = Window {
             pid: 1,
             at: [2600, 200],
             size: [1600, 1000],
             monitor: 1,
-            hidden: false,
+            ..Window::default()
         };
         let config = Hud::default();
         let rect = geometry(&window, &monitor, &config, 3, 40).unwrap();
