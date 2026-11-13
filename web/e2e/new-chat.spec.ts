@@ -47,9 +47,16 @@ for (const size of [
       // Focused, ready to type.
       await expect(field).toBeFocused();
       const send = screen(page).getByRole("button", { name: /^Start in / });
-      // Nothing typed: the mic, as in a chat's composer.
+      // Nothing typed: the mic, as in a chat's composer, and To Master beside it, waiting for text.
       await expect(send).toHaveCount(0);
-      await expect(screen(page).getByRole("button", { name: "Record a voice message" })).toBeVisible();
+      const mic = screen(page).getByRole("button", { name: "Record a voice message" });
+      await expect(mic).toBeVisible();
+      const toMaster = screen(page).getByRole("button", { name: "To Master" });
+      await expect(toMaster).toBeVisible();
+      await expect(toMaster).toBeDisabled();
+      const [m, b] = [(await mic.boundingBox())!, (await toMaster.boundingBox())!];
+      expect(Math.abs(m.y + m.height / 2 - (b.y + b.height / 2))).toBeLessThan(2);
+      expect(b.x + b.width).toBeLessThanOrEqual(m.x);
       await shot(page, `new-chat-empty-${size.name}`);
       // The project dropdown: the first project without conversations; another is picked from its list.
       const projectButton = screen(page).getByRole("button", { name: /^Project: / });
@@ -71,6 +78,7 @@ for (const size of [
       await page.keyboard.press("Control+b");
       await field.pressSequentially(" issues");
       await expect(field.locator("b, strong")).toHaveText("open");
+      await expect(toMaster).toBeEnabled();
       // The chips show what it runs on.
       await expect(screen(page).getByRole("group", { name: "Agent" }).getByRole("button")).toHaveText([/Claude/, /Default model · default effort/, /Agent/]);
       await shot(page, `new-chat-typed-${size.name}`);
@@ -90,7 +98,8 @@ for (const size of [
     });
 
     test(`To Master sends the text to the Master's chat and opens it (${size.name})`, async ({ page }) => {
-      await open(page);
+      // An older, exited Master chat listed first: the text goes to the current one.
+      await open(page, "", ["/old-master"]);
       await newChat(page, size.name === "phone");
       const field = screen(page).getByRole("textbox", { name: "First message" });
       await field.fill("Remind me what is due this week");
@@ -99,6 +108,7 @@ for (const size of [
       const chat = page.getByRole("main", { name: "Master" });
       await expect(chat.locator(".bubble--owner").last()).toHaveText("Remind me what is due this week");
       expect(await launches()).toEqual([]);
+      await expect(page).toHaveURL(/#\/topic\/master$/);
     });
   });
 }
@@ -117,6 +127,8 @@ test("opened from a project, it starts there; a manager takes the text as its re
   await screen(page).getByRole("button", { name: "Type: Agent" }).click();
   await page.getByRole("menuitemradio", { name: /Manager/ }).click();
   await expect(screen(page).getByRole("textbox", { name: "Request" })).toBeVisible();
+  // A manager's request starts a manager: To Master is for an agent's message.
+  await expect(screen(page).getByRole("button", { name: "To Master" })).toHaveCount(0);
   // Its model and effort, and its team's, in the existing pickers.
   await screen(page).getByRole("button", { name: /^Model and effort/ }).click();
   await expect(page.getByRole("dialog", { name: "Model and effort" }).getByRole("radiogroup", { name: "Team model" })).toBeVisible();
@@ -149,7 +161,7 @@ test("photos and files go with an agent's first message, an admin's project too;
   await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
   await expect(screen(page).getByRole("button", { name: "Attach" })).toHaveCount(0);
   await expect(screen(page).getByRole("button", { name: "Start in muxscope" })).toBeDisabled();
-  await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager’s request is text alone: send attachments To Master, or remove them.");
+  await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager’s request is text alone: remove the attachments, or start an Agent.");
   await shot(page, "new-chat-manager-attachments");
   // An agent takes them, in the one create request.
   await screen(page).getByRole("button", { name: "Type: Manager" }).click();

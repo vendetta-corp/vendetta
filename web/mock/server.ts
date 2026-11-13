@@ -165,6 +165,14 @@ Bun.serve({
       if (file) file.hash = url.searchParams.get("hash") ?? `${file.hash}+`;
       return new Response(file ? "ok" : "unknown folder", { status: file ? 200 : 404 });
     }
+    if (url.pathname === "/old-master") {
+      // An older Master chat whose agent exited, its ID first in order.
+      const current = topics.master;
+      delete topics.master;
+      topics.m0 = { id: "m0", title: "Master", state: "exited", master: true, read: "0", created_ms: Date.now() - 900 * 60_000 };
+      topics.master = current;
+      return new Response("added");
+    }
     if (url.pathname === "/topics") {
       // More agents in one project, as if started elsewhere.
       const group = url.searchParams.get("group") ?? "g-shop";
