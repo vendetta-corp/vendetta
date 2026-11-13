@@ -4,7 +4,13 @@
 //! nothing about agents; a pane carries whatever its caller places in it.
 use anyhow::{Context, Result, bail, ensure};
 use muxscope_protocol::process::process_start;
-use std::{borrow::Cow, path::PathBuf, process::Command};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    path::PathBuf,
+    process::Command,
+    sync::{LazyLock, Mutex, PoisonError},
+};
 
 mod backend;
 pub mod input;
@@ -22,6 +28,12 @@ pub use muxscope_host::{
 /// A window's name as a format, its tabs spaces: tmux 3.5 lets a new
 /// window's name hold them, and fields are tab-separated.
 pub const WINDOW_NAME: &str = "s/\t/ /:window_name";
+
+/// Each socket's server identity, with the PID and start of the process it
+/// names, so asking again while that process serves needs no tmux launch.
+type Serving = (u32, String);
+static IDENTITIES: LazyLock<Mutex<HashMap<PathBuf, (Serving, String)>>> =
+    LazyLock::new(Mutex::default);
 
 #[derive(Clone)]
 pub struct Tmux {
@@ -82,31 +94,58 @@ impl Tmux {
     }
 
     pub fn server_key(&self) -> Result<String> {
-        if self.server_running()? {
-            let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
-            let key = server_identity(raw.trim());
-            ensure!(server_parts(&key).is_some(), "Missing server lifetime");
-            Ok(key)
-        } else {
-            Ok(canonical_socket(&self.socket)?
+        let Some(stream) = self.connect()? else {
+            return Ok(canonical_socket(&self.socket)?
                 .to_str()
                 .context("Non-UTF8 socket")?
-                .to_owned())
+                .to_owned());
+        };
+        // The process listening on the socket is the server. While that same
+        // process, by PID and start, serves it, the identity it printed stands.
+        let serving = muxscope_protocol::process::peer(&stream)
+            .ok()
+            .map(|(pid, _)| (pid, process_start(pid)))
+            .filter(|(_, start)| !start.is_empty());
+        drop(stream);
+        let known = || IDENTITIES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(serving) = &serving
+            && let Some((held, key)) = known().get(&self.socket)
+            && held == serving
+        {
+            return Ok(key.clone());
         }
+        let raw = self.call(&["display-message", "-p", "#{socket_path},#{pid}"])?;
+        let key = server_identity(raw.trim());
+        let parts = server_parts(&key).context("Missing server lifetime")?;
+        let mut known = known();
+        match serving {
+            Some(serving) if serving.0 == parts.1 && serving.1 == parts.2 => {
+                known.insert(self.socket.clone(), (serving, key.clone()));
+            }
+            _ => {
+                known.remove(&self.socket);
+            }
+        }
+        Ok(key)
     }
 
     /// tmux leaves its socket inode behind after a clean server shutdown.
     /// Only a missing/refused connection establishes absence; other errors fail closed.
     pub fn server_running(&self) -> Result<bool> {
+        Ok(self.connect()?.is_some())
+    }
+
+    /// A connection to the server, or `None` when none listens.
+    fn connect(&self) -> Result<Option<std::os::unix::net::UnixStream>> {
         match std::os::unix::net::UnixStream::connect(&self.socket) {
-            Ok(_) => Ok(true),
+            Ok(stream) => Ok(Some(stream)),
             Err(error)
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
                 ) =>
             {
-                Ok(false)
+                Ok(None)
             }
             Err(error) => Err(error).context("Cannot establish tmux server availability"),
         }
@@ -1040,6 +1079,52 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].name, "work");
         assert_eq!(std::path::Path::new(&sessions[0].cwd), cwd);
+    }
+
+    #[test]
+    fn a_server_keeps_its_identity_and_a_new_one_at_the_socket_gets_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("owned.sock"),
+        };
+        let start = || {
+            let started = tmux
+                .command()
+                .args([
+                    "-f",
+                    "/dev/null",
+                    "new-session",
+                    "-d",
+                    "-s",
+                    "work",
+                    "sleep 30",
+                ])
+                .status()
+                .unwrap();
+            assert!(started.success());
+        };
+        let pid = |key: &str| server_parts(key).unwrap().1;
+        start();
+        let first = tmux.server_key().unwrap();
+        let printed = tmux
+            .call(&["display-message", "-p", "#{pid}"])
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .unwrap();
+        assert_eq!(pid(&first), printed);
+        assert_eq!(tmux.server_key().unwrap(), first);
+        let _ = tmux.command().arg("kill-server").status();
+        while tmux.server_running().unwrap() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let gone = tmux.server_key().unwrap();
+        assert!(server_parts(&gone).is_none(), "{gone}");
+        start();
+        let second = tmux.server_key().unwrap();
+        let _ = tmux.command().arg("kill-server").status();
+        assert_ne!(second, first);
+        assert!(pid(&second) > 0);
     }
 
     #[test]
