@@ -38,6 +38,45 @@ pub const SPEECH_TOTAL_TIME: Duration = Duration::from_secs(600);
 /// The longest piece of text one narration call reads.
 pub const SPEECH_PIECE_CHARS: usize = 4_500;
 
+/// Methods the worker looks for by name in every service, whichever plugin
+/// serves them (docs/protocol.md, "Methods the worker asks for").
+/// `endpoint {}`: the app endpoint the plugin runs, an [`Endpoint`] or null.
+pub const ENDPOINT: &str = "endpoint";
+/// `bound_topics {conversation_key, process_key}`: `{topics: [BoundTopic]}`,
+/// the chats bound to that exact conversation and process.
+pub const BOUND_TOPICS: &str = "bound_topics";
+
+/// An app endpoint a plugin runs: where it listens and the address it gives
+/// devices, which the worker may move ([`ENDPOINT`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Endpoint {
+    /// `HOST:PORT`, a loopback address.
+    pub listen: String,
+    /// `wss://HOST[:PORT]/PATH`.
+    pub public_url: String,
+}
+
+impl Endpoint {
+    pub fn port(&self) -> Option<u16> {
+        self.listen.rsplit(':').next()?.parse().ok()
+    }
+}
+
+/// A chat bound to a conversation, as [`BOUND_TOPICS`] answers it: the
+/// [`crate::TopicRef`] a deletion carries, where it lives, and its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundTopic {
+    pub account: String,
+    pub owner: String,
+    pub destination: crate::Destination,
+    /// Where it lives, such as `telegram`: shown, never compared.
+    pub platform: String,
+    /// Its name as the owner knows it, without status marks.
+    pub name: String,
+}
+
 /// Who may call a method. The worker itself may always call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

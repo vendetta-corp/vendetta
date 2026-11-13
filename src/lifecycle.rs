@@ -1,7 +1,6 @@
 //! Explicit local deletion authority. Ordinary process exits never write this journal.
 use crate::history::Entry;
-use anyhow::{Result, ensure};
-use muxscope_protocol::Destination;
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -10,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use muxscope_protocol::services::{BOUND_TOPICS, BoundTopic};
 pub(crate) use muxscope_protocol::{DeletionState as State, TopicRef};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -220,107 +220,53 @@ pub(crate) fn recover_prepared(directory: &Path, request: &Request) -> Result<bo
     }
 }
 
-/// The messaging platforms whose router checkpoints bind conversations to
-/// topics, Discord channels, and app chats.
-const PLATFORMS: [&str; 3] = ["telegram", "discord", "app"];
-
-#[derive(Deserialize)]
-struct Checkpoint {
-    platform: String,
-    account: String,
-    owner: String,
-    topics: Vec<Binding>,
-}
-#[derive(Deserialize)]
-struct Binding {
-    conversation_key: String,
-    process_key: String,
-    destination: Option<Destination>,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    deleted: bool,
-}
-
 /// Where a bound topic lives and what it is called, for a confirmation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Place {
-    /// `telegram`, `discord`, or `app`.
+    /// Where it lives, such as `telegram`, as the plugin that bound it says.
     pub platform: String,
     /// The topic's name without its status symbol.
     pub name: String,
 }
 
-/// Read metadata only. Never read credentials or contact a messaging service.
-pub(crate) fn topics(directory: &Path, entry: &Entry) -> Result<Vec<TopicRef>> {
-    Ok(bound(directory, entry)?
+/// What answers which chats are bound to a conversation and process.
+type Source<'a> = &'a dyn Fn(&str, &str) -> Result<Vec<BoundTopic>>;
+
+fn topics_from(entry: &Entry, source: Source) -> Result<Vec<TopicRef>> {
+    Ok(bound_from(entry, source)?
         .into_iter()
         .map(|(topic, _)| topic)
         .collect())
 }
 
 /// Every topic, Discord channel, and app chat bound to the entry's exact
-/// conversation and process, with where it lives.
-pub(crate) fn bound(directory: &Path, entry: &Entry) -> Result<Vec<(TopicRef, Place)>> {
-    let files = match fs::read_dir(directory) {
-        Ok(files) => files,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let conversation = conversation(entry);
-    let process = process(entry);
-    let mut topics = Vec::new();
-    for file in files {
-        let file = file?;
-        let name = file.file_name();
-        let name = name.to_string_lossy();
-        let Some(platform) = PLATFORMS.into_iter().find(|platform| {
-            name.strip_prefix("messaging-")
-                .and_then(|rest| rest.strip_prefix(platform))
-                .is_some_and(|rest| rest.starts_with('-'))
-        }) else {
-            continue;
-        };
-        if !name.ends_with(".json") {
-            continue;
-        }
-        let checkpoint: Checkpoint = read(&file.path())?;
-        if checkpoint.platform != platform {
-            continue;
-        }
-        for binding in checkpoint.topics {
-            // A resumed conversation with another process is not this confirmation's target.
-            if !binding.deleted
-                && binding.conversation_key == conversation
-                && binding.process_key == process
-                && let Some(destination) = binding.destination
-            {
-                ensure!(
-                    destination.thread.is_some(),
-                    "Refusing a root-chat deletion target"
-                );
-                let name = binding
-                    .name
-                    .split_once(' ')
-                    .filter(|(symbol, _)| {
-                        matches!(*symbol, "▶" | "✓" | "?" | "⚠" | "◌" | "○" | "■")
-                    })
-                    .map_or(binding.name.as_str(), |(_, body)| body)
-                    .to_owned();
-                topics.push((
-                    TopicRef {
-                        account: checkpoint.account.clone(),
-                        owner: checkpoint.owner.clone(),
-                        destination,
-                    },
-                    Place {
-                        platform: platform.into(),
-                        name,
-                    },
-                ));
-            }
-        }
-    }
+/// conversation and process, with where it lives: what each service that
+/// serves `bound_topics` answers. Without one, none.
+pub(crate) fn bound(entry: &Entry) -> Result<Vec<(TopicRef, Place)>> {
+    bound_from(entry, &ask_services)
+}
+
+fn bound_from(entry: &Entry, source: Source) -> Result<Vec<(TopicRef, Place)>> {
+    let mut topics: Vec<(TopicRef, Place)> = source(&conversation(entry), &process(entry))?
+        .into_iter()
+        .map(|topic| {
+            ensure!(
+                topic.destination.thread.is_some(),
+                "Refusing a root-chat deletion target"
+            );
+            Ok((
+                TopicRef {
+                    account: topic.account,
+                    owner: topic.owner,
+                    destination: topic.destination,
+                },
+                Place {
+                    platform: topic.platform,
+                    name: topic.name,
+                },
+            ))
+        })
+        .collect::<Result<_>>()?;
     let key = |topic: &TopicRef| {
         (
             topic.account.clone(),
@@ -334,9 +280,87 @@ pub(crate) fn bound(directory: &Path, entry: &Entry) -> Result<Vec<(TopicRef, Pl
     Ok(topics)
 }
 
+/// How long a plugin has to say what it bound.
+const BOUND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Asks each service that serves `bound_topics`: in the worker, as the
+/// worker; elsewhere (the owner's chooser), through the worker. A service
+/// that fails fails the plan, so no chat is left out unseen.
+fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
+    let args = serde_json::json!({"conversation_key": conversation, "process_key": process});
+    let serving = |listed: &serde_json::Value| -> Vec<String> {
+        listed["services"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|service| {
+                service["methods"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|method| method["name"] == BOUND_TOPICS)
+            })
+            .filter_map(|service| service["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let parse = |service: &str, answer: serde_json::Value| -> Result<Vec<BoundTopic>> {
+        serde_json::from_value(answer["topics"].clone())
+            .with_context(|| format!("{service} answered bound_topics with an unknown shape"))
+    };
+    let mut topics = Vec::new();
+    // In the worker, its own registry has them.
+    let local = serving(&crate::services::list());
+    if !local.is_empty() {
+        for service in local {
+            let answer = crate::services::call_as_worker(
+                &service,
+                BOUND_TOPICS,
+                args.clone(),
+                None,
+                Some(BOUND_DEADLINE),
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .with_context(|| format!("Ask {service} which chats are bound"))?;
+            topics.extend(parse(&service, answer)?);
+        }
+        return Ok(topics);
+    }
+    if cfg!(test) {
+        // Unit tests never reach a worker.
+        return Ok(topics);
+    }
+    // Without a worker there is no plugin to ask: nothing it bound is deleted,
+    // and the worker plans again before carrying a deletion out.
+    let Ok(client) = muxscope_protocol::socket_path()
+        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "deletion"))
+    else {
+        return Ok(topics);
+    };
+    for service in serving(&client.call("services", serde_json::json!({}))?) {
+        let answer = client
+            .call_timeout(
+                "service_call",
+                serde_json::json!({"service": service, "method": BOUND_TOPICS, "args": args}),
+                BOUND_DEADLINE + std::time::Duration::from_secs(1),
+            )
+            .with_context(|| format!("Ask {service} which chats are bound"))?;
+        topics.extend(parse(&service, answer)?);
+    }
+    client.close();
+    Ok(topics)
+}
+
 pub(crate) fn prepare(
     directory: &Path,
     entries: &[(Entry, Vec<TopicRef>)],
+) -> Result<Vec<Request>> {
+    prepare_from(directory, entries, &ask_services)
+}
+
+fn prepare_from(
+    directory: &Path,
+    entries: &[(Entry, Vec<TopicRef>)],
+    source: Source,
 ) -> Result<Vec<Request>> {
     let _parent = private_directory(directory)?;
     // Validate the whole confirmation before writing any authority.
@@ -346,7 +370,7 @@ pub(crate) fn prepare(
             "Conversation has incomplete process identity"
         );
         ensure!(
-            topics(directory, entry)? == *confirmed,
+            topics_from(entry, source)? == *confirmed,
             "Topics or chats changed; review a fresh confirmation"
         );
     }
@@ -381,7 +405,6 @@ pub(crate) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn entry() -> Entry {
         Entry {
@@ -408,18 +431,36 @@ mod tests {
         }
     }
 
-    fn checkpoint(directory: &Path, entry: &Entry, thread: &str) {
-        fs::create_dir_all(directory).unwrap();
-        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
-        let path = directory.join("messaging-telegram-100-200.json");
-        fs::write(&path, serde_json::to_vec(&serde_json::json!({
-            "platform": "telegram", "account": "100", "owner": "200", "topics": [{
-                "conversation_key": conversation(entry),
-                "process_key": crate::mcp_control::process_key(&entry.boot, &entry.provider, entry.pid, &entry.process_start),
-                "destination": {"channel":"200", "thread":thread}, "deleted":false
-            }]
-        })).unwrap()).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    /// A plugin that bound `entry`'s exact conversation and process to `thread`.
+    fn binding(
+        entry: &Entry,
+        thread: &str,
+    ) -> impl Fn(&str, &str) -> Result<Vec<BoundTopic>> + use<> {
+        let keys = (conversation(entry), process(entry));
+        let thread = thread.to_owned();
+        move |conversation: &str, process: &str| {
+            Ok(
+                if (conversation, process) == (keys.0.as_str(), keys.1.as_str()) {
+                    vec![topic(&thread, "telegram", "Owned")]
+                } else {
+                    Vec::new()
+                },
+            )
+        }
+    }
+
+    fn topic(thread: &str, platform: &str, name: &str) -> BoundTopic {
+        BoundTopic {
+            account: "100".into(),
+            owner: "200".into(),
+            destination: muxscope_protocol::Destination {
+                channel: "200".into(),
+                thread: Some(thread.into()),
+                group: None,
+            },
+            platform: platform.into(),
+            name: name.into(),
+        }
     }
 
     #[test]
@@ -427,10 +468,10 @@ mod tests {
         let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
-        checkpoint(&directory, &entry, "10");
-        let confirmed = topics(&directory, &entry).unwrap();
-        checkpoint(&directory, &entry, "11");
-        assert!(prepare(&directory, &[(entry, confirmed)]).is_err());
+        let confirmed = topics_from(&entry, &binding(&entry, "10")).unwrap();
+        assert_eq!(confirmed.len(), 1);
+        let moved = binding(&entry, "11");
+        assert!(prepare_from(&directory, &[(entry, confirmed)], &moved).is_err());
         assert!(list(&directory).unwrap().is_empty());
     }
 
@@ -440,25 +481,12 @@ mod tests {
         let directory = root.path().join("notifications");
         let mut entry = entry();
         entry.server = format!("{}shop", crate::machines::route::ENTRY_SERVER);
-        fs::create_dir_all(&directory).unwrap();
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
-        let path = directory.join("messaging-app-native-200.json");
-        fs::write(
-            &path,
-            serde_json::to_vec(&serde_json::json!({
-                "platform": "app", "account": "native", "owner": "200", "topics": [{
-                    "conversation_key": conversation(&entry), "process_key": process(&entry),
-                    "destination": {"channel": "200", "thread": "12"}, "name": "Shopping list"
-                }]
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(process(&entry).starts_with("muxscope:machine:v1/4:shop/"));
-        let confirmed = topics(&directory, &entry).unwrap();
+        // The plugin is asked with the wrapped keys it bound.
+        let source = binding(&entry, "12");
+        let confirmed = topics_from(&entry, &source).unwrap();
         assert_eq!(confirmed.len(), 1);
-        prepare(&directory, &[(entry.clone(), confirmed)]).unwrap();
+        prepare_from(&directory, &[(entry.clone(), confirmed)], &source).unwrap();
         // The messaging plugin reads it as the authority to delete the machine conversation's chat.
         let listed = list(&directory).unwrap();
         assert_eq!(listed.len(), 1);
@@ -467,11 +495,10 @@ mod tests {
 
     #[test]
     fn exact_keys_exclude_replacements_and_other_conversations() {
-        let root = crate::test_support::tempdir().unwrap();
         let entry = entry();
-        checkpoint(root.path(), &entry, "10");
+        let source = binding(&entry, "10");
         assert_eq!(
-            topics(root.path(), &entry).unwrap()[0]
+            topics_from(&entry, &source).unwrap()[0]
                 .destination
                 .thread
                 .as_deref(),
@@ -479,58 +506,26 @@ mod tests {
         );
         let mut replacement = entry.clone();
         replacement.process_start = "101".into();
-        assert!(topics(root.path(), &replacement).unwrap().is_empty());
-        replacement = entry;
+        assert!(topics_from(&replacement, &source).unwrap().is_empty());
+        replacement = entry.clone();
         replacement.session_id = "other".into();
-        assert!(topics(root.path(), &replacement).unwrap().is_empty());
+        assert!(topics_from(&replacement, &source).unwrap().is_empty());
     }
 
     #[test]
-    fn telegram_discord_and_app_bindings_are_listed_with_their_places() {
-        let root = crate::test_support::tempdir().unwrap();
+    fn every_plugins_bindings_are_listed_once_with_their_places_and_never_a_root_chat() {
         let entry = entry();
-        let write = |file: &str, platform: &str, account: &str, thread: &str, name: &str| {
-            let path = root.path().join(file);
-            fs::write(&path, serde_json::to_vec(&serde_json::json!({
-                "platform": platform, "account": account, "owner": "200", "topics": [{
-                    "conversation_key": conversation(&entry),
-                    "process_key": crate::mcp_control::process_key(&entry.boot, &entry.provider, entry.pid, &entry.process_start),
-                    "destination": {"channel": "200", "thread": thread}, "name": name
-                }]
-            })).unwrap()).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        let source = |_: &str, _: &str| {
+            let mut discord = topic("11", "discord", "owned");
+            discord.account = "guild".into();
+            Ok(vec![
+                topic("12", "app", "Owned"),
+                discord,
+                topic("10", "telegram", "test / Owned"),
+                topic("10", "telegram", "test / Owned"),
+            ])
         };
-        write(
-            "messaging-telegram-100-200.json",
-            "telegram",
-            "100",
-            "10",
-            "■ test / Owned",
-        );
-        write(
-            "messaging-discord-guild-200.json",
-            "discord",
-            "guild",
-            "11",
-            "owned",
-        );
-        write(
-            "messaging-app-native-200.json",
-            "app",
-            "native",
-            "12",
-            "✓ Owned",
-        );
-        // A checkpoint whose contents name another platform than its file is not read.
-        write(
-            "messaging-app-other-200.json",
-            "telegram",
-            "other",
-            "13",
-            "x",
-        );
-        write("messaging-fake-x-200.json", "fake", "x", "14", "x");
-        let places: Vec<_> = bound(root.path(), &entry)
+        let places: Vec<_> = bound_from(&entry, &source)
             .unwrap()
             .into_iter()
             .map(|(topic, place)| {
@@ -545,30 +540,35 @@ mod tests {
             places,
             [
                 ("10".into(), "telegram".into(), "test / Owned".into()),
-                ("11".into(), "discord".into(), "owned".into()),
                 ("12".into(), "app".into(), "Owned".into()),
+                ("11".into(), "discord".into(), "owned".into()),
             ] as [(String, String, String); 3]
         );
-        assert_eq!(topics(root.path(), &entry).unwrap().len(), 3);
+        let root = |_: &str, _: &str| {
+            let mut root = topic("1", "telegram", "x");
+            root.destination.thread = None;
+            Ok(vec![root])
+        };
+        assert!(bound_from(&entry, &root).is_err());
+        let failing = |_: &str, _: &str| -> Result<Vec<BoundTopic>> { anyhow::bail!("down") };
+        assert!(bound_from(&entry, &failing).is_err());
     }
 
     #[test]
     fn private_resume_preserves_conversation_but_not_old_deletion_authority() {
         let root = crate::test_support::tempdir().unwrap();
         let original = entry();
-        checkpoint(root.path(), &original, "10");
-        let confirmed = topics(root.path(), &original).unwrap();
+        let confirmed = topics_from(&original, &binding(&original, "10")).unwrap();
         let mut resumed = original.clone();
         resumed.server = "/tmp/private-socket".into();
         resumed.pid += 1;
         resumed.process_start = "200".into();
         assert_eq!(conversation(&original), conversation(&resumed));
-        assert!(topics(root.path(), &resumed).unwrap().is_empty());
-
-        checkpoint(root.path(), &resumed, "10");
-        assert_eq!(topics(root.path(), &resumed).unwrap(), confirmed);
-        assert!(topics(root.path(), &original).unwrap().is_empty());
-        assert!(prepare(root.path(), &[(original, confirmed)]).is_err());
+        // The plugin now binds the resumed process instead.
+        let rebound = binding(&resumed, "10");
+        assert_eq!(topics_from(&resumed, &rebound).unwrap(), confirmed);
+        assert!(topics_from(&original, &rebound).unwrap().is_empty());
+        assert!(prepare_from(root.path(), &[(original, confirmed)], &rebound).is_err());
         assert!(list(root.path()).unwrap().is_empty());
     }
 
@@ -577,10 +577,11 @@ mod tests {
         let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
-        checkpoint(&directory, &entry, "10");
-        let requests = prepare(
+        let source = binding(&entry, "10");
+        let requests = prepare_from(
             &directory,
-            &[(entry.clone(), topics(&directory, &entry).unwrap())],
+            &[(entry.clone(), topics_from(&entry, &source).unwrap())],
+            &source,
         )
         .unwrap();
         assert_eq!(list(&directory).unwrap()[0].state, State::Prepared);
